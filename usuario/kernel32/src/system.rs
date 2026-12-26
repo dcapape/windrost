@@ -1,0 +1,391 @@
+//! Información del sistema y textos de los errores.
+
+use crate::text::{copy_text, wide};
+use crate::{Bool, FALSE, SetLastError, TRUE, error, fail};
+use alloc::string::String;
+use alloc::vec::Vec;
+use core::arch::x86_64::__cpuid;
+
+/// `SYSTEM_INFO`.
+#[repr(C)]
+pub struct SystemInfo {
+    architecture: u32,
+    page_size: u32,
+    minimum_address: u64,
+    maximum_address: u64,
+    processor_mask: u64,
+    processors: u32,
+    processor_type: u32,
+    granularity: u32,
+    level: u16,
+    revision: u16,
+}
+
+#[unsafe(no_mangle)]
+pub unsafe extern "system" fn GetSystemInfo(target: *mut SystemInfo) {
+    let info = SystemInfo {
+        architecture: 9, // AMD64
+        page_size: 4096,
+        minimum_address: 0x1_0000,
+        maximum_address: 0x7FFF_FFFE_FFFF,
+        processor_mask: 1,
+        processors: 1,
+        processor_type: 8664,
+        granularity: 0x1_0000,
+        level: 6,
+        revision: 0,
+    };
+    unsafe { *target = info };
+}
+
+#[unsafe(no_mangle)]
+pub unsafe extern "system" fn GetNativeSystemInfo(target: *mut SystemInfo) {
+    unsafe { GetSystemInfo(target) }
+}
+
+#[unsafe(no_mangle)]
+pub extern "system" fn GetActiveProcessorCount(_group: u16) -> u32 {
+    1
+}
+
+/// Versión de Windows que se declara: la 10, como Windows a los programas que no
+/// dicen conocer otra más nueva.
+const VERSION: [u32; 3] = [10, 0, 19045];
+
+#[unsafe(no_mangle)]
+pub extern "system" fn GetVersion() -> u32 {
+    VERSION[0] | VERSION[1] << 8 | VERSION[2] << 16
+}
+
+/// `OSVERSIONINFO`; tras los campos numéricos va un texto, que queda vacío.
+unsafe fn version(target: *mut u32) -> Bool {
+    unsafe {
+        let size = *target as usize;
+        target.cast::<u8>().add(4).write_bytes(0, size - 4);
+        target.add(1).copy_from_nonoverlapping(VERSION.as_ptr(), 3);
+        *target.add(4) = 2; // Windows NT
+    }
+    TRUE
+}
+
+#[unsafe(no_mangle)]
+pub unsafe extern "system" fn GetVersionExW(target: *mut u32) -> Bool {
+    unsafe { version(target) }
+}
+
+#[unsafe(no_mangle)]
+pub unsafe extern "system" fn GetVersionExA(target: *mut u32) -> Bool {
+    unsafe { version(target) }
+}
+
+#[unsafe(no_mangle)]
+pub extern "system" fn IsProcessorFeaturePresent(feature: u32) -> Bool {
+    let basic = __cpuid(1);
+    let present = match feature {
+        2 | 3 | 6 | 8 | 9 | 10 | 12 | 23 => true, // CX8, MMX, SSE, RDTSC, PAE, SSE2, NX, fastfail
+        13 => basic.ecx & 1 != 0,                 // SSE3
+        14 => basic.ecx & 1 << 13 != 0,           // CX16
+        28 => basic.ecx & 1 << 30 != 0,           // RDRAND
+        36 => basic.ecx & 1 << 9 != 0,            // SSSE3
+        37 => basic.ecx & 1 << 19 != 0,           // SSE4.1
+        38 => basic.ecx & 1 << 20 != 0,           // SSE4.2
+        // Ni AVX: el núcleo no guarda sus registros.
+        _ => false,
+    };
+    present as Bool
+}
+
+/// Sin registros de AVX activos: solo x87 y SSE.
+#[unsafe(no_mangle)]
+pub extern "system" fn GetEnabledXStateFeatures() -> u64 {
+    3
+}
+
+/// Bytes aleatorios de la CPU o, si no sabe darlos, derivados del reloj.
+#[unsafe(no_mangle)]
+pub unsafe extern "system" fn SystemFunction036(buffer: *mut u8, length: u32) -> u8 {
+    unsafe { comun::random::fill(core::slice::from_raw_parts_mut(buffer, length as usize)) };
+    1
+}
+
+/// Copia un texto fijo en las dos variantes de una función.
+macro_rules! fixed_paths {
+    ($($wide:ident $ansi:ident = $text:literal;)*) => { $(
+        #[unsafe(no_mangle)]
+        pub unsafe extern "system" fn $wide(buffer: *mut u16, size: u32) -> u32 {
+            let text: Vec<u16> = $text.encode_utf16().collect();
+            unsafe { copy_text(&text, buffer, size) }
+        }
+
+        #[unsafe(no_mangle)]
+        pub unsafe extern "system" fn $ansi(buffer: *mut u8, size: u32) -> u32 {
+            unsafe { copy_text($text.as_bytes(), buffer, size) }
+        }
+    )* };
+}
+
+fixed_paths! {
+    GetSystemDirectoryW GetSystemDirectoryA = "C:\\Windows\\System32";
+    GetWindowsDirectoryW GetWindowsDirectoryA = "C:\\Windows";
+    GetSystemWindowsDirectoryW GetSystemWindowsDirectoryA = "C:\\Windows";
+}
+
+const COMPUTER: &str = "MI-OS";
+
+#[unsafe(no_mangle)]
+pub unsafe extern "system" fn GetComputerNameW(buffer: *mut u16, size: *mut u32) -> Bool {
+    let text: Vec<u16> = COMPUTER.encode_utf16().collect();
+    unsafe {
+        let length = copy_text(&text, buffer, *size);
+        let fits = length < *size;
+        *size = length;
+        if fits {
+            TRUE
+        } else {
+            fail(error::BUFFER_OVERFLOW)
+        }
+    }
+}
+
+#[unsafe(no_mangle)]
+pub unsafe extern "system" fn GetComputerNameA(buffer: *mut u8, size: *mut u32) -> Bool {
+    unsafe {
+        let length = copy_text(COMPUTER.as_bytes(), buffer, *size);
+        let fits = length < *size;
+        *size = length;
+        if fits {
+            TRUE
+        } else {
+            fail(error::BUFFER_OVERFLOW)
+        }
+    }
+}
+
+/// Español de España.
+#[unsafe(no_mangle)]
+pub extern "system" fn GetUserDefaultLangID() -> u16 {
+    0x0C0A
+}
+
+#[unsafe(no_mangle)]
+pub extern "system" fn GetUserDefaultLCID() -> u32 {
+    0x0C0A
+}
+
+#[unsafe(no_mangle)]
+pub extern "system" fn GetSystemDefaultLangID() -> u16 {
+    0x0C0A
+}
+
+#[unsafe(no_mangle)]
+pub extern "system" fn GetUserDefaultUILanguage() -> u16 {
+    0x0C0A
+}
+
+/// `MEMORYSTATUSEX`: cifras orientativas.
+#[unsafe(no_mangle)]
+pub unsafe extern "system" fn GlobalMemoryStatusEx(status: *mut u64) -> Bool {
+    const TOTAL: u64 = 256 << 20;
+    const SPACE: u64 = 0x7FFF_FFFE_0000;
+    unsafe {
+        // Tras el tamaño y el porcentaje de uso van siete cantidades.
+        *status = *status & 0xFFFF_FFFF | 50 << 32;
+        let amounts = [TOTAL, TOTAL / 2, TOTAL, TOTAL / 2, SPACE, SPACE, 0];
+        status.add(1).copy_from_nonoverlapping(amounts.as_ptr(), 7);
+    }
+    TRUE
+}
+
+fn message(code: u32) -> Option<&'static str> {
+    Some(match code {
+        0 => "La operación se completó correctamente.",
+        1 => "Función incorrecta.",
+        2 => "El sistema no puede encontrar el archivo especificado.",
+        3 => "El sistema no puede encontrar la ruta especificada.",
+        5 => "Acceso denegado.",
+        6 => "Controlador no válido.",
+        8 => "No hay suficiente memoria para completar la operación.",
+        18 => "No hay más archivos.",
+        32 => "Otro proceso está usando el archivo.",
+        38 => "Se ha llegado al final del archivo.",
+        50 => "Solicitud no compatible.",
+        80 => "El archivo ya existe.",
+        87 => "El parámetro no es correcto.",
+        109 => "La canalización ha terminado.",
+        112 => "No hay espacio suficiente en el disco.",
+        120 => "Esta función no está disponible en mi-os.",
+        122 => "La zona de datos es demasiado pequeña.",
+        123 => "El nombre de archivo, carpeta o volumen no es correcto.",
+        126 => "No se encuentra el módulo especificado.",
+        127 => "No se encuentra la función especificada.",
+        145 => "La carpeta no está vacía.",
+        183 => "No se puede crear un archivo que ya existe.",
+        193 => "No es una aplicación Win32 válida.",
+        203 => "No se encuentra la variable de entorno.",
+        267 => "El nombre de la carpeta no es válido.",
+        487 => "Intento de acceso a una dirección no válida.",
+        998 => "Acceso no válido a una posición de memoria.",
+        1460 => "Se agotó el tiempo de espera de la operación.",
+        _ => return None,
+    })
+}
+
+const FROM_STRING: u32 = 0x400;
+const ALLOCATE_BUFFER: u32 = 0x100;
+const IGNORE_INSERTS: u32 = 0x200;
+const ARGUMENT_ARRAY: u32 = 0x2000;
+
+/// Sustituye `%1`…`%99` por los textos de `arguments`.
+unsafe fn expand(text: &[u16], arguments: *const *const u16, inserts: bool) -> Vec<u16> {
+    let mut result = Vec::new();
+    let mut rest = text.iter().copied().peekable();
+    while let Some(unit) = rest.next() {
+        if unit != b'%' as u16 || !inserts {
+            result.push(unit);
+            continue;
+        }
+        match rest.next().and_then(|c| char::from_u32(c as u32)) {
+            Some('n') => result.extend("\r\n".encode_utf16()),
+            Some('0') => break,
+            Some(digit @ '1'..='9') if !arguments.is_null() => {
+                let mut number = digit as usize - 48;
+                if let Some(&next @ 0x30..=0x39) = rest.peek() {
+                    number = number * 10 + next as usize - 48;
+                    rest.next();
+                }
+                // Puede llevar detrás el formato, como en «%1!s!».
+                if rest.peek() == Some(&(b'!' as u16)) {
+                    rest.next();
+                    while rest.next().is_some_and(|c| c != b'!' as u16) {}
+                }
+                result.extend(unsafe { wide(*arguments.add(number - 1)) });
+            }
+            Some(other) => result.push(other as u16),
+            None => {}
+        }
+    }
+    result
+}
+
+unsafe fn format(
+    flags: u32,
+    source: Option<&[u16]>,
+    code: u32,
+    arguments: *const *const u16,
+) -> Option<Vec<u16>> {
+    let inserts = flags & IGNORE_INSERTS == 0;
+    if let Some(source) = source {
+        return Some(unsafe { expand(source, arguments, inserts) });
+    }
+    let Some(text) = message(code) else {
+        fail(error::MESSAGE_NOT_FOUND);
+        return None;
+    };
+    Some(text.encode_utf16().chain([13, 10]).collect())
+}
+
+/// Entrega el texto en la memoria indicada o en una nueva, según `flags`.
+unsafe fn give<T: Copy + Default>(text: &[T], flags: u32, buffer: *mut T, size: u32) -> u32 {
+    unsafe {
+        if flags & ALLOCATE_BUFFER != 0 {
+            let bytes = (text.len() + 1).max(size as usize) * size_of::<T>();
+            let block = crate::memory::LocalAlloc(0, bytes).cast::<T>();
+            *buffer.cast::<*mut T>() = block;
+            return copy_text(text, block, text.len() as u32 + 1);
+        }
+        if text.len() >= size as usize {
+            return fail(error::INSUFFICIENT_BUFFER) as u32;
+        }
+        copy_text(text, buffer, size)
+    }
+}
+
+/// Dirección de los argumentos: una tabla o, si no, una lista `va_list`, que en x64
+/// apunta a otra tabla igual.
+unsafe fn argument_table(flags: u32, arguments: *const u64) -> *const u64 {
+    if arguments.is_null() || flags & ARGUMENT_ARRAY != 0 {
+        arguments
+    } else {
+        unsafe { *arguments as *const u64 }
+    }
+}
+
+#[unsafe(no_mangle)]
+pub unsafe extern "system" fn FormatMessageW(
+    flags: u32,
+    source: *const u16,
+    code: u32,
+    _language: u32,
+    buffer: *mut u16,
+    size: u32,
+    arguments: *const u64,
+) -> u32 {
+    unsafe {
+        let source = (flags & FROM_STRING != 0).then(|| wide(source));
+        let arguments = argument_table(flags, arguments);
+        format(flags, source, code, arguments.cast())
+            .map_or(0, |text| give(&text, flags, buffer, size))
+    }
+}
+
+#[unsafe(no_mangle)]
+pub unsafe extern "system" fn FormatMessageA(
+    flags: u32,
+    source: *const u8,
+    code: u32,
+    _language: u32,
+    buffer: *mut u8,
+    size: u32,
+    arguments: *const u64,
+) -> u32 {
+    unsafe {
+        let source = (flags & FROM_STRING != 0).then(|| crate::text::to_wide(source));
+        let source = source
+            .as_deref()
+            .map(|text| text.strip_suffix(&[0]).unwrap_or(text));
+        let table = argument_table(flags, arguments);
+        // Los textos de los argumentos también son de un byte.
+        let converted: Vec<Vec<u16>> = match (source, table.is_null()) {
+            (Some(text), false) if flags & IGNORE_INSERTS == 0 => {
+                let is_insert = |pair: &[u16]| pair[0] == 37 && (49..=57).contains(&pair[1]);
+                let count = text.windows(2).filter(|pair| is_insert(pair)).count();
+                (0..count)
+                    .map(|i| crate::text::to_wide(*table.add(i) as *const u8))
+                    .collect()
+            }
+            _ => Vec::new(),
+        };
+        let pointers: Vec<*const u16> = converted.iter().map(|text| text.as_ptr()).collect();
+        let pointers = if pointers.is_empty() {
+            core::ptr::null()
+        } else {
+            pointers.as_ptr()
+        };
+        format(flags, source, code, pointers).map_or(0, |text| {
+            let text = String::from_utf16_lossy(&text);
+            give(text.as_bytes(), flags, buffer, size)
+        })
+    }
+}
+
+/// Función que existe pero no hace nada: solo indica que no se admite.
+macro_rules! unsupported {
+    ($($name:ident($($kind:ty),*) -> $result:ty = $value:expr;)*) => { $(
+        #[unsafe(no_mangle)]
+        pub extern "system" fn $name($(_: $kind),*) -> $result {
+            SetLastError(error::NOT_SUPPORTED);
+            $value
+        }
+    )* };
+}
+
+unsupported! {
+    CreateToolhelp32Snapshot(u32, u32) -> u64 = crate::INVALID_HANDLE;
+    CreateHardLinkW(u64, u64, u64) -> Bool = FALSE;
+    CreateSymbolicLinkW(u64, u64, u32) -> u8 = 0;
+    DeviceIoControl(u64, u32, u64, u32, u64, u32, u64, u64) -> Bool = FALSE;
+    ReadFileEx(u64, u64, u32, u64, u64) -> Bool = FALSE;
+    WriteFileEx(u64, u64, u32, u64, u64) -> Bool = FALSE;
+    CancelIo(u64) -> Bool = FALSE;
+    QueryDosDeviceW(u64, u64, u32) -> u32 = 0;
+}

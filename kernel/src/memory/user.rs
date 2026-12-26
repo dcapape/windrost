@@ -8,7 +8,7 @@
 use super::paging::{self, NO_EXECUTE, USER, WRITE};
 use super::{PAGE_SIZE, frames, phys_to_virt};
 use alloc::collections::BTreeMap;
-use comun::nt::{Status, memory};
+use comun::nt::{MemoryBasicInformation, Status, memory};
 use core::mem::{MaybeUninit, size_of};
 use core::ops::Range;
 use core::slice;
@@ -24,18 +24,41 @@ const KERNEL_RESERVE: usize = 1024;
 
 pub struct AddressSpace {
     root: u64,
-    /// Zonas reservadas: inicio y tamaño.
-    regions: BTreeMap<u64, u64>,
+    /// Zonas reservadas, por su inicio.
+    regions: BTreeMap<u64, Region>,
 }
+
+#[derive(Clone, Copy)]
+struct Region {
+    size: u64,
+    /// La que se pidió al reservarla, solo para informar de ella.
+    protection: u32,
+    kind: u32,
+    /// En una pila, la dirección más baja a la que puede crecer.
+    stack_limit: Option<u64>,
+}
+
+/// Qué ha pasado al tocar una página sin memoria.
+pub enum Touch {
+    /// Era de una pila: ya la tiene.
+    Done,
+    /// La pila ha llegado a su límite.
+    Overflow,
+    NotMine,
+}
+
+/// Parte de la pila que se aparta para poder atender su propio desbordamiento.
+const STACK_RESERVE: u64 = 0x8000;
+const STACK_SIZES: core::ops::RangeInclusive<u64> = 0x2_0000..=0x400_0000;
 
 fn page_flags(protection: u32) -> Result<u64, Status> {
     Ok(match protection {
         // Presente, pero no para el modo usuario.
         memory::NO_ACCESS => NO_EXECUTE,
         memory::READ_ONLY => USER | NO_EXECUTE,
-        memory::READ_WRITE => USER | WRITE | NO_EXECUTE,
+        memory::READ_WRITE | memory::WRITE_COPY => USER | WRITE | NO_EXECUTE,
         memory::EXECUTE | memory::EXECUTE_READ => USER,
-        memory::EXECUTE_READ_WRITE => USER | WRITE,
+        memory::EXECUTE_READ_WRITE | memory::EXECUTE_WRITE_COPY => USER | WRITE,
         _ => return Err(Status::INVALID_PAGE_PROTECTION),
     })
 }
@@ -92,7 +115,7 @@ impl AddressSpace {
                     return Err(Status::INVALID_PARAMETER);
                 }
                 let before = self.regions.range(..end).next_back();
-                if before.is_some_and(|(&other, &length)| other + length > start) {
+                if before.is_some_and(|(&other, region)| other + region.size > start) {
                     return Err(Status::CONFLICTING_ADDRESSES);
                 }
                 (start, end)
@@ -100,11 +123,11 @@ impl AddressSpace {
             None => {
                 let size = size.next_multiple_of(PAGE_SIZE);
                 let mut start = LOWEST;
-                for (&other, &length) in &self.regions {
+                for (&other, region) in &self.regions {
                     if start + size <= other {
                         break;
                     }
-                    start = (other + length).next_multiple_of(GRANULARITY);
+                    start = (other + region.size).next_multiple_of(GRANULARITY);
                 }
                 if start + size > HIGHEST {
                     return Err(Status::NO_MEMORY);
@@ -112,15 +135,128 @@ impl AddressSpace {
                 (start, start + size)
             }
         };
-        self.regions.insert(start, end - start);
+        let region = Region {
+            size: end - start,
+            protection: memory::READ_WRITE,
+            kind: memory::PRIVATE,
+            stack_limit: None,
+        };
+        self.regions.insert(start, region);
         Ok((start, end - start))
+    }
+
+    /// Anota qué es una reserva, para `query`.
+    pub fn describe(&mut self, base: u64, kind: u32, protection: u32) {
+        if let Some(region) = self.regions.get_mut(&base) {
+            (region.kind, region.protection) = (kind, protection);
+        }
+    }
+
+    /// Reserva una pila, que recibe memoria según se usa. Devuelve su inicio y su
+    /// cima.
+    pub fn reserve_stack(&mut self, size: u64) -> Result<(u64, u64), Status> {
+        let size = size
+            .clamp(*STACK_SIZES.start(), *STACK_SIZES.end())
+            .next_multiple_of(GRANULARITY);
+        let (base, size) = self.reserve(None, size)?;
+        if let Some(region) = self.regions.get_mut(&base) {
+            region.stack_limit = Some(base + STACK_RESERVE);
+        }
+        // La primera página se usa siempre.
+        self.commit(base + size - PAGE_SIZE, PAGE_SIZE, memory::READ_WRITE)
+            .inspect_err(|_| {
+                let _ = self.release(base);
+            })?;
+        Ok((base, base + size))
+    }
+
+    /// Da memoria a una página de pila que aún no la tenía.
+    pub fn touch(&mut self, address: u64) -> Touch {
+        let Some((&base, region)) = self.regions.range_mut(..=address).next_back() else {
+            return Touch::NotMine;
+        };
+        match &mut region.stack_limit {
+            Some(limit) if address < base + region.size => {
+                if address < *limit {
+                    // Queda sitio para atender la excepción, pero solo una vez.
+                    let last = base + PAGE_SIZE;
+                    if *limit == last {
+                        return Touch::NotMine;
+                    }
+                    *limit = last;
+                    return Touch::Overflow;
+                }
+            }
+            _ => return Touch::NotMine,
+        }
+        if self.grow(address) {
+            Touch::Done
+        } else {
+            Touch::NotMine
+        }
+    }
+
+    fn grow(&self, address: u64) -> bool {
+        let page = address / PAGE_SIZE * PAGE_SIZE;
+        let region = self.regions.range(..=page).next_back();
+        let is_stack = region.is_some_and(|(&base, region)| {
+            page < base + region.size && region.stack_limit.is_some_and(|limit| page >= limit)
+        });
+        is_stack
+            && paging::entry(self.root, page).is_none()
+            && frames::stats().0 > KERNEL_RESERVE
+            && paging::map_new(self.root, page, USER | WRITE | NO_EXECUTE).is_ok()
+    }
+
+    /// Describe las páginas iguales que hay a partir de una dirección.
+    pub fn query(&self, address: u64) -> Result<MemoryBasicInformation, Status> {
+        if address >= HIGHEST {
+            return Err(Status::INVALID_PARAMETER);
+        }
+        let page = address / PAGE_SIZE * PAGE_SIZE;
+        let region = self.regions.range(..=page).next_back();
+        let Some((&start, region)) = region.filter(|(start, r)| page < **start + r.size) else {
+            let next = self.regions.range(page..).next();
+            return Ok(MemoryBasicInformation {
+                base: page,
+                size: next.map_or(HIGHEST, |(&start, _)| start) - page,
+                state: memory::FREE,
+                protection: memory::NO_ACCESS,
+                ..Default::default()
+            });
+        };
+        let state_of = |page| match paging::entry(self.root, page) {
+            Some(entry) => (memory::COMMIT, protection_of(entry)),
+            None => (memory::RESERVE, 0),
+        };
+        let (state, protection) = state_of(page);
+        let end = start + region.size;
+        let mut last = page + PAGE_SIZE;
+        while last < end && state_of(last) == (state, protection) {
+            // Lo que no tiene ni tablas se salta de una vez.
+            let step = match state {
+                memory::RESERVE => paging::granularity(self.root, last),
+                _ => PAGE_SIZE,
+            };
+            last = (last / step + 1) * step;
+        }
+        Ok(MemoryBasicInformation {
+            base: page,
+            allocation_base: start,
+            allocation_protection: region.protection,
+            size: last.min(end) - page,
+            state,
+            protection,
+            kind: region.kind,
+            ..Default::default()
+        })
     }
 
     /// ¿Está el rango entero dentro de una sola reserva?
     fn check_reserved(&self, range: &Range<u64>) -> Result<(), Status> {
         let region = self.regions.range(..=range.start).next_back();
         match region {
-            Some((&start, &size)) if range.end <= start + size => Ok(()),
+            Some((&start, region)) if range.end <= start + region.size => Ok(()),
             _ => Err(Status::CONFLICTING_ADDRESSES),
         }
     }
@@ -164,7 +300,8 @@ impl AddressSpace {
 
     /// Libera una reserva entera, con su memoria.
     pub fn release(&mut self, base: u64) -> Result<Range<u64>, Status> {
-        let size = *self.regions.get(&base).ok_or(Status::INVALID_PARAMETER)?;
+        let region = self.regions.get(&base).ok_or(Status::INVALID_PARAMETER)?;
+        let size = region.size;
         let range = self.decommit(base, size)?;
         self.regions.remove(&base);
         Ok(range)
@@ -172,8 +309,8 @@ impl AddressSpace {
 
     /// Inicio de la reserva que contiene una dirección.
     pub fn region_of(&self, address: u64) -> Option<u64> {
-        let (&start, &size) = self.regions.range(..=address).next_back()?;
-        (address < start + size).then_some(start)
+        let (&start, region) = self.regions.range(..=address).next_back()?;
+        (address < start + region.size).then_some(start)
     }
 
     /// Cambia la protección y devuelve la que tenía la primera página.
@@ -210,7 +347,13 @@ impl AddressSpace {
         let mut done = 0;
         while done < length {
             let current = address + done as u64;
-            let entry = paging::entry(self.root, current).ok_or(Status::ACCESS_VIOLATION)?;
+            let entry = paging::entry(self.root, current)
+                .or_else(|| {
+                    // Puede ser una parte de la pila que aún no se ha usado.
+                    self.grow(current)
+                        .then(|| paging::entry(self.root, current))?
+                })
+                .ok_or(Status::ACCESS_VIOLATION)?;
             if entry & required != required {
                 return Err(Status::ACCESS_VIOLATION);
             }
@@ -267,6 +410,21 @@ impl AddressSpace {
     pub fn write_value<T: Copy>(&self, address: u64, value: &T) -> Result<(), Status> {
         self.write(address, bytes_of(value))
     }
+}
+
+/// Lee un entero de 1, 2, 4 u 8 bytes del proceso actual sin tomar su cerrojo, para
+/// poder hacerlo con las interrupciones desactivadas.
+pub fn peek(root: u64, address: u64, size: usize) -> Option<u64> {
+    if !matches!(size, 1 | 2 | 4 | 8) || !address.is_multiple_of(size as u64) || address >= HIGHEST
+    {
+        return None;
+    }
+    let entry = paging::entry(root, address).filter(|entry| entry & USER != 0)?;
+    let source: *const u8 = phys_to_virt(paging::address_of(entry) + address % PAGE_SIZE);
+    let mut bytes = [0; 8];
+    // SAFETY: es memoria de una página presente, y el valor alineado cabe en ella.
+    unsafe { source.copy_to_nonoverlapping(bytes.as_mut_ptr(), size) };
+    Some(u64::from_le_bytes(bytes))
 }
 
 /// Los bytes de una estructura `repr(C)` sin relleno entre campos.

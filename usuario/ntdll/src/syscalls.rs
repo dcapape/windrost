@@ -1,4 +1,7 @@
-use comun::nt::{IoStatus, ObjectAttributes, Status, UnicodeString, file, syscall};
+use comun::nt::{
+    Context, ExceptionRecord, IoStatus, NewProcess, ObjectAttributes, Status, UnicodeString, file,
+    syscall,
+};
 use core::arch::naked_asm;
 
 macro_rules! system_calls {
@@ -55,6 +58,43 @@ system_calls! {
     NtQuerySystemTime(time: *mut i64) = QUERY_SYSTEM_TIME;
     NtQueryPerformanceCounter(counter: *mut i64, frequency: *mut i64)
         = QUERY_PERFORMANCE_COUNTER;
+    NtQueryVirtualMemory(process: u64, address: u64, class: u32, buffer: *mut u8, length: u64,
+        written: *mut u64) = QUERY_VIRTUAL_MEMORY;
+    NtCreateThreadEx(thread: *mut u64, access: u32, attributes: *const ObjectAttributes,
+        process: u64, start: u64, argument: u64, flags: u32, zero_bits: u64, stack: u64,
+        maximum_stack: u64, list: u64) = CREATE_THREAD;
+    NtTerminateThread(thread: u64, status: u32) = TERMINATE_THREAD;
+    NtResumeThread(thread: u64, suspended: *mut u32) = RESUME_THREAD;
+    NtQueryInformationThread(thread: u64, class: u32, buffer: *mut u8, length: u32,
+        written: *mut u32) = QUERY_INFORMATION_THREAD;
+    NtQueryInformationProcess(process: u64, class: u32, buffer: *mut u8, length: u32,
+        written: *mut u32) = QUERY_INFORMATION_PROCESS;
+    NtWaitForSingleObject(object: u64, alertable: u8, timeout: *const i64)
+        = WAIT_FOR_SINGLE_OBJECT;
+    NtWaitForMultipleObjects(count: u32, objects: *const u64, any: u32, alertable: u8,
+        timeout: *const i64) = WAIT_FOR_MULTIPLE_OBJECTS;
+    NtCreateEvent(event: *mut u64, access: u32, attributes: *const ObjectAttributes, kind: u32,
+        signaled: u8) = CREATE_EVENT;
+    NtSetEvent(event: u64, before: *mut u32) = SET_EVENT;
+    NtResetEvent(event: u64, before: *mut u32) = RESET_EVENT;
+    NtCreateMutant(mutant: *mut u64, access: u32, attributes: *const ObjectAttributes,
+        owned: u8) = CREATE_MUTANT;
+    NtReleaseMutant(mutant: u64, before: *mut u32) = RELEASE_MUTANT;
+    NtCreateSemaphore(semaphore: *mut u64, access: u32, attributes: *const ObjectAttributes,
+        count: i32, maximum: i32) = CREATE_SEMAPHORE;
+    NtReleaseSemaphore(semaphore: u64, count: i32, before: *mut i32) = RELEASE_SEMAPHORE;
+    NtOpenNamedObject(handle: *mut u64, access: u32, attributes: *const ObjectAttributes,
+        kind: u32) = OPEN_OBJECT;
+    NtDuplicateObject(process: u64, source: u64, target_process: u64, target: *mut u64,
+        access: u32, attributes: u32, options: u32) = DUPLICATE_OBJECT;
+    NtSetHandleInherit(handle: u64, inherit: u32, now: *mut u32) = SET_INFORMATION_OBJECT;
+    NtWaitOnAddress(address: *const u8, undesired: *const u8, size: u64, timeout: *const i64)
+        = WAIT_ON_ADDRESS;
+    NtWakeByAddress(address: *const u8, all: u64) = WAKE_BY_ADDRESS;
+    NtContinue(context: *const Context, alertable: u8) = CONTINUE;
+    NtRaiseException(record: *const ExceptionRecord, context: *const Context, first: u8)
+        = RAISE_EXCEPTION;
+    NtCreateProcessFromRequest(request: *mut NewProcess) = CREATE_USER_PROCESS;
 }
 
 #[unsafe(no_mangle)]

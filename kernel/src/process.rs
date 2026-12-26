@@ -1,59 +1,220 @@
-//! Procesos de usuario.
+//! Procesos de usuario y sus hilos.
 
-use crate::arch::interrupts::TrapFrame;
 use crate::fs;
 use crate::memory::user::AddressSpace;
-use crate::object::{self, HandleTable};
+use crate::object::HandleTable;
 use crate::pe::Image;
-use crate::println;
-use crate::scheduler::{self, ThreadId, UserEntry};
-use crate::sync::Mutex;
+use crate::scheduler::{self, UserEntry};
+use crate::sync::{Mutex, SpinLock};
+use crate::wait::Mutant;
 use alloc::string::String;
 use alloc::sync::Arc;
 use alloc::vec::Vec;
-use comun::nt::{Peb, ProcessParameters, Status, Teb, UnicodeString, memory};
+use comun::nt::{Peb, ProcessParameters, STILL_ACTIVE, Status, Teb, UnicodeString, memory};
 use core::mem::size_of;
-use core::sync::atomic::{AtomicBool, AtomicU32, Ordering};
+use core::sync::atomic::{AtomicBool, AtomicU32, AtomicU64, Ordering};
 
 pub struct Process {
+    pub id: u64,
     pub name: String,
     /// Tabla de páginas, para el planificador, que no puede tomar un `Mutex`.
     pub root: u64,
     pub space: Mutex<AddressSpace>,
     pub handles: Mutex<HandleTable>,
-    /// Inicio de la reserva de la pila.
-    stack_region: u64,
+    pub peb: u64,
+    /// Funciones de `ntdll` a las que entra el núcleo. Cero si no está cargada.
+    pub entry_points: EntryPoints,
     finished: AtomicBool,
+    exit_status: AtomicU32,
+    /// Hilos que aún no han terminado.
+    live: AtomicU32,
+    ended: AtomicBool,
+}
+
+#[derive(Clone, Copy, Default)]
+pub struct EntryPoints {
+    /// Donde empieza cualquier hilo que no sea el primero.
+    pub thread: u64,
+    /// Quien reparte las excepciones.
+    pub exception: u64,
+}
+
+pub struct UserThread {
+    pub id: u64,
+    pub process: Arc<Process>,
+    pub teb: u64,
+    /// Memoria que se devuelve al terminar el hilo: su pila y su TEB.
+    regions: [Option<u64>; 2],
+    /// Exclusiones mutuas que tiene tomadas.
+    pub mutants: SpinLock<Vec<Arc<Mutant>>>,
+    suspended: AtomicBool,
+    doomed: AtomicBool,
+    exited: AtomicBool,
     exit_status: AtomicU32,
 }
 
+/// Los identificadores de procesos y de hilos salen de la misma serie.
+fn next_id() -> u64 {
+    static NEXT: AtomicU64 = AtomicU64::new(1);
+    NEXT.fetch_add(1, Ordering::Relaxed) * 4
+}
+
 impl Process {
-    pub fn new(name: &str, space: AddressSpace, stack_region: u64) -> Arc<Self> {
-        Arc::new(Self {
+    pub fn new(name: &str, space: AddressSpace) -> Self {
+        Self {
+            id: next_id(),
             name: name.into(),
             root: space.root(),
             space: Mutex::new(space),
             handles: Mutex::new(HandleTable::with_console()),
-            stack_region,
+            peb: 0,
+            entry_points: EntryPoints::default(),
             finished: AtomicBool::new(false),
-            exit_status: AtomicU32::new(0),
-        })
+            exit_status: AtomicU32::new(STILL_ACTIVE.0),
+            live: AtomicU32::new(0),
+            ended: AtomicBool::new(false),
+        }
     }
 
-    pub fn start(self: &Arc<Self>, entry: UserEntry) -> Result<ThreadId, Status> {
-        scheduler::spawn_user(self.clone(), entry).map_err(|_| Status::NO_MEMORY)
+    /// Añade un hilo, que podrá correr desde ese momento salvo que se pida parado.
+    pub fn start(
+        self: &Arc<Self>,
+        entry: UserEntry,
+        id: u64,
+        teb: u64,
+        regions: [Option<u64>; 2],
+        suspended: bool,
+    ) -> Result<Arc<UserThread>, Status> {
+        let thread = Arc::new(UserThread {
+            id,
+            process: self.clone(),
+            teb,
+            regions,
+            mutants: SpinLock::new(Vec::new()),
+            suspended: AtomicBool::new(suspended),
+            doomed: AtomicBool::new(false),
+            exited: AtomicBool::new(false),
+            exit_status: AtomicU32::new(STILL_ACTIVE.0),
+        });
+        self.live.fetch_add(1, Ordering::Relaxed);
+        scheduler::spawn_user(thread.clone(), entry, suspended).map_err(|_| {
+            self.live.fetch_sub(1, Ordering::Relaxed);
+            Status::NO_MEMORY
+        })?;
+        Ok(thread)
     }
 
-    /// Marca el proceso como terminado y cierra lo que tuviera abierto. Su hilo
-    /// debe acabar a continuación.
+    /// Crea otro hilo con su pila y su TEB.
+    pub fn create_thread(
+        self: &Arc<Self>,
+        start: u64,
+        argument: u64,
+        stack_size: u64,
+        suspended: bool,
+    ) -> Result<Arc<UserThread>, Status> {
+        let id = next_id();
+        let (stack, top, teb) = {
+            let mut space = self.space.lock();
+            let (stack, top) = space.reserve_stack(stack_size)?;
+            let teb = create_teb(&mut space, None, self.id, id, self.peb, (stack, top))
+                .inspect_err(|_| {
+                    let _ = space.release(stack);
+                })?;
+            (stack, top, teb)
+        };
+        let entry = UserEntry {
+            rip: self.entry_points.thread,
+            rsp: top - ENTRY_FRAME,
+            rcx: start,
+            rdx: argument,
+        };
+        self.start(entry, id, teb, [Some(stack), Some(teb)], suspended)
+            .inspect_err(|_| {
+                let mut space = self.space.lock();
+                let _ = space.release(stack);
+                let _ = space.release(teb);
+            })
+    }
+
+    /// Marca el proceso como terminado, cierra lo que tuviera abierto y avisa a
+    /// sus hilos, que acaban en cuanto salen del núcleo.
     pub fn finish(&self, status: Status) {
+        if self.finished.swap(true, Ordering::Relaxed) {
+            return;
+        }
         self.exit_status.store(status.0, Ordering::Relaxed);
-        self.finished.store(true, Ordering::Relaxed);
         self.handles.lock().close_all();
+        scheduler::interrupt(self);
+    }
+
+    /// Termina todos los hilos menos uno, y espera a que lo hagan.
+    pub fn finish_others(&self, survivor: &UserThread, status: Status) {
+        scheduler::interrupt_if(self, |thread| {
+            let other = thread.id != survivor.id;
+            if other {
+                thread.doom(status);
+            }
+            other
+        });
+        let waiting = || self.live.load(Ordering::Relaxed) > 1 && !survivor.is_doomed();
+        while waiting() {
+            scheduler::block_while(self.live_key(), waiting);
+        }
+    }
+
+    fn live_key(&self) -> usize {
+        &raw const self.live as usize
     }
 
     pub fn is_finished(&self) -> bool {
         self.finished.load(Ordering::Relaxed)
+    }
+
+    /// ¿Han terminado ya todos sus hilos?
+    pub fn has_ended(&self) -> bool {
+        self.ended.load(Ordering::Relaxed)
+    }
+
+    pub fn exit_key(&self) -> usize {
+        &raw const self.ended as usize
+    }
+
+    /// Código de salida, o `STILL_ACTIVE` si sigue en marcha.
+    pub fn exit_status(&self) -> Status {
+        Status(self.exit_status.load(Ordering::Relaxed))
+    }
+}
+
+impl UserThread {
+    /// ¿Debe terminar en cuanto salga del núcleo?
+    pub fn is_doomed(&self) -> bool {
+        self.doomed.load(Ordering::Relaxed) || self.process.is_finished()
+    }
+
+    /// Le ordena terminar. Quien llama debe despertarlo si no es el actual.
+    pub fn doom(&self, status: Status) {
+        if !self.doomed.swap(true, Ordering::Relaxed) {
+            self.exit_status.store(status.0, Ordering::Relaxed);
+        }
+    }
+
+    pub fn has_exited(&self) -> bool {
+        self.exited.load(Ordering::Relaxed)
+    }
+
+    pub fn exit_key(&self) -> usize {
+        &raw const self.exited as usize
+    }
+
+    pub fn suspend_key(&self) -> usize {
+        &raw const self.suspended as usize
+    }
+
+    /// Pone en marcha un hilo creado parado. Devuelve si lo estaba.
+    pub fn resume(&self) -> bool {
+        let suspended = self.suspended.swap(false, Ordering::Relaxed);
+        scheduler::wake(self.suspend_key());
+        suspended
     }
 
     pub fn exit_status(&self) -> Status {
@@ -61,89 +222,164 @@ impl Process {
     }
 }
 
-/// Espera a que acabe un proceso y devuelve su código de salida.
-pub fn wait(process: Arc<Process>, thread: ThreadId) -> Status {
-    scheduler::join(thread);
-    process.exit_status()
-}
-
-/// Termina el proceso actual por un error de su código.
-pub fn crash(status: Status, address: Option<u64>, frame: &TrapFrame) -> ! {
+/// Termina el hilo de usuario actual.
+pub fn exit_thread() -> ! {
     {
-        let process = scheduler::current_process().expect("un hilo de usuario tiene proceso");
-        // Con la página presente (bit 0) el fallo es de permisos.
-        let overflow = status == Status::ACCESS_VIOLATION
-            && frame.error & 1 == 0
-            && address.is_some_and(|a| {
-                process.space.lock().region_of(a) == Some(process.stack_region)
-                    && a < frame.rsp + 4096
-            });
-        let status = if overflow {
-            Status::STACK_OVERFLOW
+        let thread = scheduler::current_thread().expect("solo para hilos de usuario");
+        let process = &thread.process;
+        let mutants = core::mem::take(&mut *thread.mutants.lock());
+        mutants.iter().for_each(|mutant| mutant.abandon());
+        if process.is_finished() {
+            thread.doom(process.exit_status());
         } else {
-            status
-        };
-        println!(
-            "{}: error {:#x} en {:#x}",
-            process.name, status.0, frame.rip
-        );
-        if let Some(address) = address {
-            println!("  al acceder a {address:#x}");
+            let mut space = process.space.lock();
+            for region in thread.regions.into_iter().flatten() {
+                let _ = space.release(region);
+            }
         }
-        process.finish(status);
+        let last = process.live.fetch_sub(1, Ordering::Relaxed) == 1;
+        if last {
+            // Un proceso sin hilos termina con el código del último.
+            process.finish(thread.exit_status());
+            process.ended.store(true, Ordering::Relaxed);
+        }
+        scheduler::wake(process.live_key());
+        thread.exited.store(true, Ordering::Relaxed);
+        scheduler::wake(thread.exit_key());
+        if last {
+            scheduler::wake(process.exit_key());
+        }
     }
     scheduler::exit()
 }
 
+/// Espera desde el núcleo a que acabe un proceso y devuelve su código de salida.
+pub fn wait(process: &Process) -> Status {
+    while !process.has_ended() {
+        scheduler::block_while(process.exit_key(), || !process.has_ended());
+    }
+    process.exit_status()
+}
+
 const SYSTEM_DLL: &str = r"C:\Windows\System32\ntdll.dll";
-/// Tamaño de la zona con el PEB, el TEB, los parámetros y sus textos.
-const ENVIRONMENT_SIZE: u64 = 0x1_0000;
+pub const DEFAULT_ENVIRONMENT: &str = "ComSpec=C:\\Windows\\System32\\cmd.exe\0\
+    HOMEDRIVE=C:\0HOMEPATH=\\\0OS=Windows_NT\0PATH=C:\\Windows\\System32;C:\\\0\
+    PATHEXT=.COM;.EXE\0PROCESSOR_ARCHITECTURE=AMD64\0SystemDrive=C:\0\
+    SystemRoot=C:\\Windows\0TEMP=C:\\Temp\0TMP=C:\\Temp\0USERPROFILE=C:\\\0\
+    windir=C:\\Windows\0\0";
 const TEB_OFFSET: u64 = 0x1000;
+const TEB_SIZE: u64 = 0x2000;
 const PARAMETERS_OFFSET: u64 = 0x3000;
 const TEXTS_OFFSET: u64 = 0x4000;
 const MAX_PATH_BYTES: u16 = 520;
-/// Páginas sin memoria al final de la pila, para detectar que se desborda.
-const STACK_GUARD: u64 = 0x1000;
-const STACK_SIZES: core::ops::RangeInclusive<u64> = 0x1_0000..=0x80_0000;
+/// Como tras un `call`: sitio para la vuelta y los 32 bytes del convenio.
+const ENTRY_FRAME: u64 = 0x28;
 
-/// Crea un proceso a partir de un `.exe` y espera a que termine.
+fn create_teb(
+    space: &mut AddressSpace,
+    at: Option<u64>,
+    process_id: u64,
+    thread_id: u64,
+    peb: u64,
+    (stack_limit, stack_base): (u64, u64),
+) -> Result<u64, Status> {
+    let teb = match at {
+        Some(address) => address,
+        None => {
+            let (base, _) = space.reserve(None, TEB_SIZE)?;
+            space
+                .commit(base, TEB_SIZE, memory::READ_WRITE)
+                .inspect_err(|_| {
+                    let _ = space.release(base);
+                })?;
+            base
+        }
+    };
+    space.write_value(
+        teb,
+        &Teb {
+            exception_list: 0,
+            stack_base,
+            stack_limit: stack_limit + crate::memory::PAGE_SIZE,
+            reserved0: [0; 3],
+            self_pointer: teb,
+            environment: 0,
+            process_id,
+            thread_id,
+            rpc_handle: 0,
+            tls_pointer: 0,
+            peb,
+            last_error: 0,
+        },
+    )?;
+    Ok(teb)
+}
+
+/// Lo que recibe un proceso nuevo de quien lo crea.
+pub struct Creation<'a> {
+    pub path: &'a str,
+    pub command_line: &'a [u16],
+    pub directory: &'a str,
+    /// Cadenas acabadas en nulo, y otro más al final.
+    pub environment: &'a [u16],
+    pub handles: HandleTable,
+    pub standard: [u64; 3],
+    pub suspended: bool,
+}
+
+/// Ejecuta un `.exe` en la consola y espera a que termine.
 pub fn run(path: &str, arguments: &str) -> Result<Status, Status> {
-    let (process, thread) = create(path, arguments)?;
-    Ok(wait(process, thread))
+    let command_line = if arguments.is_empty() {
+        alloc::format!("\"{path}\"")
+    } else {
+        alloc::format!("\"{path}\" {arguments}")
+    };
+    let command_line: Vec<u16> = command_line.encode_utf16().collect();
+    let environment: Vec<u16> = DEFAULT_ENVIRONMENT.encode_utf16().collect();
+    let (process, _) = create(Creation {
+        path,
+        command_line: &command_line,
+        directory: r"C:\",
+        environment: &environment,
+        handles: HandleTable::with_console(),
+        standard: crate::object::STANDARD,
+        suspended: false,
+    })?;
+    Ok(wait(&process))
 }
 
 /// Como en NT, el núcleo solo mapea el programa y `ntdll`; esta carga lo demás.
-pub fn create(path: &str, arguments: &str) -> Result<(Arc<Process>, ThreadId), Status> {
-    let program = Image::parse(&fs::read_file(path)?)?;
+pub fn create(new: Creation) -> Result<(Arc<Process>, Arc<UserThread>), Status> {
+    let program = Image::parse(&fs::read_file(new.path)?)?;
     let library = Image::parse(&fs::read_file(SYSTEM_DLL)?)?;
     let start = library.find_export("LdrInitializeThunk")?;
-    let stack_size = program
-        .stack_size
-        .clamp(*STACK_SIZES.start(), *STACK_SIZES.end());
+    let thread_start = library.find_export("RtlUserThreadStart")?;
+    let exception = library.find_export("KiUserExceptionDispatcher")?;
+    let stack_size = program.stack_size;
+    let subsystem = program.subsystem as u32;
 
     let mut space = AddressSpace::new()?;
     let program = program.map(&mut space)?;
     let library = library.map(&mut space)?;
+    let (stack, stack_top) = space.reserve_stack(stack_size)?;
 
-    let (stack, stack_size) = space.reserve(None, stack_size)?;
-    let stack_top = stack + stack_size;
-    let stack_limit = stack + STACK_GUARD;
-    space.commit(stack_limit, stack_size - STACK_GUARD, memory::READ_WRITE)?;
+    let units = |text: &str| -> Vec<u16> { text.encode_utf16().collect() };
+    let (path, directory) = (units(new.path), units(new.directory));
+    let dll_path = units(r"C:\Windows\System32");
+    let texts = 2 * (path.len() + new.command_line.len() + new.environment.len() + dll_path.len());
+    let size = TEXTS_OFFSET + texts as u64 + MAX_PATH_BYTES as u64 + 64;
+    let (peb, size) = space.reserve(None, size)?;
+    space.commit(peb, size, memory::READ_WRITE)?;
+    let parameters_at = peb + PARAMETERS_OFFSET;
 
-    let (environment, _) = space.reserve(None, ENVIRONMENT_SIZE)?;
-    space.commit(environment, ENVIRONMENT_SIZE, memory::READ_WRITE)?;
-    let peb_at = environment;
-    let teb_at = environment + TEB_OFFSET;
-    let parameters_at = environment + PARAMETERS_OFFSET;
-
-    let mut next_text = environment + TEXTS_OFFSET;
-    let mut add_text = |text: &str, reserved: u16| -> Result<UnicodeString, Status> {
-        let bytes: Vec<u8> = text.encode_utf16().flat_map(u16::to_le_bytes).collect();
+    let mut next_text = peb + TEXTS_OFFSET;
+    let mut add_text = |text: &[u16], reserved: u16| -> Result<UnicodeString, Status> {
+        let bytes: Vec<u8> = text.iter().flat_map(|unit| unit.to_le_bytes()).collect();
+        // El nulo final ya está: la memoria nueva viene a cero.
         let maximum = (bytes.len() + 2).max(reserved as usize);
-        if next_text + maximum as u64 > environment + ENVIRONMENT_SIZE {
+        if next_text + maximum as u64 > peb + size {
             return Err(Status::INVALID_PARAMETER);
         }
-        // El nulo final ya está: la memoria nueva viene a cero.
         space.write(next_text, &bytes)?;
         let string = UnicodeString {
             length: bytes.len() as u16,
@@ -153,11 +389,9 @@ pub fn create(path: &str, arguments: &str) -> Result<(Arc<Process>, ThreadId), S
         next_text = (next_text + maximum as u64).next_multiple_of(8);
         Ok(string)
     };
-    let command_line = if arguments.is_empty() {
-        alloc::format!("\"{path}\"")
-    } else {
-        alloc::format!("\"{path}\" {arguments}")
-    };
+    if new.command_line.len() > 32767 {
+        return Err(Status::INVALID_PARAMETER);
+    }
     let mut parameters = ProcessParameters {
         maximum_length: size_of::<ProcessParameters>() as u32,
         length: size_of::<ProcessParameters>() as u32,
@@ -165,22 +399,20 @@ pub fn create(path: &str, arguments: &str) -> Result<(Arc<Process>, ThreadId), S
         debug_flags: 0,
         console: 0,
         console_flags: 0,
-        standard_input: object::STANDARD_INPUT,
-        standard_output: object::STANDARD_OUTPUT,
-        standard_error: object::STANDARD_ERROR,
-        current_directory: add_text(r"C:\", MAX_PATH_BYTES)?,
+        standard_input: new.standard[0],
+        standard_output: new.standard[1],
+        standard_error: new.standard[2],
+        current_directory: add_text(&directory, MAX_PATH_BYTES)?,
         current_directory_handle: 0,
-        dll_path: add_text(r"C:\Windows\System32", 0)?,
-        image_path: add_text(path, 0)?,
-        command_line: add_text(&command_line, 0)?,
+        dll_path: add_text(&dll_path, 0)?,
+        image_path: add_text(&path, 0)?,
+        command_line: add_text(new.command_line, 0)?,
         environment: core::ptr::null_mut(),
     };
-    // Cada variable acaba en nulo, y la lista, en otro más.
-    let variables = "PATH=C:\\Windows\\System32\0SystemRoot=C:\\Windows\0";
-    parameters.environment = add_text(variables, 0)?.buffer;
+    parameters.environment = add_text(new.environment, 0)?.buffer;
     space.write_value(parameters_at, &parameters)?;
     space.write_value(
-        peb_at,
+        peb,
         &Peb {
             flags: 0,
             mutant: u64::MAX,
@@ -191,36 +423,32 @@ pub fn create(path: &str, arguments: &str) -> Result<(Arc<Process>, ThreadId), S
             process_heap: 0,
         },
     )?;
+    space.write_value(peb + Peb::SUBSYSTEM, &subsystem)?;
 
-    static NEXT_ID: AtomicU32 = AtomicU32::new(1);
-    let id = NEXT_ID.fetch_add(1, Ordering::Relaxed) as u64 * 8;
-    space.write_value(
-        teb_at,
-        &Teb {
-            exception_list: 0,
-            stack_base: stack_top,
-            stack_limit,
-            reserved0: [0; 3],
-            self_pointer: teb_at,
-            environment: 0,
-            process_id: id,
-            thread_id: id + 4,
-            rpc_handle: 0,
-            tls_pointer: 0,
-            peb: peb_at,
-            last_error: 0,
-        },
+    let name = new.path.rsplit('\\').next().unwrap_or(new.path);
+    let mut process = Process::new(name, space);
+    process.handles = Mutex::new(new.handles);
+    process.peb = peb;
+    process.entry_points = EntryPoints {
+        thread: library.base + thread_start,
+        exception: library.base + exception,
+    };
+    let process = Arc::new(process);
+    let id = next_id();
+    let teb = create_teb(
+        &mut process.space.lock(),
+        Some(peb + TEB_OFFSET),
+        process.id,
+        id,
+        peb,
+        (stack, stack_top),
     )?;
-
-    let name = path.rsplit('\\').next().unwrap_or(path);
-    let process = Process::new(name, space, stack);
-    let thread = process.start(UserEntry {
+    let entry = UserEntry {
         rip: library.base + start,
-        // Como tras un `call`: con sitio para la vuelta y los 32 bytes del convenio.
-        rsp: stack_top - 0x28,
+        rsp: stack_top - ENTRY_FRAME,
         rcx: program.entry,
-        rdx: peb_at,
-        teb: teb_at,
-    })?;
+        rdx: peb,
+    };
+    let thread = process.start(entry, id, teb, [Some(stack), None], new.suspended)?;
     Ok((process, thread))
 }

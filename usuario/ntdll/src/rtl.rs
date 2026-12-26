@@ -1,12 +1,5 @@
-use crate::syscalls::NtTerminateProcess;
 use crate::{heap, path, peb, teb};
-use comun::nt::{CURRENT_PROCESS, Peb, Status, UnicodeString};
-
-#[unsafe(no_mangle)]
-pub unsafe extern "system" fn RtlExitUserProcess(status: u32) -> ! {
-    unsafe { NtTerminateProcess(CURRENT_PROCESS, status) };
-    unreachable!()
-}
+use comun::nt::{Peb, Status, UnicodeString};
 
 #[unsafe(no_mangle)]
 pub extern "system" fn RtlGetCurrentPeb() -> *mut Peb {
@@ -55,6 +48,11 @@ pub extern "system" fn RtlNtStatusToDosError(status: Status) -> u32 {
     match status {
         Status::SUCCESS => 0,
         Status::NOT_IMPLEMENTED => 1,
+        Status::UNSUCCESSFUL => 31,
+        Status::MUTANT_NOT_OWNED => 288,
+        Status::SEMAPHORE_LIMIT_EXCEEDED => 298,
+        Status::PENDING => 997,
+        Status::TIMEOUT => 1460,
         Status::INVALID_SYSTEM_SERVICE => 1,
         Status::OBJECT_NAME_NOT_FOUND | Status::NO_SUCH_FILE => 2,
         Status::OBJECT_PATH_NOT_FOUND => 3,

@@ -13,18 +13,23 @@
 extern crate alloc;
 
 mod console;
+mod environment;
+mod exception;
 mod file;
+mod mapping;
 mod memory;
 mod module;
 mod native;
 mod process;
 mod search;
+mod sync;
+mod system;
 mod text;
+mod thread;
 mod time;
+mod volume;
 
 use comun::nt::Status;
-use core::alloc::{GlobalAlloc, Layout};
-use core::arch::asm;
 
 /// `BOOL` de Win32.
 type Bool = i32;
@@ -33,54 +38,32 @@ const FALSE: Bool = 0;
 const INVALID_HANDLE: u64 = u64::MAX;
 
 mod error {
-    pub const INVALID_HANDLE: u32 = 6;
+    pub const FILE_NOT_FOUND: u32 = 2;
     pub const PATH_NOT_FOUND: u32 = 3;
+    pub const ACCESS_DENIED: u32 = 5;
+    pub const INVALID_HANDLE: u32 = 6;
+    pub const NOT_ENOUGH_MEMORY: u32 = 8;
+    pub const NOT_SUPPORTED: u32 = 50;
     pub const FILE_EXISTS: u32 = 80;
     pub const INVALID_PARAMETER: u32 = 87;
+    pub const BUFFER_OVERFLOW: u32 = 111;
     pub const INSUFFICIENT_BUFFER: u32 = 122;
     pub const INVALID_NAME: u32 = 123;
     pub const NEGATIVE_SEEK: u32 = 131;
     pub const ALREADY_EXISTS: u32 = 183;
     pub const ENVVAR_NOT_FOUND: u32 = 203;
+    pub const DIRECTORY: u32 = 267;
+    pub const MESSAGE_NOT_FOUND: u32 = 317;
+    pub const INVALID_ADDRESS: u32 = 487;
+    pub const FILE_INVALID: u32 = 1006;
     pub const NO_UNICODE_TRANSLATION: u32 = 1113;
+    pub const TIMEOUT: u32 = 1460;
 }
 
-// Como en `ntdll`: `alloc` menciona estos símbolos, pero no se llegan a usar.
-core::arch::global_asm!(
-    ".globl rust_eh_personality",
-    ".globl _Unwind_Resume",
-    "rust_eh_personality:",
-    "_Unwind_Resume:",
-    "ud2"
-);
-
-#[panic_handler]
-fn panic(_: &core::panic::PanicInfo) -> ! {
-    // SAFETY: es la forma de Windows de terminar en el acto (`__fastfail`).
-    unsafe { asm!("int 0x29", in("ecx") 7, options(noreturn)) }
-}
-
-struct ProcessHeap;
-
-#[global_allocator]
-static ALLOCATOR: ProcessHeap = ProcessHeap;
-
-// SAFETY: `ntdll` devuelve bloques disjuntos, alineados a 16 bytes.
-unsafe impl GlobalAlloc for ProcessHeap {
-    unsafe fn alloc(&self, layout: Layout) -> *mut u8 {
-        if layout.align() > 16 {
-            return core::ptr::null_mut();
-        }
-        unsafe { native::RtlAllocateHeap(memory::GetProcessHeap(), 0, layout.size()) }
-    }
-
-    unsafe fn dealloc(&self, block: *mut u8, _: Layout) {
-        unsafe { native::RtlFreeHeap(memory::GetProcessHeap(), 0, block) };
-    }
-}
+comun::runtime!();
 
 #[unsafe(no_mangle)]
-pub extern "system" fn DllMain(_module: u64, _reason: u32, _reserved: u64) -> Bool {
+pub extern "system" fn inicio_kernel32(_module: u64, _reason: u32, _reserved: u64) -> Bool {
     TRUE
 }
 

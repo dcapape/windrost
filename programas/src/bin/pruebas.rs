@@ -5,10 +5,8 @@
 #![no_main]
 
 use core::arch::asm;
-use core::fmt::{self, Write};
 use core::ptr;
-use programas as _;
-use programas::comun as _;
+use programas::{Text, say, show, show_valid, w};
 
 const GENERIC_READ: u32 = 0x8000_0000;
 const GENERIC_WRITE: u32 = 0x4000_0000;
@@ -35,12 +33,15 @@ struct FindData {
 #[link(name = "kernel32")]
 unsafe extern "system" {
     fn CloseHandle(handle: u64) -> i32;
+    fn CopyFileW(from: *const u16, to: *const u16, keep: i32) -> i32;
     fn CreateDirectoryW(path: *const u16, security: u64) -> i32;
     fn CreateFileA(p: *const u8, a: u32, s: u32, sec: u64, c: u32, f: u32, t: u64) -> u64;
     fn CreateFileW(p: *const u16, a: u32, s: u32, sec: u64, c: u32, f: u32, t: u64) -> u64;
+    fn CreateFileMappingW(f: u64, s: u64, p: u32, high: u32, low: u32, n: *const u16) -> u64;
     fn DeleteFileW(path: *const u16) -> i32;
     fn ExitProcess(code: u32) -> !;
     fn FileTimeToSystemTime(time: *const i64, target: *mut [u16; 8]) -> i32;
+    fn ExpandEnvironmentStringsW(text: *const u16, buffer: *mut u16, size: u32) -> u32;
     fn FindClose(handle: u64) -> i32;
     fn FindFirstFileW(path: *const u16, data: *mut FindData) -> u64;
     fn FindNextFileW(handle: u64, data: *mut FindData) -> i32;
@@ -49,9 +50,11 @@ unsafe extern "system" {
     fn GetCurrentDirectoryW(size: u32, buffer: *mut u16) -> u32;
     fn GetEnvironmentVariableW(name: *const u16, buffer: *mut u16, size: u32) -> u32;
     fn GetFileAttributesW(path: *const u16) -> u32;
+    fn GetFileInformationByHandle(handle: u64, information: *mut [u32; 13]) -> i32;
     fn GetFileSize(handle: u64, high: *mut u32) -> u32;
     fn GetFileSizeEx(handle: u64, size: *mut i64) -> i32;
     fn GetFileTime(handle: u64, created: *mut i64, accessed: *mut i64, written: *mut i64) -> i32;
+    fn GetFinalPathNameByHandleW(handle: u64, buffer: *mut u16, size: u32, flags: u32) -> u32;
     fn GetFileType(handle: u64) -> u32;
     fn GetFullPathNameW(p: *const u16, size: u32, buffer: *mut u16, part: *mut *mut u16) -> u32;
     fn GetLastError() -> u32;
@@ -68,6 +71,8 @@ unsafe extern "system" {
     fn HeapReAlloc(heap: u64, flags: u32, block: *mut u8, size: usize) -> *mut u8;
     fn HeapSize(heap: u64, flags: u32, block: *mut u8) -> usize;
     fn LoadLibraryA(name: *const u8) -> u64;
+    fn MapViewOfFile(mapping: u64, access: u32, high: u32, low: u32, size: usize) -> u64;
+    fn MoveFileExW(from: *const u16, to: *const u16, flags: u32) -> i32;
     fn MultiByteToWideChar(cp: u32, f: u32, s: *const u8, n: i32, t: *mut u16, size: i32) -> i32;
     fn QueryPerformanceCounter(counter: *mut i64) -> i32;
     fn QueryPerformanceFrequency(frequency: *mut i64) -> i32;
@@ -75,16 +80,18 @@ unsafe extern "system" {
     fn RemoveDirectoryW(path: *const u16) -> i32;
     fn SetCurrentDirectoryW(path: *const u16) -> i32;
     fn SetEndOfFile(handle: u64) -> i32;
+    fn SetEnvironmentVariableW(name: *const u16, value: *const u16) -> i32;
     fn SetErrorMode(mode: u32) -> u32;
     fn SetFileAttributesW(path: *const u16, attributes: u32) -> i32;
     fn SetFilePointer(handle: u64, low: i32, high: *mut i32, method: u32) -> u32;
     fn SetFilePointerEx(handle: u64, distance: i64, new: *mut i64, method: u32) -> i32;
-    fn SetLastError(error: u32);
     fn Sleep(ms: u32);
     fn SystemTimeToFileTime(time: *const [u16; 8], target: *mut i64) -> i32;
+    fn UnmapViewOfFile(address: u64) -> i32;
     fn VirtualAlloc(address: u64, size: u64, kind: u32, protection: u32) -> u64;
     fn VirtualFree(address: u64, size: u64, kind: u32) -> i32;
     fn VirtualProtect(address: u64, size: u64, protection: u32, old: *mut u32) -> i32;
+    fn VirtualQuery(address: u64, information: *mut [u64; 6], size: usize) -> usize;
     fn WideCharToMultiByte(
         cp: u32,
         f: u32,
@@ -98,93 +105,11 @@ unsafe extern "system" {
     fn WriteFile(file: u64, data: *const u8, size: u32, written: *mut u32, overlapped: u64) -> i32;
 }
 
-struct Output;
-
-impl Write for Output {
-    fn write_str(&mut self, text: &str) -> fmt::Result {
-        let mut written = 0;
-        // SAFETY: el texto es válido durante la llamada.
-        let done = unsafe {
-            let output = GetStdHandle(-11_i32 as u32);
-            WriteFile(output, text.as_ptr(), text.len() as u32, &mut written, 0)
-        };
-        if done != 0 && written as usize == text.len() {
-            Ok(())
-        } else {
-            Err(fmt::Error)
-        }
-    }
-}
-
-macro_rules! say {
-    ($($arg:tt)*) => {{
-        let _ = write!(Output, $($arg)*);
-        let _ = Output.write_str("\r\n");
-    }};
-}
-
-/// Escribe el resultado de una llamada y el error que deja, si falla.
-macro_rules! show {
-    ($name:expr, $call:expr) => {{
-        SetLastError(0);
-        let result = $call;
-        if result as i64 == 0 || result as i64 == -1 || result as i64 == 0xFFFF_FFFF {
-            say!("{}: {:#x}, error {}", $name, result, GetLastError());
-        } else {
-            say!("{}: {:#x}", $name, result);
-        }
-        result
-    }};
-}
-
-/// Para identificadores y direcciones, que cambian de una ejecución a otra.
-macro_rules! show_valid {
-    ($name:expr, $call:expr) => {{
-        SetLastError(0);
-        let result = $call;
-        let valid = result != 0 && result != u64::MAX;
-        say!(
-            "{}: {}, error {}",
-            $name,
-            if valid { "sí" } else { "no" },
-            GetLastError()
-        );
-        result
-    }};
-}
-
-/// Texto UTF-16 terminado en nulo.
-struct Wide([u16; 300]);
-
-fn w(text: &str) -> Wide {
-    let mut wide = [0; 300];
-    for (target, unit) in wide[..299].iter_mut().zip(text.encode_utf16()) {
-        *target = unit;
-    }
-    Wide(wide)
-}
-
-impl Wide {
-    fn ptr(&self) -> *const u16 {
-        self.0.as_ptr()
-    }
-}
-
 /// Sin el atributo de no indexar, que en Windows se hereda de la carpeta.
 unsafe fn attributes_of(path: *const u16) -> u32 {
     match unsafe { GetFileAttributesW(path) } {
         u32::MAX => u32::MAX,
         attributes => attributes & !0x2000,
-    }
-}
-
-struct Text<'a>(&'a [u16]);
-
-impl fmt::Display for Text<'_> {
-    fn fmt(&self, f: &mut fmt::Formatter) -> fmt::Result {
-        let end = self.0.iter().position(|&c| c == 0).unwrap_or(self.0.len());
-        char::decode_utf16(self.0[..end].iter().copied())
-            .try_for_each(|c| f.write_char(c.unwrap_or('\u{FFFD}')))
     }
 }
 
@@ -474,6 +399,132 @@ unsafe fn directories() {
         show!("borrarla vacía", RemoveDirectoryW(w("sub").ptr()));
         show!("salir", SetCurrentDirectoryW(w("..").ptr()));
         show!("borrar la zona", RemoveDirectoryW(w("zona").ptr()));
+    }
+}
+
+/// Crea un archivo con ese contenido.
+unsafe fn create(path: &str, data: &[u8]) {
+    unsafe {
+        let file = open(path, GENERIC_WRITE, 0, CREATE_ALWAYS, 0);
+        say!("{path}: {:?}", write(file, data));
+        CloseHandle(file);
+    }
+}
+
+unsafe fn contents(path: &str) {
+    unsafe {
+        let mut data = [b'.'; 12];
+        let file = open(path, GENERIC_READ, 7, OPEN_EXISTING, 0);
+        let result = read(file, &mut data);
+        say!("{path}: {result:?} {:?}", core::str::from_utf8(&data));
+        CloseHandle(file);
+    }
+}
+
+unsafe fn moving() {
+    unsafe {
+        say!("-- Mover, copiar y proyectar");
+        let rename = |from, to, flags| MoveFileExW(w(from).ptr(), w(to).ptr(), flags);
+        let copy = |from, to, keep| CopyFileW(w(from).ptr(), w(to).ptr(), keep);
+        CreateDirectoryW(w("mover").ptr(), 0);
+        SetCurrentDirectoryW(w("mover").ptr());
+        create("uno", b"primero");
+        create("dos", b"segundo");
+        show!("mover", rename("uno", "Un nombre largo.texto", 0));
+        show!("ya no está", attributes_of(w("uno").ptr()));
+        contents("un nombre largo.texto");
+        show!("sobre otro", rename("dos", "un nombre largo.texto", 0));
+        show!("reemplazar", rename("dos", "un nombre largo.texto", 1));
+        contents("un nombre largo.texto");
+        show!("lo que no hay", rename("dos", "tres", 0));
+        show!("a donde no hay", rename("un nombre largo.texto", r"x\y", 0));
+        CreateDirectoryW(w("sub").ptr(), 0);
+        CreateDirectoryW(w(r"sub\otra").ptr(), 0);
+        show!(
+            "a otra carpeta",
+            rename("un nombre largo.texto", r"sub\uno", 0)
+        );
+        show!("mover carpeta", rename(r"sub\otra", "Otra", 0));
+        show!("dentro de sí", rename("sub", r"sub\dentro", 0));
+        show!("mover la llena", rename("sub", r"otra\sub", 0));
+        contents(r"otra\sub\uno");
+        show!("con puntos", attributes_of(w(r"otra\sub\..\..\otra").ptr()));
+        show!("copiar", copy(r"otra\sub\uno", "copia", 1));
+        show!("otra vez", copy(r"otra\sub\uno", "copia", 1));
+        show!("encima", copy(r"otra\sub\uno", "copia", 0));
+        show!("copiar nada", copy("nada", "copia", 0));
+        contents("copia");
+
+        let both = GENERIC_READ | GENERIC_WRITE;
+        let file = open("copia", both, 7, OPEN_EXISTING, 0);
+        let mut information = [0; 13];
+        show!("datos", GetFileInformationByHandle(file, &mut information));
+        say!(
+            "tamaño {:?}, enlaces {}",
+            &information[8..10],
+            information[10]
+        );
+        let mut buffer = [0; 300];
+        let length = GetFinalPathNameByHandleW(file, buffer.as_mut_ptr(), 300, 0) as usize;
+        say!("ruta: …{}", Text(&buffer[length - 11..length]));
+        let mapping = show_valid!(
+            "proyectar",
+            CreateFileMappingW(file, 0, 4, 0, 100, ptr::null())
+        );
+        show!("crece", GetFileSize(file, ptr::null_mut()));
+        let view = show_valid!("verlo", MapViewOfFile(mapping, 6, 0, 0, 0));
+        let bytes = core::slice::from_raw_parts_mut(view as *mut u8, 100);
+        say!("{:?} {}", core::str::from_utf8(&bytes[..7]), bytes[99]);
+        bytes[..3].copy_from_slice(b"SEG");
+        show!("cerrar", CloseHandle(mapping));
+        show!("soltar", UnmapViewOfFile(view));
+        show!("soltar otra vez", UnmapViewOfFile(view));
+        CloseHandle(file);
+        contents("copia");
+        for path in ["copia", r"otra\sub\uno"] {
+            show!(path, DeleteFileW(w(path).ptr()));
+        }
+        for path in [r"otra\sub", "otra"] {
+            show!(path, RemoveDirectoryW(w(path).ptr()));
+        }
+        SetCurrentDirectoryW(w("..").ptr());
+        show!("borrar", RemoveDirectoryW(w("mover").ptr()));
+
+        let set = |name, value: &str| SetEnvironmentVariableW(w(name).ptr(), w(value).ptr());
+        show!("variable", set("MI_VARIABLE", "un valor"));
+        ExpandEnvironmentStringsW(
+            w("<%mi_variable%> %NO_HAY% 100%").ptr(),
+            buffer.as_mut_ptr(),
+            300,
+        );
+        say!("{}", Text(&buffer));
+        show!("vacía", set("MI_VARIABLE", ""));
+        show!(
+            "leerla",
+            GetEnvironmentVariableW(w("MI_VARIABLE").ptr(), buffer.as_mut_ptr(), 300)
+        );
+        let name = w("MI_VARIABLE");
+        show!("quitarla", SetEnvironmentVariableW(name.ptr(), ptr::null()));
+        show!(
+            "leerla",
+            GetEnvironmentVariableW(name.ptr(), buffer.as_mut_ptr(), 300)
+        );
+
+        let base = VirtualAlloc(0, 0x5000, 0x2000, 4);
+        VirtualAlloc(base + 0x1000, 0x2000, 0x1000, 4);
+        let mut region = [0; 6];
+        for offset in [0, 0x1800, 0x2000, 0x3000] {
+            show!("consultar", VirtualQuery(base + offset, &mut region, 48));
+            say!(
+                "  {:#x} {:#x} {:#x} {:#x} {:#x}",
+                region[0] - base,
+                region[1] - base,
+                region[3],
+                region[4],
+                region[5] as u32
+            );
+        }
+        VirtualFree(base, 0, 0x8000);
     }
 }
 
@@ -767,6 +818,7 @@ extern "system" fn inicio() -> u32 {
             _ if is("archivos") => {
                 files();
                 directories();
+                moving();
             }
             _ if is("api") => {
                 paths();

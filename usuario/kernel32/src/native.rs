@@ -1,6 +1,9 @@
 //! Lo que se usa de `ntdll.dll`.
 
-use comun::nt::{IoStatus, ObjectAttributes, Peb, ProcessParameters, Status, UnicodeString};
+use comun::nt::{
+    ExceptionRecord, IoStatus, NewProcess, ObjectAttributes, Peb, ProcessParameters, Status,
+    UnicodeString,
+};
 
 #[repr(C)]
 pub struct AnsiString {
@@ -101,6 +104,145 @@ unsafe extern "system" {
     pub fn NtDelayExecution(alertable: u8, interval: *const i64) -> Status;
     pub fn NtQuerySystemTime(time: *mut i64) -> Status;
     pub fn NtQueryPerformanceCounter(counter: *mut i64, frequency: *mut i64) -> Status;
+
+    pub fn NtYieldExecution() -> Status;
+    pub fn NtQueryVirtualMemory(
+        process: u64,
+        address: u64,
+        class: u32,
+        buffer: *mut u8,
+        length: u64,
+        written: *mut u64,
+    ) -> Status;
+    pub fn NtCreateThreadEx(
+        thread: *mut u64,
+        access: u32,
+        attributes: *const ObjectAttributes,
+        process: u64,
+        start: u64,
+        argument: u64,
+        flags: u32,
+        zero_bits: u64,
+        stack: u64,
+        maximum_stack: u64,
+        list: u64,
+    ) -> Status;
+    pub fn NtTerminateThread(thread: u64, status: u32) -> Status;
+    pub fn NtResumeThread(thread: u64, suspended: *mut u32) -> Status;
+    pub fn NtQueryInformationThread(
+        thread: u64,
+        class: u32,
+        buffer: *mut u8,
+        length: u32,
+        written: *mut u32,
+    ) -> Status;
+    pub fn NtQueryInformationProcess(
+        process: u64,
+        class: u32,
+        buffer: *mut u8,
+        length: u32,
+        written: *mut u32,
+    ) -> Status;
+    pub fn NtWaitForSingleObject(object: u64, alertable: u8, timeout: *const i64) -> Status;
+    pub fn NtWaitForMultipleObjects(
+        count: u32,
+        objects: *const u64,
+        any: u32,
+        alertable: u8,
+        timeout: *const i64,
+    ) -> Status;
+    pub fn NtCreateEvent(
+        event: *mut u64,
+        access: u32,
+        attributes: *const ObjectAttributes,
+        kind: u32,
+        signaled: u8,
+    ) -> Status;
+    pub fn NtSetEvent(event: u64, before: *mut u32) -> Status;
+    pub fn NtResetEvent(event: u64, before: *mut u32) -> Status;
+    pub fn NtCreateMutant(
+        mutant: *mut u64,
+        access: u32,
+        attributes: *const ObjectAttributes,
+        owned: u8,
+    ) -> Status;
+    pub fn NtReleaseMutant(mutant: u64, before: *mut u32) -> Status;
+    pub fn NtCreateSemaphore(
+        semaphore: *mut u64,
+        access: u32,
+        attributes: *const ObjectAttributes,
+        count: i32,
+        maximum: i32,
+    ) -> Status;
+    pub fn NtReleaseSemaphore(semaphore: u64, count: i32, before: *mut i32) -> Status;
+    pub fn NtOpenNamedObject(
+        handle: *mut u64,
+        access: u32,
+        attributes: *const ObjectAttributes,
+        kind: u32,
+    ) -> Status;
+    pub fn NtDuplicateObject(
+        process: u64,
+        source: u64,
+        target_process: u64,
+        target: *mut u64,
+        access: u32,
+        attributes: u32,
+        options: u32,
+    ) -> Status;
+    pub fn NtSetHandleInherit(handle: u64, inherit: u32, now: *mut u32) -> Status;
+    pub fn NtCreateProcessFromRequest(request: *mut NewProcess) -> Status;
+
+    // Los objetos de estas funciones solo los mira `ntdll`: aquí basta su dirección.
+    pub fn RtlInitializeCriticalSection(section: u64) -> Status;
+    pub fn RtlEnterCriticalSection(section: u64) -> Status;
+    pub fn RtlTryEnterCriticalSection(section: u64) -> u32;
+    pub fn RtlLeaveCriticalSection(section: u64) -> Status;
+    pub fn RtlDeleteCriticalSection(section: u64) -> Status;
+    pub fn RtlInitializeSRWLock(lock: u64);
+    pub fn RtlAcquireSRWLockExclusive(lock: u64);
+    pub fn RtlTryAcquireSRWLockExclusive(lock: u64) -> u8;
+    pub fn RtlReleaseSRWLockExclusive(lock: u64);
+    pub fn RtlAcquireSRWLockShared(lock: u64);
+    pub fn RtlTryAcquireSRWLockShared(lock: u64) -> u8;
+    pub fn RtlReleaseSRWLockShared(lock: u64);
+    pub fn RtlInitializeConditionVariable(variable: u64);
+    pub fn RtlWakeConditionVariable(variable: u64);
+    pub fn RtlWakeAllConditionVariable(variable: u64);
+    pub fn RtlSleepConditionVariableCS(variable: u64, section: u64, timeout: *const i64) -> Status;
+    pub fn RtlSleepConditionVariableSRW(
+        variable: u64,
+        lock: u64,
+        timeout: *const i64,
+        flags: u32,
+    ) -> Status;
+    pub fn RtlWaitOnAddress(
+        address: u64,
+        undesired: u64,
+        size: usize,
+        timeout: *const i64,
+    ) -> Status;
+    pub fn RtlWakeAddressSingle(address: u64);
+    pub fn RtlWakeAddressAll(address: u64);
+    pub fn RtlRunOnceExecuteOnce(once: u64, function: u64, parameter: u64, context: u64) -> Status;
+    pub fn RtlRunOnceBeginInitialize(once: u64, flags: u32, context: u64) -> Status;
+    pub fn RtlRunOnceComplete(once: u64, flags: u32, context: u64) -> Status;
+    pub fn RtlTlsAlloc() -> u32;
+    pub fn RtlTlsFree(index: u32) -> u8;
+    pub fn RtlTlsSetValue(index: u32, value: u64) -> u8;
+    pub fn RtlTlsGetValue(index: u32, value: *mut u64) -> u8;
+    pub fn RtlFlsAlloc(callback: u64, index: *mut u32) -> Status;
+    pub fn RtlFlsFree(index: u32) -> Status;
+    pub fn RtlFlsSetValue(index: u32, value: u64) -> Status;
+    pub fn RtlFlsGetValue(index: u32, value: *mut u64) -> Status;
+    pub fn RtlExitUserThread(status: u32) -> !;
+    pub fn RtlRaiseException(record: *mut ExceptionRecord);
+    pub fn RtlSetUnhandledExceptionFilter(filter: u64) -> u64;
+    pub fn RtlAddVectoredExceptionHandler(first: u32, handler: u64) -> u64;
+    pub fn RtlRemoveVectoredExceptionHandler(handler: u64) -> u32;
+    pub fn LdrDisableThreadCalloutsForDll(base: u64) -> Status;
+
+    pub fn RtlPcToFileHeader(pc: u64, base: *mut u64) -> u64;
 
     pub fn RtlGetCurrentPeb() -> *mut Peb;
     pub fn RtlExitUserProcess(status: u32) -> !;

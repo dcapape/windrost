@@ -4,18 +4,21 @@
 use crate::arch::interrupts::TrapFrame;
 use crate::console;
 use crate::fs::{self, OpenFile, OpenOptions};
+use crate::memory::user;
 use crate::memory::user::bytes_of;
-use crate::object::Object;
+use crate::object::{self, Object};
 use crate::pe::Image;
-use crate::process::Process;
-use crate::{scheduler, time};
+use crate::process::{self, Creation, Process, UserThread};
+use crate::wait::{self, Event, Mutant, Semaphore};
+use crate::{exception, scheduler, time};
 use alloc::string::String;
 use alloc::sync::Arc;
 use alloc::vec::Vec;
 use comun::nt::{
-    CURRENT_PROCESS, DeviceInformation, FileBasicInformation, FileDirectoryInformation,
-    FileStandardInformation, IoStatus, ObjectAttributes, Status, UnicodeString, file, memory,
-    syscall,
+    self, CURRENT_PROCESS, CURRENT_THREAD, Context, DeviceInformation, ExceptionRecord,
+    FileBasicInformation, FileDirectoryInformation, FileRenameInformation, FileStandardInformation,
+    IoStatus, NewProcess, ObjectAttributes, ProcessBasicInformation, Status,
+    ThreadBasicInformation, UnicodeString, VolumeSizeInformation, file, memory, syscall,
 };
 
 /// Trozo máximo que se copia de una vez entre el proceso y el núcleo.
@@ -24,24 +27,44 @@ const CHUNK: usize = 64 * 1024;
 type Result<T = ()> = core::result::Result<T, Status>;
 
 struct Call<'a> {
-    process: &'a Process,
+    thread: &'a Arc<UserThread>,
+    process: &'a Arc<Process>,
     frame: &'a TrapFrame,
 }
 
 pub fn dispatch(frame: &mut TrapFrame) {
-    let finished = {
-        let process = scheduler::current_process().expect("un hilo de usuario tiene proceso");
+    let doomed = {
+        let thread = scheduler::current_thread().expect("un hilo de usuario");
         let call = Call {
-            process: &process,
+            thread: &thread,
+            process: &thread.process,
             frame,
         };
-        let status = call.run().unwrap_or_else(|error| error);
-        frame.rax = status.0 as u64;
-        process.is_finished()
+        if frame.rax as u32 == syscall::CONTINUE {
+            // Sustituye todos los registros, también el del resultado.
+            let resumed = call
+                .read::<Context>(frame.r10)
+                .and_then(|context| exception::resume(frame, &context));
+            if let Err(error) = resumed {
+                frame.rax = error.0 as u64;
+            }
+        } else if frame.rax as u32 == syscall::RAISE_EXCEPTION {
+            // `ntdll` solo la usa cuando nadie ha atendido la excepción.
+            let record = call.read(frame.r10).unwrap_or(ExceptionRecord {
+                code: Status::ACCESS_VIOLATION.0,
+                ..ExceptionRecord::default()
+            });
+            drop(thread);
+            exception::crash(&record);
+        } else {
+            let status = call.run().unwrap_or_else(|error| error);
+            frame.rax = status.0 as u64;
+        }
+        thread.is_doomed()
     };
     // Aquí ya no queda nada por liberar en la pila de este hilo.
-    if finished {
-        scheduler::exit();
+    if doomed {
+        process::exit_thread();
     }
 }
 
@@ -71,6 +94,27 @@ impl Call<'_> {
             syscall::ALLOCATE_VIRTUAL_MEMORY => self.allocate_memory(),
             syscall::FREE_VIRTUAL_MEMORY => self.free_memory(),
             syscall::PROTECT_VIRTUAL_MEMORY => self.protect_memory(),
+            syscall::QUERY_VIRTUAL_MEMORY => self.query_memory(),
+            syscall::CREATE_THREAD => self.create_thread(),
+            syscall::TERMINATE_THREAD => self.terminate_thread(),
+            syscall::RESUME_THREAD => self.resume_thread(),
+            syscall::QUERY_INFORMATION_THREAD => self.query_thread(),
+            syscall::QUERY_INFORMATION_PROCESS => self.query_process(),
+            syscall::WAIT_FOR_SINGLE_OBJECT => self.wait_for_one(),
+            syscall::WAIT_FOR_MULTIPLE_OBJECTS => self.wait_for_many(),
+            syscall::CREATE_EVENT => self.create_event(),
+            syscall::SET_EVENT => self.change_event(true),
+            syscall::RESET_EVENT => self.change_event(false),
+            syscall::CREATE_MUTANT => self.create_mutant(),
+            syscall::RELEASE_MUTANT => self.release_mutant(),
+            syscall::CREATE_SEMAPHORE => self.create_semaphore(),
+            syscall::RELEASE_SEMAPHORE => self.release_semaphore(),
+            syscall::OPEN_OBJECT => self.open_object(),
+            syscall::DUPLICATE_OBJECT => self.duplicate(),
+            syscall::SET_INFORMATION_OBJECT => self.set_object(),
+            syscall::WAIT_ON_ADDRESS => self.wait_on_address(),
+            syscall::WAKE_BY_ADDRESS => self.wake_by_address(),
+            syscall::CREATE_USER_PROCESS => self.create_process(),
             _ => Err(Status::INVALID_SYSTEM_SERVICE),
         }
     }
@@ -114,12 +158,41 @@ impl Call<'_> {
             .collect())
     }
 
-    /// Los argumentos de proceso solo admiten, por ahora, el actual.
+    /// Las operaciones con memoria solo admiten el proceso actual.
     fn check_process(&self, index: u64) -> Result {
-        match self.arg(index)? {
-            CURRENT_PROCESS => Ok(()),
-            _ => Err(Status::INVALID_HANDLE),
+        match Arc::ptr_eq(&self.process_arg(index)?, self.process) {
+            true => Ok(()),
+            false => Err(Status::NOT_SUPPORTED),
         }
+    }
+
+    fn process_arg(&self, index: u64) -> Result<Arc<Process>> {
+        match self.arg(index)? {
+            CURRENT_PROCESS => Ok(self.process.clone()),
+            _ => match self.object(index)? {
+                Object::Process(process) => Ok(process),
+                _ => Err(Status::OBJECT_TYPE_MISMATCH),
+            },
+        }
+    }
+
+    fn thread_arg(&self, index: u64) -> Result<Arc<UserThread>> {
+        match self.arg(index)? {
+            CURRENT_THREAD => Ok(self.thread.clone()),
+            _ => match self.object(index)? {
+                Object::Thread(thread) => Ok(thread),
+                _ => Err(Status::OBJECT_TYPE_MISMATCH),
+            },
+        }
+    }
+
+    /// Objeto de un argumento, que también puede ser un seudoidentificador.
+    fn object_arg(&self, index: u64) -> Result<Object> {
+        Ok(match self.arg(index)? {
+            CURRENT_PROCESS => Object::Process(self.process.clone()),
+            CURRENT_THREAD => Object::Thread(self.thread.clone()),
+            _ => self.object(index)?,
+        })
     }
 
     fn object(&self, index: u64) -> Result<Object> {
@@ -127,11 +200,13 @@ impl Call<'_> {
     }
 
     fn terminate_process(&self) -> Result<Status> {
-        // En NT, un identificador nulo también es el proceso actual.
-        if self.arg(0)? != 0 {
-            self.check_process(0)?;
+        let status = Status(self.arg(1)? as u32);
+        if self.arg(0)? == 0 {
+            // Los demás hilos del proceso; este sigue, para acabar con orden.
+            self.process.finish_others(self.thread, status);
+        } else {
+            self.process_arg(0)?.finish(status);
         }
-        self.process.finish(Status(self.arg(1)? as u32));
         Ok(Status::SUCCESS)
     }
 
@@ -177,13 +252,14 @@ impl Call<'_> {
             let (opened, information) = fs::open(&path, &options)?;
             (Object::File(Arc::new(opened)), information)
         };
-        self.insert(handle_at, object)?;
+        self.insert(handle_at, object, attributes.attributes)?;
         self.finish_io(io_status, information)
     }
 
     /// Da un identificador al objeto y lo escribe en el proceso.
-    fn insert(&self, handle_at: u64, object: Object) -> Result {
-        let handle = self.process.handles.lock().insert(object);
+    fn insert(&self, handle_at: u64, object: Object, attributes: u32) -> Result {
+        let inherit = attributes & nt::object::INHERIT != 0;
+        let handle = self.process.handles.lock().insert(object, inherit)?;
         self.write(handle_at, handle).inspect_err(|_| {
             // Nadie llegaría a conocer el identificador.
             let _ = self.process.handles.lock().remove(handle);
@@ -222,7 +298,7 @@ impl Call<'_> {
                     };
                     *position = opened.write(at, &chunk)? + chunk.len() as u64;
                 }
-                Object::Image(_) => return Err(Status::OBJECT_TYPE_MISMATCH),
+                _ => return Err(Status::OBJECT_TYPE_MISMATCH),
             }
             done += chunk.len() as u64;
         }
@@ -237,7 +313,7 @@ impl Call<'_> {
             Object::File(opened) => opened,
             // Todavía no hay controlador de teclado: la entrada está vacía.
             Object::Console => return Err(Status::END_OF_FILE),
-            Object::Image(_) => return Err(Status::OBJECT_TYPE_MISMATCH),
+            _ => return Err(Status::OBJECT_TYPE_MISMATCH),
         };
         let mut position = opened.position.lock();
         let start = match self.offset()? {
@@ -289,6 +365,17 @@ impl Call<'_> {
                 let position = *opened.position.lock();
                 self.answer(position)
             }
+            file::IDENTITY_INFORMATION => self.answer(entry.location.number()),
+            file::NAME_INFORMATION => {
+                let path = opened.path()?;
+                let path: Vec<u8> = path.encode_utf16().flat_map(u16::to_le_bytes).collect();
+                let data = [&(path.len() as u32).to_le_bytes(), &path[..]].concat();
+                if (self.arg(3)? as u32 as usize) < data.len() {
+                    return Err(Status::INFO_LENGTH_MISMATCH);
+                }
+                self.process.space.lock().write(self.arg(2)?, &data)?;
+                self.finish_io(self.arg(1)?, data.len() as u64)
+            }
             _ => Err(Status::INVALID_INFO_CLASS),
         }
     }
@@ -328,6 +415,22 @@ impl Call<'_> {
             }
             file::END_OF_FILE_INFORMATION => {
                 opened.set_size(not_negative(self.question()?)?)?;
+            }
+            file::RENAME_INFORMATION => {
+                let new: FileRenameInformation = self.question()?;
+                let (start, length) = (FileRenameInformation::NAME as u64, new.name_length);
+                if !(2..=2048).contains(&length)
+                    || start + length as u64 > self.arg(3)? as u32 as u64
+                {
+                    return Err(Status::INVALID_PARAMETER);
+                }
+                let mut name = alloc::vec![0; length as usize];
+                let address = self.arg(2)?.wrapping_add(start);
+                self.process.space.lock().read(address, &mut name)?;
+                let units = name.as_chunks::<2>().0.iter();
+                let units: Vec<u16> = units.map(|&pair| u16::from_le_bytes(pair)).collect();
+                let target = String::from_utf16(&units).map_err(|_| Status::OBJECT_NAME_INVALID)?;
+                opened.rename(&target, new.replace & 1 != 0)?;
             }
             _ => return Err(Status::INVALID_INFO_CLASS),
         }
@@ -382,13 +485,22 @@ impl Call<'_> {
         let device_type = match self.object(0)? {
             Object::Console => file::DEVICE_CONSOLE,
             Object::File(_) => file::DEVICE_DISK,
-            Object::Image(_) => return Err(Status::OBJECT_TYPE_MISMATCH),
+            _ => return Err(Status::OBJECT_TYPE_MISMATCH),
         };
         match self.arg(4)? as u32 {
             file::DEVICE_INFORMATION => self.answer(DeviceInformation {
                 device_type,
                 characteristics: 0,
             }),
+            file::SIZE_INFORMATION if device_type == file::DEVICE_DISK => {
+                let (total, sectors_per_unit) = crate::fs::geometry()?;
+                self.answer(VolumeSizeInformation {
+                    total: total as i64,
+                    free: crate::fs::free_clusters()? as i64,
+                    sectors_per_unit,
+                    sector_size: 512,
+                })
+            }
             _ => Err(Status::INVALID_INFO_CLASS),
         }
     }
@@ -410,7 +522,7 @@ impl Call<'_> {
         data.resize(size as usize, 0);
         opened.read(0, &mut data)?;
         Image::parse(&data)?;
-        self.insert(self.arg(0)?, Object::Image(Arc::new(data)))?;
+        self.insert(self.arg(0)?, Object::Image(Arc::new(data)), 0)?;
         Ok(Status::SUCCESS)
     }
 
@@ -453,16 +565,11 @@ impl Call<'_> {
 
     // NtDelayExecution(avisable, *plazo): negativo si cuenta desde ahora.
     fn delay(&self) -> Result<Status> {
-        const UNITS_PER_MS: u64 = 10_000;
-        let interval: i64 = self.read(self.arg(1)?)?;
-        let units = if interval <= 0 {
-            interval.unsigned_abs()
+        let until = self.deadline(self.arg(1)?)?;
+        if until.is_some_and(|until| until <= scheduler::ticks()) {
+            scheduler::yield_now();
         } else {
-            interval.saturating_sub(time::now()).max(0) as u64
-        };
-        match units {
-            0 => scheduler::yield_now(),
-            units => scheduler::sleep_ms(units.div_ceil(UNITS_PER_MS)),
+            wait::wait(self.thread, &[], false, until);
         }
         Ok(Status::SUCCESS)
     }
@@ -551,6 +658,369 @@ impl Call<'_> {
         self.write(base_at, range.start)?;
         self.write(size_at, range.end - range.start)?;
         self.write(old_at, old)?;
+        Ok(Status::SUCCESS)
+    }
+
+    // NtQueryVirtualMemory(proceso, dirección, clase, datos, tamaño, *escrito)
+    fn query_memory(&self) -> Result<Status> {
+        self.check_process(0)?;
+        if self.arg(2)? as u32 != 0 {
+            return Err(Status::INVALID_INFO_CLASS);
+        }
+        let information = self.process.space.lock().query(self.arg(1)?)?;
+        self.describe(information)
+    }
+
+    /// Escribe el resultado de las consultas de argumentos (…, datos, tamaño,
+    /// *escrito), donde los datos son el tercero o el cuarto.
+    fn describe<T: Copy>(&self, value: T) -> Result<Status> {
+        let first = match self.frame.rax as u32 {
+            syscall::QUERY_VIRTUAL_MEMORY => 3,
+            _ => 2,
+        };
+        if self.arg(first + 1)? < size_of::<T>() as u64 {
+            return Err(Status::INFO_LENGTH_MISMATCH);
+        }
+        self.write(self.arg(first)?, value)?;
+        self.write_optional(self.arg(first + 2)?, size_of::<T>() as u32)?;
+        Ok(Status::SUCCESS)
+    }
+
+    fn write_optional<T: Copy>(&self, address: u64, value: T) -> Result {
+        if address == 0 {
+            return Ok(());
+        }
+        self.write(address, value)
+    }
+
+    // NtCreateThreadEx(*hilo, acceso, *atributos, proceso, función, argumento,
+    // opciones, ceros, pila inicial, pila máxima, *lista)
+    fn create_thread(&self) -> Result<Status> {
+        const SUSPENDED: u32 = 1;
+        const DEFAULT_STACK: u64 = 1 << 20;
+        self.check_process(3)?;
+        let (_, attributes) = self.object_name(self.arg(2)?)?;
+        let stack_size = match self.arg(8)?.max(self.arg(9)?) {
+            0 => DEFAULT_STACK,
+            size => size,
+        };
+        let suspended = self.arg(6)? as u32 & SUSPENDED != 0;
+        let thread =
+            self.process
+                .create_thread(self.arg(4)?, self.arg(5)?, stack_size, suspended)?;
+        self.insert(self.arg(0)?, Object::Thread(thread), attributes)?;
+        Ok(Status::SUCCESS)
+    }
+
+    // NtTerminateThread(hilo, código)
+    fn terminate_thread(&self) -> Result<Status> {
+        let thread = match self.arg(0)? {
+            0 => self.thread.clone(),
+            _ => self.thread_arg(0)?,
+        };
+        thread.doom(Status(self.arg(1)? as u32));
+        scheduler::interrupt_if(&thread.process, |other| other.id == thread.id);
+        Ok(Status::SUCCESS)
+    }
+
+    // NtResumeThread(hilo, *veces que estaba parado)
+    fn resume_thread(&self) -> Result<Status> {
+        let suspended = self.thread_arg(0)?.resume();
+        self.write_optional(self.arg(1)?, suspended as u32)?;
+        Ok(Status::SUCCESS)
+    }
+
+    // NtQueryInformationThread(hilo, clase, datos, tamaño, *escrito)
+    fn query_thread(&self) -> Result<Status> {
+        let thread = self.thread_arg(0)?;
+        if self.arg(1)? as u32 != 0 {
+            return Err(Status::INVALID_INFO_CLASS);
+        }
+        self.describe(ThreadBasicInformation {
+            exit_status: thread.exit_status().0 as u64,
+            teb: thread.teb,
+            process_id: thread.process.id,
+            thread_id: thread.id,
+            affinity: 1,
+            priority: 8,
+        })
+    }
+
+    // NtQueryInformationProcess: los mismos argumentos.
+    fn query_process(&self) -> Result<Status> {
+        let process = self.process_arg(0)?;
+        if self.arg(1)? as u32 != 0 {
+            return Err(Status::INVALID_INFO_CLASS);
+        }
+        // Mientras le queden hilos no ha terminado del todo.
+        let status = match process.has_ended() {
+            true => process.exit_status(),
+            false => nt::STILL_ACTIVE,
+        };
+        self.describe(ProcessBasicInformation {
+            exit_status: status.0 as u64,
+            peb: process.peb,
+            affinity: 1,
+            base_priority: 8,
+            process_id: process.id,
+            parent_id: 0,
+        })
+    }
+
+    /// Tic en el que vence un plazo, como el de `NtDelayExecution`.
+    fn deadline(&self, address: u64) -> Result<Option<u64>> {
+        const UNITS_PER_MS: u64 = 10_000;
+        if address == 0 {
+            return Ok(None);
+        }
+        let interval: i64 = self.read(address)?;
+        let units = if interval <= 0 {
+            interval.unsigned_abs()
+        } else {
+            interval.saturating_sub(time::now()).max(0) as u64
+        };
+        Ok(Some(match units {
+            0 => scheduler::ticks(),
+            units => scheduler::deadline(units.div_ceil(UNITS_PER_MS)),
+        }))
+    }
+
+    // NtWaitForSingleObject(objeto, avisable, *plazo)
+    fn wait_for_one(&self) -> Result<Status> {
+        let object = self.object_arg(0)?.waitable()?;
+        let until = self.deadline(self.arg(2)?)?;
+        Ok(wait::wait(self.thread, &[object], false, until))
+    }
+
+    // NtWaitForMultipleObjects(cuántos, *objetos, uno solo, avisable, *plazo)
+    fn wait_for_many(&self) -> Result<Status> {
+        const MAXIMUM: u64 = 64;
+        let count = self.arg(0)? as u32 as u64;
+        if count == 0 || count > MAXIMUM {
+            return Err(Status::INVALID_PARAMETER);
+        }
+        let mut objects = Vec::new();
+        for index in 0..count {
+            let handle: u64 = self.read(self.arg(1)? + 8 * index)?;
+            objects.push(match handle {
+                CURRENT_PROCESS => wait::Waitable::Process(self.process.clone()),
+                CURRENT_THREAD => wait::Waitable::Thread(self.thread.clone()),
+                _ => self.process.handles.lock().get(handle)?.waitable()?,
+            });
+        }
+        let all = self.arg(2)? as u32 == 0;
+        let until = self.deadline(self.arg(4)?)?;
+        Ok(wait::wait(self.thread, &objects, all, until))
+    }
+
+    /// Nombre y atributos de unos `OBJECT_ATTRIBUTES`, que pueden faltar.
+    fn object_name(&self, address: u64) -> Result<(Option<String>, u32)> {
+        if address == 0 {
+            return Ok((None, 0));
+        }
+        let attributes: ObjectAttributes = self.read(address)?;
+        let name = match attributes.object_name.is_null() {
+            true => None,
+            false => Some(self.read_string(attributes.object_name as u64)?),
+        };
+        Ok((name, attributes.attributes))
+    }
+
+    /// Da identificador, y nombre si lo pide, a un objeto recién creado. Los
+    /// argumentos son siempre (*identificador, acceso, *atributos, …).
+    fn create_object(&self, object: Object) -> Result<Status> {
+        let (name, attributes) = self.object_name(self.arg(2)?)?;
+        let (object, existed) = match name {
+            Some(name) => object::name(name, object)?,
+            None => (object, false),
+        };
+        self.insert(self.arg(0)?, object, attributes)?;
+        Ok(match existed {
+            true => Status::OBJECT_NAME_EXISTS,
+            false => Status::SUCCESS,
+        })
+    }
+
+    // Propia de mi-os: (*identificador, acceso, *atributos, tipo)
+    fn open_object(&self) -> Result<Status> {
+        let (name, attributes) = self.object_name(self.arg(2)?)?;
+        let name = name.ok_or(Status::INVALID_PARAMETER)?;
+        let object = object::find(&name, self.arg(3)? as u32)?;
+        self.insert(self.arg(0)?, object, attributes)?;
+        Ok(Status::SUCCESS)
+    }
+
+    // NtCreateEvent(*suceso, acceso, *atributos, tipo, activo)
+    fn create_event(&self) -> Result<Status> {
+        let manual = self.arg(3)? as u32 == 0;
+        let event = Event::new(manual, self.arg(4)? as u8 != 0);
+        self.create_object(Object::Event(Arc::new(event)))
+    }
+
+    // NtSetEvent y NtResetEvent(suceso, *estado anterior)
+    fn change_event(&self, signaled: bool) -> Result<Status> {
+        let Object::Event(event) = self.object(0)? else {
+            return Err(Status::OBJECT_TYPE_MISMATCH);
+        };
+        let before = event.set(signaled);
+        self.write_optional(self.arg(1)?, before as u32)?;
+        Ok(Status::SUCCESS)
+    }
+
+    // NtCreateMutant(*exclusión, acceso, *atributos, ya tomada)
+    fn create_mutant(&self) -> Result<Status> {
+        let mutant = Mutant::new((self.arg(3)? as u8 != 0).then_some(self.thread));
+        self.create_object(Object::Mutant(mutant))
+    }
+
+    // NtReleaseMutant(exclusión, *cuenta anterior)
+    fn release_mutant(&self) -> Result<Status> {
+        let Object::Mutant(mutant) = self.object(0)? else {
+            return Err(Status::OBJECT_TYPE_MISMATCH);
+        };
+        let before = mutant.release(self.thread)?;
+        self.write_optional(self.arg(1)?, before)?;
+        Ok(Status::SUCCESS)
+    }
+
+    // NtCreateSemaphore(*semáforo, acceso, *atributos, cuenta, máximo)
+    fn create_semaphore(&self) -> Result<Status> {
+        let semaphore = Semaphore::new(self.arg(3)? as i32, self.arg(4)? as i32)?;
+        self.create_object(Object::Semaphore(Arc::new(semaphore)))
+    }
+
+    // NtReleaseSemaphore(semáforo, cuánto, *cuenta anterior)
+    fn release_semaphore(&self) -> Result<Status> {
+        let Object::Semaphore(semaphore) = self.object(0)? else {
+            return Err(Status::OBJECT_TYPE_MISMATCH);
+        };
+        let before = semaphore.release(self.arg(1)? as i32)?;
+        self.write_optional(self.arg(2)?, before)?;
+        Ok(Status::SUCCESS)
+    }
+
+    // NtDuplicateObject(proceso, objeto, otro proceso, *copia, acceso, atributos,
+    // opciones)
+    fn duplicate(&self) -> Result<Status> {
+        const CLOSE_SOURCE: u32 = 1;
+        let source = self.process_arg(0)?;
+        let object = match Arc::ptr_eq(&source, self.process) {
+            true => self.object_arg(1)?,
+            false => source.handles.lock().get(self.arg(1)?)?,
+        };
+        if self.arg(6)? as u32 & CLOSE_SOURCE != 0 {
+            let closed = source.handles.lock().remove(self.arg(1)?);
+            drop(closed);
+        }
+        if self.arg(3)? != 0 {
+            let inherit = self.arg(5)? as u32 & nt::object::INHERIT != 0;
+            let target = self.process_arg(2)?;
+            let handle = target.handles.lock().insert(object, inherit)?;
+            self.write(self.arg(3)?, handle)?;
+        }
+        Ok(Status::SUCCESS)
+    }
+
+    // Propia de mi-os: (objeto, heredable o 2 para no cambiarlo, *estado)
+    fn set_object(&self) -> Result<Status> {
+        let new = match self.arg(1)? as u32 {
+            2 => None,
+            value => Some(value != 0),
+        };
+        let inherit = self.process.handles.lock().inherit(self.arg(0)?, new)?;
+        self.write_optional(self.arg(2)?, inherit as u32)?;
+        Ok(Status::SUCCESS)
+    }
+
+    /// Clave de espera de una dirección de este proceso. Que coincida con otra
+    /// solo despertaría a alguien de más.
+    fn address_key(&self, address: u64) -> usize {
+        (Arc::as_ptr(self.process) as usize).wrapping_add(address as usize)
+    }
+
+    // Propia de mi-os: (*valor, *valor no deseado, tamaño, *plazo). Se bloquea
+    // mientras los dos sean iguales. Puede volver antes de tiempo.
+    fn wait_on_address(&self) -> Result<Status> {
+        let (address, size) = (self.arg(0)?, self.arg(2)? as usize);
+        let root = self.process.root;
+        let undesired = {
+            let mut bytes = [0; 8];
+            let target = bytes.get_mut(..size).ok_or(Status::INVALID_PARAMETER)?;
+            self.process.space.lock().read(self.arg(1)?, target)?;
+            u64::from_le_bytes(bytes)
+        };
+        user::peek(root, address, size).ok_or(Status::ACCESS_VIOLATION)?;
+        let until = self.deadline(self.arg(3)?)?;
+        let key = scheduler::WaitFor::Key(self.address_key(address));
+        let expired = || until.is_some_and(|until| scheduler::ticks() >= until);
+        scheduler::block(key, until, || {
+            !expired()
+                && !self.thread.is_doomed()
+                && user::peek(root, address, size) == Some(undesired)
+        });
+        let same = user::peek(root, address, size) == Some(undesired);
+        Ok(if same && expired() {
+            Status::TIMEOUT
+        } else {
+            Status::SUCCESS
+        })
+    }
+
+    // Propia de mi-os: (dirección, a todos)
+    fn wake_by_address(&self) -> Result<Status> {
+        let key = self.address_key(self.arg(0)?);
+        match self.arg(1)? {
+            0 => scheduler::wake_one(key),
+            _ => scheduler::wake(key),
+        }
+        Ok(Status::SUCCESS)
+    }
+
+    // Propia de mi-os: (*NewProcess)
+    fn create_process(&self) -> Result<Status> {
+        const MAX_ENVIRONMENT: u64 = 32767;
+        let request = self.arg(0)?;
+        let mut new: NewProcess = self.read(request)?;
+        if new.environment_length > MAX_ENVIRONMENT {
+            return Err(Status::INVALID_PARAMETER);
+        }
+        let units = |address: u64, count: usize| -> Result<Vec<u16>> {
+            let mut bytes = alloc::vec![0; count * 2];
+            self.process.space.lock().read(address, &mut bytes)?;
+            let pairs = bytes.as_chunks().0.iter();
+            Ok(pairs.map(|&pair| u16::from_le_bytes(pair)).collect())
+        };
+        let text = |string: UnicodeString| -> Result<String> {
+            let text = units(string.buffer as u64, string.length as usize / 2)?;
+            Ok(String::from_utf16_lossy(&text))
+        };
+        let path = text(new.image_path)?;
+        let path = path.strip_prefix(r"\??\").unwrap_or(&path);
+        let handles = self
+            .process
+            .handles
+            .lock()
+            .for_child(new.inherit != 0, &new.standard);
+        let command_line = units(
+            new.command_line.buffer as u64,
+            new.command_line.length as usize / 2,
+        )?;
+        let (process, thread) = process::create(Creation {
+            path,
+            command_line: &command_line,
+            directory: &text(new.current_directory)?,
+            environment: &units(new.environment as u64, new.environment_length as usize)?,
+            handles,
+            standard: new.standard,
+            suspended: new.suspended != 0,
+        })?;
+        (new.process_id, new.thread_id) = (process.id, thread.id);
+        {
+            let mut handles = self.process.handles.lock();
+            new.process = handles.insert(Object::Process(process), false)?;
+            new.thread = handles.insert(Object::Thread(thread), false)?;
+        }
+        self.write(request, new)?;
         Ok(Status::SUCCESS)
     }
 }

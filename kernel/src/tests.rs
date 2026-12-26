@@ -352,7 +352,7 @@ fn recurse(depth: u64) -> u64 {
 }
 
 /// Ejecuta código de máquina en modo usuario, en un proceso propio.
-fn start_code(code: &[u8], argument: u64) -> (Arc<Process>, scheduler::ThreadId) {
+fn start_code(code: &[u8], argument: u64) -> Arc<Process> {
     let mut space = AddressSpace::new().unwrap();
     let mut allocate = |protection| {
         let (base, size) = space.reserve(None, 0x4000).unwrap();
@@ -364,23 +364,23 @@ fn start_code(code: &[u8], argument: u64) -> (Arc<Process>, scheduler::ThreadId)
     };
     let code_base = allocate(memory::EXECUTE_READ) + 0x1000;
     let data = allocate(memory::READ_WRITE);
-    let stack = allocate(memory::READ_WRITE);
+    let (_, stack_top) = space.reserve_stack(0).unwrap();
     space.initialize(code_base, code).unwrap();
-    let process = Process::new("prueba", space, stack);
+    let process = Arc::new(Process::new("prueba", space));
     let entry = UserEntry {
         rip: code_base,
-        rsp: stack + 0x4000 - 0x28,
+        rsp: stack_top - 0x28,
         rcx: argument,
         rdx: data + 0x1000,
-        teb: data + 0x1000,
     };
-    let thread = process.start(entry).unwrap();
-    (process, thread)
+    process
+        .start(entry, 0, data + 0x1000, [None; 2], false)
+        .unwrap();
+    process
 }
 
 fn run_code(code: &[u8], argument: u64) -> Status {
-    let (process, thread) = start_code(code, argument);
-    crate::process::wait(process, thread)
+    crate::process::wait(&start_code(code, argument))
 }
 
 /// Código de máquina de un fragmento de ensamblador.
@@ -500,8 +500,8 @@ fn user_registers() {
     );
     let running = [11, 22, 33].map(|value| (value, start_code(spin, value)));
     let start = scheduler::ticks();
-    for (value, (process, thread)) in running {
-        assert_eq!(crate::process::wait(process, thread), Status(value as u32));
+    for (value, process) in running {
+        assert_eq!(crate::process::wait(&process), Status(value as u32));
     }
     let elapsed = scheduler::ticks() - start;
     assert!(
@@ -527,18 +527,16 @@ fn run_image(file: &[u8], occupy_preferred_base: bool) -> Status {
     }
     let mapped = image.map(&mut space).unwrap();
     assert_eq!(mapped.relocated, occupy_preferred_base);
-    let (stack, size) = space.reserve(None, 0x1_0000).unwrap();
-    space.commit(stack, size, memory::READ_WRITE).unwrap();
-    let process = Process::new("minimo.exe", space, stack);
+    let (_, stack_top) = space.reserve_stack(0).unwrap();
+    let process = Arc::new(Process::new("minimo.exe", space));
     let entry = UserEntry {
         rip: mapped.entry,
-        rsp: stack + size - 0x28,
+        rsp: stack_top - 0x28,
         rcx: 0,
         rdx: 0,
-        teb: 0,
     };
-    let thread = process.start(entry).unwrap();
-    crate::process::wait(process, thread)
+    process.start(entry, 0, 0, [None; 2], false).unwrap();
+    crate::process::wait(&process)
 }
 
 fn pe_loader() {
@@ -602,10 +600,11 @@ fn programs() {
         assert_eq!(run("C:\\minimo.exe", ""), Ok(Status(42)));
         assert_eq!(run("C:\\hola.exe", ""), Ok(Status(0)));
         assert_eq!(run("C:\\pruebas.exe", "abc"), Ok(Status(103)));
+        assert_eq!(run("C:\\hilos.exe", ""), Ok(Status(0xE123_4567)));
         assert_eq!(run("C:\\nada.exe", ""), Err(Status::OBJECT_NAME_NOT_FOUND));
         for (from, to, expected) in [
             ("ExitProcess", "ExitProcesx", Status::ENTRYPOINT_NOT_FOUND),
-            ("KERNEL32", "KERNEL99", Status::DLL_NOT_FOUND),
+            ("kernel32.dll\0", "kernel99", Status::DLL_NOT_FOUND),
         ] {
             assert_eq!(run_patched(from, to), expected);
         }

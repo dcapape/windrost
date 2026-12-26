@@ -9,7 +9,7 @@ use crate::arch::interrupts::{self, TrapFrame};
 use crate::arch::{self, cpu, gdt};
 use crate::console;
 use crate::memory::{OutOfMemory, paging};
-use crate::process::Process;
+use crate::process::{self, Process, UserThread};
 use crate::stack::KernelStack;
 use crate::sync::SpinLock;
 use alloc::boxed::Box;
@@ -28,21 +28,36 @@ const RFLAGS_INTERRUPTS: u64 = 1 << 9 | 1 << 1; // el bit 1 siempre vale uno
 #[derive(Clone, Copy, PartialEq, Eq, Debug)]
 pub struct ThreadId(u64);
 
-#[derive(Clone, Copy, PartialEq, Eq)]
-enum WaitFor {
+#[derive(Clone, Copy)]
+pub enum WaitFor {
     /// Algo identificado por su dirección, como un `Mutex`.
     Key(usize),
+    /// Cualquiera de estas claves. La lista está en la pila del hilo que espera.
+    Any(*const [usize]),
     Exit(ThreadId),
 }
 
-#[derive(Clone, Copy, PartialEq, Eq)]
+impl WaitFor {
+    fn matches(self, event: Self) -> bool {
+        match (self, event) {
+            (Self::Key(a), Self::Key(b)) => a == b,
+            // SAFETY: el hilo sigue bloqueado, así que su pila no ha cambiado.
+            (Self::Any(keys), Self::Key(key)) => unsafe { (*keys).contains(&key) },
+            (Self::Exit(a), Self::Exit(b)) => a == b,
+            _ => false,
+        }
+    }
+}
+
+#[derive(Clone, Copy)]
 enum State {
     Ready,
     Running,
-    Sleeping {
-        until: u64,
+    /// Hasta que ocurra algo o llegue un tic.
+    Blocked {
+        on: Option<WaitFor>,
+        until: Option<u64>,
     },
-    Blocked(WaitFor),
     /// Terminado; falta liberar su pila, cosa que no puede hacer él mismo.
     Dead,
 }
@@ -61,8 +76,7 @@ struct Thread {
 }
 
 struct UserState {
-    process: Arc<Process>,
-    teb: u64,
+    thread: Arc<UserThread>,
     fpu: Box<FpuState>,
 }
 
@@ -72,10 +86,9 @@ pub struct UserEntry {
     pub rsp: u64,
     pub rcx: u64,
     pub rdx: u64,
-    pub teb: u64,
 }
 
-// SAFETY: el marco solo lo toca el planificador, con su cerrojo.
+// SAFETY: el marco y las claves solo los toca el planificador, con su cerrojo.
 unsafe impl Send for Thread {}
 
 /// Elegir hilo recorre la tabla entera: es lo más simple, y de sobra para los
@@ -135,7 +148,7 @@ impl Scheduler {
     fn wake(&mut self, event: WaitFor) -> bool {
         let mut highest = None;
         for thread in self.threads.iter_mut().flatten() {
-            if thread.state == State::Blocked(event) {
+            if matches!(thread.state, State::Blocked { on: Some(on), .. } if on.matches(event)) {
                 thread.state = State::Ready;
                 highest = highest.max(Some(thread.priority));
             }
@@ -184,22 +197,30 @@ pub fn spawn(
 fn spawn_with(name: &'static str, priority: u8, entry: Entry) -> Result<ThreadId, OutOfMemory> {
     let stack = KernelStack::new()?;
     let argument = Box::into_raw(Box::new(entry));
-    // La función espera la pila como la deja un `call`: alineada a 16 menos 8.
-    let rsp = stack.top() - 8;
-    let registers = TrapFrame {
-        rip: thread_start as *const () as u64,
+    let mut registers = kernel_frame(thread_start as *const () as u64, &stack);
+    registers.rdi = argument as u64;
+    Ok(start(name, priority, State::Ready, registers, stack, None))
+}
+
+/// Registros para empezar una función del núcleo en una pila vacía.
+fn kernel_frame(function: u64, stack: &KernelStack) -> TrapFrame {
+    TrapFrame {
+        rip: function,
         cs: gdt::KERNEL_CODE as u64,
         rflags: RFLAGS_INTERRUPTS,
-        rsp,
+        // La función espera la pila como la deja un `call`: alineada a 16 menos 8.
+        rsp: stack.top() - 8,
         ss: gdt::KERNEL_DATA as u64,
-        rdi: argument as u64,
         ..TrapFrame::default()
-    };
-    Ok(start(name, priority, registers, stack, None))
+    }
 }
 
 /// Crea un hilo que empieza directamente en modo usuario.
-pub fn spawn_user(process: Arc<Process>, entry: UserEntry) -> Result<ThreadId, OutOfMemory> {
+pub fn spawn_user(
+    thread: Arc<UserThread>,
+    entry: UserEntry,
+    suspended: bool,
+) -> Result<(), OutOfMemory> {
     let stack = KernelStack::new()?;
     let registers = TrapFrame {
         rip: entry.rip,
@@ -211,17 +232,25 @@ pub fn spawn_user(process: Arc<Process>, entry: UserEntry) -> Result<ThreadId, O
         rdx: entry.rdx,
         ..TrapFrame::default()
     };
+    let state = match suspended {
+        true => State::Blocked {
+            on: Some(WaitFor::Key(thread.suspend_key())),
+            until: None,
+        },
+        false => State::Ready,
+    };
     let user = UserState {
-        process,
-        teb: entry.teb,
+        thread,
         fpu: Box::new(FpuState::new()),
     };
-    Ok(start("programa", NORMAL, registers, stack, Some(user)))
+    start("programa", NORMAL, state, registers, stack, Some(user));
+    Ok(())
 }
 
 fn start(
     name: &'static str,
     priority: u8,
+    state: State,
     registers: TrapFrame,
     stack: KernelStack,
     user: Option<UserState>,
@@ -232,7 +261,7 @@ fn start(
     unsafe { frame.write(registers) };
     let (id, preempt) = {
         let mut scheduler = SCHEDULER.lock();
-        let id = scheduler.add(name, priority, State::Ready, frame, Some(stack), user);
+        let id = scheduler.add(name, priority, state, frame, Some(stack), user);
         (id, priority > scheduler.current().priority)
     };
     preempt_if(preempt);
@@ -268,10 +297,13 @@ pub fn join(id: ThreadId) {
     {
         let mut scheduler = SCHEDULER.lock();
         let mut threads = scheduler.threads.iter().flatten();
-        if !threads.any(|t| t.id == id && t.state != State::Dead) {
+        if !threads.any(|t| t.id == id && !matches!(t.state, State::Dead)) {
             return;
         }
-        scheduler.current().state = State::Blocked(WaitFor::Exit(id));
+        scheduler.current().state = State::Blocked {
+            on: Some(WaitFor::Exit(id)),
+            until: None,
+        };
     }
     interrupts::raise_yield();
 }
@@ -281,18 +313,30 @@ pub fn yield_now() {
     interrupts::raise_yield();
 }
 
-/// Duerme al menos el tiempo pedido.
-pub fn sleep_ms(ms: u64) {
+/// Tic en el que habrán pasado al menos esos milisegundos.
+pub fn deadline(ms: u64) -> u64 {
     // El tic en curso ya está empezado: se suma uno para no quedarse corto.
     let duration = ms.saturating_mul(TICKS_PER_SECOND).div_ceil(1000);
-    let until = ticks().saturating_add(duration + 1);
-    SCHEDULER.lock().current().state = State::Sleeping { until };
+    ticks().saturating_add(duration + 1)
+}
+
+/// Duerme al menos el tiempo pedido.
+pub fn sleep_ms(ms: u64) {
+    SCHEDULER.lock().current().state = State::Blocked {
+        on: None,
+        until: Some(deadline(ms)),
+    };
     interrupts::raise_yield();
 }
 
 /// Bloquea el hilo hasta un `wake(key)`, salvo que la condición ya no se cumpla.
 /// Puede volver antes de tiempo: el llamante debe comprobarla de nuevo.
 pub fn block_while(key: usize, condition: impl Fn() -> bool) {
+    block(WaitFor::Key(key), None, condition);
+}
+
+/// Como `block_while`, con cualquier tipo de espera y un tic en el que rendirse.
+pub fn block(on: WaitFor, until: Option<u64>, condition: impl Fn() -> bool) {
     {
         let mut scheduler = SCHEDULER.lock();
         assert!(
@@ -303,7 +347,10 @@ pub fn block_while(key: usize, condition: impl Fn() -> bool) {
         if !condition() {
             return;
         }
-        scheduler.current().state = State::Blocked(WaitFor::Key(key));
+        scheduler.current().state = State::Blocked {
+            on: Some(on),
+            until,
+        };
     }
     interrupts::raise_yield();
 }
@@ -315,6 +362,34 @@ pub fn wake(key: usize) {
     }
     let preempt = SCHEDULER.lock().wake(WaitFor::Key(key));
     preempt_if(preempt);
+}
+
+/// Despierta solo a uno de los hilos bloqueados en `key`.
+pub fn wake_one(key: usize) {
+    let mut scheduler = SCHEDULER.lock();
+    let mut threads = scheduler.threads.iter_mut().flatten();
+    let waiting = |t: &&mut Thread| matches!(t.state, State::Blocked { on: Some(on), .. } if on.matches(WaitFor::Key(key)));
+    if let Some(thread) = threads.find(waiting) {
+        thread.state = State::Ready;
+    }
+}
+
+/// Despierta a los hilos bloqueados de un proceso para que vean que deben
+/// terminar. Dentro del núcleo se comprueba siempre de nuevo lo que se esperaba.
+pub fn interrupt(process: &Process) {
+    interrupt_if(process, |_| true);
+}
+
+/// Como `interrupt`, solo con los hilos que elija la función.
+pub fn interrupt_if(process: &Process, choose: impl Fn(&UserThread) -> bool) {
+    for thread in SCHEDULER.lock().threads.iter_mut().flatten() {
+        let chosen = thread.user.as_ref().is_some_and(|user| {
+            core::ptr::eq(&*user.thread.process, process) && choose(&user.thread)
+        });
+        if chosen && matches!(thread.state, State::Blocked { .. }) {
+            thread.state = State::Ready;
+        }
+    }
 }
 
 fn preempt_if(needed: bool) {
@@ -343,7 +418,7 @@ pub fn switch(frame: *mut TrapFrame) -> *mut TrapFrame {
     let scheduler = &mut *guard;
     let current = scheduler.current();
     current.frame = frame;
-    if current.state == State::Running {
+    if matches!(current.state, State::Running) {
         current.state = State::Ready;
     }
     if let Some(user) = &mut current.user {
@@ -358,10 +433,10 @@ pub fn switch(frame: *mut TrapFrame) -> *mut TrapFrame {
         let Some(thread) = &mut scheduler.threads[index] else {
             continue;
         };
-        if matches!(thread.state, State::Sleeping { until } if until <= now) {
+        if matches!(thread.state, State::Blocked { until: Some(until), .. } if until <= now) {
             thread.state = State::Ready;
         }
-        if thread.state == State::Ready && best.is_none_or(|(_, p)| thread.priority > p) {
+        if matches!(thread.state, State::Ready) && best.is_none_or(|(_, p)| thread.priority > p) {
             best = Some((index, thread.priority));
         }
     }
@@ -372,11 +447,24 @@ pub fn switch(frame: *mut TrapFrame) -> *mut TrapFrame {
     thread.state = State::Running;
     // Los hilos del núcleo usan siempre la raíz del núcleo: así se puede liberar
     // la de un proceso terminado desde cualquiera de ellos.
+    if let Some(user) = &thread.user
+        && user.thread.is_doomed()
+        && let Some(stack) = &thread.stack
+    {
+        // Un hilo que deba terminar no vuelve al modo usuario: se le lleva a la
+        // salida. Si está dentro del núcleo se le deja acabar, porque puede tener
+        // cerrojos.
+        // SAFETY: es el marco guardado de un hilo parado, en su propia pila.
+        let frame = unsafe { &mut *thread.frame };
+        if frame.cs & 3 == 3 {
+            *frame = kernel_frame(process::exit_thread as *const () as u64, stack);
+        }
+    }
     let root = match &thread.user {
         Some(user) => {
             user.fpu.restore();
-            cpu::set_gs_base(user.teb);
-            user.process.root
+            cpu::set_gs_base(user.thread.teb);
+            user.thread.process.root
         }
         None => paging::kernel_root(),
     };
@@ -398,7 +486,7 @@ fn reap() {
     loop {
         let dead = {
             let mut scheduler = SCHEDULER.lock();
-            let is_dead = |t: &Thread| t.state == State::Dead;
+            let is_dead = |t: &Thread| matches!(t.state, State::Dead);
             scheduler
                 .threads
                 .iter_mut()
@@ -412,11 +500,11 @@ fn reap() {
     }
 }
 
-/// Proceso del hilo actual, si es de usuario.
-pub fn current_process() -> Option<Arc<Process>> {
+/// El hilo actual, si es de usuario.
+pub fn current_thread() -> Option<Arc<UserThread>> {
     let mut scheduler = SCHEDULER.lock();
     let user = scheduler.current().user.as_ref()?;
-    Some(user.process.clone())
+    Some(user.thread.clone())
 }
 
 /// Nombre del hilo actual, para los mensajes de error.

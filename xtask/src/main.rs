@@ -16,14 +16,17 @@ use vbox::{Firmware, Vm};
 type Result<T = ()> = std::result::Result<T, Box<dyn Error + Send + Sync>>;
 
 const WINDOWS: &str = "x86_64-pc-windows-gnu";
+/// Paquetes que se compilan juntos, en orden: cada grupo usa los anteriores.
+const PACKAGES: [&[&str]; 3] = [&["ntdll"], &["kernel32"], &["programas"]];
 /// Nombre y carpeta de destino, dentro de `C:\\`.
-const PROGRAMS: [(&str, &str); 6] = [
+const PROGRAMS: [(&str, &str); 7] = [
     ("ntdll.dll", "Windows\\System32\\"),
     ("kernel32.dll", "Windows\\System32\\"),
     ("minimo.exe", ""),
     ("hola-nt.exe", ""),
     ("hola.exe", ""),
     ("pruebas.exe", ""),
+    ("hilos.exe", ""),
 ];
 
 /// Línea del núcleo que indica que los programas han terminado.
@@ -31,7 +34,7 @@ const PROGRAMS_DONE: &str = "[ok] programas completados";
 /// En lugar de una línea de órdenes: ejecuta `COMPARED`.
 const COMPARE: &str = "comparar";
 /// Programas que deben dar el mismo resultado en Windows y en mi-os.
-const COMPARED: [&str; 10] = [
+const COMPARED: [&str; 11] = [
     "hola-nt.exe",
     "hola.exe",
     "pruebas.exe uno  \"dos tres\"",
@@ -42,6 +45,7 @@ const COMPARED: [&str; 10] = [
     "pruebas.exe pila",
     "pruebas.exe interrupcion",
     "pruebas.exe instruccion",
+    "hilos.exe",
 ];
 
 const VM_NAME: &str = "mi-os";
@@ -123,21 +127,27 @@ fn build_programs() -> Result<Vec<Installed>> {
         .output()?;
     let sysroot = String::from_utf8(sysroot.stdout)?.trim().replace('\\', "/");
     let tools = format!("{sysroot}/lib/rustlib/{WINDOWS}");
+    // Las DLL propias tienen funciones que no están en las bibliotecas de
+    // importación de Rust: cada una se compila antes que las que la usan, y se
+    // enlaza con la biblioteca que deja al lado.
+    let own = programs_dir().display().to_string().replace('\\', "/");
     let flags = [
         format!("-Clinker={tools}/bin/gcc-ld/ld.lld.exe"),
         "-Clinker-flavor=ld".into(),
         "-Clink-self-contained=no".into(),
+        format!("-L{own}"),
         format!("-L{tools}/lib/self-contained"),
     ];
-    let status = Command::new(env!("CARGO"))
-        .current_dir(root())
-        .args(["build", "--profile", "usuario", "--target", WINDOWS])
-        .args(["--config", &format!("target.{WINDOWS}.rustflags={flags:?}")])
-        .args(["--package", "ntdll", "--package", "kernel32"])
-        .args(["--package", "programas"])
-        .status()?;
-    if !status.success() {
-        return Err("los programas no compilan".into());
+    for packages in PACKAGES {
+        let status = Command::new(env!("CARGO"))
+            .current_dir(root())
+            .args(["build", "--profile", "usuario", "--target", WINDOWS])
+            .args(["--config", &format!("target.{WINDOWS}.rustflags={flags:?}")])
+            .args(packages.iter().flat_map(|name| ["--package", name]))
+            .status()?;
+        if !status.success() {
+            return Err("los programas no compilan".into());
+        }
     }
     let install = |(name, folder): &(&str, &str)| {
         Ok(Installed {

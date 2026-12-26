@@ -59,6 +59,66 @@ pub unsafe extern "system" fn LoadLibraryA(name: *const u8) -> u64 {
     unsafe { LoadLibraryW(pointer(&to_wide(name))) }
 }
 
+#[unsafe(no_mangle)]
+pub unsafe extern "system" fn LoadLibraryExW(name: *const u16, _file: u64, _flags: u32) -> u64 {
+    unsafe { LoadLibraryW(name) }
+}
+
+#[unsafe(no_mangle)]
+pub unsafe extern "system" fn LoadLibraryExA(name: *const u8, _file: u64, _flags: u32) -> u64 {
+    unsafe { LoadLibraryA(name) }
+}
+
+const FROM_ADDRESS: u32 = 4;
+
+#[unsafe(no_mangle)]
+pub unsafe extern "system" fn GetModuleHandleExW(
+    flags: u32,
+    name: *const u16,
+    module: *mut u64,
+) -> Bool {
+    let found = if flags & FROM_ADDRESS != 0 {
+        let mut base = 0;
+        let found = unsafe { RtlPcToFileHeader(name as u64, &mut base) };
+        if found == 0 {
+            finish(Err(Status::DLL_NOT_FOUND));
+        }
+        found
+    } else {
+        unsafe { GetModuleHandleW(name) }
+    };
+    unsafe { *module = found };
+    (found != 0) as Bool
+}
+
+#[unsafe(no_mangle)]
+pub unsafe extern "system" fn GetModuleHandleExA(
+    flags: u32,
+    name: *const u8,
+    module: *mut u64,
+) -> Bool {
+    if flags & FROM_ADDRESS != 0 {
+        return unsafe { GetModuleHandleExW(flags, name.cast(), module) };
+    }
+    unsafe { GetModuleHandleExW(flags, pointer(&to_wide(name)), module) }
+}
+
+#[unsafe(no_mangle)]
+pub extern "system" fn DisableThreadLibraryCalls(module: u64) -> Bool {
+    // SAFETY: no tiene requisitos.
+    crate::check(unsafe { LdrDisableThreadCalloutsForDll(module) })
+}
+
+#[unsafe(no_mangle)]
+pub extern "system" fn SetDllDirectoryW(_path: *const u16) -> Bool {
+    TRUE
+}
+
+#[unsafe(no_mangle)]
+pub extern "system" fn SetDefaultDllDirectories(_flags: u32) -> Bool {
+    TRUE
+}
+
 /// Las DLL se quedan cargadas hasta que termina el proceso.
 #[unsafe(no_mangle)]
 pub extern "system" fn FreeLibrary(module: u64) -> Bool {

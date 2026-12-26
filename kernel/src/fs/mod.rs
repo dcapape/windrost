@@ -29,6 +29,8 @@ struct Files {
 
 struct Shared {
     entry: Entry,
+    /// Ruta sin la unidad, con las mayúsculas que tiene en el disco.
+    path: String,
     handles: Vec<Handle>,
     /// Se borrará al cerrar el último identificador.
     delete_pending: bool,
@@ -155,6 +157,13 @@ fn split_path(path: &str) -> Result<(Vec<&str>, bool)> {
     Ok((parts, needs_directory))
 }
 
+/// Resultado de recorrer una ruta.
+struct Found {
+    parent: Entry,
+    existing: Option<Entry>,
+    path: String,
+}
+
 impl Files {
     /// Datos al día de un archivo, si está abierto.
     fn shared(&mut self, id: u64) -> Result<&mut Shared> {
@@ -175,24 +184,11 @@ impl Files {
             return Err(Status::INVALID_PARAMETER);
         }
 
-        let mut parent = self.volume.root();
-        let mut existing = Some(parent.clone());
-        for (index, name) in parts.iter().enumerate() {
-            parent = match existing {
-                Some(entry) if entry.is_directory() => entry,
-                _ => return Err(Status::OBJECT_PATH_NOT_FOUND),
-            };
-            // Lo que se creara en una carpeta que se va a borrar se perdería.
-            let mut open = self.open.iter();
-            if open.any(|s| s.delete_pending && s.entry.location == parent.location) {
-                return Err(Status::DELETE_PENDING);
-            }
-            existing = self.volume.find(&parent, name)?;
-            if existing.is_none() && index + 1 < parts.len() {
-                return Err(Status::OBJECT_PATH_NOT_FOUND);
-            }
-        }
-
+        let Found {
+            parent,
+            existing,
+            path,
+        } = self.look_up(&parts)?;
         let Some(entry) = existing else {
             return match request.disposition {
                 file::OPEN | file::OVERWRITE => Err(Status::OBJECT_NAME_NOT_FOUND),
@@ -206,7 +202,7 @@ impl Files {
                     let read_only = request.attributes as u8 & fat::READ_ONLY;
                     let name = parts[parts.len() - 1];
                     let entry = self.volume.create(&parent, name, kind | read_only)?;
-                    Ok((self.register(entry, access, request), file::CREATED))
+                    Ok((self.register(entry, path, access, request), file::CREATED))
                 }
             };
         };
@@ -259,7 +255,7 @@ impl Files {
                 self.open[index].entry = entry.clone();
             }
         }
-        let id = self.register(entry, access, request);
+        let id = self.register(entry, path, access, request);
         let information = match request.disposition {
             file::SUPERSEDE => file::SUPERSEDED,
             _ if truncate => file::OVERWRITTEN,
@@ -268,7 +264,86 @@ impl Files {
         Ok((id, information))
     }
 
-    fn register(&mut self, entry: Entry, access: u32, request: &OpenOptions) -> u64 {
+    /// Recorre una ruta. Si solo falta la última parte, `existing` queda vacío.
+    fn look_up(&mut self, parts: &[&str]) -> Result<Found> {
+        let mut parent = self.volume.root();
+        let mut existing = Some(parent.clone());
+        let mut path = String::new();
+        for (index, name) in parts.iter().enumerate() {
+            parent = match existing {
+                Some(entry) if entry.is_directory() => entry,
+                _ => return Err(Status::OBJECT_PATH_NOT_FOUND),
+            };
+            // Lo que se creara en una carpeta que se va a borrar se perdería.
+            let mut open = self.open.iter();
+            if open.any(|s| s.delete_pending && s.entry.location == parent.location) {
+                return Err(Status::DELETE_PENDING);
+            }
+            existing = self.volume.find(&parent, name)?;
+            if existing.is_none() && index + 1 < parts.len() {
+                return Err(Status::OBJECT_PATH_NOT_FOUND);
+            }
+            path.push('\\');
+            path += existing.as_ref().map_or(name, |entry| entry.name.as_str());
+        }
+        if parts.is_empty() {
+            path.push('\\');
+        }
+        Ok(Found {
+            parent,
+            existing,
+            path,
+        })
+    }
+
+    /// Cambia de sitio un archivo abierto.
+    fn rename(&mut self, id: u64, target: &str, replace: bool) -> Result {
+        let (parts, _) = split_path(target)?;
+        let name = *parts.last().ok_or(Status::OBJECT_NAME_INVALID)?;
+        let shared = self.shared(id)?;
+        let (entry, old_path) = (shared.entry.clone(), shared.path.clone());
+        if Volume::is_root(&entry) {
+            return Err(Status::ACCESS_DENIED);
+        }
+        let inside = alloc::format!("{old_path}\\");
+        // Quien tenga abierto algo de dentro perdería el camino.
+        if entry.is_directory() && self.open.iter().any(|s| s.path.starts_with(&inside)) {
+            return Err(Status::ACCESS_DENIED);
+        }
+        let found = self.look_up(&parts)?;
+        if entry.is_directory() && alloc::format!("{}\\", found.path).starts_with(&inside) {
+            // Dentro de sí misma, o su mismo nombre.
+            if found.path != old_path {
+                return Err(Status::INVALID_PARAMETER);
+            }
+        }
+        let mut path = found.path;
+        if let Some(existing) = found.existing {
+            // Puede ser el mismo archivo, con otras mayúsculas.
+            path.truncate(path.len() - existing.name.len());
+            path += name;
+            if existing.location != entry.location {
+                if !replace {
+                    return Err(Status::OBJECT_NAME_COLLISION);
+                }
+                let is_open = |s: &Shared| s.entry.location == existing.location;
+                if existing.is_directory()
+                    || existing.attributes & fat::READ_ONLY != 0
+                    || self.open.iter().any(is_open)
+                {
+                    return Err(Status::ACCESS_DENIED);
+                }
+                self.volume.remove(&existing)?;
+            }
+        }
+        let renamed = self.volume.rename(&entry, &found.parent, name)?;
+        let shared = self.shared(id)?;
+        shared.entry = renamed;
+        shared.path = path;
+        self.volume.flush()
+    }
+
+    fn register(&mut self, entry: Entry, path: String, access: u32, request: &OpenOptions) -> u64 {
         static NEXT_ID: AtomicU64 = AtomicU64::new(1);
         let id = NEXT_ID.fetch_add(1, Ordering::Relaxed);
         let handle = Handle {
@@ -281,6 +356,7 @@ impl Files {
             Some(shared) => shared.handles.push(handle),
             None => self.open.push(Shared {
                 entry,
+                path,
                 handles: alloc::vec![handle],
                 delete_pending: false,
             }),
@@ -336,6 +412,17 @@ impl OpenFile {
     /// Datos al día del archivo.
     pub fn entry(&self) -> Result<Entry> {
         with_files(|files| Ok(files.shared(self.id)?.entry.clone()))
+    }
+
+    /// Ruta sin la unidad.
+    pub fn path(&self) -> Result<String> {
+        with_files(|files| Ok(files.shared(self.id)?.path.clone()))
+    }
+
+    /// Cambia el nombre o la carpeta. `target` es una ruta de NT.
+    pub fn rename(&self, target: &str, replace: bool) -> Result {
+        self.require(file::DELETE)?;
+        with_files(|files| files.rename(self.id, target, replace))
     }
 
     pub fn is_delete_pending(&self) -> Result<bool> {
@@ -549,9 +636,14 @@ pub fn install(files: impl Iterator<Item = (&'static str, &'static [u8])>) -> Re
     Ok(written)
 }
 
-/// Grupos libres del volumen, para las pruebas.
+/// Grupos libres del volumen.
 pub fn free_clusters() -> Result<u32> {
     with_files(|files| files.volume.free_clusters())
+}
+
+/// Grupos que tiene el volumen y sectores de cada uno.
+pub fn geometry() -> Result<(u32, u32)> {
+    with_files(|files| Ok(files.volume.geometry()))
 }
 
 /// Nombres de una carpeta, para las pruebas.

@@ -144,6 +144,21 @@ impl FpuState {
         Self(state)
     }
 
+    /// A partir de un `CONTEXT`, que puede traer cualquier cosa.
+    pub fn from_bytes(mut state: [u8; 512], mxcsr: u32) -> Self {
+        // Los bits reservados harían fallar a `fxrstor`.
+        state[24..28].copy_from_slice(&(mxcsr & 0xFFBF).to_le_bytes());
+        Self(state)
+    }
+
+    pub fn into_bytes(self) -> [u8; 512] {
+        self.0
+    }
+
+    pub fn mxcsr(&self) -> u32 {
+        u32::from_le_bytes([self.0[24], self.0[25], self.0[26], self.0[27]])
+    }
+
     pub fn save(&mut self) {
         // SAFETY: son 512 bytes alineados a 16.
         unsafe { asm!("fxsave64 [{}]", in(reg) &raw mut self.0, options(nostack)) };

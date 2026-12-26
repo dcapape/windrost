@@ -24,6 +24,30 @@ pub mod syscall {
     pub const QUERY_SYSTEM_TIME: u32 = 17;
     pub const QUERY_PERFORMANCE_COUNTER: u32 = 18;
     pub const QUERY_VOLUME_INFORMATION_FILE: u32 = 19;
+    pub const CREATE_THREAD: u32 = 20;
+    pub const TERMINATE_THREAD: u32 = 21;
+    pub const RESUME_THREAD: u32 = 22;
+    pub const QUERY_INFORMATION_THREAD: u32 = 23;
+    pub const QUERY_INFORMATION_PROCESS: u32 = 24;
+    pub const WAIT_FOR_SINGLE_OBJECT: u32 = 25;
+    pub const WAIT_FOR_MULTIPLE_OBJECTS: u32 = 26;
+    pub const CREATE_EVENT: u32 = 27;
+    pub const SET_EVENT: u32 = 28;
+    pub const RESET_EVENT: u32 = 29;
+    pub const CREATE_MUTANT: u32 = 30;
+    pub const RELEASE_MUTANT: u32 = 31;
+    pub const CREATE_SEMAPHORE: u32 = 32;
+    pub const RELEASE_SEMAPHORE: u32 = 33;
+    pub const DUPLICATE_OBJECT: u32 = 34;
+    pub const QUERY_VIRTUAL_MEMORY: u32 = 35;
+    pub const WAIT_ON_ADDRESS: u32 = 36;
+    pub const WAKE_BY_ADDRESS: u32 = 37;
+    pub const CONTINUE: u32 = 38;
+    pub const RAISE_EXCEPTION: u32 = 39;
+    pub const CREATE_USER_PROCESS: u32 = 40;
+    pub const CONSOLE_CONTROL: u32 = 41;
+    pub const SET_INFORMATION_OBJECT: u32 = 42;
+    pub const OPEN_OBJECT: u32 = 43;
 }
 
 /// Código `NTSTATUS`.
@@ -33,11 +57,15 @@ pub struct Status(pub u32);
 
 impl Status {
     pub const SUCCESS: Self = Self(0);
+    pub const TIMEOUT: Self = Self(0x102);
+    pub const PENDING: Self = Self(0x103);
+    pub const OBJECT_NAME_EXISTS: Self = Self(0x4000_0000);
     pub const IMAGE_NOT_AT_BASE: Self = Self(0x4000_0003);
     pub const DATATYPE_MISALIGNMENT: Self = Self(0x8000_0002);
     pub const BREAKPOINT: Self = Self(0x8000_0003);
     pub const SINGLE_STEP: Self = Self(0x8000_0004);
     pub const NO_MORE_FILES: Self = Self(0x8000_0006);
+    pub const UNSUCCESSFUL: Self = Self(0xC000_0001);
     pub const NOT_IMPLEMENTED: Self = Self(0xC000_0002);
     pub const INVALID_INFO_CLASS: Self = Self(0xC000_0003);
     pub const INFO_LENGTH_MISMATCH: Self = Self(0xC000_0004);
@@ -60,6 +88,10 @@ impl Status {
     pub const SHARING_VIOLATION: Self = Self(0xC000_0043);
     pub const INVALID_PAGE_PROTECTION: Self = Self(0xC000_0045);
     pub const DELETE_PENDING: Self = Self(0xC000_0056);
+    pub const MUTANT_NOT_OWNED: Self = Self(0xC000_0046);
+    pub const PROCESS_IS_TERMINATING: Self = Self(0xC000_010A);
+    pub const SEMAPHORE_LIMIT_EXCEEDED: Self = Self(0xC000_0047);
+    pub const THREAD_IS_TERMINATING: Self = Self(0xC000_004B);
     pub const INVALID_IMAGE_FORMAT: Self = Self(0xC000_007B);
     pub const DISK_FULL: Self = Self(0xC000_007F);
     pub const ARRAY_BOUNDS_EXCEEDED: Self = Self(0xC000_008C);
@@ -69,6 +101,7 @@ impl Status {
     pub const PRIVILEGED_INSTRUCTION: Self = Self(0xC000_0096);
     pub const FILE_IS_A_DIRECTORY: Self = Self(0xC000_00BA);
     pub const NOT_SUPPORTED: Self = Self(0xC000_00BB);
+    pub const CONTROL_C_EXIT: Self = Self(0xC000_013A);
     pub const STACK_OVERFLOW: Self = Self(0xC000_00FD);
     pub const DIRECTORY_NOT_EMPTY: Self = Self(0xC000_0101);
     pub const FILE_CORRUPT: Self = Self(0xC000_0102);
@@ -94,8 +127,19 @@ impl Status {
     }
 }
 
+/// Tipos de objeto con nombre, para `OPEN_OBJECT`.
+pub mod object {
+    pub const EVENT: u32 = 0;
+    pub const MUTANT: u32 = 1;
+    pub const SEMAPHORE: u32 = 2;
+    /// Atributo de `ObjectAttributes`: lo reciben los procesos hijos.
+    pub const INHERIT: u32 = 2;
+}
+
 /// Seudoidentificador del proceso actual.
 pub const CURRENT_PROCESS: u64 = u64::MAX;
+/// Seudoidentificador del hilo actual.
+pub const CURRENT_THREAD: u64 = u64::MAX - 1;
 
 pub mod memory {
     pub const COMMIT: u32 = 0x1000;
@@ -109,6 +153,12 @@ pub mod memory {
     pub const EXECUTE: u32 = 0x10;
     pub const EXECUTE_READ: u32 = 0x20;
     pub const EXECUTE_READ_WRITE: u32 = 0x40;
+    pub const WRITE_COPY: u32 = 0x08;
+    pub const EXECUTE_WRITE_COPY: u32 = 0x80;
+
+    pub const FREE: u32 = 0x1_0000;
+    pub const PRIVATE: u32 = 0x2_0000;
+    pub const IMAGE: u32 = 0x100_0000;
 
     /// Atributo de sección: imagen ejecutable.
     pub const SEC_IMAGE: u32 = 0x0100_0000;
@@ -159,8 +209,14 @@ pub mod file {
     pub const STANDARD_INFORMATION: u32 = 5;
     pub const DISPOSITION_INFORMATION: u32 = 13;
     pub const POSITION_INFORMATION: u32 = 14;
+    /// Ruta sin la unidad: su longitud en bytes y el texto.
+    pub const NAME_INFORMATION: u32 = 9;
+    pub const RENAME_INFORMATION: u32 = 10;
+    /// Propia de mi-os: el número que identifica el archivo en su volumen.
+    pub const IDENTITY_INFORMATION: u32 = 1000;
     pub const END_OF_FILE_INFORMATION: u32 = 20;
-    /// Clase de volumen.
+    /// Clases de volumen.
+    pub const SIZE_INFORMATION: u32 = 3;
     pub const DEVICE_INFORMATION: u32 = 4;
 
     /// Posiciones especiales de `NtReadFile` y `NtWriteFile`.
@@ -168,6 +224,7 @@ pub mod file {
     pub const AT_CURRENT_POSITION: i64 = -2;
 
     pub const DEVICE_DISK: u32 = 0x07;
+    pub const DEVICE_PIPE: u32 = 0x11;
     pub const DEVICE_CONSOLE: u32 = 0x50;
 }
 
@@ -236,11 +293,153 @@ pub struct FileDirectoryInformation {
     pub name_length: u32,
 }
 
+/// `FILE_RENAME_INFORMATION`; detrás va la ruta nueva, en UTF-16.
+#[repr(C)]
+#[derive(Clone, Copy, Default)]
+pub struct FileRenameInformation {
+    pub replace: u32,
+    pub reserved: u32,
+    pub root: u64,
+    pub name_length: u32,
+}
+
+impl FileRenameInformation {
+    pub const NAME: usize = 20;
+}
+
+/// `FILE_FS_SIZE_INFORMATION`.
+#[repr(C)]
+#[derive(Clone, Copy, Default)]
+pub struct VolumeSizeInformation {
+    pub total: i64,
+    pub free: i64,
+    pub sectors_per_unit: u32,
+    pub sector_size: u32,
+}
+
 #[repr(C)]
 #[derive(Clone, Copy, Default)]
 pub struct DeviceInformation {
     pub device_type: u32,
     pub characteristics: u32,
+}
+
+#[repr(C)]
+#[derive(Clone, Copy, Default)]
+pub struct MemoryBasicInformation {
+    pub base: u64,
+    pub allocation_base: u64,
+    pub allocation_protection: u32,
+    pub partition: u32,
+    pub size: u64,
+    pub state: u32,
+    pub protection: u32,
+    pub kind: u32,
+    pub reserved: u32,
+}
+
+#[repr(C)]
+#[derive(Clone, Copy, Default)]
+pub struct ThreadBasicInformation {
+    pub exit_status: u64,
+    pub teb: u64,
+    pub process_id: u64,
+    pub thread_id: u64,
+    pub affinity: u64,
+    pub priority: u64,
+}
+
+#[repr(C)]
+#[derive(Clone, Copy, Default)]
+pub struct ProcessBasicInformation {
+    pub exit_status: u64,
+    pub peb: u64,
+    pub affinity: u64,
+    pub base_priority: u64,
+    pub process_id: u64,
+    pub parent_id: u64,
+}
+
+/// Código de salida de lo que sigue en marcha.
+pub const STILL_ACTIVE: Status = Status(0x103);
+
+/// `EXCEPTION_RECORD`.
+#[repr(C)]
+#[derive(Clone, Copy, Default)]
+pub struct ExceptionRecord {
+    pub code: u32,
+    pub flags: u32,
+    pub next: u64,
+    pub address: u64,
+    pub parameter_count: u32,
+    pub reserved: u32,
+    pub parameters: [u64; 15],
+}
+
+/// `CONTEXT`: todos los registros de un hilo.
+#[repr(C, align(16))]
+#[derive(Clone, Copy)]
+pub struct Context {
+    pub home: [u64; 6],
+    pub flags: u32,
+    pub mxcsr: u32,
+    pub cs: u16,
+    pub ds: u16,
+    pub es: u16,
+    pub fs: u16,
+    pub gs: u16,
+    pub ss: u16,
+    pub rflags: u32,
+    pub debug: [u64; 6],
+    /// RAX, RCX, RDX, RBX, RSP, RBP, RSI, RDI y de R8 a R15.
+    pub registers: [u64; 16],
+    pub rip: u64,
+    /// Registros x87 y SSE en el formato de `fxsave`.
+    pub float: [u8; 512],
+    pub vector: [u128; 26],
+    pub vector_control: u64,
+    pub debug_control: u64,
+    pub last_branch: [u64; 4],
+}
+
+impl Context {
+    /// Contexto completo: control, enteros, segmentos y coma flotante.
+    pub const FULL: u32 = 0x10_000F;
+    pub const RSP: usize = 4;
+}
+
+/// Lo que hay en la pila al entrar en el repartidor de excepciones: el contexto, la
+/// excepción y un marco como el que deja una interrupción.
+#[repr(C, align(16))]
+#[derive(Clone, Copy)]
+pub struct ExceptionFrame {
+    pub home: [u64; 4],
+    pub context: Context,
+    pub record: ExceptionRecord,
+    pub padding: u64,
+    pub rip: u64,
+    pub cs: u64,
+    pub rflags: u64,
+    pub rsp: u64,
+    pub ss: u64,
+    pub end: u64,
+}
+
+impl ExceptionFrame {
+    pub fn new(context: Context, record: ExceptionRecord) -> Self {
+        Self {
+            home: [0; 4],
+            context,
+            record,
+            padding: 0,
+            rip: context.rip,
+            cs: context.cs as u64,
+            rflags: context.rflags as u64,
+            rsp: context.registers[Context::RSP],
+            ss: context.ss as u64,
+            end: 0,
+        }
+    }
 }
 
 /// Bloque de entorno del hilo; en modo usuario, GS apunta a él.
@@ -261,6 +460,13 @@ pub struct Teb {
     pub last_error: u32,
 }
 
+impl Teb {
+    /// Las 64 primeras ranuras de `TlsAlloc` y, aparte, un puntero a las demás.
+    pub const TLS_SLOTS: usize = 0x1480;
+    pub const TLS_EXPANSION: usize = 0x1780;
+    pub const FLS_SLOTS: usize = 0x17C8;
+}
+
 /// Bloque de entorno del proceso.
 #[repr(C)]
 #[derive(Clone, Copy)]
@@ -272,6 +478,31 @@ pub struct Peb {
     pub parameters: *mut ProcessParameters,
     pub sub_system_data: u64,
     pub process_heap: u64,
+}
+
+impl Peb {
+    /// Subsistema del programa: 2 con ventanas, 3 de consola.
+    pub const SUBSYSTEM: u64 = 0x128;
+}
+
+/// Petición de `CREATE_USER_PROCESS`, propia de mi-os.
+#[repr(C)]
+#[derive(Clone, Copy)]
+pub struct NewProcess {
+    pub image_path: UnicodeString,
+    pub command_line: UnicodeString,
+    pub current_directory: UnicodeString,
+    pub environment: *const u16,
+    /// En unidades de 16 bits, con el nulo doble final.
+    pub environment_length: u64,
+    pub standard: [u64; 3],
+    pub inherit: u32,
+    pub suspended: u32,
+    /// Resultado.
+    pub process: u64,
+    pub thread: u64,
+    pub process_id: u64,
+    pub thread_id: u64,
 }
 
 #[repr(C)]
@@ -300,6 +531,14 @@ const _: () = {
     assert!(offset_of!(Teb, self_pointer) == 0x30);
     assert!(offset_of!(Teb, peb) == 0x60);
     assert!(offset_of!(Teb, last_error) == 0x68);
+    assert!(size_of::<Context>() == 0x4D0);
+    assert!(offset_of!(Context, registers) == 0x78);
+    assert!(offset_of!(Context, rip) == 0xF8);
+    assert!(offset_of!(Context, float) == 0x100);
+    assert!(size_of::<ExceptionRecord>() == 0x98);
+    // `ntdll` repite estas dos en ensamblador.
+    assert!(offset_of!(ExceptionFrame, record) == 0x4F0);
+    assert!(offset_of!(ExceptionFrame, rip) == 0x590);
     assert!(offset_of!(Peb, image_base) == 0x10);
     assert!(offset_of!(Peb, process_heap) == 0x30);
     assert!(offset_of!(ProcessParameters, standard_output) == 0x28);

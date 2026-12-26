@@ -3,7 +3,6 @@ use crate::{Bool, TRUE, check, error, fail};
 use comun::date::{Date, UNITS_PER_DAY, UNITS_PER_SECOND};
 
 const UNITS_PER_MS: i64 = 10_000;
-const INFINITE: u32 = u32::MAX;
 
 /// `SYSTEMTIME`.
 #[repr(C)]
@@ -19,20 +18,8 @@ pub struct SystemTime {
     milliseconds: u16,
 }
 
-#[unsafe(no_mangle)]
-pub extern "system" fn Sleep(ms: u32) {
-    let interval = -(ms as i64) * UNITS_PER_MS;
-    loop {
-        // SAFETY: el puntero es válido durante la llamada.
-        unsafe { NtDelayExecution(0, &interval) };
-        if ms != INFINITE {
-            break;
-        }
-    }
-}
-
 /// Unidades de 100 ns desde el arranque.
-fn uptime() -> i64 {
+pub fn uptime() -> i64 {
     let (mut counter, mut frequency) = (0, 1);
     // SAFETY: los punteros son válidos durante la llamada.
     unsafe { NtQueryPerformanceCounter(&mut counter, &mut frequency) };
@@ -60,7 +47,7 @@ pub unsafe extern "system" fn QueryPerformanceFrequency(frequency: *mut i64) -> 
     check(unsafe { NtQueryPerformanceCounter(&mut counter, frequency) })
 }
 
-fn now() -> i64 {
+pub fn now() -> i64 {
     let mut time = 0;
     // SAFETY: el puntero es válido durante la llamada.
     unsafe { NtQuerySystemTime(&mut time) };
@@ -71,6 +58,51 @@ fn now() -> i64 {
 #[unsafe(no_mangle)]
 pub unsafe extern "system" fn GetSystemTimeAsFileTime(time: *mut i64) {
     unsafe { time.write_unaligned(now()) };
+}
+
+#[unsafe(no_mangle)]
+pub unsafe extern "system" fn GetSystemTimePreciseAsFileTime(time: *mut i64) {
+    unsafe { time.write_unaligned(now()) };
+}
+
+#[unsafe(no_mangle)]
+pub unsafe extern "system" fn FileTimeToLocalFileTime(
+    source: *const i64,
+    target: *mut i64,
+) -> Bool {
+    unsafe { target.write_unaligned(source.read_unaligned()) };
+    TRUE
+}
+
+#[unsafe(no_mangle)]
+pub unsafe extern "system" fn LocalFileTimeToFileTime(
+    source: *const i64,
+    target: *mut i64,
+) -> Bool {
+    unsafe { target.write_unaligned(source.read_unaligned()) };
+    TRUE
+}
+
+#[unsafe(no_mangle)]
+pub unsafe extern "system" fn SystemTimeToTzSpecificLocalTime(
+    _zone: u64,
+    source: *const SystemTime,
+    target: *mut SystemTime,
+) -> Bool {
+    unsafe { *target = *source };
+    TRUE
+}
+
+#[unsafe(no_mangle)]
+pub unsafe extern "system" fn CompareFileTime(a: *const i64, b: *const i64) -> i32 {
+    unsafe { a.read_unaligned().cmp(&b.read_unaligned()) as i32 }
+}
+
+/// `TIME_ZONE_INFORMATION`: sin diferencia con la hora universal.
+#[unsafe(no_mangle)]
+pub unsafe extern "system" fn GetTimeZoneInformation(zone: *mut u8) -> u32 {
+    unsafe { zone.write_bytes(0, 172) };
+    0
 }
 
 fn to_system(units: i64) -> SystemTime {

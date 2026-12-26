@@ -40,6 +40,7 @@ pub struct Image {
     /// Relativo al inicio de la imagen; cero si no tiene.
     entry: u64,
     pub stack_size: u64,
+    pub subsystem: u16,
     /// Inicio y tamaño de las reubicaciones, si el archivo las conserva.
     relocations: Option<(usize, usize)>,
     sections: Vec<Section>,
@@ -170,6 +171,7 @@ impl Image {
             base_field,
             entry,
             stack_size: u64_at(file, optional + 72)?,
+            subsystem: u16_at(file, optional + 68)?,
             relocations,
             sections,
         })
@@ -207,6 +209,7 @@ impl Image {
             Err(_) if self.relocations.is_some() => (space.reserve(None, size)?.0, true),
             Err(error) => return Err(error),
         };
+        space.describe(base, memory::IMAGE, memory::EXECUTE_WRITE_COPY);
         self.place(space, base).inspect_err(|_| {
             // La reserva es de aquí mismo: liberarla no puede fallar.
             let _ = space.release(base);

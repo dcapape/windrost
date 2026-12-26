@@ -1,0 +1,508 @@
+use crate::native::*;
+use crate::text::{pointer, to_wide, wide};
+use crate::{Bool, FALSE, SetLastError, TRUE, check, error, fail};
+use comun::nt::{ObjectAttributes, Status, UnicodeString, object};
+use core::ptr;
+
+const INFINITE: u32 = u32::MAX;
+const WAIT_FAILED: u32 = u32::MAX;
+const UNITS_PER_MS: i64 = 10_000;
+
+/// `SECURITY_ATTRIBUTES`.
+#[repr(C)]
+pub struct Security {
+    length: u32,
+    descriptor: u64,
+    inherit: Bool,
+}
+
+pub unsafe fn inherits(security: *const Security) -> bool {
+    !security.is_null() && unsafe { (*security).inherit } != FALSE
+}
+
+/// Plazo para el núcleo. `None` es esperar siempre.
+pub fn timeout(ms: u32) -> Option<i64> {
+    (ms != INFINITE).then_some(-(ms as i64) * UNITS_PER_MS)
+}
+
+pub fn timeout_pointer(timeout: &Option<i64>) -> *const i64 {
+    timeout.as_ref().map_or(ptr::null(), |t| t)
+}
+
+fn wait_result(status: Status) -> u32 {
+    if status.is_success() {
+        status.0
+    } else {
+        check(status);
+        WAIT_FAILED
+    }
+}
+
+#[unsafe(no_mangle)]
+pub extern "system" fn WaitForSingleObjectEx(object: u64, ms: u32, alertable: Bool) -> u32 {
+    let timeout = timeout(ms);
+    // SAFETY: el puntero es válido durante la llamada.
+    let status =
+        unsafe { NtWaitForSingleObject(object, alertable as u8, timeout_pointer(&timeout)) };
+    wait_result(status)
+}
+
+#[unsafe(no_mangle)]
+pub extern "system" fn WaitForSingleObject(object: u64, ms: u32) -> u32 {
+    WaitForSingleObjectEx(object, ms, FALSE)
+}
+
+#[unsafe(no_mangle)]
+pub unsafe extern "system" fn WaitForMultipleObjectsEx(
+    count: u32,
+    objects: *const u64,
+    all: Bool,
+    ms: u32,
+    alertable: Bool,
+) -> u32 {
+    let timeout = timeout(ms);
+    wait_result(unsafe {
+        NtWaitForMultipleObjects(
+            count,
+            objects,
+            (all == FALSE) as u32,
+            alertable as u8,
+            timeout_pointer(&timeout),
+        )
+    })
+}
+
+#[unsafe(no_mangle)]
+pub unsafe extern "system" fn WaitForMultipleObjects(
+    count: u32,
+    objects: *const u64,
+    all: Bool,
+    ms: u32,
+) -> u32 {
+    unsafe { WaitForMultipleObjectsEx(count, objects, all, ms, FALSE) }
+}
+
+/// Crea o abre un objeto que puede tener nombre y anota si ya existía.
+unsafe fn named(
+    name: *const u16,
+    inherit: bool,
+    create: impl FnOnce(*mut u64, *const ObjectAttributes) -> Status,
+) -> u64 {
+    let text = unsafe { wide(name) };
+    // Todos los programas comparten la única sesión que hay.
+    let is_prefix = |prefix: &str| {
+        let mut units = prefix.encode_utf16();
+        text.len() >= prefix.len()
+            && text[..prefix.len()]
+                .iter()
+                .all(|&c| units.next() == Some(c))
+    };
+    let skip = ["Global\\", "Local\\"].into_iter().find(|p| is_prefix(p));
+    let text = &text[skip.map_or(0, str::len)..];
+    let string = UnicodeString {
+        length: text.len() as u16 * 2,
+        maximum_length: text.len() as u16 * 2,
+        buffer: text.as_ptr().cast_mut(),
+    };
+    let attributes = ObjectAttributes {
+        length: size_of::<ObjectAttributes>() as u32,
+        root_directory: 0,
+        object_name: if text.is_empty() {
+            ptr::null()
+        } else {
+            &string
+        },
+        attributes: if inherit { object::INHERIT } else { 0 },
+        security_descriptor: 0,
+        security_quality_of_service: 0,
+    };
+    let mut handle = 0;
+    let status = create(&mut handle, &attributes);
+    if check(status) == FALSE {
+        return 0;
+    }
+    SetLastError(match status {
+        Status::OBJECT_NAME_EXISTS => error::ALREADY_EXISTS,
+        _ => 0,
+    });
+    handle
+}
+
+#[unsafe(no_mangle)]
+pub unsafe extern "system" fn CreateEventW(
+    security: *const Security,
+    manual: Bool,
+    signaled: Bool,
+    name: *const u16,
+) -> u64 {
+    let kind = (manual == FALSE) as u32;
+    unsafe {
+        named(name, inherits(security), |handle, attributes| {
+            NtCreateEvent(handle, 0, attributes, kind, (signaled != 0) as u8)
+        })
+    }
+}
+
+#[unsafe(no_mangle)]
+pub unsafe extern "system" fn CreateEventA(
+    security: *const Security,
+    manual: Bool,
+    signaled: Bool,
+    name: *const u8,
+) -> u64 {
+    unsafe { CreateEventW(security, manual, signaled, pointer(&to_wide(name))) }
+}
+
+#[unsafe(no_mangle)]
+pub unsafe extern "system" fn CreateEventExW(
+    security: *const Security,
+    name: *const u16,
+    flags: u32,
+    _access: u32,
+) -> u64 {
+    unsafe { CreateEventW(security, flags as i32 & 1, flags as i32 & 2, name) }
+}
+
+#[unsafe(no_mangle)]
+pub extern "system" fn SetEvent(event: u64) -> Bool {
+    // SAFETY: si el identificador no es válido, el núcleo lo rechaza.
+    check(unsafe { NtSetEvent(event, ptr::null_mut()) })
+}
+
+#[unsafe(no_mangle)]
+pub extern "system" fn ResetEvent(event: u64) -> Bool {
+    // SAFETY: igual que arriba.
+    check(unsafe { NtResetEvent(event, ptr::null_mut()) })
+}
+
+#[unsafe(no_mangle)]
+pub unsafe extern "system" fn CreateMutexW(
+    security: *const Security,
+    owned: Bool,
+    name: *const u16,
+) -> u64 {
+    unsafe {
+        named(name, inherits(security), |handle, attributes| {
+            NtCreateMutant(handle, 0, attributes, (owned != 0) as u8)
+        })
+    }
+}
+
+#[unsafe(no_mangle)]
+pub unsafe extern "system" fn CreateMutexA(
+    security: *const Security,
+    owned: Bool,
+    name: *const u8,
+) -> u64 {
+    unsafe { CreateMutexW(security, owned, pointer(&to_wide(name))) }
+}
+
+#[unsafe(no_mangle)]
+pub unsafe extern "system" fn CreateMutexExW(
+    security: *const Security,
+    name: *const u16,
+    flags: u32,
+    _access: u32,
+) -> u64 {
+    unsafe { CreateMutexW(security, flags as i32 & 1, name) }
+}
+
+#[unsafe(no_mangle)]
+pub extern "system" fn ReleaseMutex(mutex: u64) -> Bool {
+    // SAFETY: igual que arriba.
+    check(unsafe { NtReleaseMutant(mutex, ptr::null_mut()) })
+}
+
+#[unsafe(no_mangle)]
+pub unsafe extern "system" fn CreateSemaphoreW(
+    security: *const Security,
+    count: i32,
+    maximum: i32,
+    name: *const u16,
+) -> u64 {
+    unsafe {
+        named(name, inherits(security), |handle, attributes| {
+            NtCreateSemaphore(handle, 0, attributes, count, maximum)
+        })
+    }
+}
+
+#[unsafe(no_mangle)]
+pub unsafe extern "system" fn CreateSemaphoreA(
+    security: *const Security,
+    count: i32,
+    maximum: i32,
+    name: *const u8,
+) -> u64 {
+    unsafe { CreateSemaphoreW(security, count, maximum, pointer(&to_wide(name))) }
+}
+
+#[unsafe(no_mangle)]
+pub unsafe extern "system" fn CreateSemaphoreExW(
+    security: *const Security,
+    count: i32,
+    maximum: i32,
+    name: *const u16,
+    _flags: u32,
+    _access: u32,
+) -> u64 {
+    unsafe { CreateSemaphoreW(security, count, maximum, name) }
+}
+
+#[unsafe(no_mangle)]
+pub unsafe extern "system" fn ReleaseSemaphore(
+    semaphore: u64,
+    count: i32,
+    before: *mut i32,
+) -> Bool {
+    check(unsafe { NtReleaseSemaphore(semaphore, count, before) })
+}
+
+unsafe fn open(name: *const u16, inherit: Bool, kind: u32) -> u64 {
+    if unsafe { wide(name) }.is_empty() {
+        fail(error::INVALID_PARAMETER);
+        return 0;
+    }
+    unsafe {
+        named(name, inherit != 0, |handle, attributes| {
+            NtOpenNamedObject(handle, 0, attributes, kind)
+        })
+    }
+}
+
+#[unsafe(no_mangle)]
+pub unsafe extern "system" fn OpenEventW(_access: u32, inherit: Bool, name: *const u16) -> u64 {
+    unsafe { open(name, inherit, object::EVENT) }
+}
+
+#[unsafe(no_mangle)]
+pub unsafe extern "system" fn OpenEventA(access: u32, inherit: Bool, name: *const u8) -> u64 {
+    unsafe { OpenEventW(access, inherit, pointer(&to_wide(name))) }
+}
+
+#[unsafe(no_mangle)]
+pub unsafe extern "system" fn OpenMutexW(_access: u32, inherit: Bool, name: *const u16) -> u64 {
+    unsafe { open(name, inherit, object::MUTANT) }
+}
+
+#[unsafe(no_mangle)]
+pub unsafe extern "system" fn OpenMutexA(access: u32, inherit: Bool, name: *const u8) -> u64 {
+    unsafe { OpenMutexW(access, inherit, pointer(&to_wide(name))) }
+}
+
+#[unsafe(no_mangle)]
+pub unsafe extern "system" fn OpenSemaphoreW(_access: u32, inherit: Bool, name: *const u16) -> u64 {
+    unsafe { open(name, inherit, object::SEMAPHORE) }
+}
+
+#[unsafe(no_mangle)]
+pub unsafe extern "system" fn InitializeCriticalSection(section: u64) {
+    unsafe { RtlInitializeCriticalSection(section) };
+}
+
+#[unsafe(no_mangle)]
+pub unsafe extern "system" fn InitializeCriticalSectionAndSpinCount(section: u64, _: u32) -> Bool {
+    unsafe { RtlInitializeCriticalSection(section) };
+    TRUE
+}
+
+#[unsafe(no_mangle)]
+pub unsafe extern "system" fn InitializeCriticalSectionEx(section: u64, _: u32, _: u32) -> Bool {
+    unsafe { RtlInitializeCriticalSection(section) };
+    TRUE
+}
+
+#[unsafe(no_mangle)]
+pub extern "system" fn SetCriticalSectionSpinCount(_section: u64, _count: u32) -> u32 {
+    0
+}
+
+/// Funciones que solo cambian de nombre respecto a las de `ntdll`.
+macro_rules! forward {
+    ($($name:ident($($arg:ident: $kind:ty),*) $(-> $result:ty)? = $native:ident;)*) => { $(
+        #[unsafe(no_mangle)]
+        pub unsafe extern "system" fn $name($($arg: $kind),*) $(-> $result)? {
+            unsafe { $native($($arg),*) $(as $result)? }
+        }
+    )* };
+}
+
+forward! {
+    TryEnterCriticalSection(section: u64) -> Bool = RtlTryEnterCriticalSection;
+    InitializeSRWLock(lock: u64) = RtlInitializeSRWLock;
+    AcquireSRWLockExclusive(lock: u64) = RtlAcquireSRWLockExclusive;
+    TryAcquireSRWLockExclusive(lock: u64) -> u8 = RtlTryAcquireSRWLockExclusive;
+    ReleaseSRWLockExclusive(lock: u64) = RtlReleaseSRWLockExclusive;
+    AcquireSRWLockShared(lock: u64) = RtlAcquireSRWLockShared;
+    TryAcquireSRWLockShared(lock: u64) -> u8 = RtlTryAcquireSRWLockShared;
+    ReleaseSRWLockShared(lock: u64) = RtlReleaseSRWLockShared;
+    InitializeConditionVariable(variable: u64) = RtlInitializeConditionVariable;
+    WakeConditionVariable(variable: u64) = RtlWakeConditionVariable;
+    WakeAllConditionVariable(variable: u64) = RtlWakeAllConditionVariable;
+    WakeByAddressSingle(address: u64) = RtlWakeAddressSingle;
+    WakeByAddressAll(address: u64) = RtlWakeAddressAll;
+}
+
+#[unsafe(no_mangle)]
+pub unsafe extern "system" fn EnterCriticalSection(section: u64) {
+    unsafe { RtlEnterCriticalSection(section) };
+}
+
+#[unsafe(no_mangle)]
+pub unsafe extern "system" fn LeaveCriticalSection(section: u64) {
+    unsafe { RtlLeaveCriticalSection(section) };
+}
+
+#[unsafe(no_mangle)]
+pub unsafe extern "system" fn DeleteCriticalSection(section: u64) {
+    unsafe { RtlDeleteCriticalSection(section) };
+}
+
+/// Un plazo vencido es un éxito para `ntdll`, pero un error para Win32.
+fn timed(status: Status) -> Bool {
+    if status == Status::TIMEOUT {
+        return fail(error::TIMEOUT);
+    }
+    check(status)
+}
+
+#[unsafe(no_mangle)]
+pub unsafe extern "system" fn SleepConditionVariableCS(
+    variable: u64,
+    section: u64,
+    ms: u32,
+) -> Bool {
+    let timeout = timeout(ms);
+    timed(unsafe { RtlSleepConditionVariableCS(variable, section, timeout_pointer(&timeout)) })
+}
+
+#[unsafe(no_mangle)]
+pub unsafe extern "system" fn SleepConditionVariableSRW(
+    variable: u64,
+    lock: u64,
+    ms: u32,
+    flags: u32,
+) -> Bool {
+    let timeout = timeout(ms);
+    let timeout = timeout_pointer(&timeout);
+    timed(unsafe { RtlSleepConditionVariableSRW(variable, lock, timeout, flags) })
+}
+
+#[unsafe(no_mangle)]
+pub unsafe extern "system" fn WaitOnAddress(
+    address: u64,
+    undesired: u64,
+    size: usize,
+    ms: u32,
+) -> Bool {
+    let timeout = timeout(ms);
+    timed(unsafe { RtlWaitOnAddress(address, undesired, size, timeout_pointer(&timeout)) })
+}
+
+#[unsafe(no_mangle)]
+pub unsafe extern "system" fn InitOnceInitialize(once: *mut u64) {
+    unsafe { *once = 0 };
+}
+
+#[unsafe(no_mangle)]
+pub unsafe extern "system" fn InitOnceExecuteOnce(
+    once: u64,
+    function: u64,
+    parameter: u64,
+    context: u64,
+) -> Bool {
+    unsafe { RtlRunOnceExecuteOnce(once, function, parameter, context) }.is_success() as Bool
+}
+
+#[unsafe(no_mangle)]
+pub unsafe extern "system" fn InitOnceBeginInitialize(
+    once: u64,
+    flags: u32,
+    pending: *mut Bool,
+    context: u64,
+) -> Bool {
+    let status = unsafe { RtlRunOnceBeginInitialize(once, flags, context) };
+    unsafe { *pending = (status == Status::PENDING) as Bool };
+    check(status)
+}
+
+#[unsafe(no_mangle)]
+pub unsafe extern "system" fn InitOnceComplete(once: u64, flags: u32, context: u64) -> Bool {
+    check(unsafe { RtlRunOnceComplete(once, flags, context) })
+}
+
+// Temporizadores: un hilo no puede esperar por ellos todavía. Los programas que
+// prueban a crear uno saben arreglarse sin él.
+#[unsafe(no_mangle)]
+pub extern "system" fn CreateWaitableTimerExW(_: u64, _: u64, _: u32, _: u32) -> u64 {
+    fail(error::NOT_SUPPORTED);
+    0
+}
+
+#[unsafe(no_mangle)]
+pub extern "system" fn CreateWaitableTimerW(_: u64, _: Bool, _: u64) -> u64 {
+    fail(error::NOT_SUPPORTED);
+    0
+}
+
+/// `SLIST_HEADER`: una pila de elementos enlazados.
+#[repr(C, align(16))]
+pub struct ListHeader {
+    lock: u64,
+    first: *mut *mut u8,
+}
+
+#[unsafe(no_mangle)]
+pub unsafe extern "system" fn InitializeSListHead(list: *mut ListHeader) {
+    unsafe {
+        list.write(ListHeader {
+            lock: 0,
+            first: ptr::null_mut(),
+        })
+    };
+}
+
+unsafe fn change_list(
+    list: *mut ListHeader,
+    change: impl FnOnce(*mut *mut u8) -> *mut *mut u8,
+) -> *mut *mut u8 {
+    unsafe {
+        let lock = &raw mut (*list).lock as u64;
+        RtlAcquireSRWLockExclusive(lock);
+        let before = (*list).first;
+        (*list).first = change(before);
+        RtlReleaseSRWLockExclusive(lock);
+        before
+    }
+}
+
+#[unsafe(no_mangle)]
+pub unsafe extern "system" fn InterlockedPushEntrySList(
+    list: *mut ListHeader,
+    entry: *mut *mut u8,
+) -> *mut *mut u8 {
+    unsafe {
+        change_list(list, |first| {
+            *entry = first.cast();
+            entry
+        })
+    }
+}
+
+#[unsafe(no_mangle)]
+pub unsafe extern "system" fn InterlockedPopEntrySList(list: *mut ListHeader) -> *mut *mut u8 {
+    unsafe {
+        change_list(list, |first| {
+            if first.is_null() {
+                first
+            } else {
+                (*first).cast()
+            }
+        })
+    }
+}
+
+#[unsafe(no_mangle)]
+pub unsafe extern "system" fn InterlockedFlushSList(list: *mut ListHeader) -> *mut *mut u8 {
+    unsafe { change_list(list, |_| ptr::null_mut()) }
+}

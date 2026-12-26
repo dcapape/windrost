@@ -1,0 +1,117 @@
+use crate::Bool;
+use crate::native::*;
+use comun::nt::{Context, ExceptionRecord};
+use core::arch::global_asm;
+
+const MAX_PARAMETERS: u32 = 15;
+
+#[unsafe(no_mangle)]
+pub unsafe extern "system" fn RaiseException(
+    code: u32,
+    flags: u32,
+    count: u32,
+    parameters: *const u64,
+) {
+    let mut record = ExceptionRecord {
+        code,
+        flags: flags & 1,
+        ..ExceptionRecord::default()
+    };
+    if !parameters.is_null() {
+        record.parameter_count = count.min(MAX_PARAMETERS);
+        let count = record.parameter_count as usize;
+        let source = unsafe { core::slice::from_raw_parts(parameters, count) };
+        record.parameters[..count].copy_from_slice(source);
+    }
+    unsafe { RtlRaiseException(&mut record) };
+}
+
+#[unsafe(no_mangle)]
+pub extern "system" fn SetUnhandledExceptionFilter(filter: u64) -> u64 {
+    // SAFETY: no tiene requisitos.
+    unsafe { RtlSetUnhandledExceptionFilter(filter) }
+}
+
+/// Lo que haría Windows sin filtro: dejar que el proceso termine.
+#[unsafe(no_mangle)]
+pub extern "system" fn UnhandledExceptionFilter(_pointers: u64) -> i32 {
+    0
+}
+
+#[unsafe(no_mangle)]
+pub extern "system" fn AddVectoredExceptionHandler(first: u32, handler: u64) -> u64 {
+    // SAFETY: no tiene requisitos.
+    unsafe { RtlAddVectoredExceptionHandler(first, handler) }
+}
+
+#[unsafe(no_mangle)]
+pub extern "system" fn RemoveVectoredExceptionHandler(handler: u64) -> u32 {
+    // SAFETY: no tiene requisitos.
+    unsafe { RtlRemoveVectoredExceptionHandler(handler) }
+}
+
+// Estas dependen de quién las llama, así que no pueden pasar por otra función: la
+// tabla de exportaciones remite a las de `ntdll`.
+macro_rules! forward {
+    ($($name:literal)*) => {
+        global_asm!(
+            ".section .drectve,\"yn\"",
+            $(concat!(".ascii \" -export:", $name, "=ntdll.", $name, "\""),)*
+            ".text",
+        );
+    };
+}
+
+forward!("RtlCaptureContext" "RtlUnwindEx" "RtlUnwind" "RtlRestoreContext" "RtlVirtualUnwind"
+    "RtlLookupFunctionEntry" "RtlAddFunctionTable" "RtlDeleteFunctionTable" "RtlPcToFileHeader"
+    "__C_specific_handler");
+
+#[unsafe(no_mangle)]
+pub extern "system" fn IsDebuggerPresent() -> Bool {
+    0
+}
+
+#[unsafe(no_mangle)]
+pub unsafe extern "system" fn OutputDebugStringW(_text: *const u16) {}
+
+#[unsafe(no_mangle)]
+pub unsafe extern "system" fn OutputDebugStringA(_text: *const u8) {}
+
+#[unsafe(no_mangle)]
+pub extern "system" fn DebugBreak() {
+    // SAFETY: provoca una excepción, que es lo que se pide.
+    unsafe { core::arch::asm!("int3") };
+}
+
+#[unsafe(no_mangle)]
+pub unsafe extern "system" fn RaiseFailFastException(
+    _record: *const ExceptionRecord,
+    _context: *const Context,
+    _flags: u32,
+) -> ! {
+    // SAFETY: es la forma de Windows de terminar en el acto (`__fastfail`).
+    unsafe { core::arch::asm!("int 0x29", in("ecx") 7, options(noreturn)) }
+}
+
+#[unsafe(no_mangle)]
+pub extern "system" fn EncodePointer(pointer: u64) -> u64 {
+    pointer
+}
+
+#[unsafe(no_mangle)]
+pub extern "system" fn DecodePointer(pointer: u64) -> u64 {
+    pointer
+}
+
+#[unsafe(no_mangle)]
+pub unsafe extern "system" fn RtlCaptureStackBackTrace(
+    _skip: u32,
+    _count: u32,
+    _frames: *mut u64,
+    hash: *mut u32,
+) -> u16 {
+    if !hash.is_null() {
+        unsafe { *hash = 0 };
+    }
+    0
+}

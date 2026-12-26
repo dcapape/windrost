@@ -1,0 +1,240 @@
+//! Objetos por los que un hilo puede esperar y la espera en sí, como en NT:
+//! sucesos, exclusiones mutuas, semáforos y el final de hilos y procesos.
+
+use crate::process::UserThread;
+use crate::scheduler::{self, WaitFor};
+use crate::sync::SpinLock;
+use alloc::sync::Arc;
+use alloc::vec::Vec;
+use comun::nt::Status;
+use core::sync::atomic::{AtomicBool, AtomicI32, AtomicU32, AtomicU64, Ordering::Relaxed};
+
+/// Protege el estado de todos los objetos: esperar por varios a la vez exige
+/// verlos en un mismo instante.
+static DISPATCHER: SpinLock<()> = SpinLock::new(());
+
+pub struct Event {
+    signaled: AtomicBool,
+    /// Sigue activo hasta que alguien lo apague; si no, lo apaga quien lo espera.
+    manual: bool,
+}
+
+pub struct Mutant {
+    /// Identificador del hilo que lo tiene, o cero.
+    owner: AtomicU64,
+    recursion: AtomicU32,
+    abandoned: AtomicBool,
+}
+
+pub struct Semaphore {
+    count: AtomicI32,
+    maximum: i32,
+}
+
+/// Algo por lo que se puede esperar.
+#[derive(Clone)]
+pub enum Waitable {
+    Event(Arc<Event>),
+    Mutant(Arc<Mutant>),
+    Semaphore(Arc<Semaphore>),
+    Thread(Arc<UserThread>),
+    Process(Arc<crate::process::Process>),
+    ConsoleInput,
+    /// Los archivos: toda operación acaba antes de volver.
+    Always,
+}
+
+fn key_of<T: ?Sized>(object: &T) -> usize {
+    (&raw const *object).cast::<u8>() as usize
+}
+
+impl Event {
+    pub fn new(manual: bool, signaled: bool) -> Self {
+        Self {
+            signaled: AtomicBool::new(signaled),
+            manual,
+        }
+    }
+
+    /// Cambia el estado y devuelve el anterior.
+    pub fn set(&self, signaled: bool) -> bool {
+        let before = {
+            let _guard = DISPATCHER.lock();
+            self.signaled.swap(signaled, Relaxed)
+        };
+        if signaled {
+            scheduler::wake(key_of(self));
+        }
+        before
+    }
+}
+
+impl Mutant {
+    pub fn new(owner: Option<&Arc<UserThread>>) -> Arc<Self> {
+        let mutant = Arc::new(Self {
+            owner: AtomicU64::new(0),
+            recursion: AtomicU32::new(0),
+            abandoned: AtomicBool::new(false),
+        });
+        if let Some(thread) = owner {
+            mutant.acquire(thread);
+        }
+        mutant
+    }
+
+    fn acquire(self: &Arc<Self>, thread: &Arc<UserThread>) {
+        if self.owner.swap(thread.id, Relaxed) == 0 {
+            thread.mutants.lock().push(self.clone());
+        }
+        self.recursion.fetch_add(1, Relaxed);
+    }
+
+    /// Lo suelta una vez y devuelve cuántas veces estaba tomado.
+    pub fn release(self: &Arc<Self>, thread: &UserThread) -> Result<u32, Status> {
+        let before = {
+            let _guard = DISPATCHER.lock();
+            if self.owner.load(Relaxed) != thread.id {
+                return Err(Status::MUTANT_NOT_OWNED);
+            }
+            let before = self.recursion.fetch_sub(1, Relaxed);
+            if before == 1 {
+                self.owner.store(0, Relaxed);
+                thread.mutants.lock().retain(|m| !Arc::ptr_eq(m, self));
+            }
+            before
+        };
+        if before == 1 {
+            scheduler::wake(key_of(&**self));
+        }
+        Ok(before)
+    }
+
+    /// Su dueño ha terminado sin soltarlo.
+    pub fn abandon(&self) {
+        {
+            let _guard = DISPATCHER.lock();
+            self.owner.store(0, Relaxed);
+            self.recursion.store(0, Relaxed);
+            self.abandoned.store(true, Relaxed);
+        }
+        scheduler::wake(key_of(self));
+    }
+}
+
+impl Semaphore {
+    pub fn new(count: i32, maximum: i32) -> Result<Self, Status> {
+        if maximum <= 0 || !(0..=maximum).contains(&count) {
+            return Err(Status::INVALID_PARAMETER);
+        }
+        Ok(Self {
+            count: AtomicI32::new(count),
+            maximum,
+        })
+    }
+
+    /// Suma al contador y devuelve el valor anterior.
+    pub fn release(&self, count: i32) -> Result<i32, Status> {
+        let before = {
+            let _guard = DISPATCHER.lock();
+            let before = self.count.load(Relaxed);
+            if count <= 0 || count > self.maximum - before {
+                return Err(Status::SEMAPHORE_LIMIT_EXCEEDED);
+            }
+            self.count.store(before + count, Relaxed);
+            before
+        };
+        scheduler::wake(key_of(self));
+        Ok(before)
+    }
+}
+
+impl Waitable {
+    /// Clave con la que se despierta a quien espera por este objeto.
+    fn key(&self) -> usize {
+        match self {
+            Self::Event(event) => key_of(&**event),
+            Self::Mutant(mutant) => key_of(&**mutant),
+            Self::Semaphore(semaphore) => key_of(&**semaphore),
+            Self::Thread(thread) => thread.exit_key(),
+            Self::Process(process) => process.exit_key(),
+            Self::ConsoleInput => crate::keyboard::wait_key(),
+            Self::Always => 0,
+        }
+    }
+
+    fn is_signaled(&self, thread: &UserThread) -> bool {
+        match self {
+            Self::Event(event) => event.signaled.load(Relaxed),
+            Self::Mutant(mutant) => {
+                let owner = mutant.owner.load(Relaxed);
+                owner == 0 || owner == thread.id
+            }
+            Self::Semaphore(semaphore) => semaphore.count.load(Relaxed) > 0,
+            Self::Thread(thread) => thread.has_exited(),
+            Self::Process(process) => process.has_ended(),
+            Self::ConsoleInput => crate::keyboard::has_input(),
+            Self::Always => true,
+        }
+    }
+
+    /// Efecto de que una espera termine por este objeto. Devuelve si estaba
+    /// abandonado.
+    fn consume(&self, thread: &Arc<UserThread>) -> bool {
+        match self {
+            Self::Event(event) if !event.manual => event.signaled.store(false, Relaxed),
+            Self::Mutant(mutant) => {
+                mutant.acquire(thread);
+                return mutant.abandoned.swap(false, Relaxed);
+            }
+            Self::Semaphore(semaphore) => {
+                semaphore.count.fetch_sub(1, Relaxed);
+            }
+            _ => {}
+        }
+        false
+    }
+}
+
+/// Espera a uno de los objetos o a todos. `until` es el tic en el que se rinde.
+pub fn wait(
+    thread: &Arc<UserThread>,
+    objects: &[Waitable],
+    all: bool,
+    until: Option<u64>,
+) -> Status {
+    const ABANDONED: u32 = 0x80;
+    let keys: Vec<usize> = objects.iter().map(Waitable::key).collect();
+    let ready = || {
+        let mut signaled = objects.iter().map(|object| object.is_signaled(thread));
+        if all {
+            signaled.all(|s| s)
+        } else {
+            signaled.any(|s| s)
+        }
+    };
+    loop {
+        {
+            let _guard = DISPATCHER.lock();
+            if ready() {
+                let first = objects.iter().position(|o| o.is_signaled(thread));
+                let index = if all { 0 } else { first.unwrap_or(0) };
+                let taken = if all {
+                    objects
+                } else {
+                    &objects[index..=index]
+                };
+                let abandoned = taken.iter().fold(false, |any, o| o.consume(thread) | any);
+                return Status(index as u32 + if abandoned { ABANDONED } else { 0 });
+            }
+        }
+        if thread.is_doomed() {
+            return Status::THREAD_IS_TERMINATING;
+        }
+        if until.is_some_and(|until| scheduler::ticks() >= until) {
+            return Status::TIMEOUT;
+        }
+        scheduler::block(WaitFor::Any(&raw const *keys), until, || {
+            !ready() && !thread.is_doomed()
+        });
+    }
+}

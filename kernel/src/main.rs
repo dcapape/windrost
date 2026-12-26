@@ -5,8 +5,10 @@ extern crate alloc;
 
 mod arch;
 mod console;
+mod exception;
 mod font;
 mod fs;
+mod keyboard;
 mod limine;
 mod memory;
 mod object;
@@ -19,6 +21,7 @@ mod sync;
 mod syscall;
 mod tests;
 mod time;
+mod wait;
 
 use arch::{apic, cpu, gdt, interrupts};
 use comun::nt::Status;

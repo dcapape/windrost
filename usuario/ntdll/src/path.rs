@@ -2,6 +2,7 @@
 //! puntos y las barras normales se resuelven aquí, como en NT.
 
 use crate::peb;
+use crate::sync::Lock;
 use alloc::vec::Vec;
 use comun::nt::{Status, UnicodeString};
 use core::slice;
@@ -33,14 +34,18 @@ fn is_separator(c: u16) -> bool {
     c == SEPARATOR || c == b'/' as u16
 }
 
-fn current_directory() -> &'static mut UnicodeString {
-    // SAFETY: el núcleo rellena los parámetros, y el proceso tiene un solo hilo.
-    unsafe { &mut (*(*peb()).parameters).current_directory }
+/// Protege la carpeta actual, que está en los parámetros del proceso.
+static DIRECTORY: Lock<()> = Lock::new(());
+
+fn current_directory() -> Vec<u16> {
+    let _guard = DIRECTORY.lock();
+    // SAFETY: el núcleo rellena los parámetros.
+    unsafe { units(&(*(*peb()).parameters).current_directory).to_vec() }
 }
 
 /// Convierte una ruta cualquiera en otra completa, como `C:\carpeta\archivo`.
 fn full_path(path: &[u16]) -> Vec<u16> {
-    let current = units(current_directory());
+    let current = current_directory();
     let has_drive = path.len() >= 2 && path[1] == COLON;
     let (drive, rest) = if has_drive {
         path.split_at(2)
@@ -179,7 +184,7 @@ pub unsafe extern "system" fn RtlDosPathNameToNtPathName_U(
 
 #[unsafe(no_mangle)]
 pub unsafe extern "system" fn RtlGetCurrentDirectory_U(size: u32, buffer: *mut u16) -> u32 {
-    let directory = units(current_directory());
+    let directory = current_directory();
     // Sin la barra final, salvo en la raíz.
     let trimmed = if directory.len() > 3 {
         directory.len() - 1
@@ -196,7 +201,9 @@ pub unsafe extern "system" fn RtlSetCurrentDirectory_U(path: *const UnicodeStrin
     if full.last() != Some(&SEPARATOR) {
         full.push(SEPARATOR);
     }
-    let current = current_directory();
+    let _guard = DIRECTORY.lock();
+    // SAFETY: el núcleo rellena los parámetros.
+    let current = unsafe { &mut (*(*peb()).parameters).current_directory };
     if (full.len() + 1) * 2 > current.maximum_length as usize {
         return Status::OBJECT_NAME_INVALID;
     }

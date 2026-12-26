@@ -36,6 +36,12 @@ pub struct Location {
     index: u32,
 }
 
+impl Location {
+    pub fn number(self) -> u64 {
+        (self.directory as u64) << 32 | self.index as u64
+    }
+}
+
 #[derive(Clone, Debug)]
 pub struct Entry {
     pub name: String,
@@ -287,6 +293,11 @@ impl Volume {
     /// Deja de usar el volumen y devuelve el disco.
     pub fn unmount(self) -> Disk {
         self.disk
+    }
+
+    /// Grupos que tiene y sectores de cada uno.
+    pub fn geometry(&self) -> (u32, u32) {
+        (self.cluster_count, self.sectors_per_cluster)
     }
 
     pub fn capacity(&self) -> u64 {
@@ -694,6 +705,78 @@ impl Volume {
         if !is_valid_name(name) {
             return Err(Status::OBJECT_NAME_INVALID);
         }
+        let now = time::now();
+        let mut entry = Entry {
+            name: name.into(),
+            attributes,
+            size: 0,
+            created: now,
+            modified: now,
+            location: parent.location,
+            first: 0,
+            long_entries: 0,
+        };
+        if attributes & DIRECTORY != 0 {
+            entry.first = self.allocate_zeroed(None)?;
+            let dots = Self::dots(&entry, parent);
+            self.write_range(&[entry.first], 0, &dots)?;
+        }
+        let first = entry.first;
+        let result = self.link(parent, entry);
+        if result.is_err() {
+            self.free_chain(first)?;
+        }
+        result
+    }
+
+    /// Las dos primeras entradas de una carpeta: ella misma y la superior.
+    fn dots(entry: &Entry, parent: &Entry) -> [u8; ENTRY * 2] {
+        // Para «..», la carpeta raíz se indica con un cero.
+        let parent_cluster = if Self::is_root(parent) {
+            0
+        } else {
+            parent.first
+        };
+        let mut dots = [0; ENTRY * 2];
+        for (raw, (name, cluster)) in dots.as_chunks_mut::<ENTRY>().0.iter_mut().zip([
+            (b".          ", entry.first),
+            (b"..         ", parent_cluster),
+        ]) {
+            raw[..11].copy_from_slice(name);
+            let entry = Entry {
+                attributes: DIRECTORY,
+                size: 0,
+                first: cluster,
+                ..entry.clone()
+            };
+            encode_entry(raw, &entry);
+        }
+        dots
+    }
+
+    /// Cambia un archivo de nombre o de carpeta. El nombre nuevo no debe existir,
+    /// salvo que sea el suyo con otras mayúsculas.
+    pub fn rename(&mut self, entry: &Entry, parent: &Entry, name: &str) -> Result<Entry> {
+        if !is_valid_name(name) {
+            return Err(Status::OBJECT_NAME_INVALID);
+        }
+        // Primero se crea la entrada nueva: si algo falla, no se pierde nada.
+        let renamed = Entry {
+            name: name.into(),
+            ..entry.clone()
+        };
+        let renamed = self.link(parent, renamed)?;
+        if entry.is_directory() && entry.location.directory != parent.first {
+            let dots = Self::dots(&renamed, parent);
+            self.write_range(&[entry.first], 0, &dots)?;
+        }
+        self.unlink(entry)?;
+        Ok(renamed)
+    }
+
+    /// Apunta en una carpeta un archivo que ya tiene sus datos.
+    fn link(&mut self, parent: &Entry, mut entry: Entry) -> Result<Entry> {
+        let name = entry.name.as_str();
         let (mut chain, mut data) = self.read_directory(parent.first)?;
         let used: Vec<[u8; 11]> = data
             .as_chunks::<ENTRY>()
@@ -733,44 +816,11 @@ impl Volume {
             data.resize(data.len() + self.cluster_size(), 0);
         }
 
-        let now = time::now();
-        let mut entry = Entry {
-            name: name.into(),
-            attributes,
-            size: 0,
-            created: now,
-            modified: now,
-            location: Location {
-                directory: parent.first,
-                index: (start + long_entries) as u32,
-            },
-            first: 0,
-            long_entries: long_entries as u32,
+        entry.location = Location {
+            directory: parent.first,
+            index: (start + long_entries) as u32,
         };
-        if attributes & DIRECTORY != 0 {
-            entry.first = self.allocate_zeroed(None)?;
-            // Para «..», la carpeta raíz se indica con un cero.
-            let parent_cluster = if Self::is_root(parent) {
-                0
-            } else {
-                parent.first
-            };
-            let mut dots = [0; ENTRY * 2];
-            for (raw, (name, cluster)) in dots.as_chunks_mut::<ENTRY>().0.iter_mut().zip([
-                (b".          ", entry.first),
-                (b"..         ", parent_cluster),
-            ]) {
-                raw[..11].copy_from_slice(name);
-                encode_entry(
-                    raw,
-                    &Entry {
-                        first: cluster,
-                        ..entry.clone()
-                    },
-                );
-            }
-            self.write_range(&[entry.first], 0, &dots)?;
-        }
+        entry.long_entries = long_entries as u32;
 
         let mut raw = alloc::vec![0; needed * ENTRY];
         let checksum = short_checksum(&short);
@@ -821,13 +871,19 @@ impl Volume {
 
     /// Borra un archivo, o una carpeta que ya esté vacía.
     pub fn remove(&mut self, entry: &Entry) -> Result {
+        self.unlink(entry)?;
+        self.free_chain(entry.first)?;
+        self.sync_fat()
+    }
+
+    /// Quita un archivo de su carpeta, sin tocar sus datos.
+    fn unlink(&mut self, entry: &Entry) -> Result {
         let chain = self.chain(entry.location.directory)?;
         let last = entry.location.index;
         for index in last - entry.long_entries..=last {
             self.write_range(&chain, index as usize * ENTRY, &[DELETED])?;
         }
-        self.free_chain(entry.first)?;
-        self.sync_fat()
+        Ok(())
     }
 
     pub fn is_empty(&mut self, directory: &Entry) -> Result<bool> {

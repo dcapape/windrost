@@ -1,7 +1,6 @@
 //! `ntdll.dll` de mi-os: la frontera entre los programas y el núcleo. Contiene
-//! las llamadas al sistema, el cargador de DLL y el montón del proceso.
-//!
-//! Por ahora los procesos tienen un solo hilo, así que nada lleva cerrojos.
+//! las llamadas al sistema, el cargador de DLL, el montón del proceso, la
+//! sincronización entre hilos y el reparto de excepciones.
 
 #![no_std]
 #![allow(non_snake_case)]
@@ -11,11 +10,15 @@
 
 extern crate alloc;
 
+mod exception;
 mod heap;
 mod loader;
 mod path;
 mod rtl;
+mod sync;
 mod syscalls;
+mod thread;
+mod unwind;
 
 use comun::nt::{Peb, Teb};
 use core::arch::asm;
@@ -26,7 +29,10 @@ use core::arch::asm;
 core::arch::global_asm!(
     ".globl rust_eh_personality",
     ".globl _Unwind_Resume",
+    // Si una excepción de un programa cruza una de esas funciones, sigue buscando.
     "rust_eh_personality:",
+    "mov eax, 1",
+    "ret",
     "_Unwind_Resume:",
     "ud2"
 );

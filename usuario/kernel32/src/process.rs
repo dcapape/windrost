@@ -1,10 +1,11 @@
+use crate::environment;
 use crate::native::*;
 use crate::text::{copy_text, pointer, to_wide, units, wide};
-use crate::{Bool, check, error, fail};
+use crate::thread::teb;
+use crate::{Bool, FALSE, INVALID_HANDLE, TRUE, check, error, fail, finish};
 use alloc::string::String;
 use alloc::vec::Vec;
-use comun::nt::{CURRENT_PROCESS, Teb};
-use core::arch::asm;
+use comun::nt::{CURRENT_PROCESS, NewProcess, ProcessBasicInformation, Status, UnicodeString};
 use core::ptr;
 use core::sync::atomic::{AtomicPtr, AtomicU32, Ordering};
 
@@ -21,15 +22,11 @@ pub extern "system" fn GetCurrentProcess() -> u64 {
 
 #[unsafe(no_mangle)]
 pub extern "system" fn TerminateProcess(process: u64, code: u32) -> Bool {
+    if process == 0 {
+        return fail(error::INVALID_HANDLE);
+    }
     // SAFETY: si el identificador no es válido, el núcleo lo rechaza.
     check(unsafe { NtTerminateProcess(process, code) })
-}
-
-fn teb() -> *const Teb {
-    let teb;
-    // SAFETY: GS apunta siempre al bloque de entorno, que empieza con su dirección.
-    unsafe { asm!("mov {}, gs:[0x30]", out(reg) teb, options(nostack, readonly)) };
-    teb
 }
 
 #[unsafe(no_mangle)]
@@ -38,10 +35,27 @@ pub extern "system" fn GetCurrentProcessId() -> u32 {
     unsafe { (*teb()).process_id as u32 }
 }
 
+fn information(process: u64) -> Result<ProcessBasicInformation, Status> {
+    let mut information = ProcessBasicInformation::default();
+    let size = size_of::<ProcessBasicInformation>() as u32;
+    let buffer = (&raw mut information).cast();
+    // SAFETY: los punteros son válidos durante la llamada.
+    unsafe { NtQueryInformationProcess(process, 0, buffer, size, ptr::null_mut()) }.ok()?;
+    Ok(information)
+}
+
 #[unsafe(no_mangle)]
-pub extern "system" fn GetCurrentThreadId() -> u32 {
-    // SAFETY: el bloque de entorno siempre es válido.
-    unsafe { (*teb()).thread_id as u32 }
+pub unsafe extern "system" fn GetExitCodeProcess(process: u64, code: *mut u32) -> Bool {
+    let information = information(process);
+    finish(information.map(|found| unsafe { *code = found.exit_status as u32 }))
+}
+
+#[unsafe(no_mangle)]
+pub extern "system" fn GetProcessId(process: u64) -> u32 {
+    match information(process) {
+        Ok(found) => found.process_id as u32,
+        Err(status) => check(status) as u32,
+    }
 }
 
 /// Un error siempre termina el proceso sin preguntar, así que solo se recuerda.
@@ -49,6 +63,54 @@ pub extern "system" fn GetCurrentThreadId() -> u32 {
 pub extern "system" fn SetErrorMode(mode: u32) -> u32 {
     static MODE: AtomicU32 = AtomicU32::new(0);
     MODE.swap(mode, Ordering::Relaxed)
+}
+
+#[unsafe(no_mangle)]
+pub extern "system" fn GetPriorityClass(_process: u64) -> u32 {
+    0x20 // normal
+}
+
+#[unsafe(no_mangle)]
+pub extern "system" fn SetPriorityClass(_process: u64, _class: u32) -> Bool {
+    TRUE
+}
+
+/// Solo hay un procesador.
+#[unsafe(no_mangle)]
+pub unsafe extern "system" fn GetProcessAffinityMask(
+    _process: u64,
+    process_mask: *mut u64,
+    system_mask: *mut u64,
+) -> Bool {
+    unsafe { (*process_mask, *system_mask) = (1, 1) };
+    TRUE
+}
+
+/// Todavía no se cuenta el tiempo de cada proceso: se da el transcurrido.
+#[unsafe(no_mangle)]
+pub unsafe extern "system" fn GetProcessTimes(
+    _process: u64,
+    created: *mut i64,
+    exited: *mut i64,
+    kernel: *mut i64,
+    user: *mut i64,
+) -> Bool {
+    static START: AtomicPtr<()> = AtomicPtr::new(ptr::null_mut());
+    let now = crate::time::uptime();
+    let first = START.compare_exchange(
+        ptr::null_mut(),
+        now as *mut (),
+        Ordering::Relaxed,
+        Ordering::Relaxed,
+    );
+    let start = first.map_or_else(|start| start as i64, |_| now);
+    unsafe {
+        created.write_unaligned(crate::time::now() - (now - start));
+        exited.write_unaligned(0);
+        kernel.write_unaligned(0);
+        user.write_unaligned(now - start);
+    }
+    TRUE
 }
 
 #[unsafe(no_mangle)]
@@ -60,14 +122,15 @@ pub extern "system" fn GetCommandLineW() -> *const u16 {
 #[unsafe(no_mangle)]
 pub extern "system" fn GetCommandLineA() -> *const u8 {
     static CONVERTED: AtomicPtr<u8> = AtomicPtr::new(ptr::null_mut());
-    if CONVERTED.load(Ordering::Relaxed).is_null() {
+    if CONVERTED.load(Ordering::Acquire).is_null() {
         // SAFETY: igual que arriba.
         let text = units(unsafe { &(*parameters()).command_line });
         let mut text = String::from_utf16_lossy(text).into_bytes();
         text.push(0);
-        CONVERTED.store(text.leak().as_mut_ptr(), Ordering::Relaxed);
+        // Si dos hilos coinciden, vale la de cualquiera.
+        CONVERTED.store(text.leak().as_mut_ptr(), Ordering::Release);
     }
-    CONVERTED.load(Ordering::Relaxed)
+    CONVERTED.load(Ordering::Acquire)
 }
 
 /// `STARTUPINFO`; las versiones `A` y `W` solo cambian el tipo de los punteros.
@@ -75,7 +138,8 @@ pub extern "system" fn GetCommandLineA() -> *const u8 {
 pub struct StartupInfo {
     size: u32,
     texts: [u64; 3],
-    window: [u32; 8],
+    window: [u32; 7],
+    flags: u32,
     show: [u16; 2],
     reserved: u64,
     standard: [u64; 3],
@@ -88,7 +152,8 @@ unsafe fn startup_info(target: *mut StartupInfo) {
         *target = StartupInfo {
             size: size_of::<StartupInfo>() as u32,
             texts: [0; 3],
-            window: [0; 8],
+            window: [0; 7],
+            flags: 0,
             show: [0; 2],
             reserved: 0,
             standard: [0; 3],
@@ -106,72 +171,367 @@ pub unsafe extern "system" fn GetStartupInfoA(target: *mut StartupInfo) {
     unsafe { startup_info(target) }
 }
 
-/// Variables de entorno, cada una como `NOMBRE=valor`.
-fn variables() -> impl Iterator<Item = &'static [u16]> {
-    // SAFETY: el núcleo pone la lista, que acaba en un texto vacío.
-    let mut next = unsafe { (*parameters()).environment }.cast_const();
-    core::iter::from_fn(move || {
-        let variable = unsafe { wide(next) };
-        next = next.wrapping_add(variable.len() + 1);
-        (!variable.is_empty()).then_some(variable)
-    })
+/// `PROCESS_INFORMATION`.
+#[repr(C)]
+pub struct ProcessInformation {
+    process: u64,
+    thread: u64,
+    process_id: u32,
+    thread_id: u32,
 }
 
-fn find_variable(name: &[u16]) -> Option<&'static [u16]> {
-    let upper = |c: &u16| match *c {
-        c @ 0x61..=0x7A => c - 0x20,
-        c => c,
+const SEPARATOR: u16 = b'\\' as u16;
+const DOT: u16 = b'.' as u16;
+
+fn is_file(path: &[u16]) -> bool {
+    const DIRECTORY: u32 = 0x10;
+    let path: Vec<u16> = path.iter().copied().chain([0]).collect();
+    // SAFETY: la ruta acaba en nulo.
+    let attributes = unsafe { crate::file::GetFileAttributesW(path.as_ptr()) };
+    attributes != u32::MAX && attributes & DIRECTORY == 0
+}
+
+fn full(path: &[u16]) -> Vec<u16> {
+    let path: Vec<u16> = path.iter().copied().chain([0]).collect();
+    let mut buffer = alloc::vec![0; path.len() + 600];
+    // SAFETY: el tamaño es el de la zona.
+    let length = unsafe {
+        crate::file::GetFullPathNameW(
+            path.as_ptr(),
+            buffer.len() as u32,
+            buffer.as_mut_ptr(),
+            ptr::null_mut(),
+        )
     };
-    let value = variables().find_map(|variable| {
-        let equals = variable.iter().position(|&c| c == b'=' as u16)?;
-        let same = variable[..equals]
-            .iter()
-            .map(upper)
-            .eq(name.iter().map(upper));
-        same.then_some(&variable[equals + 1..])
-    });
-    if value.is_none() {
-        fail(error::ENVVAR_NOT_FOUND);
+    buffer.truncate(length as usize);
+    buffer
+}
+
+fn has_folder(name: &[u16]) -> bool {
+    name.iter()
+        .any(|&c| c == SEPARATOR || c == b'/' as u16 || c == b':' as u16)
+}
+
+/// Busca un archivo donde lo haría Windows: junto al programa, en la carpeta actual,
+/// en las del sistema y en las de `PATH`.
+fn search(folders: Option<&[u16]>, name: &[u16], extension: &[u16]) -> Option<Vec<u16>> {
+    let file_name = name
+        .rsplit(|&c| c == SEPARATOR || c == b'/' as u16)
+        .next()?;
+    let mut name = name.to_vec();
+    if !file_name.contains(&DOT) {
+        name.extend(extension);
     }
-    value
+    if has_folder(&name) {
+        return is_file(&name).then(|| full(&name));
+    }
+    let mut candidates: Vec<Vec<u16>> = Vec::new();
+    match folders {
+        Some(folders) => {
+            candidates.extend(folders.split(|&c| c == b';' as u16).map(<[u16]>::to_vec))
+        }
+        None => {
+            // SAFETY: el núcleo rellena los parámetros.
+            let program = units(unsafe { &(*parameters()).image_path });
+            let end = program.iter().rposition(|&c| c == SEPARATOR).unwrap_or(0);
+            candidates.push(program[..end].to_vec());
+            candidates.push([DOT].to_vec());
+            for folder in ["C:\\Windows\\System32", "C:\\Windows"] {
+                candidates.push(folder.encode_utf16().collect());
+            }
+            if let Some(path) = environment::find(&"PATH".encode_utf16().collect::<Vec<_>>()) {
+                candidates.extend(path.split(|&c| c == b';' as u16).map(<[u16]>::to_vec));
+            }
+        }
+    }
+    candidates
+        .into_iter()
+        .filter(|c| !c.is_empty())
+        .find_map(|mut candidate| {
+            if candidate.last() != Some(&SEPARATOR) {
+                candidate.push(SEPARATOR);
+            }
+            candidate.extend(&name);
+            is_file(&candidate).then(|| full(&candidate))
+        })
 }
 
 #[unsafe(no_mangle)]
-pub unsafe extern "system" fn GetEnvironmentVariableW(
+pub unsafe extern "system" fn SearchPathW(
+    folders: *const u16,
     name: *const u16,
-    buffer: *mut u16,
+    extension: *const u16,
     size: u32,
+    buffer: *mut u16,
+    file_part: *mut *mut u16,
 ) -> u32 {
-    let value = find_variable(unsafe { wide(name) });
-    value.map_or(0, |value| unsafe { copy_text(value, buffer, size) })
+    let folders = (!folders.is_null()).then(|| unsafe { wide(folders) });
+    let Some(found) = search(folders, unsafe { wide(name) }, unsafe { wide(extension) }) else {
+        return fail(error::FILE_NOT_FOUND) as u32;
+    };
+    let length = unsafe { copy_text(&found, buffer, size) };
+    if !file_part.is_null() && length < size {
+        let name = found
+            .iter()
+            .rposition(|&c| c == SEPARATOR)
+            .map_or(0, |i| i + 1);
+        unsafe { *file_part = buffer.add(name) };
+    }
+    length
+}
+
+/// Encuentra el programa de una línea de órdenes.
+fn program_of(line: &[u16]) -> Option<Vec<u16>> {
+    const QUOTE: u16 = b'"' as u16;
+    let extension: Vec<u16> = ".exe".encode_utf16().collect();
+    let line = &line[line.iter().take_while(|&&c| c == 32 || c == 9).count()..];
+    if let Some(rest) = line.strip_prefix(&[QUOTE]) {
+        let end = rest.iter().position(|&c| c == QUOTE).unwrap_or(rest.len());
+        return search(None, &rest[..end], &extension);
+    }
+    // Sin comillas, el nombre puede llevar espacios: se prueba cada corte.
+    let is_space = |c: u16| c == 32 || c == 9;
+    let mut cuts = (1..=line.len()).filter(|&i| i == line.len() || is_space(line[i]));
+    cuts.find_map(|end| search(None, &line[..end], &extension))
+}
+
+fn string(text: &[u16]) -> UnicodeString {
+    UnicodeString {
+        length: text.len() as u16 * 2,
+        maximum_length: text.len() as u16 * 2,
+        buffer: text.as_ptr().cast_mut(),
+    }
 }
 
 #[unsafe(no_mangle)]
-pub unsafe extern "system" fn GetEnvironmentVariableA(
-    name: *const u8,
-    buffer: *mut u8,
-    size: u32,
-) -> u32 {
-    let name = unsafe { to_wide(name) };
-    let value = find_variable(unsafe { wide(pointer(&name)) });
-    value.map_or(0, |value| {
-        let value = String::from_utf16_lossy(value);
-        unsafe { copy_text(value.as_bytes(), buffer, size) }
+pub unsafe extern "system" fn CreateProcessW(
+    program: *const u16,
+    line: *const u16,
+    _process_security: u64,
+    _thread_security: u64,
+    inherit: Bool,
+    flags: u32,
+    variables: *const u16,
+    directory: *const u16,
+    startup: *const StartupInfo,
+    result: *mut ProcessInformation,
+) -> Bool {
+    const SUSPENDED: u32 = 0x4;
+    const UNICODE_ENVIRONMENT: u32 = 0x400;
+    const USE_STANDARD: u32 = 0x100;
+    let line = unsafe { wide(line) };
+    let path = if program.is_null() {
+        program_of(line)
+    } else {
+        // Aquí no se busca en ningún sitio ni se añade la extensión.
+        let program = unsafe { wide(program) };
+        is_file(program).then(|| full(program))
+    };
+    let Some(path) = path else {
+        return fail(error::FILE_NOT_FOUND);
+    };
+    let line = if line.is_empty() {
+        [&[34], &path[..], &[34]].concat()
+    } else {
+        line.to_vec()
+    };
+    if line.len() > 32767 {
+        return fail(error::INVALID_PARAMETER);
+    }
+    let environment = if variables.is_null() {
+        environment::block()
+    } else if flags & UNICODE_ENVIRONMENT != 0 {
+        unsafe { environment::copy(variables) }
+    } else {
+        let mut next = variables.cast::<u8>();
+        let mut block = Vec::new();
+        loop {
+            let variable = unsafe { to_wide(next) };
+            block.extend(&variable);
+            if variable.len() <= 1 {
+                break block;
+            }
+            next = unsafe { next.add(crate::text::lstrlenA(next) as usize + 1) };
+        }
+    };
+    let directory = if directory.is_null() {
+        full(&[DOT])
+    } else {
+        full(unsafe { wide(directory) })
+    };
+    let attributes = {
+        let path: Vec<u16> = directory.iter().copied().chain([0]).collect();
+        unsafe { crate::file::GetFileAttributesW(path.as_ptr()) }
+    };
+    if attributes == u32::MAX || attributes & 0x10 == 0 {
+        return fail(error::DIRECTORY);
+    }
+    let mut directory = directory;
+    if directory.last() != Some(&SEPARATOR) {
+        directory.push(SEPARATOR);
+    }
+
+    let own = unsafe { &*parameters() };
+    let standard = match unsafe { startup.as_ref() } {
+        Some(startup) if startup.flags & USE_STANDARD != 0 => startup.standard,
+        _ => [own.standard_input, own.standard_output, own.standard_error],
+    };
+    let mut request = NewProcess {
+        image_path: string(&path),
+        command_line: string(&line),
+        current_directory: string(&directory),
+        environment: environment.as_ptr(),
+        environment_length: environment.len() as u64,
+        standard,
+        inherit: (inherit != FALSE) as u32,
+        suspended: (flags & SUSPENDED != 0) as u32,
+        process: 0,
+        thread: 0,
+        process_id: 0,
+        thread_id: 0,
+    };
+    if check(unsafe { NtCreateProcessFromRequest(&mut request) }) == FALSE {
+        return FALSE;
+    }
+    unsafe {
+        *result = ProcessInformation {
+            process: request.process,
+            thread: request.thread,
+            process_id: request.process_id as u32,
+            thread_id: request.thread_id as u32,
+        }
+    };
+    TRUE
+}
+
+#[unsafe(no_mangle)]
+pub unsafe extern "system" fn CreateProcessA(
+    program: *const u8,
+    line: *const u8,
+    process_security: u64,
+    thread_security: u64,
+    inherit: Bool,
+    flags: u32,
+    variables: *const u16,
+    directory: *const u8,
+    startup: *const StartupInfo,
+    result: *mut ProcessInformation,
+) -> Bool {
+    let (program, line) = unsafe { (to_wide(program), to_wide(line)) };
+    let directory = unsafe { to_wide(directory) };
+    unsafe {
+        CreateProcessW(
+            pointer(&program),
+            pointer(&line),
+            process_security,
+            thread_security,
+            inherit,
+            flags,
+            variables,
+            pointer(&directory),
+            startup,
+            result,
+        )
+    }
+}
+
+// Los atributos adicionales de un proceso nuevo se aceptan y no se usan.
+#[unsafe(no_mangle)]
+pub unsafe extern "system" fn InitializeProcThreadAttributeList(
+    list: *mut u8,
+    _count: u32,
+    _flags: u32,
+    size: *mut usize,
+) -> Bool {
+    let enough = !list.is_null();
+    unsafe { *size = 64 };
+    if enough {
+        TRUE
+    } else {
+        fail(error::INSUFFICIENT_BUFFER)
+    }
+}
+
+#[unsafe(no_mangle)]
+pub extern "system" fn UpdateProcThreadAttribute(
+    _list: u64,
+    _flags: u32,
+    _attribute: u64,
+    _value: u64,
+    _size: u64,
+    _previous: u64,
+    _returned: u64,
+) -> Bool {
+    TRUE
+}
+
+#[unsafe(no_mangle)]
+pub extern "system" fn DeleteProcThreadAttributeList(_list: u64) {}
+
+#[unsafe(no_mangle)]
+pub unsafe extern "system" fn DuplicateHandle(
+    source_process: u64,
+    source: u64,
+    target_process: u64,
+    target: *mut u64,
+    access: u32,
+    inherit: Bool,
+    options: u32,
+) -> Bool {
+    let attributes = if inherit != FALSE {
+        comun::nt::object::INHERIT
+    } else {
+        0
+    };
+    check(unsafe {
+        NtDuplicateObject(
+            source_process,
+            source,
+            target_process,
+            target,
+            access,
+            attributes,
+            options,
+        )
     })
 }
 
+const HANDLE_FLAG_INHERIT: u32 = 1;
+
 #[unsafe(no_mangle)]
-pub extern "system" fn GetEnvironmentStringsW() -> *mut u16 {
-    let mut copy: Vec<u16> = Vec::new();
-    for variable in variables() {
-        copy.extend(variable);
-        copy.push(0);
-    }
-    copy.push(0);
-    copy.leak().as_mut_ptr()
+pub extern "system" fn SetHandleInformation(handle: u64, mask: u32, flags: u32) -> Bool {
+    let inherit = match mask & HANDLE_FLAG_INHERIT {
+        0 => 2, // sin cambios
+        _ => flags & HANDLE_FLAG_INHERIT,
+    };
+    // SAFETY: si el identificador no es válido, el núcleo lo rechaza.
+    check(unsafe { NtSetHandleInherit(handle, inherit, ptr::null_mut()) })
 }
 
 #[unsafe(no_mangle)]
-pub unsafe extern "system" fn FreeEnvironmentStringsW(block: *mut u16) -> Bool {
-    unsafe { crate::memory::HeapFree(crate::memory::GetProcessHeap(), 0, block.cast()) }
+pub unsafe extern "system" fn GetHandleInformation(handle: u64, flags: *mut u32) -> Bool {
+    check(unsafe { NtSetHandleInherit(handle, 2, flags) })
+}
+
+/// Los demás procesos solo se conocen por el identificador que da su creación.
+#[unsafe(no_mangle)]
+pub extern "system" fn OpenProcess(_access: u32, _inherit: Bool, id: u32) -> u64 {
+    if id != GetCurrentProcessId() {
+        fail(error::INVALID_PARAMETER);
+        return 0;
+    }
+    let mut handle = INVALID_HANDLE;
+    // SAFETY: el puntero es válido durante la llamada.
+    let status = unsafe {
+        NtDuplicateObject(
+            CURRENT_PROCESS,
+            CURRENT_PROCESS,
+            CURRENT_PROCESS,
+            &mut handle,
+            0,
+            0,
+            2,
+        )
+    };
+    if check(status) == FALSE { 0 } else { handle }
 }

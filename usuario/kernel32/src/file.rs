@@ -1,4 +1,5 @@
 use crate::native::*;
+use crate::sync::{Security, inherits};
 use crate::text::{copy_text, pointer, to_wide, wide};
 use crate::{Bool, FALSE, INVALID_HANDLE, SetLastError, TRUE, check, error, fail, finish};
 use alloc::vec::Vec;
@@ -19,6 +20,7 @@ const FLAG_DELETE_ON_CLOSE: u32 = 0x0400_0000;
 const FLAG_BACKUP_SEMANTICS: u32 = 0x0200_0000;
 const ATTRIBUTES_MASK: u32 = 0x7FB7;
 
+const TYPE_PIPE: u32 = 3;
 const TYPE_UNKNOWN: u32 = 0;
 const TYPE_DISK: u32 = 1;
 pub const TYPE_CHARACTER: u32 = 2;
@@ -39,6 +41,17 @@ pub struct Overlapped {
     transferred: u64,
     offset: i64,
     event: u64,
+}
+
+impl Overlapped {
+    pub fn at(offset: i64) -> Self {
+        Self {
+            internal: 0,
+            transferred: 0,
+            offset,
+            event: 0,
+        }
+    }
 }
 
 /// Parámetros de `NtCreateFile` que cambian de una función a otra.
@@ -127,7 +140,7 @@ pub fn query<T: Copy>(handle: u64, class: u32) -> Result<T, Status> {
     }
 }
 
-fn set<T: Copy>(handle: u64, class: u32, value: T) -> Result<(), Status> {
+pub fn set<T: Copy>(handle: u64, class: u32, value: T) -> Result<(), Status> {
     let mut io = IoStatus::default();
     let (data, size) = ((&raw const value).cast(), size_of::<T>() as u32);
     // SAFETY: los punteros son válidos durante la llamada.
@@ -140,7 +153,7 @@ pub unsafe extern "system" fn CreateFileW(
     path: *const u16,
     access: u32,
     share: u32,
-    _security: u64,
+    security: *const Security,
     creation: u32,
     flags: u32,
     _template: u64,
@@ -183,6 +196,10 @@ pub unsafe extern "system" fn CreateFileW(
             });
             let value = handle.0;
             mem::forget(handle);
+            if unsafe { inherits(security) } {
+                // SAFETY: el identificador se acaba de crear.
+                unsafe { NtSetHandleInherit(value, 1, ptr::null_mut()) };
+            }
             value
         }
         Err(Status::OBJECT_NAME_COLLISION) => {
@@ -201,7 +218,7 @@ pub unsafe extern "system" fn CreateFileA(
     path: *const u8,
     access: u32,
     share: u32,
-    security: u64,
+    security: *const Security,
     creation: u32,
     flags: u32,
     template: u64,
@@ -222,6 +239,7 @@ pub unsafe extern "system" fn CreateFileA(
 
 #[unsafe(no_mangle)]
 pub extern "system" fn CloseHandle(handle: u64) -> Bool {
+    crate::mapping::closed(handle);
     // SAFETY: si no es válido, el núcleo lo rechaza.
     check(unsafe { NtClose(handle) })
 }
@@ -299,7 +317,7 @@ pub extern "system" fn FlushFileBuffers(handle: u64) -> Bool {
     finish(device_type(handle).map(drop))
 }
 
-fn device_type(handle: u64) -> Result<u32, Status> {
+pub fn device_type(handle: u64) -> Result<u32, Status> {
     let mut io = IoStatus::default();
     let mut device = DeviceInformation::default();
     let (buffer, size) = (
@@ -316,6 +334,7 @@ fn device_type(handle: u64) -> Result<u32, Status> {
 pub extern "system" fn GetFileType(handle: u64) -> u32 {
     match device_type(handle) {
         Ok(file::DEVICE_DISK) => TYPE_DISK,
+        Ok(file::DEVICE_PIPE) => TYPE_PIPE,
         Ok(_) => TYPE_CHARACTER,
         Err(status) => {
             finish(Err(status));
@@ -447,7 +466,7 @@ pub unsafe extern "system" fn GetFileTime(
 }
 
 /// Abre algo que ya existe, sea archivo o carpeta.
-unsafe fn open_existing(path: *const u16, access: u32, options: u32) -> Result<Handle, Status> {
+pub unsafe fn open_existing(path: *const u16, access: u32, options: u32) -> Result<Handle, Status> {
     let request = Request {
         access,
         attributes: 0,

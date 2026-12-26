@@ -194,3 +194,15 @@ pub extern "system" fn FindClose(handle: u64) -> Bool {
     }
     TRUE
 }
+
+#[unsafe(no_mangle)]
+pub unsafe extern "system" fn FindFirstFileExW(
+    path: *const u16,
+    _level: u32,
+    data: *mut FindData<u16>,
+    _search: u32,
+    _filter: u64,
+    _flags: u32,
+) -> u64 {
+    unsafe { FindFirstFileW(path, data) }
+}

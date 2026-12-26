@@ -5,8 +5,9 @@
 //! el de otro hilo, eso es el cambio de contexto.
 
 use super::{apic, cpu, gdt};
-use crate::{console, println, process, scheduler, stack};
-use comun::nt::Status;
+use crate::memory::user::{AddressSpace, Touch};
+use crate::{console, exception, println, scheduler, stack};
+use comun::nt::{ExceptionRecord, Status};
 use core::arch::{asm, naked_asm};
 use core::mem::size_of;
 use core::sync::atomic::{AtomicU64, Ordering};
@@ -207,7 +208,11 @@ extern "C" fn dispatch(frame: *mut TrapFrame) -> *mut TrapFrame {
         }
         YIELD => scheduler::switch(frame),
         SPURIOUS => frame,
-        vector if trap.cs & 3 == 3 => user_exception(vector, trap),
+        vector if trap.cs & 3 == 3 => {
+            // SAFETY: el marco es de este hilo y `trap` ya no se usa.
+            user_exception(vector, unsafe { &mut *frame });
+            frame
+        }
         BREAKPOINT => {
             BREAKPOINTS.fetch_add(1, Ordering::Relaxed);
             println!("Punto de interrupción en {:#x}", trap.rip);
@@ -218,35 +223,64 @@ extern "C" fn dispatch(frame: *mut TrapFrame) -> *mut TrapFrame {
     }
 }
 
-/// Un error en código de usuario acaba con el proceso, no con el sistema.
-fn user_exception(vector: u8, frame: &TrapFrame) -> ! {
-    let address = (vector == PAGE_FAULT).then(cpu::cr2);
+/// Un error en código de usuario es asunto suyo: el sistema sigue.
+fn user_exception(vector: u8, frame: &mut TrapFrame) {
+    let address = cpu::cr2();
     // SAFETY: la CPU estaba en modo usuario: no hay ningún cerrojo tomado.
     unsafe { cpu::enable_interrupts() };
     let status = match vector {
+        PAGE_FAULT => {
+            // Con la página presente (bit 0) el fallo es de permisos.
+            if frame.error & 1 == 0 {
+                match with_space(|space| space.touch(address)) {
+                    Touch::Done => return,
+                    Touch::Overflow => return exception::raise(frame, Status::STACK_OVERFLOW, &[]),
+                    Touch::NotMine => {}
+                }
+            }
+            let action = match frame.error {
+                e if e & 16 != 0 => 8, // ejecutar
+                e if e & 2 != 0 => 1,  // escribir
+                _ => 0,
+            };
+            return exception::raise(frame, Status::ACCESS_VIOLATION, &[action, address]);
+        }
+        PROTECTION_FAULT if !is_privileged(frame.rip) => {
+            return exception::raise(frame, Status::ACCESS_VIOLATION, &[0, u64::MAX]);
+        }
+        PROTECTION_FAULT => Status::PRIVILEGED_INSTRUCTION,
         0 => Status::INTEGER_DIVIDE_BY_ZERO,
         DEBUG => Status::SINGLE_STEP,
-        BREAKPOINT => Status::BREAKPOINT,
+        BREAKPOINT => {
+            frame.rip -= 1; // Windows señala la propia instrucción
+            return exception::raise(frame, Status::BREAKPOINT, &[0]);
+        }
         4 => Status::INTEGER_OVERFLOW,
         5 => Status::ARRAY_BOUNDS_EXCEEDED,
-        PROTECTION_FAULT if is_privileged(frame.rip) => Status::PRIVILEGED_INSTRUCTION,
-        PROTECTION_FAULT | PAGE_FAULT => Status::ACCESS_VIOLATION,
         16 | 19 => Status::FLOAT_INVALID_OPERATION,
         17 => Status::DATATYPE_MISALIGNMENT,
-        FAST_FAIL => Status::STACK_BUFFER_OVERRUN,
+        // No se puede atender: es justo lo que pide.
+        FAST_FAIL => exception::crash(&ExceptionRecord {
+            code: Status::STACK_BUFFER_OVERRUN.0,
+            address: frame.rip - 2,
+            ..ExceptionRecord::default()
+        }),
         _ => Status::ILLEGAL_INSTRUCTION,
     };
-    process::crash(status, address, frame)
+    exception::raise(frame, status, &[]);
+}
+
+fn with_space<T>(action: impl FnOnce(&mut AddressSpace) -> T) -> T {
+    let thread = scheduler::current_thread().expect("un hilo de usuario");
+    let mut space = thread.process.space.lock();
+    action(&mut space)
 }
 
 /// La CPU da el mismo fallo para una instrucción reservada al núcleo que para una
 /// dirección no canónica; Windows las distingue mirando la instrucción.
 fn is_privileged(rip: u64) -> bool {
-    let Some(process) = scheduler::current_process() else {
-        return false;
-    };
     let mut code = [0; 2];
-    if process.space.lock().read(rip, &mut code).is_err() {
+    if with_space(|space| space.read(rip, &mut code)).is_err() {
         return false;
     }
     matches!(

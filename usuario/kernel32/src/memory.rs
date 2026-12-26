@@ -1,10 +1,9 @@
 use crate::native::*;
-use crate::{Bool, check, error, fail};
-use comun::nt::{CURRENT_PROCESS, Status, memory};
+use crate::{Bool, TRUE, check, error, fail};
+use comun::nt::{CURRENT_PROCESS, MemoryBasicInformation, Status, memory};
 
 const ZERO_INITIALIZED: u32 = 0x40;
 const HEAP_ZERO_MEMORY: u32 = 8;
-const NOT_ENOUGH_MEMORY: u32 = 8;
 
 #[unsafe(no_mangle)]
 pub extern "system" fn GetProcessHeap() -> u64 {
@@ -48,7 +47,7 @@ fn legacy_allocate(flags: u32, size: usize) -> *mut u8 {
     // SAFETY: el montón es el del proceso.
     let block = unsafe { RtlAllocateHeap(GetProcessHeap(), zero, size) };
     if block.is_null() {
-        fail(NOT_ENOUGH_MEMORY);
+        fail(error::NOT_ENOUGH_MEMORY);
     }
     block
 }
@@ -110,4 +109,99 @@ pub unsafe extern "system" fn VirtualProtect(
     }
     let (mut base, mut size) = (address, size);
     check(unsafe { NtProtectVirtualMemory(CURRENT_PROCESS, &mut base, &mut size, protection, old) })
+}
+
+#[unsafe(no_mangle)]
+pub unsafe extern "system" fn VirtualQuery(
+    address: u64,
+    buffer: *mut MemoryBasicInformation,
+    length: usize,
+) -> usize {
+    let mut written = 0;
+    let (process, buffer) = (CURRENT_PROCESS, buffer.cast());
+    check(unsafe {
+        NtQueryVirtualMemory(process, address, 0, buffer, length as u64, &mut written)
+    });
+    written as usize
+}
+
+/// Las cachés de instrucciones y datos son coherentes en x86.
+#[unsafe(no_mangle)]
+pub extern "system" fn FlushInstructionCache(_process: u64, _address: u64, _size: usize) -> Bool {
+    TRUE
+}
+
+/// Todos los montones son el del proceso.
+#[unsafe(no_mangle)]
+pub extern "system" fn HeapCreate(_flags: u32, _initial: usize, _maximum: usize) -> u64 {
+    GetProcessHeap()
+}
+
+/// Lo que quede sin liberar se devuelve al terminar el proceso.
+#[unsafe(no_mangle)]
+pub extern "system" fn HeapDestroy(_heap: u64) -> Bool {
+    TRUE
+}
+
+#[unsafe(no_mangle)]
+pub extern "system" fn HeapSetInformation(_: u64, _: u32, _: u64, _: usize) -> Bool {
+    TRUE
+}
+
+#[unsafe(no_mangle)]
+pub extern "system" fn HeapValidate(_heap: u64, _flags: u32, _block: u64) -> Bool {
+    TRUE
+}
+
+#[unsafe(no_mangle)]
+pub extern "system" fn HeapCompact(_heap: u64, _flags: u32) -> usize {
+    0
+}
+
+/// Cambia el tamaño, o reserva si no había bloque.
+unsafe fn legacy_resize(block: *mut u8, size: usize, flags: u32) -> *mut u8 {
+    if block.is_null() {
+        return legacy_allocate(flags, size);
+    }
+    let zero = if flags & ZERO_INITIALIZED != 0 {
+        HEAP_ZERO_MEMORY
+    } else {
+        0
+    };
+    unsafe { RtlReAllocateHeap(GetProcessHeap(), zero, block, size) }
+}
+
+#[unsafe(no_mangle)]
+pub unsafe extern "system" fn LocalReAlloc(block: *mut u8, size: usize, flags: u32) -> *mut u8 {
+    unsafe { legacy_resize(block, size, flags) }
+}
+
+#[unsafe(no_mangle)]
+pub unsafe extern "system" fn GlobalReAlloc(block: *mut u8, size: usize, flags: u32) -> *mut u8 {
+    unsafe { legacy_resize(block, size, flags) }
+}
+
+#[unsafe(no_mangle)]
+pub unsafe extern "system" fn GlobalSize(block: *mut u8) -> usize {
+    unsafe { RtlSizeHeap(GetProcessHeap(), 0, block) }
+}
+
+#[unsafe(no_mangle)]
+pub extern "system" fn GlobalLock(block: *mut u8) -> *mut u8 {
+    block
+}
+
+#[unsafe(no_mangle)]
+pub extern "system" fn GlobalUnlock(_block: *mut u8) -> Bool {
+    TRUE
+}
+
+#[unsafe(no_mangle)]
+pub extern "system" fn LocalLock(block: *mut u8) -> *mut u8 {
+    block
+}
+
+#[unsafe(no_mangle)]
+pub extern "system" fn LocalUnlock(_block: *mut u8) -> Bool {
+    TRUE
 }
