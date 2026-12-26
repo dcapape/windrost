@@ -93,7 +93,8 @@ pub unsafe extern "system" fn GetUserProfileDirectoryW(
     buffer: *mut u16,
     size: *mut u32,
 ) -> Bool {
-    unsafe { copy_sized(&r"C:\".encode_utf16().collect::<Vec<_>>(), buffer, size) }
+    let path = alloc::format!(r"C:\Users\{USER}");
+    unsafe { copy_sized(&path.encode_utf16().collect::<Vec<_>>(), buffer, size) }
 }
 
 /// No hay registro: todas las claves faltan. Estas funciones devuelven el error.

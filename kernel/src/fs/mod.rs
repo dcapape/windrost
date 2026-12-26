@@ -605,26 +605,91 @@ pub fn read_file(path: &str) -> Result<Vec<u8>> {
     Ok(data)
 }
 
-/// Copia al disco los archivos que vienen en la ISO, si han cambiado. Devuelve
-/// cuántos ha escrito.
+/// Carpetas que los programas dan por hechas: están en las variables de entorno.
+const FOLDERS: [&str; 2] = [r"C:\Temp", r"C:\Users\usuario"];
+const TESTS_FOLDER: &str = r"C:\Pruebas";
+/// Lo que las primeras versiones de mi-os ponían en la raíz del disco.
+const ONCE_IN_ROOT: [&str; 19] = [
+    "minimo.exe",
+    "hola-nt.exe",
+    "hola.exe",
+    "pruebas.exe",
+    "excepciones.exe",
+    "com.exe",
+    "hilos.exe",
+    "biblioteca.exe",
+    "rust.exe",
+    "red.exe",
+    "gestor.exe",
+    "procesos.exe",
+    "teclado.exe",
+    "dibujo.exe",
+    "ventanas.exe",
+    "letras.exe",
+    "puertos.exe",
+    "vulkan.exe",
+    "sockets.exe",
+];
+
+/// Abre una carpeta, y la crea si no existe y se pide con `disposition`.
+fn open_folder(path: &str, disposition: u32) -> Result<(OpenFile, u64)> {
+    open(
+        &alloc::format!(r"\??\{path}"),
+        &OpenOptions {
+            access: file::READ_ATTRIBUTES,
+            share: file::SHARE_READ | file::SHARE_WRITE,
+            disposition,
+            options: file::DIRECTORY_FILE,
+            attributes: 0,
+        },
+    )
+}
+
+/// Crea una carpeta y las que la contienen, si no existen.
+fn create_folders(path: &str) -> Result {
+    let parents = path.match_indices('\\').skip(1).map(|(at, _)| &path[..at]);
+    for folder in parents.chain([path]) {
+        open_folder(folder, file::OPEN_IF)?;
+    }
+    Ok(())
+}
+
+/// Borra de la raíz los programas de las versiones anteriores, que ahora van en otra
+/// carpeta. Solo la primera vez: lo que se ponga ahí después no es de mi-os.
+fn clean_root() {
+    if open_folder(TESTS_FOLDER, file::OPEN).is_ok() {
+        return;
+    }
+    for name in ONCE_IN_ROOT {
+        let options = OpenOptions {
+            access: file::DELETE,
+            share: 0,
+            disposition: file::OPEN,
+            options: file::NON_DIRECTORY_FILE | file::DELETE_ON_CLOSE,
+            attributes: 0,
+        };
+        match open(&alloc::format!(r"\??\C:\{name}"), &options) {
+            Ok(_) | Err(Status::OBJECT_NAME_NOT_FOUND) => {}
+            Err(error) => println!("No se puede borrar C:\\{name}: {:#x}", error.0),
+        }
+    }
+}
+
+/// Prepara las carpetas del disco y copia los archivos que vienen en la ISO, si han
+/// cambiado. Devuelve cuántos ha escrito.
 pub fn install(files: impl Iterator<Item = (&'static str, &'static [u8])>) -> Result<usize> {
+    clean_root();
+    for folder in FOLDERS {
+        create_folders(folder)?;
+    }
     let mut written = 0;
     for (path, data) in files {
         if read_file(path).is_ok_and(|current| current == data) {
             continue;
         }
         let nt_path = alloc::format!(r"\??\{path}");
-        for (at, _) in path.match_indices('\\').skip(1) {
-            open(
-                &alloc::format!(r"\??\{}", &path[..at]),
-                &OpenOptions {
-                    access: file::READ_ATTRIBUTES,
-                    share: file::SHARE_READ | file::SHARE_WRITE,
-                    disposition: file::OPEN_IF,
-                    options: file::DIRECTORY_FILE,
-                    attributes: 0,
-                },
-            )?;
+        if let Some((folder, _)) = path.rsplit_once('\\') {
+            create_folders(folder)?;
         }
         let options = OpenOptions {
             access: file::GENERIC_WRITE,

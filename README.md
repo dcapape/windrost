@@ -8,7 +8,7 @@ programas `.exe` sencillos, de consola y con ventanas. Se prueba en VirtualBox.
 ```powershell
 cargo xtask run                          # arranca la máquina virtual «mi-os» (BIOS)
 cargo xtask run --efi                    # lo mismo con firmware UEFI
-cargo xtask run C:\ruta\programa.exe a b  # copia ese programa a C:\ y lo ejecuta
+cargo xtask run C:\ruta\programa.exe a b  # copia ese programa a C:\Pruebas y lo ejecuta
 cargo xtask test                         # todas las pruebas, en máquinas temporales
 cargo xtask test comparar bios-disco     # solo algunas
 cargo xtask build                        # solo genera target/mi-os.iso
@@ -30,6 +30,20 @@ Si el que tienes es de los antiguos, de 64 MiB, `run` lo guarda como `vm/disco-6
 y empieza uno nuevo.
 Para empezar de cero, borra el archivo con la máquina apagada y quítalo antes de
 VirtualBox (Archivo > Herramientas > Medios).
+
+Dentro de `C:` cada cosa tiene su carpeta:
+
+| Carpeta | Qué hay |
+|---|---|
+| `C:\Windows` | el sistema: las DLL y `gestor.exe` en `System32`, y las letras en `Fonts` |
+| `C:\Apps` | las apps del gestor, y en `bin` sus órdenes |
+| `C:\Users\usuario` | lo del usuario: `AppData`, `Documents`… |
+| `C:\Temp` | archivos temporales. mi-os no la vacía |
+| `C:\Pruebas` | los programas de prueba, y los que se ejecutan con `cargo xtask run` |
+
+`System32`, `Apps\bin` y `Pruebas` están en el `PATH`. En las primeras versiones, los
+programas de prueba y el gestor estaban en la raíz: el núcleo los borra de ahí la primera
+vez que arranca con un disco de entonces.
 
 ## Qué programas funcionan
 
@@ -145,8 +159,8 @@ instala.
 ## Copiar archivos por SSH
 
 `scp` viene con mi-os y copia archivos con otro equipo. Necesita una clave privada sin
-frase en `C:\.ssh\id_ed25519`, creada en otro sitio: no admite contraseñas. `ssh` se
-instala aparte, con `gestor instalar puressh`.
+frase en `C:\Users\usuario\.ssh\id_ed25519`, creada en otro sitio: no admite
+contraseñas. `ssh` se instala aparte, con `gestor instalar puressh`.
 
 ```
 ssh usuario@equipo                              la primera vez, para aceptar el servidor

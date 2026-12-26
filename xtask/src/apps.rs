@@ -3,8 +3,8 @@
 //! bajarlas; para empezar de cero basta con borrar esa carpeta.
 
 use crate::{
-    BOOT_TIMEOUT, Build, Installed, MEMORY_MEGABYTES, PROGRAMS_DONE, Result, Scenario, build_all,
-    programs_dir, read, root, run_temporary, vbox::Firmware, vbox::Vm,
+    BOOT_TIMEOUT, Build, Installed, MANAGER, MEMORY_MEGABYTES, PROGRAMS_DONE, Result, Scenario,
+    build_all, programs_dir, read, root, run_temporary, vbox::Firmware, vbox::Vm,
 };
 use std::path::Path;
 use std::process::Command;
@@ -44,8 +44,8 @@ fn apps() -> Result<Vec<App>> {
                     return line.to_owned();
                 }
                 match arguments.strip_prefix("gestor ") {
-                    Some(order) => format!(r"C:\gestor.exe {order}"),
-                    None => format!(r"C:\gestor.exe ejecutar {id} {arguments}")
+                    Some(order) => format!("{MANAGER} {order}"),
+                    None => format!("{MANAGER} ejecutar {id} {arguments}")
                         .trim_end()
                         .to_owned(),
                 }
@@ -155,7 +155,7 @@ fn try_app(app: &App, build: &Build, folder: &Path, disk: &Path) -> Result {
     let scenario = Scenario {
         name: &app.id,
         firmware: Firmware::Bios,
-        command_line: &format!(r"ejecutar={commands};C:\gestor.exe revisar {}", app.id),
+        command_line: &format!("ejecutar={commands};{MANAGER} revisar {}", app.id),
         disk: true,
         network: true,
         keys: &[],

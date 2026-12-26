@@ -122,7 +122,7 @@ extern "C" fn kmain() -> ! {
     scheduler::exit()
 }
 
-const DEFAULT_PROGRAMS: &str = r"C:\hola-nt.exe;C:\hola.exe";
+const DEFAULT_PROGRAMS: &str = r"C:\Pruebas\hola-nt.exe;C:\Pruebas\hola.exe";
 /// Lo que se abre al encender si no se pide otra cosa. Lo instala `gestor.exe`.
 const SHELL: &str = r"C:\Apps\brush\brush.exe";
 

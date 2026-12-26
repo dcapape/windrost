@@ -383,9 +383,11 @@ const SYSTEM_DLL: &str = r"C:\Windows\System32\ntdll.dll";
 /// El de Windows y `HOME`, que `ssh` y otros programas nacidos en Unix buscan sin mirar
 /// `USERPROFILE`.
 pub const DEFAULT_ENVIRONMENT: &str = "ComSpec=C:\\Windows\\System32\\cmd.exe\0\
-    HOME=C:\\\0HOMEDRIVE=C:\0HOMEPATH=\\\0OS=Windows_NT\0PATH=C:\\Windows\\System32;C:\\;C:\\Apps\\bin\0\
+    HOME=C:\\Users\\usuario\0HOMEDRIVE=C:\0HOMEPATH=\\Users\\usuario\0OS=Windows_NT\0\
+    PATH=C:\\Windows\\System32;C:\\Apps\\bin;C:\\Pruebas\0\
     PATHEXT=.COM;.EXE\0PROCESSOR_ARCHITECTURE=AMD64\0SystemDrive=C:\0\
-    SystemRoot=C:\\Windows\0TEMP=C:\\Temp\0TMP=C:\\Temp\0USERPROFILE=C:\\\0\
+    SystemRoot=C:\\Windows\0TEMP=C:\\Temp\0TMP=C:\\Temp\0\
+    USERPROFILE=C:\\Users\\usuario\0\
     windir=C:\\Windows\0\0";
 const TEB_OFFSET: u64 = 0x1000;
 const TEB_SIZE: u64 = 0x2000;

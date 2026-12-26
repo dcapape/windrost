@@ -67,8 +67,9 @@ const USER: [Test; 5] = [
     ("PE dañados", damaged_images),
     ("programas", programs),
 ];
-const DISK: [Test; 6] = [
+const DISK: [Test; 7] = [
     ("fechas", dates),
+    ("carpetas del sistema", system_folders),
     ("archivos", files),
     ("nombres de archivo", file_names),
     ("compartir y borrar", sharing),
@@ -596,13 +597,16 @@ fn run_patched(from: &str, to: &str) -> Status {
 fn programs() {
     let run = |path, arguments| crate::process::run(path, arguments, false);
     let round = || {
-        assert_eq!(run("C:\\hola-nt.exe", ""), Ok(Status(5)));
-        assert_eq!(run("C:\\minimo.exe", ""), Ok(Status(42)));
-        assert_eq!(run("C:\\hola.exe", ""), Ok(Status(0)));
-        assert_eq!(run("C:\\pruebas.exe", "abc"), Ok(Status(103)));
-        assert_eq!(run("C:\\hilos.exe", ""), Ok(Status(0xE123_4567)));
-        assert_eq!(run("C:\\procesos.exe", ""), Ok(Status(0)));
-        assert_eq!(run("C:\\nada.exe", ""), Err(Status::OBJECT_NAME_NOT_FOUND));
+        assert_eq!(run("C:\\Pruebas\\hola-nt.exe", ""), Ok(Status(5)));
+        assert_eq!(run("C:\\Pruebas\\minimo.exe", ""), Ok(Status(42)));
+        assert_eq!(run("C:\\Pruebas\\hola.exe", ""), Ok(Status(0)));
+        assert_eq!(run("C:\\Pruebas\\pruebas.exe", "abc"), Ok(Status(103)));
+        assert_eq!(run("C:\\Pruebas\\hilos.exe", ""), Ok(Status(0xE123_4567)));
+        assert_eq!(run("C:\\Pruebas\\procesos.exe", ""), Ok(Status(0)));
+        assert_eq!(
+            run("C:\\Pruebas\\nada.exe", ""),
+            Err(Status::OBJECT_NAME_NOT_FOUND)
+        );
         for (from, to, expected) in [
             ("ExitProcess", "ExitProcesx", Status::ENTRYPOINT_NOT_FOUND),
             ("kernel32.dll\0", "kernel99", Status::DLL_NOT_FOUND),
@@ -706,6 +710,40 @@ fn grow_root() {
     let names = (0..40).map(|index| alloc::format!("relleno{index}.bin"));
     names.clone().for_each(|name| drop(create(&name)));
     names.for_each(|name| delete(&name).unwrap());
+}
+
+/// Las que hay siempre, y la limpieza de los discos de las primeras versiones.
+fn system_folders() {
+    let root = || fs::names(r"C:\").unwrap();
+    let expected = ["Pruebas", "Temp", "Users", "Windows"];
+    let has = |name: &str| root().iter().any(|n| n == name);
+    for name in expected {
+        assert!(has(name), "falta C:\\{name}");
+    }
+    assert!(root().iter().all(|name| !name.ends_with(".exe")));
+    assert!(fs::names(r"C:\Users\usuario").is_ok());
+
+    let install = || fs::install(core::iter::empty()).unwrap();
+    let names = ["hola.exe", "gestor.exe", "ajeno.exe"];
+    for name in names {
+        create(name).write(Some(0), b"viejo").unwrap();
+    }
+    // Con el disco ya ordenado no se toca nada.
+    install();
+    assert!(names.iter().all(|name| has(name)));
+
+    let rename = |from: &str, to: &str| {
+        let options = file::DIRECTORY_FILE;
+        let folder = open(from, file::DELETE, SHARE_ALL, file::OPEN, options).unwrap();
+        let target = alloc::format!(r"\??\C:\{to}");
+        folder.rename(&target, false).unwrap();
+    };
+    rename("Pruebas", "Guardada");
+    install();
+    rename("Guardada", "Pruebas");
+    // Lo que no era de mi-os se queda.
+    assert_eq!(names.map(has), [false, false, true]);
+    delete("ajeno.exe").unwrap();
 }
 
 fn files() {

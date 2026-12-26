@@ -14,20 +14,20 @@ fd | -e txt . C:\Apps | gestor.txt
 findutils | C:\Apps -name g*.txt | gestor.txt
 sd | -p licencia LIC C:\Apps\sd\gestor.txt | LIC=MIT
 sed | s/licencia/LIC/ C:\Apps\sed\gestor.txt | LIC=MIT
-diffutils | cmp C:\hola.exe C:\hola-nt.exe | differ
+diffutils | cmp C:\Pruebas\hola.exe C:\Pruebas\hola-nt.exe | differ
 bat | C:\Apps\bat\gestor.txt | licencia=MIT
 eza | C:\Windows | System32
 lsd | C:\Windows | System32
-hexyl | -n 64 C:\hola.exe | 4d 5a
+hexyl | -n 64 C:\Pruebas\hola.exe | 4d 5a
 viu | --help | Usage
 dust | C:\Windows | System32
 dfdu | --help | Usage
-ouch | --yes compress C:\hola.exe C:\h.zip ;; list C:\h.zip | hola.exe
+ouch | --yes compress C:\Pruebas\hola.exe C:\h.zip ;; list C:\h.zip | hola.exe
 jaq | -n 40+2 | 42
 xan | headers C:\Apps\xan\gestor.txt | 0
 choose | 0 -i C:\Apps\choose\gestor.txt | licencia=GPL
 fend | 6 feet to cm | 182.88 cm
-hyperfine | -N -r 3 C:\hola.exe | Wall Time
+hyperfine | -N -r 3 C:/Pruebas/hola.exe | Wall Time
 just | --version | just 1.
 difftastic | C:\Apps\difftastic\gestor.txt C:\Apps\difftastic\gestor.txt | No changes
 rage | --version | rage 0.
@@ -42,7 +42,7 @@ bottom | | pantalla
 helix | C:\Apps\helix\gestor.txt | pantalla
 skim | --version | sk
 zoxide | add C:\Windows ;; query Win | C:\Windows
-starship | module directory | ~
+starship | module directory --path C:\Users\usuario | ~
 zellij | --version | zellij 0.
 boa | --help | Usage
 wasmi | --help | Usage
@@ -52,4 +52,4 @@ miniserve | --help | Usage
 trippy | --help | Usage
 resvg | --help | USAGE
 puressh | -V | puressh_0.
-swiftshader | gestor instalar swiftshader ;; gestor info swiftshader ;; orden C:\vulkan.exe comparar | triángulo dibujado
+swiftshader | gestor instalar swiftshader ;; gestor info swiftshader ;; orden C:\Pruebas\vulkan.exe comparar | triángulo dibujado

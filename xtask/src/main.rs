@@ -42,41 +42,45 @@ const PACKAGES: [&str; 14] = [
 const EXAMPLES: &str = "ejemplos";
 /// También es corriente, pero una de sus bibliotecas necesita `dlltool`.
 const SCP: &str = "scp";
-/// Nombre y carpeta de destino, dentro de `C:\\`.
+const SYSTEM: &str = r"C:\Windows\System32";
+/// Los programas de prueba, y el que se le da a `run`.
+const TESTS: &str = r"C:\Pruebas";
+const MANAGER: &str = r"C:\Windows\System32\gestor.exe";
+/// Nombre y carpeta de destino.
 const PROGRAMS: [(&str, &str); 33] = [
-    ("ntdll.dll", "Windows\\System32\\"),
-    ("kernel32.dll", "Windows\\System32\\"),
-    ("msvcrt.dll", "Windows\\System32\\"),
-    ("ws2_32.dll", "Windows\\System32\\"),
-    ("gdi32.dll", "Windows\\System32\\"),
-    ("msimg32.dll", "Windows\\System32\\"),
-    ("user32.dll", "Windows\\System32\\"),
-    ("combase.dll", "Windows\\System32\\"),
-    ("oleaut32.dll", "Windows\\System32\\"),
-    ("iphlpapi.dll", "Windows\\System32\\"),
-    ("secur32.dll", "Windows\\System32\\"),
-    ("shell32.dll", "Windows\\System32\\"),
-    ("minimo.exe", ""),
-    ("hola-nt.exe", ""),
-    ("hola.exe", ""),
-    ("pruebas.exe", ""),
-    ("excepciones.exe", ""),
-    ("com.exe", ""),
-    ("hilos.exe", ""),
-    ("biblioteca.exe", ""),
-    ("rust.exe", ""),
-    ("red.exe", ""),
-    ("gestor.exe", ""),
-    ("lanzador.exe", "Windows\\System32\\"),
-    ("scp.exe", "Windows\\System32\\"),
-    ("procesos.exe", ""),
-    ("teclado.exe", ""),
-    ("dibujo.exe", ""),
-    ("ventanas.exe", ""),
-    ("letras.exe", ""),
-    ("puertos.exe", ""),
-    ("sockets.exe", ""),
-    ("vulkan.exe", ""),
+    ("ntdll.dll", SYSTEM),
+    ("kernel32.dll", SYSTEM),
+    ("msvcrt.dll", SYSTEM),
+    ("ws2_32.dll", SYSTEM),
+    ("gdi32.dll", SYSTEM),
+    ("msimg32.dll", SYSTEM),
+    ("user32.dll", SYSTEM),
+    ("combase.dll", SYSTEM),
+    ("oleaut32.dll", SYSTEM),
+    ("iphlpapi.dll", SYSTEM),
+    ("secur32.dll", SYSTEM),
+    ("shell32.dll", SYSTEM),
+    ("minimo.exe", TESTS),
+    ("hola-nt.exe", TESTS),
+    ("hola.exe", TESTS),
+    ("pruebas.exe", TESTS),
+    ("excepciones.exe", TESTS),
+    ("com.exe", TESTS),
+    ("hilos.exe", TESTS),
+    ("biblioteca.exe", TESTS),
+    ("rust.exe", TESTS),
+    ("red.exe", TESTS),
+    ("gestor.exe", SYSTEM),
+    ("lanzador.exe", SYSTEM),
+    ("scp.exe", SYSTEM),
+    ("procesos.exe", TESTS),
+    ("teclado.exe", TESTS),
+    ("dibujo.exe", TESTS),
+    ("ventanas.exe", TESTS),
+    ("letras.exe", TESTS),
+    ("puertos.exe", TESTS),
+    ("sockets.exe", TESTS),
+    ("vulkan.exe", TESTS),
 ];
 
 /// Lo que abre el núcleo al encender si está instalado y no se le pide otra cosa.
@@ -166,7 +170,7 @@ fn main() -> ExitCode {
         ["test", ref names @ ..] => test(names),
         ["apps", ref names @ ..] => apps::run(names),
         ["componentes", ref arguments @ ..] => components::run(arguments),
-        ["gestor", ref arguments @ ..] => run_installed("C:\\gestor.exe", arguments),
+        ["gestor", ref arguments @ ..] => run_installed(MANAGER, arguments),
         // Así llama rustc a `dlltool` (ver `build_programs`).
         ["-d", definition, "-D", dll, "-l", library, ..] => {
             import_library(Path::new(definition), dll, library)
@@ -288,7 +292,7 @@ fn build_programs() -> Result<Vec<Installed>> {
     build(SCP, &[dlltool], "unwind")?;
     let install = |(name, folder): &(&str, &str)| {
         Ok(Installed {
-            destination: format!("C:\\{folder}{name}"),
+            destination: format!("{folder}\\{name}"),
             data: read(&programs_dir().join(name))?,
         })
     };
@@ -325,7 +329,7 @@ fn build_iso(program: &[&str]) -> Result<PathBuf> {
         let path = Path::new(path);
         let name = path.file_name().and_then(|name| name.to_str());
         let name = name.ok_or("el nombre del programa no es válido")?;
-        let destination = format!("C:\\{name}");
+        let destination = format!("{TESTS}\\{name}");
         command_line = execute(&destination, arguments)?;
         build.files.push(Installed {
             data: read(path)?,
@@ -529,7 +533,7 @@ const SCENARIOS: [Scenario<'static>; 18] = [
     Scenario {
         name: "teclado",
         firmware: Firmware::Bios,
-        command_line: r"ejecutar=C:\teclado.exe",
+        command_line: r"ejecutar=C:\Pruebas\teclado.exe",
         disk: true,
         network: false,
         keys: &[
@@ -564,7 +568,7 @@ const SCENARIOS: [Scenario<'static>; 18] = [
     Scenario {
         name: "letras",
         firmware: Firmware::Bios,
-        command_line: r"ejecutar=C:\letras.exe",
+        command_line: r"ejecutar=C:\Pruebas\letras.exe",
         disk: true,
         network: false,
         keys: &[("letras dibujadas", "<foto letras-ventana><alt+f4>")],
@@ -573,7 +577,7 @@ const SCENARIOS: [Scenario<'static>; 18] = [
     Scenario {
         name: "ventanas",
         firmware: Firmware::Bios,
-        command_line: r"ejecutar=C:\ventanas.exe",
+        command_line: r"ejecutar=C:\Pruebas\ventanas.exe",
         disk: true,
         network: false,
         // La zona de dibujo empieza en (58, 101), tras el marco, el título y el menú.
@@ -619,7 +623,7 @@ const SCENARIOS: [Scenario<'static>; 18] = [
     Scenario {
         name: VULKAN,
         firmware: Firmware::Bios,
-        command_line: r"ejecutar=C:\vulkan.exe comparar <nul;C:\vulkan.exe",
+        command_line: r"ejecutar=C:\Pruebas\vulkan.exe comparar <nul;C:\Pruebas\vulkan.exe",
         disk: true,
         network: false,
         keys: &[
@@ -729,7 +733,7 @@ const SCENARIOS: [Scenario<'static>; 18] = [
     Scenario {
         name: "red",
         firmware: Firmware::Bios,
-        command_line: r"ejecutar=C:\red.exe",
+        command_line: r"ejecutar=C:\Pruebas\red.exe",
         disk: true,
         network: true,
         keys: &[],
@@ -738,7 +742,7 @@ const SCENARIOS: [Scenario<'static>; 18] = [
     Scenario {
         name: "gestor",
         firmware: Firmware::Bios,
-        command_line: r"ejecutar=C:\gestor.exe ejecutar ripgrep -n licencia C:\Apps\ripgrep;C:\Apps\bin\rg.exe --color never --files C:\Apps\bin;C:\gestor.exe novedades;C:\gestor.exe quitar ripgrep;C:\Apps\bin\rg.exe",
+        command_line: r"ejecutar=C:\Windows\System32\gestor.exe ejecutar ripgrep -n licencia C:\Apps\ripgrep;C:\Apps\bin\rg.exe --color never --files C:\Apps\bin;C:\Windows\System32\gestor.exe novedades;C:\Windows\System32\gestor.exe quitar ripgrep;C:\Apps\bin\rg.exe",
         disk: true,
         network: true,
         keys: &[],
@@ -871,7 +875,7 @@ fn test_scenario(scenario: &Scenario, build: &Build, folder: &Path) -> Result {
 /// Ejecuta `COMPARED` en mi-os y después aquí.
 fn test_compared(scenario: &Scenario, build: &Build, folder: &Path) -> Result {
     let server = LocalServer::start()?;
-    let lines = COMPARED.map(|line| format!("C:\\{} <nul", server.fill(line, HOST_FROM_VM)));
+    let lines = COMPARED.map(|line| format!("{TESTS}\\{} <nul", server.fill(line, HOST_FROM_VM)));
     let command_line = format!("ejecutar={}", lines.join(";"));
     let scenario = &Scenario {
         command_line: &command_line,
@@ -982,7 +986,7 @@ fn compare_with_windows(
         let expected = String::from_utf8_lossy(&output.stdout).replace('\r', "");
         let code = output.status.code().unwrap_or_default() as u32;
 
-        let start = format!("> C:\\{} <nul\n", fill(line, HOST_FROM_VM));
+        let start = format!("> {TESTS}\\{} <nul\n", fill(line, HOST_FROM_VM));
         let result = log
             .split_once(&start)
             .and_then(|(_, rest)| rest.split_once("[código de salida: "))
