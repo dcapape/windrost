@@ -275,6 +275,8 @@ pub mod theme {
     pub const ARROW: u32 = 0x60_6060;
     pub const ARROW_HOT: u32 = 0xDA_DADA;
     pub const ARROW_DISABLED: u32 = 0xBF_BFBF;
+    pub const BUTTON_HOT: u32 = 0xFB_F1E5;
+    pub const BUTTON_DISABLED: u32 = 0xCC_CCCC;
 
     /// Borde de un cuadro de texto o de una lista.
     pub const fn border(enabled: bool, focused: bool, hot: bool) -> u32 {

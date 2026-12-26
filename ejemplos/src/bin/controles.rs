@@ -125,6 +125,8 @@ unsafe extern "system" {
     fn SetFocus(window: Handle) -> Handle;
     fn SendMessageA(window: Handle, message: u32, wparam: u64, lparam: u64) -> u64;
     fn GetListBoxInfo(list: Handle) -> u32;
+    fn GetComboBoxInfo(combo: Handle, info: *mut ComboInfo) -> i32;
+    fn MoveWindow(window: Handle, x: i32, y: i32, w: i32, h: i32, redraw: i32) -> i32;
     fn GetDialogBaseUnits() -> i32;
     fn MapDialogRect(dialog: Handle, area: *mut Rect) -> i32;
     fn CreateDialogIndirectParamW(
@@ -319,6 +321,7 @@ fn main() {
             scroll_control();
             dialogs();
             lists();
+            combos();
         } else {
             interactive();
         }
@@ -1524,6 +1527,199 @@ unsafe fn lists() {
     }
 }
 
+// Desplegables.
+
+/// `COMBOBOXINFO`.
+#[repr(C)]
+#[derive(Default)]
+struct ComboInfo {
+    size: u32,
+    item: Rect,
+    button: Rect,
+    state: u32,
+    combo: Handle,
+    text: Handle,
+    list: Handle,
+}
+
+unsafe fn combo_state(combo: Handle) {
+    unsafe {
+        let mut text = [0u16; 40];
+        let count = GetWindowTextW(combo, text.as_mut_ptr(), 40);
+        println!(
+            "  {} {:?} abierto {} primero {}",
+            send(combo, 0x147, 0, 0),
+            String::from_utf16_lossy(&text[..count as usize]),
+            send(combo, 0x157, 0, 0),
+            send(combo, 0x15B, 0, 0)
+        );
+    }
+}
+
+/// Rectángulo de una ventana visto desde otra.
+unsafe fn place_in(window: Handle, base: Handle) -> Rect {
+    let mut area = Rect::default();
+    unsafe {
+        GetWindowRect(window, &mut area);
+        MapWindowPoints(0, base, &mut area, 2);
+    }
+    area
+}
+
+const DROP_LIST: u32 = 3;
+
+unsafe fn combos() {
+    unsafe {
+        println!("desplegables");
+        let parent = create("madre", "", POPUP, [-4000, -3000, 400, 300], 0, 0);
+        LOGGING.set(true);
+        let style = DROP_LIST | VERTICAL_SCROLL;
+        let combo = create_in(parent, "ComboBox", style, [10, 10, 120, 100], 5);
+        let mut area = Rect::default();
+        GetClientRect(combo, &mut area);
+        println!("{:?} {area:?}", place_in(combo, parent));
+        let info = |combo: Handle| {
+            let mut info = ComboInfo {
+                size: size_of::<ComboInfo>() as u32,
+                ..ComboInfo::default()
+            };
+            let found = GetComboBoxInfo(combo, &mut info);
+            println!(
+                "{found} {:?} {:?} {:#x} {} {} {}",
+                info.item,
+                info.button,
+                info.state,
+                info.combo == combo,
+                info.text != 0 && info.text != combo,
+                info.list != 0
+            );
+            info.list
+        };
+        info(combo);
+        println!(
+            "{:#x} {:#x}",
+            send(combo, 0x87, 0, 0),
+            send(combo, 0x154, 0, 0)
+        );
+        println!("{}", send(combo, 0x154, -1, 0));
+        combo_state(combo);
+        for text in ["pera", "manzana", "uva", "melón", "mango"] {
+            println!("  {text:?}: {}", send_text(combo, 0x143, 0, text));
+        }
+        println!("{}", send_text(combo, 0x14A, 1, "kiwi"));
+        println!("{}", send_text(combo, 0x14A, 90, "lejos"));
+        combo_state(combo);
+        for (message, w, l) in [
+            (0x146, 0, 0),
+            (0x14E, 2, 0),
+            (0x147, 0, 0),
+            (0x14E, 90, 0),
+            (0x147, 0, 0),
+            (0x14E, -1, 0),
+            (0x14E, 3, 0),
+            (0x151, 1, 55),
+            (0x150, 1, 0),
+            (0x150, 90, 0),
+            (0x149, 1, 0),
+            (0x149, 90, 0),
+            (0x148, 90, 0),
+            (0x144, 90, 0),
+            (0x144, 1, 0),
+            (0x147, 0, 0),
+            (0x140, 0, 0),
+            (0x142, 0, 0),
+            (0x141, 5, 0),
+            (0x15C, 2, 0),
+            (0x15B, 0, 0),
+            (0x155, 0, 0),
+            (0x156, 0, 0),
+            (0x155, 1, 0),
+            (0x156, 0, 0),
+            (0x15D, 0, 0),
+            (0x15E, 200, 0),
+            (0x15D, 0, 0),
+            (0x15F, 0, 0),
+            (0x160, 200, 0),
+            (0x15F, 0, 0),
+            (0x160, 20, 0),
+            (0x15F, 0, 0),
+            (0x153, 0, 18),
+            (0x154, 0, 0),
+            (0x153, -1, 20),
+            (0x154, -1, 0),
+            (0x153, 0, 15),
+            (0x153, -1, 15),
+            (0x161, 50, 100),
+            (0x154, 90, 0),
+        ] {
+            println!("  {message:#x} {w} {l}: {}", send(combo, message, w, l));
+        }
+        for (start, text) in [(-1, "m"), (1, "m"), (-1, "mango"), (-1, "zz"), (-1, "")] {
+            println!(
+                "  {start} {text:?}: {} {} {}",
+                send_text(combo, 0x14C, start, text),
+                send_text(combo, 0x158, start, text),
+                send_text(combo, 0x14D, start, text)
+            );
+            combo_state(combo);
+        }
+        println!("{}", send_text(combo, 0x0C, 0, "texto"));
+        combo_state(combo);
+        println!("teclas de un desplegable");
+        send(combo, 0x14E, -1, 0);
+        SetFocus(combo);
+        for key in [
+            0x28, 0x28, 0x26, 0x26, 0x23, 0x28, 0x24, 0x22, 0x21, 0x27, 0x25, 0x0D, 0x1B,
+        ] {
+            send(combo, KEY_DOWN, key, 0);
+            println!("  {key:#x}");
+            combo_state(combo);
+        }
+        for letter in "mmu".chars() {
+            send(combo, 0x102, letter as i64, 0);
+            println!("  {letter}");
+            combo_state(combo);
+        }
+        SetFocus(0);
+        println!("{}", send(combo, 0x14B, 0, 0));
+        combo_state(combo);
+        DestroyWindow(combo);
+
+        println!("ordenado");
+        let combo = create_in(parent, "ComboBox", DROP_LIST | 0x100, [10, 10, 120, 100], 6);
+        for text in ["b", "a", "c"] {
+            println!("  {}", send_text(combo, 0x143, 0, text));
+        }
+        info(combo);
+        MoveWindow(combo, 20, 20, 90, 300, 1);
+        println!("{:?}", place_in(combo, parent));
+        info(combo);
+        DestroyWindow(combo);
+
+        println!("dibujado por el programa");
+        for style in [FIXED, VARIABLE, FIXED | 0x200] {
+            println!("{style:#x}");
+            let style = style | DROP_LIST;
+            let combo = create_in(parent, "ComboBox", style, [10, 10, 120, 100], 7);
+            println!("{:?}", place_in(combo, parent));
+            for data in [30, 10, 20] {
+                if style & 0x200 == 0 {
+                    println!("  {}", send(combo, 0x143, 0, data));
+                } else {
+                    println!("  {}", send_text(combo, 0x143, 0, "texto"));
+                }
+            }
+            for at in [-1, 0, 1, 2] {
+                println!("  {at}: {}", send(combo, 0x154, at, 0));
+            }
+            println!("  {}", send(combo, 0x144, 1, 0));
+            DestroyWindow(combo);
+        }
+        LOGGING.set(false);
+        DestroyWindow(parent);
+    }
+}
+
 // Lo que se ve.
 
 /// Mueve una barra según lo que pide y cuenta dónde queda.
@@ -1556,6 +1752,9 @@ unsafe extern "system" fn visible(window: Handle, message: u32, w: u64, l: u64) 
         match message {
             0x114 | 0x115 if l != 0 => scroll(l, 2, w),
             0x114 | 0x115 => scroll(window, message as i32 & 1, w),
+            COMMAND if w >> 16 & 0xFFFF == 1 && w & 0xFFFF >= 6 => {
+                println!("desplegable {}: {}", w & 0xFFFF, send(l, 0x147, 0, 0));
+            }
             COMMAND if w >> 16 & 0xFFFF == 1 => {
                 println!("lista {}: {}", w & 0xFFFF, send(l, 0x188, 0, 0));
             }
@@ -1614,6 +1813,14 @@ unsafe fn interactive() {
         send(off, 0x186, 1, 0);
         for at in [1, 3, 4] {
             send(several, 0x185, 1, at);
+        }
+        for (at, x) in [20, 190, 360].into_iter().enumerate() {
+            let style = DROP_LIST | VERTICAL_SCROLL | if at == 2 { 0x0800_0000 } else { 0 };
+            let combo = create_in(window, "ComboBox", style, [x, 215, 150, 130], 6 + at as u64);
+            for number in 1..=9 {
+                send_text(combo, 0x143, 0, &format!("Opción {number}"));
+            }
+            send(combo, 0x14E, at as i64, 0);
         }
         ShowWindow(window, 5);
         UpdateWindow(window);

@@ -378,10 +378,7 @@ fn drawn(window: u64) -> Drawn {
             id: with(window, |window| window.id as u32).unwrap_or(0),
             window,
         },
-        combo => Drawn {
-            window,
-            ..combo::drawn(combo)
-        },
+        combo => combo::drawn(combo),
     }
 }
 
@@ -389,7 +386,9 @@ fn tell(window: u64, code: u64) {
     let (combo, wanted) =
         with_list(window, |list| (list.combo, list.has(lbs::NOTIFY))).unwrap_or_default();
     if combo != 0 {
-        combo::told(combo, code == lbn::CHANGED);
+        if code == lbn::CHANGED {
+            combo::changed(combo);
+        }
     } else if wanted {
         notify(window, code);
     }
@@ -893,7 +892,8 @@ fn type_letter(window: u64, unit: u16) {
     // SAFETY: solo lee el reloj.
     let now = unsafe { GetTickCount() };
     let found = with_list(window, |list| {
-        if now.wrapping_sub(list.typed_at) > PAUSE {
+        // En un `ComboBox` solo cuenta la última letra.
+        if list.combo != 0 || now.wrapping_sub(list.typed_at) > PAUSE {
             list.typed.clear();
         }
         list.typed_at = now;
@@ -1011,6 +1011,31 @@ fn release(window: u64) -> bool {
         ReleaseCapture();
     }
     dragging
+}
+
+/// En la lista de un `ComboBox`, el ratón elige con solo pasar.
+pub fn point_to(window: u64, x: i32, y: i32) {
+    let changed = with_list(window, |list| {
+        let (at, outside) = list.at_point(x, y);
+        let new = !outside && at != list.chosen;
+        if new {
+            list.choose(at);
+        }
+        new
+    });
+    if changed == Some(true) {
+        refresh(window);
+    }
+}
+
+/// Sin nada elegido, la lista de un `ComboBox` empieza por el principio.
+pub fn forget(window: u64) {
+    with_list(window, |list| list.caret = -1);
+}
+
+/// Hay un elemento en ese punto.
+pub fn is_over_item(window: u64, x: i32, y: i32) -> bool {
+    with_list(window, |list| !list.at_point(x, y).1) == Some(true)
 }
 
 fn scroll_by(window: u64, wparam: u64, vertical: bool) {
@@ -1354,10 +1379,7 @@ pub unsafe extern "system" fn procedure(
             });
             let height = measuring(window, |context| measure(context, &['X' as u16]).y);
             if let Some(Some(_)) = fixed {
-                let height = match combo {
-                    0 => drawn(window).measure(0, 0, 0, height),
-                    combo => combo::item_height(combo),
-                };
+                let height = drawn(window).measure(0, 0, 0, height);
                 with_list(window, |list| list.height = height);
             } else {
                 with_list(window, |list| list.height = height.max(1));
@@ -1416,7 +1438,9 @@ pub unsafe extern "system" fn procedure(
         }
         wm::WHEEL => {
             const ZOOM: u64 = 0x8;
-            let scrolls = with_list(window, |list| list.vertical || list.has(lbs::COLUMNS));
+            let scrolls = with_list(window, |list| {
+                list.vertical || list.combo != 0 || list.has(lbs::COLUMNS)
+            });
             if wparam & ZOOM != 0 || scrolls != Some(true) {
                 return common(window, message, wparam, lparam);
             }
@@ -1493,10 +1517,11 @@ pub unsafe extern "system" fn procedure(
             }
             0
         }
-        _ => match combo {
-            0 => common(window, message, wparam, lparam),
-            combo => combo::list_message(combo, window, message, wparam, lparam),
-        },
+        message::MOUSE_FIRST..=message::MOUSE_LAST if combo != 0 => {
+            combo::list_mouse(combo, window, message, lparam);
+            0
+        }
+        _ => common(window, message, wparam, lparam),
     }
 }
 

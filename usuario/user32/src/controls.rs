@@ -9,7 +9,7 @@ use crate::native::*;
 use crate::notice::{ReleaseCapture, SetCapture, SetFocus};
 use crate::paint::{BeginPaint, EndPaint, GetDC, ReleaseDC, invalidate};
 use crate::window::{self, GetClientRect, with};
-use crate::{Procedure, dialog, listbox, narrow, scroll};
+use crate::{Procedure, combo, dialog, listbox, narrow, scroll};
 
 /// Mensajes de los botones.
 pub const GET_CHECK: u32 = 0xF0;
@@ -55,6 +55,8 @@ pub fn register() {
     );
     let style = DOUBLE | class::style::GLOBAL;
     add("ListBox", listbox::procedure, style, 0);
+    add("ComboLBox", listbox::procedure, style, 0);
+    add("ComboBox", combo::procedure, style, 0);
     crate::menu::register(instance);
 }
 
@@ -120,6 +122,13 @@ pub fn back_brush(window: u64, context: u64, message: u32) -> u64 {
     } else {
         brush
     }
+}
+
+/// Como `back_brush`, pero nada si el programa no ha elegido el color.
+pub fn control_brush(window: u64, context: u64, message: u32) -> Option<u64> {
+    let brush = send(notified(window), message, context, window);
+    let usual = graphics::control_color(message, 0);
+    (brush != 0 && brush != usual).then_some(brush)
 }
 
 /// Fuente de un control, o la normal si no le han dado ninguna.

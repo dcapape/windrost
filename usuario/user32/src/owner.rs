@@ -13,6 +13,8 @@ pub mod state {
     pub const GRAYED: u32 = 0x2;
     pub const DISABLED: u32 = 0x4;
     pub const FOCUS: u32 = 0x10;
+    /// El campo de un `ComboBox`, y no un elemento de su lista.
+    pub const COMBO_EDIT: u32 = 0x1000;
 }
 
 /// Un control ante la ventana que lo contiene.
