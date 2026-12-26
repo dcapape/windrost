@@ -3,9 +3,12 @@
 #
 # identificador | repositorio oficial en GitHub | programa | archivo | licencia | para qué
 #
-# «archivo» es un trozo del nombre del archivo publicado que hay que bajar; vacío,
-# lo elige el gestor. Con «-» como programa no es instalable, y en «archivo» va el
-# motivo.
+# «archivo» es un trozo del nombre del archivo publicado que hay que bajar, o varios
+# separados por espacios; vacío, lo elige el gestor. Con «-» como programa no es
+# instalable, y en «archivo» va el motivo.
+#
+# Si el programa es «una.dll = otra.dll», es una biblioteca para los demás programas: del
+# ZIP solo se saca una.dll, y se pone con el nombre otra.dll donde todos la encuentran.
 
 [Consola]
 coreutils | uutils/coreutils | coreutils.exe | | MIT | ls, cp, cat, sort y demás órdenes básicas
@@ -86,9 +89,11 @@ rtaskmgr-win32 | HuhDept/WinRust | - | solo viene dentro del instalador de WinRu
 wiztree | HuhDept/WinRust | - | solo viene dentro del instalador de WinRust; hay que compilarla | MIT OR Apache-2.0 | mapa de lo que ocupa el disco
 lapce | lapce/lapce | lapce.exe | windows-portable.zip | Apache-2.0 | editor de código
 zed | zed-industries/zed | - | solo publica un instalador | GPL-3.0-or-later | editor de código
+swiftshader | electron/electron | vk_swiftshader.dll = vulkan-1.dll | electron-v win32-x64.zip | Apache-2.0 | Vulkan dibujado por la CPU, de Google; viene dentro de Electron
 servo | servo/servo | servoshell.exe | windows-msvc.zip | MPL-2.0 | motor web
 
 [Piezas para el sistema]
+ash | ash-rs/ash | - | es una biblioteca | MIT OR Apache-2.0 | usar Vulkan desde Rust
 minifb | emoon/rust_minifb | - | es una biblioteca | MIT OR Apache-2.0 | ventana con píxeles
 softbuffer | rust-windowing/softbuffer | - | es una biblioteca | MIT OR Apache-2.0 | píxeles en ventanas
 winit | rust-windowing/winit | - | es una biblioteca | Apache-2.0 | ventanas

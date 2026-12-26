@@ -8,13 +8,13 @@ const UNITS_PER_MS: i64 = 10_000;
 #[repr(C)]
 #[derive(Clone, Copy)]
 pub struct SystemTime {
-    year: u16,
-    month: u16,
-    day_of_week: u16,
-    day: u16,
-    hour: u16,
-    minute: u16,
-    second: u16,
+    pub year: u16,
+    pub month: u16,
+    pub day_of_week: u16,
+    pub day: u16,
+    pub hour: u16,
+    pub minute: u16,
+    pub second: u16,
     milliseconds: u16,
 }
 
@@ -166,13 +166,25 @@ pub unsafe extern "system" fn GetSystemTimes(
     TRUE
 }
 
+/// El 1 de enero de 1601 fue lunes; el domingo es el cero.
+fn week_day(units: i64) -> u16 {
+    ((units / UNITS_PER_DAY + 1) % 7) as u16
+}
+
+/// Día de la semana de una fecha válida.
+pub fn day_of_week(time: &SystemTime) -> u16 {
+    let mut units = 0;
+    // SAFETY: los punteros son válidos durante la llamada.
+    unsafe { SystemTimeToFileTime(time, &mut units) };
+    week_day(units)
+}
+
 fn to_system(units: i64) -> SystemTime {
     let date = Date::from_units(units);
     SystemTime {
         year: date.year as u16,
         month: date.month as u16,
-        // El 1 de enero de 1601 fue lunes; el domingo es el cero.
-        day_of_week: ((units / UNITS_PER_DAY + 1) % 7) as u16,
+        day_of_week: week_day(units),
         day: date.day as u16,
         hour: date.hour as u16,
         minute: date.minute as u16,

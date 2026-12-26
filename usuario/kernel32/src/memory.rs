@@ -148,6 +148,39 @@ pub extern "system" fn HeapSetInformation(_: u64, _: u32, _: u64, _: usize) -> B
     TRUE
 }
 
+/// Solo se puede preguntar de qué tipo es el montón. Los bloques pequeños se reutilizan
+/// por tamaños, como en el de Windows de baja fragmentación.
+#[unsafe(no_mangle)]
+pub unsafe extern "system" fn HeapQueryInformation(
+    _heap: u64,
+    class: u32,
+    target: *mut u32,
+    size: usize,
+    needed: *mut usize,
+) -> Bool {
+    const COMPATIBILITY: u32 = 0;
+    const LOW_FRAGMENTATION: u32 = 2;
+    if class != COMPATIBILITY {
+        return fail(error::INVALID_PARAMETER);
+    }
+    unsafe {
+        if !needed.is_null() {
+            *needed = size_of::<u32>();
+        }
+        if size < size_of::<u32>() {
+            return fail(error::INSUFFICIENT_BUFFER);
+        }
+        *target = LOW_FRAGMENTATION;
+    }
+    TRUE
+}
+
+/// El montón no sabe enumerar sus bloques.
+#[unsafe(no_mangle)]
+pub extern "system" fn HeapWalk(_heap: u64, _entry: u64) -> Bool {
+    fail(error::NOT_SUPPORTED)
+}
+
 #[unsafe(no_mangle)]
 pub extern "system" fn HeapValidate(_heap: u64, _flags: u32, _block: u64) -> Bool {
     TRUE

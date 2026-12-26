@@ -13,7 +13,9 @@ pub struct App {
     pub repository: &'static str,
     /// Ejecutable principal, o por qué no se puede instalar.
     pub program: Result<&'static str, &'static str>,
-    /// Trozo del nombre del archivo que hay que bajar; vacío si no hay dudas.
+    /// Si es una biblioteca y no un programa, el nombre con el que la buscan los demás.
+    pub library: Option<&'static str>,
+    /// Trozos del nombre del archivo que hay que bajar; vacío si no hay dudas.
     pub asset: &'static str,
     pub license: &'static str,
     pub purpose: &'static str,
@@ -29,6 +31,10 @@ pub fn apps() -> impl Iterator<Item = App> {
         let mut next = || fields.next();
         let id = next().filter(|id| !id.starts_with(['#', '[']))?;
         let (repository, program, asset) = (next()?, next()?, next()?);
+        let (program, library) = match program.split_once(" = ") {
+            Some((file, name)) => (file, Some(name)),
+            None => (program, None),
+        };
         Some(App {
             id,
             group,
@@ -38,6 +44,7 @@ pub fn apps() -> impl Iterator<Item = App> {
             } else {
                 Ok(program)
             },
+            library,
             asset,
             license: next()?,
             purpose: next()?,
@@ -79,7 +86,7 @@ pub fn choose<'a>(app: &App, names: impl Iterator<Item = &'a str>) -> Option<usi
             let has = |words: &[&str]| words.iter().any(|word| name.contains(word));
             let fits = match hint.is_empty() {
                 true => has(&["windows", "win64", "-win-"]) && has(&["x86_64", "x64", "win64"]),
-                false => name.contains(&hint),
+                false => hint.split_whitespace().all(|part| name.contains(part)),
             };
             if !packed || !fits || has(&WRONG) {
                 return None;

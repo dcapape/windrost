@@ -40,7 +40,7 @@ const PACKAGES: [&str; 14] = [
 /// Programas corrientes de Rust, enlazados como en cualquier Windows.
 const EXAMPLES: &str = "ejemplos";
 /// Nombre y carpeta de destino, dentro de `C:\\`.
-const PROGRAMS: [(&str, &str); 30] = [
+const PROGRAMS: [(&str, &str); 31] = [
     ("ntdll.dll", "Windows\\System32\\"),
     ("kernel32.dll", "Windows\\System32\\"),
     ("msvcrt.dll", "Windows\\System32\\"),
@@ -71,6 +71,7 @@ const PROGRAMS: [(&str, &str); 30] = [
     ("ventanas.exe", ""),
     ("letras.exe", ""),
     ("puertos.exe", ""),
+    ("vulkan.exe", ""),
 ];
 
 /// Lo que abre el núcleo al encender si está instalado y no se le pide otra cosa.
@@ -104,6 +105,10 @@ const COMPARED: [&str; 20] = [
     "letras.exe medir",
     "puertos.exe",
 ];
+
+/// La única prueba con SwiftShader, que ocupa 5 MB y no va dentro de mi-os.
+const VULKAN: &str = "vulkan";
+const VULKAN_COMPARED: [&str; 1] = ["vulkan.exe comparar"];
 
 /// Nombre de la máquina virtual. Cada copia de trabajo de git (`git worktree`) usa
 /// las suyas, para no apagar las de otra.
@@ -436,7 +441,7 @@ struct Scenario<'a> {
     expected: &'static [&'static str],
 }
 
-const SCENARIOS: [Scenario<'static>; 17] = [
+const SCENARIOS: [Scenario<'static>; 18] = [
     Scenario {
         name: "normal",
         firmware: Firmware::Bios,
@@ -571,6 +576,21 @@ const SCENARIOS: [Scenario<'static>; 17] = [
             "[código de salida: 0x0]",
             PROGRAMS_DONE,
         ],
+    },
+    Scenario {
+        name: VULKAN,
+        firmware: Firmware::Bios,
+        command_line: r"ejecutar=C:\vulkan.exe comparar <nul;C:\vulkan.exe",
+        disk: true,
+        network: false,
+        keys: &[
+            (
+                "en pantalla: 400x300",
+                "<foto vulkan-ventana><ir 300,65><doble>",
+            ),
+            ("en pantalla: 1024x", "<foto vulkan-maximizada><alt+f4>"),
+        ],
+        expected: &["triángulo dibujado", "ventana cerrada", PROGRAMS_DONE],
     },
     Scenario {
         name: "bios-nucleo",
@@ -737,6 +757,18 @@ fn test(names: &[&str]) -> Result {
 }
 
 fn test_scenario(scenario: &Scenario, build: &Build, folder: &Path) -> Result {
+    let mut with_vulkan;
+    let build = if scenario.name == VULKAN {
+        with_vulkan = build.clone();
+        with_vulkan.files.push(Installed {
+            // Donde la deja el gestor.
+            destination: r"C:\Apps\bin\vulkan-1.dll".into(),
+            data: read(&components::swiftshader())?,
+        });
+        &with_vulkan
+    } else {
+        build
+    };
     let mut build = build.clone();
     if scenario.name == STARTUP {
         build.files.push(Installed {
@@ -754,7 +786,18 @@ fn test_scenario(scenario: &Scenario, build: &Build, folder: &Path) -> Result {
     )?;
     if scenario.command_line == COMPARE {
         let bytes = read(&folder.join(format!("{}.log", scenario.name)))?;
-        compare_with_windows(&String::from_utf8_lossy(&bytes), &folder.join("windows"))?;
+        let folder = folder.join("windows");
+        compare_with_windows(&String::from_utf8_lossy(&bytes), &folder, &COMPARED)?;
+    }
+    if scenario.name == VULKAN {
+        let bytes = read(&folder.join(format!("{}.log", scenario.name)))?;
+        // Windows puede tener su propio Vulkan, pero prefiere el que esté junto al programa.
+        fs::copy(
+            components::swiftshader(),
+            programs_dir().join("vulkan-1.dll"),
+        )?;
+        let folder = folder.join("windows");
+        compare_with_windows(&String::from_utf8_lossy(&bytes), &folder, &VULKAN_COMPARED)?;
     }
     Ok(())
 }
@@ -836,10 +879,10 @@ fn run_temporary(
 
 /// Ejecuta en este Windows los mismos programas y compara lo que escriben y el
 /// código con el que terminan.
-fn compare_with_windows(log: &str, folder: &Path) -> Result {
+fn compare_with_windows(log: &str, folder: &Path, lines: &[&str]) -> Result {
     fs::create_dir_all(folder)?;
     let mut differences = String::new();
-    for line in COMPARED {
+    for line in lines {
         let (name, arguments) = line.split_once(' ').unwrap_or((line, ""));
         let output = Command::new(programs_dir().join(name))
             .raw_arg(arguments)

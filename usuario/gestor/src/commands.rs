@@ -1,5 +1,6 @@
 //! Las órdenes de las apps instaladas: `C:\Apps\bin` tiene un pequeño programa por
-//! cada una, y esa carpeta está en el `PATH`.
+//! cada una, y esa carpeta está en el `PATH`. También se ponen ahí las bibliotecas, porque
+//! es donde los programas las buscan al final.
 
 use crate::catalog::App;
 use crate::shortcut::{self, Target};
@@ -69,6 +70,12 @@ fn wanted(app: &App, installed: &Installed) -> Vec<(String, Target)> {
 /// Pone las órdenes de una app que se acaba de instalar o que quizá no las tenga.
 /// Las que ya sean de otra app se respetan.
 pub fn publish(app: &App, installed: &Installed) -> Result {
+    if let Some(name) = app.library {
+        let folder = folder();
+        system::create_folder(&folder)?;
+        let data = system::read(&installed.program)?;
+        return system::write(&alloc::format!("{folder}\\{name}"), &data);
+    }
     let Some(launcher) = system::find_beside(LAUNCHER) else {
         return Err(
             alloc::format!("falta {LAUNCHER}: las apps no se podrán llamar por su nombre").into(),
@@ -104,6 +111,13 @@ pub fn publish(app: &App, installed: &Installed) -> Result {
 /// Quita las órdenes de una app.
 pub fn withdraw(app: &App) -> Result {
     let folder = folder();
+    if let Some(name) = app.library {
+        let path = alloc::format!("{folder}\\{name}");
+        return match system::exists(&path) {
+            true => system::delete_file(&path),
+            false => Ok(()),
+        };
+    }
     for name in system::files(&folder) {
         let path = alloc::format!("{folder}\\{name}");
         if current(&path).is_some_and(|target| belongs(&target, app)) {

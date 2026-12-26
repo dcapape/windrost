@@ -419,7 +419,7 @@ fn create_teb(
             exception_list: 0,
             stack_base,
             stack_limit: stack_limit + crate::memory::PAGE_SIZE,
-            reserved0: [0; 3],
+            reserved0: [0, Teb::NO_FIBER, 0],
             self_pointer: teb,
             environment: 0,
             process_id,

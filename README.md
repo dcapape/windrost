@@ -64,6 +64,19 @@ y la consola, Cousine, con las de Courier New. Están en `C:\Windows\Fonts` y la
 la biblioteca `fontdue`; las de la consola se dibujan al compilar. `letras.exe` las
 muestra a varios tamaños.
 
+## Vulkan
+
+mi-os no usa la tarjeta gráfica, pero puede ejecutar programas con Vulkan: los dibuja la
+CPU con SwiftShader, de Google. No va incluido porque son 5 MB; lo pone el gestor:
+
+```powershell
+cargo xtask gestor instalar swiftshader
+cargo xtask run target\x86_64-pc-windows-gnu\usuario\vulkan.exe
+```
+
+El segundo es el programa de prueba, un triángulo que gira. La descarga son 160 MB, porque
+Google solo publica el código: el gestor lo saca de Electron, que lo lleva ya compilado.
+
 ## Gestor de aplicaciones
 
 `gestor.exe` va incluido en mi-os. Baja apps de sus repositorios oficiales en GitHub y
@@ -92,6 +105,9 @@ cargo xtask gestor ejecutar brush
 - Las apps instaladas se llaman por el nombre de su programa (`rg`, `bat`…). El gestor
   pone uno pequeño por cada orden en `C:\Apps\bin`, que está en el `PATH`; a las
   instaladas antes de que existiera, se las pone `gestor instalar <app>`.
+- También instala bibliotecas, como `swiftshader`. Se ponen en `C:\Apps\bin`, y las
+  encuentra cualquier programa: las DLL se buscan en su carpeta, en la del sistema y, al
+  final, en el `PATH`.
 - Solo instala lo que está en `usuario/gestor/catalogo.txt`. Para añadir una app basta
   con una línea.
 - Solo habla por HTTPS con servidores de GitHub, y comprueba el certificado y el
@@ -144,7 +160,7 @@ exactas: nada cambia sin pedirlo. Para usar una biblioteca nueva hay que fijarla
 ```powershell
 winget install Rustlang.Rustup
 winget install Oracle.VirtualBox
-cargo xtask componentes preparar     # baja Limine, el arrancador, y las fuentes
+cargo xtask componentes preparar     # baja Limine, el arrancador, las fuentes y SwiftShader
 ```
 
 Sin las herramientas de C++ de Visual Studio, Rust necesita el entorno GNU:

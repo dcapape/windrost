@@ -31,6 +31,8 @@ struct State {
     templates: Vec<Template>,
     tls_used: [bool; TLS_SLOTS + TLS_EXTRA],
     fls: [Option<Option<FlsCallback>>; FLS_SLOTS],
+    /// Tablas de FLS que existen: las de los hilos y las de las fibras paradas.
+    fls_tables: Vec<*mut u64>,
 }
 
 static STATE: Lock<State> = Lock::new(State {
@@ -38,6 +40,7 @@ static STATE: Lock<State> = Lock::new(State {
     templates: Vec::new(),
     tls_used: [false; TLS_SLOTS + TLS_EXTRA],
     fls: [None; FLS_SLOTS],
+    fls_tables: Vec::new(),
 });
 
 /// Bloque de un módulo para un hilo. Delante lleva la dirección que hay que liberar.
@@ -94,6 +97,14 @@ pub fn attach() {
 
 /// Libera la memoria local del hilo actual.
 fn detach() {
+    // SAFETY: la tabla es de este hilo, que ya no la usa.
+    unsafe {
+        free_fls(
+            field(teb(), Teb::FLS_SLOTS)
+                .cast::<*mut u64>()
+                .replace(ptr::null_mut()),
+        )
+    };
     let mut state = STATE.lock();
     let current = teb();
     state.threads.retain(|&thread| thread != current);
@@ -106,12 +117,10 @@ fn detach() {
         }
         (*current).tls_pointer = 0;
         drop(Vec::from_raw_parts(table, MAX_MODULES, MAX_MODULES));
-        for (offset, count) in [(Teb::TLS_EXPANSION, TLS_EXTRA), (Teb::FLS_SLOTS, FLS_SLOTS)] {
-            let table = field(current, offset).cast::<*mut u64>();
-            if !(*table).is_null() {
-                drop(Vec::from_raw_parts(*table, count, count));
-                *table = ptr::null_mut();
-            }
+        let table = field(current, Teb::TLS_EXPANSION).cast::<*mut u64>();
+        if !(*table).is_null() {
+            drop(Vec::from_raw_parts(*table, TLS_EXTRA, TLS_EXTRA));
+            *table = ptr::null_mut();
         }
     }
 }
@@ -120,12 +129,12 @@ fn field(teb: *mut Teb, offset: usize) -> *mut u64 {
     teb.cast::<u8>().wrapping_add(offset).cast()
 }
 
-/// Tabla de ranuras que se crea la primera vez que se usa.
-unsafe fn table(teb: *mut Teb, offset: usize, count: usize, create: bool) -> *mut u64 {
-    let pointer = field(teb, offset).cast::<*mut u64>();
+/// Tabla adicional de TLS, que se crea la primera vez que se usa.
+unsafe fn tls_table(teb: *mut Teb, create: bool) -> *mut u64 {
+    let pointer = field(teb, Teb::TLS_EXPANSION).cast::<*mut u64>();
     unsafe {
         if (*pointer).is_null() && create {
-            *pointer = alloc::vec![0u64; count].leak().as_mut_ptr();
+            *pointer = alloc::vec![0u64; TLS_EXTRA].leak().as_mut_ptr();
         }
         *pointer
     }
@@ -140,7 +149,7 @@ unsafe fn tls_slot(teb: *mut Teb, index: usize, create: bool) -> Option<*mut u64
     if extra >= TLS_EXTRA {
         return None;
     }
-    let table = unsafe { table(teb, Teb::TLS_EXPANSION, TLS_EXTRA, create) };
+    let table = unsafe { tls_table(teb, create) };
     (!table.is_null()).then(|| table.wrapping_add(extra))
 }
 
@@ -206,12 +215,29 @@ pub extern "system" fn RtlFlsAlloc(callback: Option<FlsCallback>, index: *mut u3
     Status::SUCCESS
 }
 
-unsafe fn fls_slot(teb: *mut Teb, index: usize, create: bool) -> Option<*mut u64> {
+/// Ranura de FLS de la fibra actual o, si el hilo no las usa, del hilo.
+unsafe fn fls_slot(index: usize, create: bool) -> Option<*mut u64> {
     if index >= FLS_SLOTS {
         return None;
     }
-    let table = unsafe { table(teb, Teb::FLS_SLOTS, FLS_SLOTS, create) };
-    (!table.is_null()).then(|| table.wrapping_add(index))
+    let pointer = field(teb(), Teb::FLS_SLOTS).cast::<*mut u64>();
+    unsafe {
+        if (*pointer).is_null() && create {
+            *pointer = alloc::vec![0u64; FLS_SLOTS].leak().as_mut_ptr();
+            STATE.lock().fls_tables.push(*pointer);
+        }
+        (!(*pointer).is_null()).then(|| (*pointer).wrapping_add(index))
+    }
+}
+
+/// Libera una tabla de FLS, o nada si es nula.
+unsafe fn free_fls(table: *mut u64) {
+    if table.is_null() {
+        return;
+    }
+    STATE.lock().fls_tables.retain(|&other| other != table);
+    // SAFETY: salió de `fls_slot` y quien llama ya no la usa.
+    drop(unsafe { Vec::from_raw_parts(table, FLS_SLOTS, FLS_SLOTS) });
 }
 
 #[unsafe(no_mangle)]
@@ -225,10 +251,9 @@ pub unsafe extern "system" fn RtlFlsFree(index: u32) -> Status {
             return Status::INVALID_PARAMETER;
         };
         let mut values = Vec::new();
-        for &thread in &state.threads {
-            if let Some(slot) = unsafe { fls_slot(thread, index as usize, false) } {
-                values.push(unsafe { core::mem::take(&mut *slot) });
-            }
+        for &table in &state.fls_tables {
+            // SAFETY: las tablas de la lista siguen vivas.
+            values.push(unsafe { core::mem::take(&mut *table.add(index as usize)) });
         }
         (callback, values)
     };
@@ -242,7 +267,7 @@ pub unsafe extern "system" fn RtlFlsFree(index: u32) -> Status {
 
 #[unsafe(no_mangle)]
 pub unsafe extern "system" fn RtlFlsSetValue(index: u32, value: u64) -> Status {
-    match unsafe { fls_slot(teb(), index as usize, true) } {
+    match unsafe { fls_slot(index as usize, true) } {
         Some(slot) if index != 0 => {
             unsafe { *slot = value };
             Status::SUCCESS
@@ -253,7 +278,7 @@ pub unsafe extern "system" fn RtlFlsSetValue(index: u32, value: u64) -> Status {
 
 #[unsafe(no_mangle)]
 pub unsafe extern "system" fn RtlFlsGetValue(index: u32, value: *mut u64) -> Status {
-    let slot = unsafe { fls_slot(teb(), index as usize, false) };
+    let slot = unsafe { fls_slot(index as usize, false) };
     unsafe { *value = slot.map_or(0, |slot| *slot) };
     if index == 0 || index as usize >= FLS_SLOTS {
         return Status::INVALID_PARAMETER;
@@ -261,20 +286,41 @@ pub unsafe extern "system" fn RtlFlsGetValue(index: u32, value: *mut u64) -> Sta
     Status::SUCCESS
 }
 
-/// Avisa a quien guardó algo en el almacenamiento local de este hilo.
-fn run_fls_callbacks() {
+/// Avisa a quien guardó algo en una tabla de FLS, y la vacía.
+unsafe fn run_fls_callbacks(table: *mut u64) {
+    if table.is_null() {
+        return;
+    }
     for index in 1..FLS_SLOTS {
         let callback = STATE.lock().fls[index].flatten();
-        // SAFETY: la ranura es de este hilo.
+        // SAFETY: la tabla la garantiza quien llama.
         unsafe {
-            if let Some(slot) = fls_slot(teb(), index, false) {
-                let value = core::mem::take(&mut *slot);
-                if value != 0
-                    && let Some(callback) = callback
-                {
-                    callback(value);
-                }
+            let value = core::mem::take(&mut *table.add(index));
+            if value != 0
+                && let Some(callback) = callback
+            {
+                callback(value);
             }
+        }
+    }
+}
+
+/// La tabla de FLS en uso, que puede no existir.
+fn current_fls() -> *mut u64 {
+    // SAFETY: es el bloque de entorno de este hilo.
+    unsafe { *field(teb(), Teb::FLS_SLOTS).cast::<*mut u64>() }
+}
+
+/// Para quien borra una fibra: con 1 avisa a los dueños de lo que guarda su tabla, y con
+/// 2 la libera.
+#[unsafe(no_mangle)]
+pub unsafe extern "system" fn RtlProcessFlsData(table: *mut u64, flags: u32) {
+    unsafe {
+        if flags & 1 != 0 {
+            run_fls_callbacks(table);
+        }
+        if flags & 2 != 0 {
+            free_fls(table);
         }
     }
 }
@@ -296,7 +342,7 @@ pub unsafe extern "system" fn RtlExitUserThread(status: u32) -> ! {
     if STATE.lock().threads.len() == 1 {
         unsafe { RtlExitUserProcess(status) };
     }
-    run_fls_callbacks();
+    unsafe { run_fls_callbacks(current_fls()) };
     loader::notify(THREAD_DETACH);
     detach();
     unsafe { NtTerminateThread(CURRENT_THREAD, status) };
@@ -308,7 +354,7 @@ pub unsafe extern "system" fn RtlExitUserProcess(status: u32) -> ! {
     // Primero acaban los demás hilos: las DLL se despiden sin nadie más.
     unsafe { NtTerminateProcess(0, status) };
     sync::shut_down();
-    run_fls_callbacks();
+    unsafe { run_fls_callbacks(current_fls()) };
     loader::shut_down();
     unsafe { NtTerminateProcess(CURRENT_PROCESS, status) };
     unreachable!()

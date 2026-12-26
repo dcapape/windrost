@@ -217,3 +217,24 @@ pub unsafe extern "system" fn RtlSetCurrentDirectory_U(path: *const UnicodeStrin
     }
     Status::SUCCESS
 }
+
+/// El valor de `PATH`, vacío si no existe.
+pub fn search_path() -> Vec<u16> {
+    const NAME: [u8; 5] = *b"PATH=";
+    // SAFETY: el entorno es una lista de textos con nulo que acaba en uno vacío.
+    unsafe {
+        let mut text = (*(*crate::peb()).parameters).environment.cast_const();
+        while !text.is_null() && *text != 0 {
+            let length = (0..).find(|&at| *text.add(at) == 0).unwrap_or(0);
+            let variable = core::slice::from_raw_parts(text, length);
+            let same = |(&unit, name): (&u16, u8)| {
+                unit < 0x80 && (unit as u8).to_ascii_uppercase() == name
+            };
+            if length >= NAME.len() && variable.iter().zip(NAME).all(same) {
+                return variable[NAME.len()..].to_vec();
+            }
+            text = text.add(length + 1);
+        }
+    }
+    Vec::new()
+}
