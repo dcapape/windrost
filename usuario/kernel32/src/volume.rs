@@ -623,3 +623,173 @@ pub extern "system" fn UnlockFileEx(_: u64, _: u32, _: u32, _: u32, _: u64) -> B
 pub extern "system" fn AreFileApisANSI() -> Bool {
     TRUE
 }
+
+#[unsafe(no_mangle)]
+pub unsafe extern "system" fn GetDiskFreeSpaceW(
+    root: *const u16,
+    sectors_per_unit: *mut u32,
+    sector: *mut u32,
+    free: *mut u32,
+    total: *mut u32,
+) -> Bool {
+    const SECTOR: u64 = 512;
+    const SECTORS: u64 = 8;
+    let (mut all, mut left) = (0, 0);
+    if unsafe { GetDiskFreeSpaceExW(root, ptr::null_mut(), &mut all, &mut left) } == FALSE {
+        return FALSE;
+    }
+    let units = |bytes: u64| (bytes / (SECTORS * SECTOR)).min(u32::MAX as u64);
+    for (target, value) in [
+        (sectors_per_unit, SECTORS),
+        (sector, SECTOR),
+        (free, units(left)),
+        (total, units(all)),
+    ] {
+        if !target.is_null() {
+            unsafe { *target = value as u32 };
+        }
+    }
+    TRUE
+}
+
+/// Nada se guarda comprimido.
+#[unsafe(no_mangle)]
+pub unsafe extern "system" fn GetCompressedFileSizeW(path: *const u16, high: *mut u32) -> u32 {
+    const INVALID_SIZE: u32 = u32::MAX;
+    let mut data = core::mem::MaybeUninit::uninit();
+    if unsafe { GetFileAttributesExW(path, 0, data.as_mut_ptr()) } == FALSE {
+        return INVALID_SIZE;
+    }
+    // SAFETY: la llamada anterior lo ha rellenado.
+    let size = unsafe { data.assume_init() }.size;
+    if !high.is_null() {
+        unsafe { *high = size[0] };
+    }
+    crate::SetLastError(0);
+    size[1]
+}
+
+/// Dice si un programa es de 32 o de 64 bits.
+#[unsafe(no_mangle)]
+pub unsafe extern "system" fn GetBinaryTypeW(path: *const u16, kind: *mut u32) -> Bool {
+    const FOR_32: u32 = 0;
+    const FOR_64: u32 = 6;
+    let handle = match unsafe { open_existing(path, file::READ_DATA, 0) } {
+        Ok(handle) => handle,
+        Err(status) => return finish(Err(status)),
+    };
+    let mut data = [0u8; 4096];
+    let mut read = 0;
+    // SAFETY: los punteros son válidos durante la llamada.
+    unsafe {
+        ReadFile(
+            handle.0,
+            data.as_mut_ptr(),
+            data.len() as u32,
+            &mut read,
+            ptr::null_mut(),
+        )
+    };
+    let bytes = |at: usize, count: usize| data.get(at..at.checked_add(count)?);
+    let header = bytes(0x3C, 4).map_or(0, |b| u32::from_le_bytes([b[0], b[1], b[2], b[3]]));
+    let found = match (bytes(0, 2), bytes(header as usize, 6)) {
+        (Some(b"MZ"), Some(b"PE\0\0\x64\x86")) => FOR_64,
+        (Some(b"MZ"), Some(b"PE\0\0\x4C\x01")) => FOR_32,
+        _ => return fail(error::BAD_EXE_FORMAT),
+    };
+    unsafe { *kind = found };
+    TRUE
+}
+
+// --- El único volumen ---
+
+const ROOT: &str = "C:\\";
+const VOLUME: &str = r"\\?\Volume{4d494f53-0000-0000-0000-000000000000}\";
+
+/// Copia un texto entero o avisa de que no cabe.
+unsafe fn give(text: &str, target: *mut u16, size: u32) -> Bool {
+    let text: Vec<u16> = text.encode_utf16().collect();
+    if unsafe { copy_text(&text, target, size) } > text.len() as u32 {
+        return fail(error::MORE_DATA);
+    }
+    TRUE
+}
+
+#[unsafe(no_mangle)]
+pub unsafe extern "system" fn GetVolumePathNameW(
+    _path: *const u16,
+    target: *mut u16,
+    size: u32,
+) -> Bool {
+    unsafe { give(ROOT, target, size) }
+}
+
+#[unsafe(no_mangle)]
+pub unsafe extern "system" fn GetVolumeNameForVolumeMountPointW(
+    _path: *const u16,
+    target: *mut u16,
+    size: u32,
+) -> Bool {
+    unsafe { give(VOLUME, target, size) }
+}
+
+/// Lista de rutas acabada en un texto vacío.
+#[unsafe(no_mangle)]
+pub unsafe extern "system" fn GetVolumePathNamesForVolumeNameW(
+    _volume: *const u16,
+    target: *mut u16,
+    size: u32,
+    needed: *mut u32,
+) -> Bool {
+    unsafe {
+        if !needed.is_null() {
+            *needed = ROOT.len() as u32 + 2;
+        }
+        give(&alloc::format!("{ROOT}\0"), target, size)
+    }
+}
+
+#[unsafe(no_mangle)]
+pub unsafe extern "system" fn FindFirstVolumeW(target: *mut u16, size: u32) -> u64 {
+    unsafe {
+        if give(VOLUME, target, size) == FALSE {
+            return INVALID_HANDLE;
+        }
+    }
+    1
+}
+
+#[unsafe(no_mangle)]
+pub extern "system" fn FindNextVolumeW(_search: u64, _target: *mut u16, _size: u32) -> Bool {
+    fail(error::NO_MORE_FILES)
+}
+
+#[unsafe(no_mangle)]
+pub extern "system" fn FindVolumeClose(_search: u64) -> Bool {
+    TRUE
+}
+
+#[unsafe(no_mangle)]
+pub unsafe extern "system" fn GetVolumeInformationByHandleW(
+    _file: u64,
+    label: *mut u16,
+    label_size: u32,
+    serial: *mut u32,
+    maximum_name: *mut u32,
+    flags: *mut u32,
+    system: *mut u16,
+    system_size: u32,
+) -> Bool {
+    unsafe {
+        GetVolumeInformationW(
+            ptr::null(),
+            label,
+            label_size,
+            serial,
+            maximum_name,
+            flags,
+            system,
+            system_size,
+        )
+    }
+}

@@ -14,6 +14,52 @@ pub unsafe extern "system" fn ProcessPrng(buffer: *mut u8, length: usize) -> Boo
     TRUE
 }
 
+/// La misma, con el nombre de `bcrypt`. Devuelve un `NTSTATUS`.
+#[unsafe(no_mangle)]
+pub unsafe extern "system" fn BCryptGenRandom(
+    _algorithm: u64,
+    buffer: *mut u8,
+    length: u32,
+    _flags: u32,
+) -> u32 {
+    unsafe { ProcessPrng(buffer, length as usize) };
+    0
+}
+
+/// Y con los de la biblioteca de cifrado antigua, de la que solo hay esto.
+#[unsafe(no_mangle)]
+pub unsafe extern "system" fn CryptGenRandom(_provider: u64, length: u32, buffer: *mut u8) -> Bool {
+    unsafe { ProcessPrng(buffer, length as usize) }
+}
+
+#[unsafe(no_mangle)]
+pub unsafe extern "system" fn CryptAcquireContextW(
+    provider: *mut u64,
+    _container: u64,
+    _name: u64,
+    _kind: u32,
+    _flags: u32,
+) -> Bool {
+    unsafe { *provider = 1 };
+    TRUE
+}
+
+#[unsafe(no_mangle)]
+pub unsafe extern "system" fn CryptAcquireContextA(
+    provider: *mut u64,
+    container: u64,
+    name: u64,
+    kind: u32,
+    flags: u32,
+) -> Bool {
+    unsafe { CryptAcquireContextW(provider, container, name, kind, flags) }
+}
+
+#[unsafe(no_mangle)]
+pub extern "system" fn CryptReleaseContext(_provider: u64, _flags: u32) -> Bool {
+    TRUE
+}
+
 /// Copia un texto con el convenio de `advapi32`: el tamaño entra y sale por
 /// `size`, contando el nulo.
 unsafe fn copy_sized<T: Copy + Default>(text: &[T], buffer: *mut T, size: *mut u32) -> Bool {
@@ -29,7 +75,7 @@ unsafe fn copy_sized<T: Copy + Default>(text: &[T], buffer: *mut T, size: *mut u
     TRUE
 }
 
-const USER: &str = "usuario";
+pub const USER: &str = "usuario";
 
 #[unsafe(no_mangle)]
 pub unsafe extern "system" fn GetUserNameW(buffer: *mut u16, size: *mut u32) -> Bool {
@@ -49,19 +95,6 @@ pub unsafe extern "system" fn GetUserProfileDirectoryW(
 ) -> Bool {
     unsafe { copy_sized(&r"C:\".encode_utf16().collect::<Vec<_>>(), buffer, size) }
 }
-
-/// No hay usuarios ni permisos: tampoco credenciales que abrir.
-#[unsafe(no_mangle)]
-pub extern "system" fn OpenProcessToken(_process: u64, _access: u32, _token: u64) -> Bool {
-    fail(error::ACCESS_DENIED)
-}
-
-#[unsafe(no_mangle)]
-pub extern "system" fn OpenThreadToken(_: u64, _: u32, _: Bool, _: u64) -> Bool {
-    fail(NO_TOKEN)
-}
-
-const NO_TOKEN: u32 = 1008;
 
 /// No hay registro: todas las claves faltan. Estas funciones devuelven el error.
 macro_rules! empty_registry {
@@ -99,6 +132,7 @@ unsupported! {
     Thread32First Thread32Next
     SetWaitableTimer SetWaitableTimerEx CancelWaitableTimer
     ReadDirectoryChangesW
+    SetSystemTime SetLocalTime SetComputerNameExW ReOpenFile GetLogicalProcessorInformationEx
 }
 
 #[unsafe(no_mangle)]

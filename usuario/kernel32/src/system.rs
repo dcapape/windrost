@@ -413,3 +413,108 @@ unsupported! {
     DeviceIoControl(u64, u32, u64, u32, u64, u32, u64, u64) -> Bool = FALSE;
     QueryDosDeviceW(u64, u64, u32) -> u32 = 0;
 }
+
+/// Anota en `mask` con qué operador hay que comparar cada parte de la versión: tres
+/// bits por parte.
+#[unsafe(no_mangle)]
+pub extern "system" fn VerSetConditionMask(mask: u64, parts: u32, condition: u8) -> u64 {
+    let first = parts & parts.wrapping_neg();
+    if first == 0 || first > 0x80 {
+        return mask;
+    }
+    mask | (condition as u64 & 7) << (first.trailing_zeros() * 3)
+}
+
+/// Compara la versión con la que da el programa. `service_pack` es donde van sus
+/// números, que en la versión de texto estrecho están antes.
+unsafe fn verify(wanted: *const u32, service_pack: usize, parts: u32, mask: u64) -> Bool {
+    const EQUAL: u64 = 1;
+    const GREATER: u64 = 2;
+    const GREATER_OR_EQUAL: u64 = 3;
+    const LESS: u64 = 4;
+    const LESS_OR_EQUAL: u64 = 5;
+    const OLD_VERSION: u32 = 1150;
+    let field = |index| unsafe { *wanted.add(index) };
+    let half = |index| unsafe {
+        *wanted
+            .cast::<u8>()
+            .add(service_pack)
+            .cast::<u16>()
+            .add(index)
+    };
+    // Bit de la parte, lo que hay y lo que se pide.
+    let numbers = [
+        (1, VERSION[0], field(1)),
+        (0, VERSION[1], field(2)),
+        (2, VERSION[2], field(3)),
+        (5, 0, half(0) as u32),
+        (4, 0, half(1) as u32),
+    ];
+    let condition = |bit: u32| mask >> (bit * 3) & 7;
+    // Los números se comparan como uno solo, del más al menos importante. Decide el
+    // primero que no sea igual.
+    let mut answer = true;
+    for (bit, have, want) in numbers {
+        if parts & 1 << bit == 0 {
+            continue;
+        }
+        let condition = condition(bit);
+        answer = match condition {
+            EQUAL => have == want,
+            GREATER => have > want,
+            GREATER_OR_EQUAL => have >= want,
+            LESS => have < want,
+            LESS_OR_EQUAL => have <= want,
+            _ => return fail(error::INVALID_PARAMETER),
+        };
+        if have != want {
+            break;
+        }
+    }
+    const PLATFORM: u32 = 3;
+    const PRODUCT: u32 = 7;
+    if parts & 1 << PLATFORM != 0 {
+        answer &= field(4) == 2;
+    }
+    if parts & 1 << PRODUCT != 0 {
+        const WORKSTATION: u8 = 1;
+        let product = unsafe { *wanted.cast::<u8>().add(service_pack + 6) };
+        answer &= (product == WORKSTATION) == (condition(PRODUCT) == EQUAL);
+    }
+    if answer { TRUE } else { fail(OLD_VERSION) }
+}
+
+#[unsafe(no_mangle)]
+pub unsafe extern "system" fn VerifyVersionInfoW(
+    wanted: *const u32,
+    parts: u32,
+    mask: u64,
+) -> Bool {
+    unsafe { verify(wanted, 20 + 256, parts, mask) }
+}
+
+#[unsafe(no_mangle)]
+pub unsafe extern "system" fn VerifyVersionInfoA(
+    wanted: *const u32,
+    parts: u32,
+    mask: u64,
+) -> Bool {
+    unsafe { verify(wanted, 20 + 128, parts, mask) }
+}
+
+/// `SYSTEM_LOGICAL_PROCESSOR_INFORMATION` de la única CPU.
+#[unsafe(no_mangle)]
+pub unsafe extern "system" fn GetLogicalProcessorInformation(
+    target: *mut [u64; 4],
+    size: *mut u32,
+) -> Bool {
+    const ENTRY: u32 = 32;
+    unsafe {
+        let room = size.replace(ENTRY);
+        if target.is_null() || room < ENTRY {
+            return fail(error::INSUFFICIENT_BUFFER);
+        }
+        *target = [1, 0, 0, 0]; // qué CPU son, y que es un núcleo
+    }
+    TRUE
+}

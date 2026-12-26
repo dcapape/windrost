@@ -4,20 +4,11 @@
 use crate::loader;
 use crate::sync::Lock;
 use alloc::vec::Vec;
-use comun::nt::Context;
+use comun::nt::{Context, RuntimeFunction};
 
 pub const EXCEPTION_HANDLER: u8 = 1;
 pub const TERMINATION_HANDLER: u8 = 2;
 const CHAINED: u8 = 4;
-
-/// `RUNTIME_FUNCTION`.
-#[repr(C)]
-#[derive(Clone, Copy)]
-pub struct RuntimeFunction {
-    pub begin: u32,
-    pub end: u32,
-    pub unwind: u32,
-}
 
 /// Tablas que registra un programa para el código que genera.
 struct DynamicTable {

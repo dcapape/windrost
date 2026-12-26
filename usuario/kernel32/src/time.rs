@@ -98,11 +98,72 @@ pub unsafe extern "system" fn CompareFileTime(a: *const i64, b: *const i64) -> i
     unsafe { a.read_unaligned().cmp(&b.read_unaligned()) as i32 }
 }
 
-/// `TIME_ZONE_INFORMATION`: sin diferencia con la hora universal.
+/// `DYNAMIC_TIME_ZONE_INFORMATION`: sin diferencia con la hora universal. Empieza
+/// igual que `TIME_ZONE_INFORMATION`, que solo llega hasta `ZONE`.
+unsafe fn describe_zone(zone: *mut u8, size: usize) {
+    const NAMES: [(usize, &str); 3] = [
+        (4, "Coordinated Universal Time"),
+        (88, "Coordinated Universal Time"),
+        (ZONE, "UTC"),
+    ];
+    unsafe {
+        zone.write_bytes(0, size);
+        for (at, name) in NAMES.iter().filter(|(at, _)| *at < size) {
+            for (index, unit) in name.encode_utf16().enumerate() {
+                zone.add(at + index * 2).cast::<u16>().write_unaligned(unit);
+            }
+        }
+    }
+}
+
+const ZONE: usize = 172;
+const DYNAMIC_ZONE: usize = 432;
+
 #[unsafe(no_mangle)]
 pub unsafe extern "system" fn GetTimeZoneInformation(zone: *mut u8) -> u32 {
-    unsafe { zone.write_bytes(0, 172) };
+    unsafe { describe_zone(zone, ZONE) };
     0
+}
+
+#[unsafe(no_mangle)]
+pub unsafe extern "system" fn GetDynamicTimeZoneInformation(zone: *mut u8) -> u32 {
+    unsafe { describe_zone(zone, DYNAMIC_ZONE) };
+    0
+}
+
+#[unsafe(no_mangle)]
+pub unsafe extern "system" fn GetTimeZoneInformationForYear(
+    _year: u16,
+    _dynamic: *const u8,
+    zone: *mut u8,
+) -> Bool {
+    unsafe { describe_zone(zone, ZONE) };
+    TRUE
+}
+
+#[unsafe(no_mangle)]
+pub unsafe extern "system" fn TzSpecificLocalTimeToSystemTime(
+    _zone: *const u8,
+    source: *const SystemTime,
+    target: *mut SystemTime,
+) -> Bool {
+    unsafe { *target = *source };
+    TRUE
+}
+
+/// No se mide cuánto descansa la CPU: cuenta como que siempre trabaja.
+#[unsafe(no_mangle)]
+pub unsafe extern "system" fn GetSystemTimes(
+    idle: *mut i64,
+    kernel: *mut i64,
+    user: *mut i64,
+) -> Bool {
+    for (target, value) in [(idle, 0), (kernel, 0), (user, uptime())] {
+        if !target.is_null() {
+            unsafe { target.write_unaligned(value) };
+        }
+    }
+    TRUE
 }
 
 fn to_system(units: i64) -> SystemTime {

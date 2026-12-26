@@ -51,24 +51,7 @@ type Result<T = ()> = core::result::Result<T, i32>;
 
 comun::runtime!();
 
-/// Exporta funciones con el número fijo que tienen desde Winsock 1.1, por el que
-/// las buscan muchos programas. `no_mangle` no permite elegirlo, así que se exporta
-/// un salto a cada una.
-macro_rules! numbered {
-    ($($name:ident: $function:path = $number:literal;)*) => { $(
-        core::arch::global_asm!(
-            concat!(".globl numbered_", stringify!($name)),
-            concat!("numbered_", stringify!($name), ": jmp {}"),
-            ".section .drectve,\"yn\"",
-            concat!(".ascii \" -export:", stringify!($name), "=numbered_", stringify!($name),
-                ",@", $number, "\""),
-            ".text",
-            sym $function,
-        );
-    )* };
-}
-
-numbered! {
+comun::numbered! {
     accept: socket::accept = 1;
     bind: socket::bind = 2;
     closesocket: socket::closesocket = 3;

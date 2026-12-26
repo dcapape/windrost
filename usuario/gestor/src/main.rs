@@ -124,7 +124,7 @@ fn run(order: &str, rest: &str) -> Result<u32> {
             let app = find(name)?;
             let installed = store::installed(&app)
                 .ok_or_else(|| alloc::format!("{} no está instalada", app.id))?;
-            review(&app, &system::read(&installed.program)?);
+            review(&app, &system::read(&installed.program)?, true);
         }
         _ => {
             say!("{USAGE}");
@@ -333,7 +333,7 @@ fn put(client: &Client, app: &App, release: &Release) -> Result<Installed> {
     }
     say!("  Instalada en {folder}");
     let installed = store::installed(app).ok_or("la instalación no ha quedado bien")?;
-    review(app, &system::read(&installed.program)?);
+    review(app, &system::read(&installed.program)?, false);
     Ok(installed)
 }
 
@@ -390,8 +390,9 @@ fn check_space(folder: &str, needed: usize) -> Result {
     Ok(())
 }
 
-/// Avisa de lo que le falta al sistema para ejecutar un programa.
-fn review(app: &App, program: &[u8]) {
+/// Avisa de lo que le falta al sistema para ejecutar un programa: un resumen, o todo,
+/// DLL por DLL.
+fn review(app: &App, program: &[u8], everything: bool) {
     const SHOWN: usize = 12;
     let Some(missing) = pe::missing(program, &store::folder(app)) else {
         say!("  No se ha podido comprobar si este sistema puede ejecutarla");
@@ -405,6 +406,26 @@ fn review(app: &App, program: &[u8]) {
         say!("  Este sistema tiene todo lo que pide para arrancar");
         return;
     }
+    if everything {
+        say!("  A este sistema le falta, de cada DLL:");
+        for library in missing {
+            let state = if library.absent { " (entera)" } else { "" };
+            say!(
+                "    {}{state}: {}",
+                library.library,
+                library.symbols.join(", ")
+            );
+        }
+        return;
+    }
+    let mut names = Vec::new();
+    for library in missing {
+        match library.absent {
+            true => names.push(library.library),
+            false => names.extend(library.symbols),
+        }
+    }
+    let missing = names;
     let shown = missing.len().min(SHOWN);
     say!(
         "  Aún puede no funcionar: a este sistema le faltan {}:",

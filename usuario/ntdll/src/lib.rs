@@ -54,3 +54,29 @@ fn peb() -> *mut Peb {
     // SAFETY: el núcleo rellena el bloque antes de arrancar el hilo.
     unsafe { (*teb()).peb as *mut Peb }
 }
+
+// Windows repite aquí parte de la biblioteca de C. Son las mismas que en `msvcrt`, que
+// solo se carga si un programa las pide.
+macro_rules! from_msvcrt {
+    ($($name:literal)*) => {
+        core::arch::global_asm!(
+            ".section .drectve,\"yn\"",
+            $(concat!(".ascii \" -export:", $name, "=msvcrt.", $name, "\""),)*
+            ".text",
+        );
+    };
+}
+
+from_msvcrt! {
+    "_stricmp" "_strnicmp" "_wcsicmp" "_wcsnicmp" "atoi" "isalnum"
+    "isalpha" "iscntrl" "isdigit" "isgraph" "islower" "isprint"
+    "ispunct" "isspace" "isupper" "isxdigit" "memchr" "strcat"
+    "strchr" "strcmp" "strcpy" "strcspn" "strncat" "strncmp"
+    "strncpy" "strnlen" "strpbrk" "strrchr" "strspn" "strstr"
+    "strtol" "strtoul" "tolower" "toupper" "towlower" "towupper"
+    "wcscat" "wcschr" "wcscmp" "wcscpy" "wcslen" "wcsncat"
+    "wcsncmp" "wcsncpy" "wcsnlen" "wcspbrk" "wcsrchr" "wcsstr"
+    "wcstoul" "bsearch" "qsort" "ceil" "floor" "cos"
+    "sin" "sqrt" "pow" "log" "fabs" "atan"
+    "strlen"
+}

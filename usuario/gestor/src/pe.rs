@@ -64,13 +64,21 @@ pub fn is_program(data: &[u8]) -> bool {
     machine == Some(AMD64)
 }
 
+/// Una DLL que pide el programa, y lo que este sistema no tiene de ella.
+pub struct Missing {
+    pub library: String,
+    /// Falta entera.
+    pub absent: bool,
+    pub symbols: Vec<String>,
+}
+
 /// DLL y funciones que pide el programa y este sistema no tiene. `folder` es la
 /// carpeta de la app, que puede traer DLL propias.
-pub fn missing(data: &[u8], folder: &str) -> Option<Vec<String>> {
+pub fn missing(data: &[u8], folder: &str) -> Option<Vec<Missing>> {
     const IMPORT_ENTRY: usize = 24 + 112 + 8;
     const BY_NUMBER: u64 = 1 << 63;
     let image = Image(data);
-    let mut missing: Vec<String> = Vec::new();
+    let mut missing: Vec<Missing> = Vec::new();
     let table = image.u32(image.header()? + IMPORT_ENTRY)?;
     if table == 0 {
         return Some(missing);
@@ -86,15 +94,8 @@ pub fn missing(data: &[u8], folder: &str) -> Option<Vec<String>> {
         if system::exists(&alloc::format!("{folder}\\{library}")) {
             continue;
         }
-        let Some(module) = system::library(library) else {
-            if !missing
-                .iter()
-                .any(|known| known.eq_ignore_ascii_case(library))
-            {
-                missing.push(library.to_string());
-            }
-            continue;
-        };
+        let module = system::library(library);
+        let mut symbols = Vec::new();
         let mut name = image.offset(names)?;
         loop {
             let value = image.u64(name)?;
@@ -105,12 +106,19 @@ pub fn missing(data: &[u8], folder: &str) -> Option<Vec<String>> {
                 // Delante del nombre va una pista de dos bytes.
                 value => Symbol::Name(image.text(image.offset(value as u32)? + 2)?),
             };
-            if !system::has_symbol(module, &symbol) {
-                missing.push(match symbol {
+            if !module.is_some_and(|module| system::has_symbol(module, &symbol)) {
+                symbols.push(match symbol {
                     Symbol::Name(name) => name.to_string(),
-                    Symbol::Number(number) => alloc::format!("{library} n.º {number}"),
+                    Symbol::Number(number) => alloc::format!("n.º {number}"),
                 });
             }
+        }
+        if module.is_none() || !symbols.is_empty() {
+            missing.push(Missing {
+                library: library.to_string(),
+                absent: module.is_none(),
+                symbols,
+            });
         }
     }
     Some(missing)

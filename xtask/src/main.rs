@@ -21,7 +21,7 @@ type Result<T = ()> = std::result::Result<T, Box<dyn Error + Send + Sync>>;
 
 const WINDOWS: &str = "x86_64-pc-windows-gnu";
 /// Paquetes que se compilan, en orden: cada uno usa los anteriores.
-const PACKAGES: [&str; 9] = [
+const PACKAGES: [&str; 12] = [
     "ntdll",
     "kernel32",
     "msvcrt",
@@ -29,13 +29,16 @@ const PACKAGES: [&str; 9] = [
     "msimg32",
     "user32",
     "ws2_32",
+    "combase",
+    "oleaut32",
+    "shell32",
     "programas",
     "gestor",
 ];
 /// Programas corrientes de Rust, enlazados como en cualquier Windows.
 const EXAMPLES: &str = "ejemplos";
 /// Nombre y carpeta de destino, dentro de `C:\\`.
-const PROGRAMS: [(&str, &str); 20] = [
+const PROGRAMS: [(&str, &str); 25] = [
     ("ntdll.dll", "Windows\\System32\\"),
     ("kernel32.dll", "Windows\\System32\\"),
     ("msvcrt.dll", "Windows\\System32\\"),
@@ -43,10 +46,15 @@ const PROGRAMS: [(&str, &str); 20] = [
     ("gdi32.dll", "Windows\\System32\\"),
     ("msimg32.dll", "Windows\\System32\\"),
     ("user32.dll", "Windows\\System32\\"),
+    ("combase.dll", "Windows\\System32\\"),
+    ("oleaut32.dll", "Windows\\System32\\"),
+    ("shell32.dll", "Windows\\System32\\"),
     ("minimo.exe", ""),
     ("hola-nt.exe", ""),
     ("hola.exe", ""),
     ("pruebas.exe", ""),
+    ("excepciones.exe", ""),
+    ("com.exe", ""),
     ("hilos.exe", ""),
     ("biblioteca.exe", ""),
     ("rust.exe", ""),
@@ -63,7 +71,7 @@ const PROGRAMS_DONE: &str = "[ok] programas completados";
 /// En lugar de una línea de órdenes: ejecuta `COMPARED`.
 const COMPARE: &str = "comparar";
 /// Programas que deben dar el mismo resultado en Windows y en mi-os.
-const COMPARED: [&str; 16] = [
+const COMPARED: [&str; 18] = [
     "hola-nt.exe",
     "hola.exe",
     "pruebas.exe uno  \"dos tres\"",
@@ -74,6 +82,8 @@ const COMPARED: [&str; 16] = [
     "pruebas.exe pila",
     "pruebas.exe interrupcion",
     "pruebas.exe instruccion",
+    "excepciones.exe",
+    "com.exe",
     "hilos.exe",
     "biblioteca.exe uno \"dos \\\"tres\" c\\d \\\\ \"\"",
     "rust.exe uno \"dos tres\"",
@@ -665,7 +675,7 @@ fn test(names: &[&str]) -> Result {
 }
 
 fn test_scenario(scenario: &Scenario, build: &Build, folder: &Path) -> Result {
-    run_temporary(scenario, build, folder, TEST_MEMORY_MEGABYTES, |vm| {
+    run_temporary(scenario, build, folder, TEST_MEMORY_MEGABYTES, None, |vm| {
         wait_output(vm, scenario)
     })?;
     if scenario.command_line == COMPARE {
@@ -676,17 +686,20 @@ fn test_scenario(scenario: &Scenario, build: &Build, folder: &Path) -> Result {
 }
 
 /// Arranca en una máquina temporal, que se borra al acabar. `watch` espera el
-/// resultado con ella encendida, y después se guarda una captura.
+/// resultado con ella encendida, y después se guarda una captura. El disco también es
+/// temporal, salvo que se dé uno para conservar.
 fn run_temporary(
     scenario: &Scenario,
     build: &Build,
     folder: &Path,
     megabytes: u32,
+    kept_disk: Option<&Path>,
     watch: impl FnOnce(&Vm) -> Result,
 ) -> Result {
     let file = |extension: &str| folder.join(format!("{}.{extension}", scenario.name));
     let (iso, serial_log, png) = (file("iso"), file("log"), file("png"));
-    let disk = file("vhd");
+    let temporary = file("vhd");
+    let disk = kept_disk.unwrap_or(&temporary);
     let name = format!("{}-test-{}", vm_name(), scenario.name);
     let vm = Vm {
         name: &name,
@@ -701,9 +714,12 @@ fn run_temporary(
             vm.power_off()?;
             wait_off(&vm)?;
         }
+        if kept_disk.is_some() {
+            vm.remove_disk()?;
+        }
         vm.delete()?;
     }
-    for old in [&serial_log, &png, &disk] {
+    for old in [&serial_log, &png, &temporary] {
         if old.exists() {
             fs::remove_file(old)?;
         }
@@ -718,14 +734,14 @@ fn run_temporary(
     write_iso(&iso, build, &command_line)?;
     vm.create()?;
     let result = (|| {
-        if scenario.disk {
+        if scenario.disk && !disk.exists() {
             let megabytes = match scenario.name {
                 "bios-disco" => SMALL_DISK_MEGABYTES,
                 _ => DISK_MEGABYTES,
             };
-            vbox::create_disk(&disk, megabytes)?;
+            vbox::create_disk(disk, megabytes)?;
         }
-        let disk = scenario.disk.then_some(disk.as_path());
+        let disk = scenario.disk.then_some(disk);
         vm.configure(&iso, disk, scenario.firmware, scenario.network)?;
         vm.start("headless")?;
         let output = watch(&vm);
@@ -734,6 +750,12 @@ fn run_temporary(
         wait_off(&vm)?;
         output.and(shot)
     })();
+    // Al borrar la máquina se borra el disco que tenga puesto.
+    let kept = match kept_disk {
+        Some(disk) => vm.remove_disk().and_then(|()| vbox::forget_disk(disk)),
+        None => Ok(()),
+    };
+    kept?;
     let deleted = vm.delete();
     result.and(deleted)
 }

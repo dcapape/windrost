@@ -5,18 +5,17 @@ use crate::sync::Lock;
 use crate::syscalls::{NtContinue, NtRaiseException};
 use crate::teb;
 use crate::unwind::{
-    EXCEPTION_HANDLER, RtlLookupFunctionEntry, RtlVirtualUnwind, RuntimeFunction,
-    TERMINATION_HANDLER,
+    EXCEPTION_HANDLER, RtlLookupFunctionEntry, RtlVirtualUnwind, TERMINATION_HANDLER,
 };
 use alloc::vec::Vec;
-use comun::nt::{Context, ExceptionFrame, ExceptionRecord, Status};
+use comun::nt::{Context, Dispatcher, ExceptionFrame, ExceptionRecord, Status};
 use core::arch::{global_asm, naked_asm};
 use core::sync::atomic::{AtomicU64, Ordering};
 
-const NONCONTINUABLE: u32 = 1;
-const UNWINDING: u32 = 2;
-const EXIT_UNWIND: u32 = 4;
-const TARGET_UNWIND: u32 = 0x20;
+const NONCONTINUABLE: u32 = ExceptionRecord::NONCONTINUABLE;
+const UNWINDING: u32 = ExceptionRecord::UNWINDING;
+const EXIT_UNWIND: u32 = ExceptionRecord::EXIT_UNWIND;
+const TARGET_UNWIND: u32 = ExceptionRecord::TARGET_UNWIND;
 
 const UNWIND: Status = Status(0xC000_0027);
 const LONG_JUMP: Status = Status(0x8000_0026);
@@ -27,23 +26,6 @@ const CONTINUE_EXECUTION: i32 = 0;
 // Respuestas de un filtro y de un manejador vectorizado.
 const FILTER_CONTINUE_EXECUTION: i32 = -1;
 const FILTER_EXECUTE_HANDLER: i32 = 1;
-
-/// `DISPATCHER_CONTEXT`.
-#[repr(C)]
-#[derive(Clone, Copy)]
-pub struct Dispatcher {
-    control_pc: u64,
-    image_base: u64,
-    function: *const RuntimeFunction,
-    establisher_frame: u64,
-    target_ip: u64,
-    context: *mut Context,
-    handler: u64,
-    handler_data: u64,
-    history: u64,
-    scope_index: u32,
-    fill: u32,
-}
 
 type Handler =
     unsafe extern "system" fn(*mut ExceptionRecord, u64, *mut Context, *mut Dispatcher) -> i32;

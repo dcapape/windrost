@@ -459,6 +459,42 @@ pub struct ExceptionRecord {
     pub parameters: [u64; 15],
 }
 
+impl ExceptionRecord {
+    pub const NONCONTINUABLE: u32 = 1;
+    /// Se está desmontando la pila, no buscando quien atienda la excepción.
+    pub const UNWINDING: u32 = 2;
+    /// Hasta el final de la pila.
+    pub const EXIT_UNWIND: u32 = 4;
+    /// Esta función es el destino.
+    pub const TARGET_UNWIND: u32 = 0x20;
+}
+
+/// `RUNTIME_FUNCTION`.
+#[repr(C)]
+#[derive(Clone, Copy)]
+pub struct RuntimeFunction {
+    pub begin: u32,
+    pub end: u32,
+    pub unwind: u32,
+}
+
+/// `DISPATCHER_CONTEXT`.
+#[repr(C)]
+#[derive(Clone, Copy)]
+pub struct Dispatcher {
+    pub control_pc: u64,
+    pub image_base: u64,
+    pub function: *const RuntimeFunction,
+    pub establisher_frame: u64,
+    pub target_ip: u64,
+    pub context: *mut Context,
+    pub handler: u64,
+    pub handler_data: u64,
+    pub history: u64,
+    pub scope_index: u32,
+    pub fill: u32,
+}
+
 /// `CONTEXT`: todos los registros de un hilo.
 #[repr(C, align(16))]
 #[derive(Clone, Copy)]

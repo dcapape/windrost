@@ -72,6 +72,11 @@ pub fn move_disk(from: &Path, to: &Path) -> Result {
     manage(&["modifymedium", "disk", text(from)?, "--move", text(to)?]).map(drop)
 }
 
+/// Quita un disco de la lista de VirtualBox. El archivo se conserva.
+pub fn forget_disk(path: &Path) -> Result {
+    manage(&["closemedium", "disk", text(path)?]).map(drop)
+}
+
 /// Códigos de una tecla al pulsarla y al soltarla.
 fn scancodes(key: &str) -> Option<Vec<u8>> {
     const SHIFT: u8 = 0x2A;

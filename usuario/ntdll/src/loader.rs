@@ -5,13 +5,13 @@
 
 use crate::sync::{CriticalSection, Lock};
 use crate::syscalls::*;
-use crate::unwind::RuntimeFunction;
 use crate::{heap, path, peb, thread};
 use alloc::boxed::Box;
 use alloc::string::String;
 use alloc::vec::Vec;
 use comun::nt::{
-    CURRENT_PROCESS, IoStatus, ObjectAttributes, Peb, Status, UnicodeString, file, memory,
+    CURRENT_PROCESS, IoStatus, ObjectAttributes, Peb, RuntimeFunction, Status, UnicodeString, file,
+    memory,
 };
 use core::ffi::{CStr, c_char};
 use core::mem::{offset_of, transmute};
@@ -274,13 +274,16 @@ fn real_name(name: &[u16]) -> Option<&'static str> {
         name.len() > prefix.len() && same_name(&name[..prefix.len()], &prefix)
     };
     let is = |other: &str| same_name(name, &other.encode_utf16().collect::<Vec<_>>());
-    if starts("api-ms-win-crt-") || is("ucrtbase.dll") || is("vcruntime140.dll") {
+    if starts("api-ms-win-core-winrt-") || starts("api-ms-win-core-com-") || is("ole32.dll") {
+        Some("combase.dll")
+    } else if starts("api-ms-win-crt-") || is("ucrtbase.dll") || is("vcruntime140.dll") {
         Some("msvcrt.dll")
     } else if starts("api-ms-win-")
         || [
             "kernelbase.dll",
             "advapi32.dll",
             "userenv.dll",
+            "bcrypt.dll",
             "bcryptprimitives.dll",
         ]
         .into_iter()
@@ -294,10 +297,45 @@ fn real_name(name: &[u16]) -> Option<&'static str> {
 
 /// DLL de Windows que mi-os puede no tener. Un programa que las pide arranca igual, y
 /// solo termina si llega a usar una de sus funciones.
-const OPTIONAL: [&str; 24] = [
-    "bcrypt", "comctl32", "comdlg32", "crypt32", "dbghelp", "dwmapi", "gdi32", "imm32", "iphlpapi",
-    "mswsock", "netapi32", "ole32", "oleaut32", "psapi", "rpcrt4", "secur32", "setupapi",
-    "shell32", "shlwapi", "user32", "version", "winhttp", "winmm", "ws2_32",
+const OPTIONAL: [&str; 38] = [
+    "cfgmgr32",
+    "comctl32",
+    "comdlg32",
+    "credui",
+    "crypt32",
+    "dbghelp",
+    "dnsapi",
+    "dwmapi",
+    "gdi32",
+    "imm32",
+    "iphlpapi",
+    "mpr",
+    "msvcp140",
+    "mswsock",
+    "ncrypt",
+    "netapi32",
+    "normaliz",
+    "oleaut32",
+    "opengl32",
+    "pdh",
+    "powrprof",
+    "propsys",
+    "psapi",
+    "rpcrt4",
+    "secur32",
+    "setupapi",
+    "shell32",
+    "shlwapi",
+    "user32",
+    "uxtheme",
+    "vcruntime140_1",
+    "version",
+    "winhttp",
+    "wininet",
+    "winmm",
+    "wintrust",
+    "ws2_32",
+    "wtsapi32",
 ];
 
 fn is_optional(name: &[u16]) -> bool {

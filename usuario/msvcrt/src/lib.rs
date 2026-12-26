@@ -11,6 +11,7 @@ extern crate alloc;
 mod conio;
 mod convert;
 mod ctype;
+mod cxx;
 mod environment;
 mod errno;
 mod files;

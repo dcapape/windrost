@@ -36,6 +36,9 @@ pub struct ThreadData {
     pub date: crate::time::Date,
     pub date_text: [u8; 32],
     pub wide_date_text: [u16; 32],
+    /// Excepción sin atender y su contexto (`__current_exception`).
+    pub exception: [u64; 2],
+    pub catches: Vec<crate::cxx::Catching>,
 }
 
 static INDEX: AtomicU32 = AtomicU32::new(u32::MAX);
@@ -69,6 +72,8 @@ pub fn thread_data() -> &'static mut ThreadData {
                 date: Default::default(),
                 date_text: [0; 32],
                 wide_date_text: [0; 32],
+                exception: [0; 2],
+                catches: Vec::new(),
             }));
             FlsSetValue(index, data as u64);
         }

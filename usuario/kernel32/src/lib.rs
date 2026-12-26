@@ -27,6 +27,7 @@ mod pipe;
 mod process;
 mod resource;
 mod search;
+mod security;
 mod sync;
 mod system;
 mod text;
@@ -61,6 +62,8 @@ mod error {
     pub const IO_INCOMPLETE: u32 = 996;
     pub const IO_PENDING: u32 = 997;
     pub const DIRECTORY: u32 = 267;
+    pub const NO_MORE_FILES: u32 = 18;
+    pub const BAD_EXE_FORMAT: u32 = 193;
     pub const MORE_DATA: u32 = 234;
     pub const MESSAGE_NOT_FOUND: u32 = 317;
     pub const INVALID_ADDRESS: u32 = 487;

@@ -146,3 +146,21 @@ macro_rules! runtime {
         }
     };
 }
+
+/// Exporta funciones con el número fijo que tienen en Windows, por el que las buscan
+/// muchos programas. `no_mangle` no permite elegirlo, así que se exporta un salto a
+/// cada una.
+#[macro_export]
+macro_rules! numbered {
+    ($($name:ident: $function:path = $number:literal;)*) => { $(
+        core::arch::global_asm!(
+            concat!(".globl numbered_", stringify!($name)),
+            concat!("numbered_", stringify!($name), ": jmp {}"),
+            ".section .drectve,\"yn\"",
+            concat!(".ascii \" -export:", stringify!($name), "=numbered_", stringify!($name),
+                ",@", $number, "\""),
+            ".text",
+            sym $function,
+        );
+    )* };
+}

@@ -548,3 +548,64 @@ pub extern "system" fn OpenProcess(_access: u32, _inherit: Bool, id: u32) -> u64
     };
     if check(status) == FALSE { 0 } else { handle }
 }
+
+#[unsafe(no_mangle)]
+pub unsafe extern "system" fn SetThreadErrorMode(mode: u32, old: *mut u32) -> Bool {
+    let before = SetErrorMode(mode);
+    if !old.is_null() {
+        unsafe { *old = before };
+    }
+    TRUE
+}
+
+/// La máquina no se duerme. Devuelve el estado anterior, que es el normal.
+#[unsafe(no_mangle)]
+pub extern "system" fn SetThreadExecutionState(_state: u32) -> u32 {
+    0x8000_0000
+}
+
+/// Sin preguntar al núcleo: solo reconoce el mismo identificador.
+#[unsafe(no_mangle)]
+pub extern "system" fn CompareObjectHandles(a: u64, b: u64) -> Bool {
+    const NOT_SAME_OBJECT: u32 = 1656;
+    if a == b { TRUE } else { fail(NOT_SAME_OBJECT) }
+}
+
+// --- Trabajos ---
+//
+// Un trabajo agrupa procesos para limitarlos o acabar con todos a la vez. Aquí se
+// pueden crear, pero los límites no se aplican.
+
+#[unsafe(no_mangle)]
+pub unsafe extern "system" fn CreateJobObjectW(
+    security: *const crate::sync::Security,
+    name: *const u16,
+) -> u64 {
+    unsafe { crate::sync::CreateEventW(security, TRUE, FALSE, name) }
+}
+
+#[unsafe(no_mangle)]
+pub extern "system" fn AssignProcessToJobObject(_job: u64, _process: u64) -> Bool {
+    TRUE
+}
+
+#[unsafe(no_mangle)]
+pub extern "system" fn SetInformationJobObject(_: u64, _: u32, _: u64, _: u32) -> Bool {
+    TRUE
+}
+
+#[unsafe(no_mangle)]
+pub extern "system" fn QueryInformationJobObject(_: u64, _: u32, _: u64, _: u32, _: u64) -> Bool {
+    fail(error::NOT_SUPPORTED)
+}
+
+#[unsafe(no_mangle)]
+pub extern "system" fn TerminateJobObject(_job: u64, _code: u32) -> Bool {
+    fail(error::NOT_SUPPORTED)
+}
+
+#[unsafe(no_mangle)]
+pub unsafe extern "system" fn IsProcessInJob(_process: u64, _job: u64, result: *mut Bool) -> Bool {
+    unsafe { *result = FALSE };
+    TRUE
+}

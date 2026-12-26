@@ -1,5 +1,6 @@
 //! `cargo xtask apps`: instala cada app del gestor en una máquina temporal, la usa y
-//! dice cuáles funcionan.
+//! dice cuáles funcionan. Los discos se conservan en `target/apps`, para no volver a
+//! bajarlas; para empezar de cero basta con borrar esa carpeta.
 
 use crate::{
     BOOT_TIMEOUT, Build, Installed, MEMORY_MEGABYTES, PROGRAMS_DONE, Result, Scenario, build_all,
@@ -8,7 +9,6 @@ use crate::{
 use std::path::Path;
 use std::process::Command;
 use std::sync::Mutex;
-use std::sync::atomic::{AtomicUsize, Ordering};
 use std::time::{Duration, Instant};
 use std::{fs, thread};
 
@@ -24,6 +24,8 @@ struct App {
     id: String,
     commands: Vec<String>,
     expected: String,
+    /// En cuál de los discos se instala: siempre en el mismo.
+    disk: usize,
 }
 
 fn apps() -> Result<Vec<App>> {
@@ -31,7 +33,8 @@ fn apps() -> Result<Vec<App>> {
     let lines = list.lines().map(str::trim);
     lines
         .filter(|line| !line.is_empty() && !line.starts_with('#'))
-        .map(|line| {
+        .enumerate()
+        .map(|(index, line)| {
             let (id, rest) = line.split_once('|').ok_or("faltan campos en pruebas.txt")?;
             let (commands, expected) = rest.rsplit_once('|').ok_or("faltan campos")?;
             let id = id.trim().to_owned();
@@ -43,6 +46,7 @@ fn apps() -> Result<Vec<App>> {
             Ok(App {
                 commands: commands.collect(),
                 expected: expected.trim().to_owned(),
+                disk: index % PARALLEL,
                 id,
             })
         })
@@ -69,6 +73,7 @@ fn plain(text: &str) -> String {
 fn last_output<'a>(log: &'a str, app: &App) -> Option<&'a str> {
     let start = format!("> {}\n", app.commands.last()?);
     let output = log.rsplit_once(start.as_str())?.1;
+    let output = output.split_once("\n> ").map_or(output, |(one, _)| one);
     Some(
         output
             .rsplit_once("para arrancar\n")
@@ -95,19 +100,21 @@ fn watch(vm: &Vm, app: &App) -> Result {
         let log = plain(&String::from_utf8_lossy(&log));
         let done = log.contains(PROGRAMS_DONE);
         if app.expected == SCREEN {
-            if !done && log.contains("para arrancar\n") {
+            let started = app.commands.last().is_some_and(|last| log.contains(last))
+                && (log.contains("Instalada en") || !log.contains("bajando"));
+            if !done && started {
                 let since = *drawing_since.get_or_insert_with(Instant::now);
                 if since.elapsed() > DRAWING_TIME {
                     return Ok(());
                 }
             }
             if done {
-                return Err(reason(&log).into());
+                return Err(reason(last_output(&log, app).unwrap_or(&log)).into());
             }
         } else if done {
             return match last_output(&log, app) {
                 Some(output) if has_worked(output) && output.contains(&app.expected) => Ok(()),
-                _ => Err(reason(&log).into()),
+                output => Err(reason(output.unwrap_or(&log)).into()),
             };
         }
         if log.contains("PÁNICO") || vm.has_crashed().unwrap_or(false) {
@@ -135,19 +142,26 @@ fn reason(log: &str) -> String {
     text
 }
 
-fn try_app(app: &App, build: &Build, folder: &Path) -> Result {
+fn try_app(app: &App, build: &Build, folder: &Path, disk: &Path) -> Result {
+    // Al final, qué le falta: así queda apuntado en el registro.
+    let commands = app.commands.join(";");
     let scenario = Scenario {
         name: &app.id,
         firmware: Firmware::Bios,
-        command_line: &format!("ejecutar={}", app.commands.join(";")),
+        command_line: &format!(r"ejecutar={commands};C:\gestor.exe revisar {}", app.id),
         disk: true,
         network: true,
         keys: &[],
         expected: &[],
     };
-    run_temporary(&scenario, build, folder, MEMORY_MEGABYTES, |vm| {
-        watch(vm, app)
-    })
+    run_temporary(
+        &scenario,
+        build,
+        folder,
+        MEMORY_MEGABYTES,
+        Some(disk),
+        |vm| watch(vm, app),
+    )
 }
 
 /// GitHub admite pocas consultas, y las máquinas temporales lo olvidan todo. Las hace
@@ -185,13 +199,15 @@ pub fn run(names: &[&str]) -> Result {
     let folder = root().join("target/apps");
     fs::create_dir_all(&folder)?;
     build.files.push(ask_versions(&apps, &folder)?);
-    let next = AtomicUsize::new(0);
+    let (build, apps, folder) = (&build, &apps, &folder);
     let failed = Mutex::new(Vec::new());
     thread::scope(|s| {
-        for _ in 0..PARALLEL {
-            s.spawn(|| {
-                while let Some(app) = apps.get(next.fetch_add(1, Ordering::Relaxed)) {
-                    match try_app(app, &build, &folder) {
+        for number in 0..PARALLEL {
+            let failed = &failed;
+            s.spawn(move || {
+                let disk = folder.join(format!("disco-{number}.vhd"));
+                for app in apps.iter().filter(|app| app.disk == number) {
+                    match try_app(app, build, folder, &disk) {
                         Ok(()) if app.expected == SCREEN => {
                             println!("[mirar] {}: {}.png", app.id, app.id)
                         }
