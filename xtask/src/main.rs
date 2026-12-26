@@ -54,7 +54,7 @@ const SYSTEM: &str = r"C:\Windows\System32";
 const TESTS: &str = r"C:\Pruebas";
 const MANAGER: &str = r"C:\Windows\System32\gestor.exe";
 /// Nombre y carpeta de destino.
-const PROGRAMS: [(&str, &str); 45] = [
+const PROGRAMS: [(&str, &str); 47] = [
     ("ntdll.dll", SYSTEM),
     ("kernel32.dll", SYSTEM),
     ("msvcrt.dll", SYSTEM),
@@ -100,6 +100,8 @@ const PROGRAMS: [(&str, &str); 45] = [
     ("vulkan.exe", TESTS),
     ("apagado.exe", TESTS),
     ("extras.exe", TESTS),
+    ("registro.exe", TESTS),
+    ("permisos.exe", TESTS),
 ];
 /// Otros nombres de `shutdown.exe`, que mira con cuál lo han llamado.
 const POWER: &str = "shutdown.exe";
@@ -114,7 +116,7 @@ const PROGRAMS_DONE: &str = "[ok] programas completados";
 /// En lugar de una línea de órdenes: ejecuta `COMPARED`.
 const COMPARE: &str = "comparar";
 /// Programas que deben dar el mismo resultado en Windows y en mi-os.
-const COMPARED: [&str; 25] = [
+const COMPARED: [&str; 27] = [
     "hola-nt.exe",
     "hola.exe",
     "pruebas.exe uno  \"dos tres\"",
@@ -140,6 +142,8 @@ const COMPARED: [&str; 25] = [
     "certificados.exe",
     "extras.exe comparar",
     "explorador.exe",
+    "registro.exe",
+    "permisos.exe",
 ];
 /// En `COMPARED`, la dirección de un `LocalServer`, que no es la misma en los dos.
 const SERVER: &str = "<servidor>";
@@ -151,7 +155,7 @@ const VULKAN: &str = "vulkan";
 const VULKAN_COMPARED: [&str; 1] = ["vulkan.exe comparar"];
 
 /// Pruebas en las que mi-os se reinicia y después se apaga solo.
-const SHUTDOWN: [&str; 2] = ["bios-apagar", "efi-apagar"];
+const SHUTDOWN: [&str; 3] = ["bios-apagar", "efi-apagar", "bios-registro"];
 const SHUTDOWN_EXPECTED: &[&str] = &[
     "hay un temporal: true",
     "Reiniciando.",
@@ -532,7 +536,7 @@ struct Scenario<'a> {
     expected: &'static [&'static str],
 }
 
-const SCENARIOS: [Scenario<'static>; 22] = [
+const SCENARIOS: [Scenario<'static>; 23] = [
     Scenario {
         name: "normal",
         firmware: Firmware::Bios,
@@ -774,6 +778,39 @@ const SCENARIOS: [Scenario<'static>; 22] = [
         network: false,
         keys: &[],
         expected: SHUTDOWN_EXPECTED,
+    },
+    Scenario {
+        name: SHUTDOWN[2],
+        firmware: Firmware::Bios,
+        command_line: r"ejecutar=C:\Pruebas\registro.exe reinicio",
+        disk: true,
+        network: false,
+        keys: &[],
+        expected: &[
+            "sin archivos: true",
+            "del equipo: 0 0",
+            r#"(0, "de todos")"#,
+            r#"(0, "del usuario") ([".abc", ".xyz"], 259)"#,
+            r#"0 (0, "de todos")"#,
+            "fijas: 5 5",
+            "archivos usados: 2",
+            "tamaño contenido: true",
+            "sin huecos: true",
+            "se puede seguir: 0",
+            r#"lista: (["volátil"], 259)"#,
+            "Reiniciando.",
+            "tras reiniciar: ([], 259) 21",
+            "está todo: true (0, 1, 38, [])",
+            "equipo: 0",
+            "ha crecido: true",
+            "segundo: (0, 4, 4, [2, 0, 0, 0])",
+            "cortado: 2",
+            "otro proceso: 0",
+            "tercera vez: (0, 1, 32, [])",
+            "sigue: 23 0",
+            "[ok] registro",
+            "Apagando.",
+        ],
     },
     Scenario {
         name: "bios-nucleo",

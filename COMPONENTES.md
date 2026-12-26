@@ -29,12 +29,14 @@ Todo lo ajeno que usa mi-os. Este archivo lo genera `cargo xtask componentes`: n
 | [ash](https://github.com/ash-rs/ash) | 0.38.0+1.3.281 | MIT OR Apache-2.0 | llamar a Vulkan desde `vulkan.exe`, el programa de prueba |
 | [fontdue](https://github.com/mooman219/fontdue) | 0.9.5 | MIT OR Apache-2.0 OR Zlib | dibujar las letras de las fuentes |
 | [getrandom](https://github.com/rust-random/getrandom) | 0.4.4 | MIT OR Apache-2.0 | punto de entrada de los números aleatorios, que da la CPU |
+| [md-5](https://github.com/RustCrypto/hashes) | 0.11.0 | MIT OR Apache-2.0 | resúmenes MD5 de `CryptCreateHash`, en `kernel32.dll` |
 | [miniz_oxide](https://github.com/Frommi/miniz_oxide/tree/master/miniz_oxide) | 0.9.1 | MIT OR Zlib OR Apache-2.0 | descomprimir los ZIP |
 | [puressh](https://github.com/KarpelesLab/puressh) | 0.2.10 | MIT | el programa `scp.exe`, para copiar archivos por SSH |
 | [rustls](https://github.com/rustls/rustls) | 0.23.49 | Apache-2.0 OR ISC OR MIT | protocolo TLS 1.3 en el gestor, y sus tipos en `crypt32.dll` |
 | [rustls-rustcrypto](https://github.com/RustCrypto/rustls-rustcrypto) | 0.1.0-pre.0 | MIT OR Apache-2.0 | une `rustls` con los algoritmos de RustCrypto |
 | [rustls-webpki](https://github.com/rustls/webpki) | 0.103.17 | ISC | comprobar los certificados en `crypt32.dll`; es la que usa `rustls` |
-| [sha2](https://github.com/RustCrypto/hashes) | 0.11.3 | MIT OR Apache-2.0 | comprobar el SHA-256 de cada descarga |
+| [sha1](https://github.com/RustCrypto/hashes) | 0.11.0 | MIT OR Apache-2.0 | resúmenes SHA-1 de `CryptCreateHash`, en `kernel32.dll` |
+| [sha2](https://github.com/RustCrypto/hashes) | 0.11.3 | MIT OR Apache-2.0 | comprobar el SHA-256 de cada descarga, y los resúmenes SHA-2 de `CryptCreateHash` |
 | [webpki-roots](https://github.com/rustls/webpki-roots) | 1.0.12 | CDLA-Permissive-2.0 | autoridades de certificación en las que se confía |
 
 ## Bibliotecas que traen las anteriores

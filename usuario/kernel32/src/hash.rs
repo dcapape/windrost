@@ -1,0 +1,166 @@
+//! Resúmenes de la biblioteca de cifrado antigua de `advapi32` (`CryptCreateHash` y las
+//! demás): MD5, SHA-1 y SHA-2, con las bibliotecas de RustCrypto. Sin claves: `HMAC` no
+//! está, y se contesta que no se conoce.
+
+use crate::{Bool, TRUE, error, fail};
+use alloc::boxed::Box;
+use alloc::vec::Vec;
+use md5::Md5;
+use sha1::Sha1;
+use sha2::{Digest, Sha256, Sha384, Sha512};
+
+const BAD_HASH_STATE: u32 = 0x8009_000C;
+const BAD_ALGORITHM: u32 = 0x8009_0008;
+const BAD_PARAMETER_KIND: u32 = 0x8009_000A;
+
+enum Kind {
+    Md5(Md5),
+    Sha1(Sha1),
+    Sha256(Sha256),
+    Sha384(Sha384),
+    Sha512(Sha512),
+}
+
+/// Lo que hay detrás de un `HCRYPTHASH`.
+struct Hash {
+    algorithm: u32,
+    kind: Kind,
+    /// El resultado, desde que se pide: a partir de ahí no admite más datos.
+    result: Option<Vec<u8>>,
+}
+
+impl Kind {
+    fn new(algorithm: u32) -> Option<Self> {
+        Some(match algorithm {
+            0x8003 => Self::Md5(Md5::new()),
+            0x8004 => Self::Sha1(Sha1::new()),
+            0x800C => Self::Sha256(Sha256::new()),
+            0x800D => Self::Sha384(Sha384::new()),
+            0x800E => Self::Sha512(Sha512::new()),
+            _ => return None,
+        })
+    }
+
+    fn update(&mut self, data: &[u8]) {
+        match self {
+            Self::Md5(hash) => hash.update(data),
+            Self::Sha1(hash) => hash.update(data),
+            Self::Sha256(hash) => hash.update(data),
+            Self::Sha384(hash) => hash.update(data),
+            Self::Sha512(hash) => hash.update(data),
+        }
+    }
+
+    fn finish(&self) -> Vec<u8> {
+        match self {
+            Self::Md5(hash) => hash.clone().finalize().to_vec(),
+            Self::Sha1(hash) => hash.clone().finalize().to_vec(),
+            Self::Sha256(hash) => hash.clone().finalize().to_vec(),
+            Self::Sha384(hash) => hash.clone().finalize().to_vec(),
+            Self::Sha512(hash) => hash.clone().finalize().to_vec(),
+        }
+    }
+
+    fn size(&self) -> u32 {
+        match self {
+            Self::Md5(_) => 16,
+            Self::Sha1(_) => 20,
+            Self::Sha256(_) => 32,
+            Self::Sha384(_) => 48,
+            Self::Sha512(_) => 64,
+        }
+    }
+}
+
+#[unsafe(no_mangle)]
+pub unsafe extern "system" fn CryptCreateHash(
+    provider: u64,
+    algorithm: u32,
+    key: u64,
+    _flags: u32,
+    result: *mut u64,
+) -> Bool {
+    if provider == 0 || result.is_null() {
+        return fail(error::INVALID_PARAMETER);
+    }
+    let kind = Kind::new(algorithm).filter(|_| key == 0);
+    let Some(kind) = kind else {
+        return fail(BAD_ALGORITHM);
+    };
+    let hash = Box::new(Hash {
+        algorithm,
+        kind,
+        result: None,
+    });
+    unsafe { *result = Box::into_raw(hash) as u64 };
+    TRUE
+}
+
+#[unsafe(no_mangle)]
+pub unsafe extern "system" fn CryptHashData(
+    hash: u64,
+    data: *const u8,
+    size: u32,
+    _flags: u32,
+) -> Bool {
+    if hash == 0 || data.is_null() && size != 0 {
+        return fail(error::INVALID_PARAMETER);
+    }
+    // SAFETY: es de `CryptCreateHash`, y un programa no lo usa desde dos hilos a la vez.
+    let hash = unsafe { &mut *(hash as *mut Hash) };
+    if hash.result.is_some() {
+        return fail(BAD_HASH_STATE);
+    }
+    if size != 0 {
+        hash.kind
+            .update(unsafe { core::slice::from_raw_parts(data, size as usize) });
+    }
+    TRUE
+}
+
+#[unsafe(no_mangle)]
+pub unsafe extern "system" fn CryptGetHashParam(
+    hash: u64,
+    parameter: u32,
+    target: *mut u8,
+    size: *mut u32,
+    _flags: u32,
+) -> Bool {
+    const ALGORITHM: u32 = 1;
+    const VALUE: u32 = 2;
+    const SIZE: u32 = 4;
+    if hash == 0 || size.is_null() {
+        return fail(error::INVALID_PARAMETER);
+    }
+    // SAFETY: igual que arriba.
+    let hash = unsafe { &mut *(hash as *mut Hash) };
+    let needed = match parameter {
+        VALUE => hash.kind.size(),
+        ALGORITHM | SIZE => 4,
+        _ => return fail(BAD_PARAMETER_KIND),
+    };
+    let room = unsafe { size.replace(needed) };
+    if target.is_null() {
+        return TRUE;
+    }
+    if room < needed {
+        return fail(error::MORE_DATA);
+    }
+    let data = match parameter {
+        ALGORITHM => &hash.algorithm.to_le_bytes(),
+        SIZE => &hash.kind.size().to_le_bytes(),
+        _ => &hash.result.get_or_insert_with(|| hash.kind.finish())[..],
+    };
+    unsafe { target.copy_from_nonoverlapping(data.as_ptr(), data.len()) };
+    TRUE
+}
+
+#[unsafe(no_mangle)]
+pub unsafe extern "system" fn CryptDestroyHash(hash: u64) -> Bool {
+    if hash == 0 {
+        return fail(error::INVALID_PARAMETER);
+    }
+    // SAFETY: es de `CryptCreateHash`, y no se vuelve a usar.
+    drop(unsafe { Box::from_raw(hash as *mut Hash) });
+    TRUE
+}

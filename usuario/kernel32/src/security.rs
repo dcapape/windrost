@@ -493,7 +493,11 @@ pub unsafe extern "system" fn ConvertSidToStringSidW(
 ) -> Bool {
     let sid = unsafe { bytes(sid) };
     let authority = sid[2..8].iter().fold(0u64, |all, &b| all << 8 | b as u64);
-    let mut text = alloc::format!("S-{}-{authority}", sid[0]);
+    // Si no cabe en 32 bits, va en hexadecimal.
+    let mut text = match u32::try_from(authority) {
+        Ok(authority) => alloc::format!("S-{}-{authority}", sid[0]),
+        Err(_) => alloc::format!("S-{}-{authority:#X}", sid[0]).replace("0X", "0x"),
+    };
     for number in sid[HEADER..].as_chunks::<4>().0 {
         text += &alloc::format!("-{}", u32::from_le_bytes(*number));
     }
