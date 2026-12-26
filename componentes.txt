@@ -28,4 +28,5 @@ rustls-rustcrypto | une `rustls` con los algoritmos de RustCrypto
 rustls-webpki | comprobar los certificados en `crypt32.dll`; es la que usa `rustls`
 sha1 | resúmenes SHA-1 de `CryptCreateHash`, en `kernel32.dll`
 sha2 | comprobar el SHA-256 de cada descarga, y los resúmenes SHA-2 de `CryptCreateHash`
+tokio | probar las tuberías con nombre desde `tuberias_tokio.exe`, como las usan los programas de Rust
 webpki-roots | autoridades de certificación en las que se confía

@@ -49,7 +49,7 @@ pub mod syscall {
     pub const SET_INFORMATION_OBJECT: u32 = 42;
     pub const OPEN_OBJECT: u32 = 43;
     pub const CREATE_PIPE: u32 = 44;
-    pub const QUERY_PIPE: u32 = 45;
+    pub const FS_CONTROL_FILE: u32 = 45;
     pub const CREATE_NAMED_PIPE: u32 = 46;
     pub const CANCEL_IO: u32 = 47;
     pub const QUEUE_APC: u32 = 48;
@@ -95,6 +95,8 @@ impl Status {
     pub const DATATYPE_MISALIGNMENT: Self = Self(0x8000_0002);
     pub const BREAKPOINT: Self = Self(0x8000_0003);
     pub const SINGLE_STEP: Self = Self(0x8000_0004);
+    /// Había más datos de los que cabían.
+    pub const BUFFER_OVERFLOW: Self = Self(0x8000_0005);
     pub const NO_MORE_FILES: Self = Self(0x8000_0006);
     pub const UNSUCCESSFUL: Self = Self(0xC000_0001);
     pub const NOT_IMPLEMENTED: Self = Self(0xC000_0002);
@@ -135,7 +137,17 @@ impl Status {
     pub const PRIVILEGED_INSTRUCTION: Self = Self(0xC000_0096);
     pub const FILE_IS_A_DIRECTORY: Self = Self(0xC000_00BA);
     pub const NOT_SUPPORTED: Self = Self(0xC000_00BB);
+    pub const INSTANCE_NOT_AVAILABLE: Self = Self(0xC000_00AB);
+    pub const PIPE_NOT_AVAILABLE: Self = Self(0xC000_00AC);
+    pub const INVALID_PIPE_STATE: Self = Self(0xC000_00AD);
+    pub const PIPE_BUSY: Self = Self(0xC000_00AE);
+    pub const ILLEGAL_FUNCTION: Self = Self(0xC000_00AF);
+    pub const PIPE_DISCONNECTED: Self = Self(0xC000_00B0);
     pub const PIPE_CLOSING: Self = Self(0xC000_00B1);
+    pub const PIPE_CONNECTED: Self = Self(0xC000_00B2);
+    pub const PIPE_LISTENING: Self = Self(0xC000_00B3);
+    pub const INVALID_READ_MODE: Self = Self(0xC000_00B4);
+    pub const PIPE_EMPTY: Self = Self(0xC000_00D9);
     pub const NOT_FOUND: Self = Self(0xC000_0225);
     pub const CANCELLED: Self = Self(0xC000_0120);
     pub const PIPE_BROKEN: Self = Self(0xC000_014B);
@@ -164,6 +176,11 @@ impl Status {
     /// Éxito o información; los avisos y errores tienen el bit alto a uno.
     pub fn is_success(self) -> bool {
         (self.0 as i32) >= 0
+    }
+
+    /// Un error de verdad: con un aviso, la operación se ha hecho.
+    pub fn is_failure(self) -> bool {
+        self.0 >> 30 == 3
     }
 
     pub fn ok(self) -> Result<Self, Self> {
@@ -367,6 +384,12 @@ pub mod file {
     /// Une el archivo a un puerto: su identificador y la clave de los avisos.
     pub const COMPLETION_INFORMATION: u32 = 30;
     pub const COMPLETION_NOTIFICATION_INFORMATION: u32 = 41;
+    /// Cómo lee y cómo espera un extremo de una tubería: dos números.
+    pub const PIPE_INFORMATION: u32 = 23;
+    pub const PIPE_LOCAL_INFORMATION: u32 = 24;
+    /// Propia de mi-os: los procesos del cliente y del servidor de una tubería. Cero
+    /// si no hay cliente.
+    pub const PIPE_PROCESSES: u32 = 1001;
     /// No avisar al puerto de lo que termina antes de volver de la llamada.
     pub const SKIP_PORT_ON_SUCCESS: u32 = 1;
     /// Clases de volumen.
@@ -381,6 +404,68 @@ pub mod file {
     pub const DEVICE_PIPE: u32 = 0x11;
     pub const DEVICE_NULL: u32 = 0x15;
     pub const DEVICE_CONSOLE: u32 = 0x50;
+}
+
+/// Tuberías con nombre.
+pub mod pipe {
+    /// Hacia dónde van los datos, visto desde el servidor.
+    pub const INBOUND: u32 = 0;
+    pub const OUTBOUND: u32 = 1;
+    pub const DUPLEX: u32 = 2;
+
+    pub const DISCONNECTED: u32 = 1;
+    pub const LISTENING: u32 = 2;
+    pub const CONNECTED: u32 = 3;
+    pub const CLOSING: u32 = 4;
+
+    // Órdenes de `NtFsControlFile`.
+    pub const DISCONNECT: u32 = 0x11_0004;
+    pub const LISTEN: u32 = 0x11_0008;
+    pub const PEEK: u32 = 0x11_400C;
+    pub const TRANSCEIVE: u32 = 0x11_C017;
+    pub const WAIT: u32 = 0x11_0018;
+
+    /// Donde empieza el nombre en lo que recibe `WAIT`: antes van el plazo, la longitud
+    /// del nombre y si se dice algún plazo.
+    pub const WAIT_NAME: usize = 14;
+    pub const FOLDER: &str = r"\Device\NamedPipe\";
+}
+
+/// `FILE_PIPE_LOCAL_INFORMATION`.
+#[repr(C)]
+#[derive(Clone, Copy, Default)]
+pub struct PipeLocalInformation {
+    /// Uno si es de mensajes.
+    pub messages: u32,
+    pub configuration: u32,
+    pub maximum: u32,
+    pub instances: u32,
+    pub incoming: u32,
+    pub available: u32,
+    pub outgoing: u32,
+    pub room: u32,
+    pub state: u32,
+    /// Uno en el servidor.
+    pub end: u32,
+}
+
+/// `FILE_PIPE_PEEK_BUFFER`, sin los datos, que van detrás.
+#[repr(C)]
+#[derive(Clone, Copy, Default)]
+pub struct PipePeek {
+    pub state: u32,
+    pub available: u32,
+    pub messages: u32,
+    pub message: u32,
+}
+
+/// Lo que recibe `pipe::WAIT` antes del nombre.
+#[repr(C)]
+#[derive(Clone, Copy, Default)]
+pub struct PipeWait {
+    pub timeout: i64,
+    pub name_length: u32,
+    pub has_timeout: u8,
 }
 
 #[repr(C)]

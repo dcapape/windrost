@@ -56,7 +56,7 @@ const SYSTEM: &str = r"C:\Windows\System32";
 const TESTS: &str = r"C:\Pruebas";
 const MANAGER: &str = r"C:\Windows\System32\gestor.exe";
 /// Nombre y carpeta de destino.
-const PROGRAMS: [(&str, &str); 50] = [
+const PROGRAMS: [(&str, &str); 53] = [
     ("ntdll.dll", SYSTEM),
     ("kernel32.dll", SYSTEM),
     ("msvcrt.dll", SYSTEM),
@@ -107,6 +107,9 @@ const PROGRAMS: [(&str, &str); 50] = [
     ("permisos.exe", TESTS),
     ("tzutil.exe", SYSTEM),
     ("zona.exe", TESTS),
+    ("tuberias.exe", TESTS),
+    ("tuberias_asincronas.exe", TESTS),
+    ("tuberias_tokio.exe", TESTS),
 ];
 /// Otros nombres de `shutdown.exe`, que mira con cuál lo han llamado.
 const POWER: &str = "shutdown.exe";
@@ -126,7 +129,7 @@ const CUTS: u64 = 5;
 /// En lugar de una línea de órdenes: ejecuta `COMPARED`.
 const COMPARE: &str = "comparar";
 /// Programas que deben dar el mismo resultado en Windows y en mi-os.
-const COMPARED: [&str; 29] = [
+const COMPARED: [&str; 32] = [
     "hola-nt.exe",
     "hola.exe",
     "pruebas.exe uno  \"dos tres\"",
@@ -156,6 +159,9 @@ const COMPARED: [&str; 29] = [
     "registro.exe",
     "permisos.exe",
     "zona.exe",
+    "tuberias.exe",
+    "tuberias_asincronas.exe",
+    "tuberias_tokio.exe",
 ];
 /// En `COMPARED`, la dirección de un `LocalServer`, que no es la misma en los dos.
 const SERVER: &str = "<servidor>";

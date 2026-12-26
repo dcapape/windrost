@@ -47,6 +47,7 @@ impl Object {
     pub fn waitable(&self) -> Result<Waitable, Status> {
         Ok(match self {
             Self::ConsoleInput => Waitable::ConsoleInput,
+            Self::Pipe(pipe) if pipe.is_asynchronous() => Waitable::Event(pipe.done().clone()),
             Self::File(_) | Self::ConsoleOutput | Self::Null | Self::Pipe(_) | Self::Afd(_) => {
                 Waitable::Always
             }

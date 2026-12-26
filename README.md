@@ -311,6 +311,7 @@ Sin las herramientas de C++ de Visual Studio, Rust necesita el entorno GNU:
   - `information.rs`: lo que los programas pueden saber de los demás procesos.
   - `syscall.rs`, `object.rs`, `port.rs`: llamadas al sistema, sus objetos y los puertos
     de finalización.
+  - `pipe.rs`, `pipe/`: tuberías, con nombre (`\\.\pipe\…`) y sin él.
   - `window.rs`, `desktop.rs`, `input.rs`: ventanas, pantalla, teclado y ratón.
   - `power.rs`: apagar y reiniciar, por ACPI.
   - `fs/`: disco IDE, FAT32, su diario y archivos abiertos.
@@ -345,6 +346,8 @@ Sin las herramientas de C++ de Visual Studio, Rust necesita el entorno GNU:
 - Las pruebas `red` y `gestor` necesitan Internet.
 - `\Device\Afd` solo admite esperar por un socket en cada petición, que es como lo usa
   `mio`.
+- Las tuberías con nombre solo comunican programas del mismo equipo, no se pueden listar
+  con `FindFirstFile` y su servidor no puede hacerse pasar por el cliente.
 - El disco se usa sin DMA ni interrupciones, aunque mueve muchos sectores por espera.
 - No hay permisos de usuario.
 - Ventanas:

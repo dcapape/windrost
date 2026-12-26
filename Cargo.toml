@@ -39,7 +39,7 @@ edition = "2024"
 license = "GPL-3.0-or-later"
 
 # Bibliotecas externas: `fontdue` dibuja las letras, `puressh` trae `scp.exe`, `ash` es de
-# `vulkan.exe`, `md-5`, `sha1` y `sha2` son también de `kernel32.dll`, y las demás son de
+# `vulkan.exe`, `tokio` es de `tuberias_tokio.exe`, `md-5`, `sha1` y `sha2` son también de `kernel32.dll`, y las demás son de
 # `gestor.exe` y `crypt32.dll`. La versión es exacta: se cambia con `cargo xtask componentes actualizar`, que pasa las pruebas antes de aceptarla.
 [workspace.dependencies]
 ash = { version = "=0.38.0", default-features = false, features = ["std"] }
@@ -53,6 +53,8 @@ rustls-rustcrypto = { version = "=0.1.0-pre.0", default-features = false, featur
 rustls-webpki = { version = "=0.103.17", default-features = false, features = ["alloc"] }
 sha1 = { version = "=0.11.0", default-features = false }
 sha2 = { version = "=0.11.3", default-features = false }
+# La última que no necesita `dlltool` para enlazar.
+tokio = { version = "=1.47.1", default-features = false }
 webpki-roots = { version = "=1.0.12" }
 
 # El núcleo dibuja píxel a píxel: sin nada de optimización se nota.

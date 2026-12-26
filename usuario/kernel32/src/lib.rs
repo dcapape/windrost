@@ -55,7 +55,6 @@ const FALSE: Bool = 0;
 const INVALID_HANDLE: u64 = u64::MAX;
 
 mod error {
-    pub const INVALID_FUNCTION: u32 = 1;
     pub const FILE_NOT_FOUND: u32 = 2;
     pub const PATH_NOT_FOUND: u32 = 3;
     pub const ACCESS_DENIED: u32 = 5;
@@ -76,7 +75,11 @@ mod error {
     pub const NO_MORE_FILES: u32 = 18;
     pub const BAD_LENGTH: u32 = 24;
     pub const BAD_EXE_FORMAT: u32 = 193;
+    pub const SEM_TIMEOUT: u32 = 121;
+    pub const PIPE_BUSY: u32 = 231;
     pub const MORE_DATA: u32 = 234;
+    pub const NOT_FOUND: u32 = 1168;
+    pub const CANNOT_IMPERSONATE: u32 = 1368;
     pub const MESSAGE_NOT_FOUND: u32 = 317;
     pub const INVALID_ADDRESS: u32 = 487;
     pub const FILE_INVALID: u32 = 1006;

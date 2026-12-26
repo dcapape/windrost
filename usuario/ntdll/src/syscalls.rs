@@ -101,8 +101,8 @@ system_calls! {
         = RAISE_EXCEPTION;
     #[unsafe(no_mangle)] NtCreateProcessFromRequest(request: *mut NewProcess) = CREATE_USER_PROCESS;
     #[unsafe(no_mangle)] NtCreateAnonymousPipe(reader: *mut u64, writer: *mut u64, inherit: u32) = CREATE_PIPE;
-    #[unsafe(no_mangle)] NtPeekPipe(pipe: u64, target: *mut u8, size: u32, copied: *mut u32, available: *mut u32)
-        = QUERY_PIPE;
+    #[unsafe(no_mangle)] NtFsControlFile(file: u64, event: u64, routine: u64, context: u64, io: *mut IoStatus,
+        code: u32, input: *const u8, input_size: u32, output: *mut u8, output_size: u32) = FS_CONTROL_FILE;
     #[unsafe(no_mangle)] NtCreateNamedPipeFile(handle: *mut u64, access: u32, attributes: *const ObjectAttributes,
         io: *mut IoStatus, share: u32, disposition: u32, options: u32, kind: u32, mode: u32,
         completion: u32, instances: u32, incoming: u32, outgoing: u32, timeout: *const i64)
