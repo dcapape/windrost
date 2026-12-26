@@ -1,11 +1,21 @@
 //! `combase.dll` de mi-os, que también hace de `ole32.dll`: la memoria y los
-//! identificadores de COM. No hay componentes instalados, así que crear uno falla
-//! como en Windows cuando no está registrado.
+//! identificadores de COM, el portapapeles y arrastrar y soltar. No hay componentes
+//! instalados, así que crear uno falla como en Windows cuando no está registrado.
 
 #![no_std]
 #![allow(non_snake_case)]
 // Quien llama responde de los punteros, como en cualquier función de Windows.
 #![allow(clippy::missing_safety_doc)]
+
+extern crate alloc;
+
+mod apartment;
+mod class;
+mod clipboard;
+mod drag;
+mod lazy;
+mod medium;
+mod object;
 
 use comun::user::process_heap;
 use core::cell::UnsafeCell;
@@ -56,6 +66,7 @@ fn state() -> u64 {
 }
 
 fn set_state(value: u64) {
+    apartment::changed(state(), value);
     // SAFETY: igual que arriba.
     unsafe { TlsSetValue(*INDEX.0.get(), value) };
 }

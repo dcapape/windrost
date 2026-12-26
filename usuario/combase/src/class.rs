@@ -1,0 +1,141 @@
+//! Identificadores escritos, y el gestor de memoria como objeto.
+
+use crate::object::{Table, UNKNOWN, interface, query};
+use crate::{CoTaskMemAlloc, CoTaskMemFree, CoTaskMemRealloc, E_INVALIDARG, Guid, S_OK};
+use comun::user::process_heap;
+use core::slice;
+
+/// No es un identificador ni el nombre de una clase conocida.
+const CO_E_CLASSSTRING: i32 = 0x8004_01F3_u32 as i32;
+
+#[link(name = "kernel32")]
+unsafe extern "system" {
+    fn HeapSize(heap: u64, flags: u32, block: *const u8) -> usize;
+    fn HeapValidate(heap: u64, flags: u32, block: *const u8) -> i32;
+    fn lstrlenW(text: *const u16) -> i32;
+}
+
+const NONE: Guid = Guid {
+    first: 0,
+    second: 0,
+    third: 0,
+    rest: [0; 8],
+};
+
+/// Lee `{xxxxxxxx-xxxx-xxxx-xxxx-xxxxxxxxxxxx}`.
+fn parse(text: &[u16]) -> Option<Guid> {
+    const LENGTH: usize = 38;
+    const DASHES: [usize; 4] = [9, 14, 19, 24];
+    if text.len() != LENGTH || text[0] != b'{' as u16 || text[LENGTH - 1] != b'}' as u16 {
+        return None;
+    }
+    let mut value = 0u128;
+    for (at, &unit) in text.iter().enumerate().take(LENGTH - 1).skip(1) {
+        if DASHES.contains(&at) {
+            if unit != b'-' as u16 {
+                return None;
+            }
+            continue;
+        }
+        let digit = char::from_u32(unit as u32)?.to_digit(16)?;
+        value = value << 4 | digit as u128;
+    }
+    Some(Guid {
+        first: (value >> 96) as u32,
+        second: (value >> 80) as u16,
+        third: (value >> 64) as u16,
+        rest: (value as u64).to_be_bytes(),
+    })
+}
+
+/// También admite en Windows el nombre de una clase; aquí no hay ninguna registrada.
+#[unsafe(no_mangle)]
+pub unsafe extern "system" fn CLSIDFromString(text: *const u16, target: *mut Guid) -> i32 {
+    if target.is_null() {
+        return E_INVALIDARG;
+    }
+    let guid = if text.is_null() {
+        Some(NONE)
+    } else {
+        parse(unsafe { slice::from_raw_parts(text, lstrlenW(text) as usize) })
+    };
+    unsafe { *target = guid.unwrap_or(NONE) };
+    match guid {
+        Some(_) => S_OK,
+        None => CO_E_CLASSSTRING,
+    }
+}
+
+#[unsafe(no_mangle)]
+pub unsafe extern "system" fn CLSIDFromProgID(name: *const u16, target: *mut Guid) -> i32 {
+    if name.is_null() || target.is_null() {
+        return E_INVALIDARG;
+    }
+    unsafe { *target = NONE };
+    CO_E_CLASSSTRING
+}
+
+// --- `IMalloc` ---
+
+const MALLOC: u128 = interface(2);
+
+static MALLOC_TABLE: Table<9> = Table([
+    malloc_query as *const (),
+    malloc_keep as *const (),
+    malloc_keep as *const (),
+    malloc_allocate as *const (),
+    malloc_resize as *const (),
+    malloc_free as *const (),
+    malloc_size as *const (),
+    malloc_owns as *const (),
+    malloc_compact as *const (),
+]);
+
+/// El único objeto de este tipo, que dura siempre.
+static MALLOC_OBJECT: &Table<9> = &MALLOC_TABLE;
+
+unsafe extern "system" fn malloc_query(this: u64, id: *const u8, target: *mut u64) -> i32 {
+    unsafe { query(this, id, target, &[UNKNOWN, MALLOC]) }
+}
+
+extern "system" fn malloc_keep(_: u64) -> u32 {
+    1
+}
+
+extern "system" fn malloc_allocate(_: u64, size: usize) -> *mut u8 {
+    CoTaskMemAlloc(size)
+}
+
+unsafe extern "system" fn malloc_resize(_: u64, block: *mut u8, size: usize) -> *mut u8 {
+    unsafe { CoTaskMemRealloc(block, size) }
+}
+
+unsafe extern "system" fn malloc_free(_: u64, block: *mut u8) {
+    unsafe { CoTaskMemFree(block) };
+}
+
+unsafe extern "system" fn malloc_size(_: u64, block: *const u8) -> usize {
+    if block.is_null() {
+        return usize::MAX;
+    }
+    unsafe { HeapSize(process_heap(), 0, block) }
+}
+
+/// Uno si el bloque es suyo, cero si no, y -1 si no lo sabe.
+unsafe extern "system" fn malloc_owns(_: u64, block: *const u8) -> i32 {
+    if block.is_null() {
+        return -1;
+    }
+    unsafe { HeapValidate(process_heap(), 0, block) }
+}
+
+extern "system" fn malloc_compact(_: u64) {}
+
+#[unsafe(no_mangle)]
+pub unsafe extern "system" fn CoGetMalloc(_context: u32, target: *mut u64) -> i32 {
+    if target.is_null() {
+        return E_INVALIDARG;
+    }
+    unsafe { *target = &raw const MALLOC_OBJECT as u64 };
+    S_OK
+}
