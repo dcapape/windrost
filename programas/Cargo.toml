@@ -1,0 +1,11 @@
+[package]
+name = "programas"
+version.workspace = true
+edition.workspace = true
+
+[dependencies]
+comun = { path = "../comun" }
+
+[lib]
+test = false
+doctest = false

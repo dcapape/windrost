@@ -1,0 +1,87 @@
+use crate::syscalls::NtTerminateProcess;
+use crate::{heap, path, peb, teb};
+use comun::nt::{CURRENT_PROCESS, Peb, Status, UnicodeString};
+
+#[unsafe(no_mangle)]
+pub unsafe extern "system" fn RtlExitUserProcess(status: u32) -> ! {
+    unsafe { NtTerminateProcess(CURRENT_PROCESS, status) };
+    unreachable!()
+}
+
+#[unsafe(no_mangle)]
+pub extern "system" fn RtlGetCurrentPeb() -> *mut Peb {
+    peb()
+}
+
+#[unsafe(no_mangle)]
+pub unsafe extern "system" fn RtlInitUnicodeString(target: *mut UnicodeString, text: *const u16) {
+    let bytes = (unsafe { path::from_pointer(text) }.len() * 2).min(0xFFFC) as u16;
+    let null = text.is_null();
+    let string = UnicodeString {
+        length: bytes,
+        maximum_length: if null { 0 } else { bytes + 2 },
+        buffer: text.cast_mut(),
+    };
+    unsafe { *target = string };
+}
+
+#[unsafe(no_mangle)]
+pub unsafe extern "system" fn RtlFreeUnicodeString(string: *mut UnicodeString) {
+    unsafe {
+        heap::RtlFreeHeap(0, 0, (*string).buffer.cast());
+        *string = UnicodeString {
+            length: 0,
+            maximum_length: 0,
+            buffer: core::ptr::null_mut(),
+        };
+    }
+}
+
+#[unsafe(no_mangle)]
+pub extern "system" fn RtlGetLastWin32Error() -> u32 {
+    // SAFETY: el bloque de entorno siempre es válido.
+    unsafe { (*teb()).last_error }
+}
+
+#[unsafe(no_mangle)]
+pub extern "system" fn RtlSetLastWin32Error(error: u32) {
+    // SAFETY: el bloque de entorno siempre es válido.
+    unsafe { (*teb()).last_error = error };
+}
+
+/// Error de Win32 equivalente a un `NTSTATUS`.
+#[unsafe(no_mangle)]
+pub extern "system" fn RtlNtStatusToDosError(status: Status) -> u32 {
+    match status {
+        Status::SUCCESS => 0,
+        Status::NOT_IMPLEMENTED => 1,
+        Status::INVALID_SYSTEM_SERVICE => 1,
+        Status::OBJECT_NAME_NOT_FOUND | Status::NO_SUCH_FILE => 2,
+        Status::OBJECT_PATH_NOT_FOUND => 3,
+        Status::ACCESS_DENIED | Status::FILE_IS_A_DIRECTORY | Status::CANNOT_DELETE => 5,
+        Status::DELETE_PENDING => 5,
+        Status::INVALID_HANDLE | Status::OBJECT_TYPE_MISMATCH => 6,
+        Status::NO_MEMORY => 8,
+        Status::NO_MORE_FILES => 18,
+        Status::INFO_LENGTH_MISMATCH => 24,
+        Status::SHARING_VIOLATION => 32,
+        Status::END_OF_FILE => 38,
+        Status::NOT_SUPPORTED => 50,
+        Status::INVALID_PARAMETER | Status::INVALID_INFO_CLASS => 87,
+        Status::INVALID_PAGE_PROTECTION => 87,
+        Status::DISK_FULL => 112,
+        Status::OBJECT_NAME_INVALID => 123,
+        Status::DLL_NOT_FOUND => 126,
+        Status::ENTRYPOINT_NOT_FOUND => 127,
+        Status::DIRECTORY_NOT_EMPTY => 145,
+        Status::OBJECT_NAME_COLLISION => 183,
+        Status::INVALID_IMAGE_FORMAT => 193,
+        Status::NOT_A_DIRECTORY => 267,
+        Status::CONFLICTING_ADDRESSES | Status::NOT_COMMITTED => 487,
+        Status::ACCESS_VIOLATION => 998,
+        Status::DLL_INIT_FAILED => 1114,
+        Status::IO_DEVICE_ERROR => 1117,
+        Status::FILE_CORRUPT => 1392,
+        _ => 317, // ERROR_MR_MID_NOT_FOUND, el de Windows para lo desconocido
+    }
+}

@@ -1,0 +1,980 @@
+//! Pruebas que se ejecutan dentro del núcleo. Las elige la línea de órdenes que
+//! pone `cargo xtask test`: `prueba=todo` o el nombre de un fallo provocado.
+
+use crate::arch::interrupts::BREAKPOINTS;
+use crate::arch::port::{inb, outb};
+use crate::fs::{self, OpenFile, OpenOptions};
+use crate::limine;
+use crate::memory::user::AddressSpace;
+use crate::memory::{PAGE_SIZE, SCRATCH_BASE, frames, heap, paging, phys_to_virt};
+use crate::pe::Image;
+use crate::println;
+use crate::process::Process;
+use crate::scheduler::{self, NORMAL, TICKS_PER_SECOND, UserEntry, spawn};
+use crate::sync::Mutex;
+use crate::time::{self, Date};
+use alloc::boxed::Box;
+use alloc::collections::BTreeMap;
+use alloc::string::String;
+use alloc::sync::Arc;
+use alloc::vec::Vec;
+use comun::nt::{Status, file, memory};
+use core::arch::asm;
+use core::hint::black_box;
+use core::sync::atomic::{AtomicBool, AtomicU64, Ordering};
+
+pub fn run(command: &str) {
+    match command {
+        "prueba=nucleo" => run_all(&KERNEL),
+        "prueba=usuario" => run_all(&USER),
+        "prueba=disco" => run_all(&DISK),
+        "prueba=fallo-pagina" => bad_write(),
+        "prueba=desbordamiento" => {
+            let thread = spawn("recursivo", NORMAL, || {
+                black_box(recurse(0));
+            });
+            scheduler::join(thread.unwrap());
+        }
+        "prueba=interbloqueo" => {
+            let lock = crate::sync::SpinLock::new(());
+            let _first = lock.lock();
+            let _second = lock.lock();
+        }
+        _ => panic!("orden desconocida: {command}"),
+    }
+}
+
+type Test = (&'static str, fn());
+
+// Grupos independientes: cada uno se prueba en una máquina distinta, a la vez.
+const KERNEL: [Test; 11] = [
+    ("excepciones", exceptions),
+    ("marcos", physical_frames),
+    ("paginación", page_tables),
+    ("montón", heap_allocations),
+    ("montón: huecos", heap_reuse),
+    ("reloj", clock),
+    ("espera", sleep),
+    ("expropiación", preemption),
+    ("prioridades", priorities),
+    ("exclusión mutua", mutual_exclusion),
+    ("fin de hilos", thread_cleanup),
+];
+const USER: [Test; 5] = [
+    ("modo usuario", user_mode),
+    ("registros de usuario", user_registers),
+    ("cargador PE", pe_loader),
+    ("PE dañados", damaged_images),
+    ("programas", programs),
+];
+const DISK: [Test; 6] = [
+    ("fechas", dates),
+    ("archivos", files),
+    ("nombres de archivo", file_names),
+    ("compartir y borrar", sharing),
+    ("disco lleno", full_disk),
+    ("archivos al azar", random_files),
+];
+
+fn run_all(tests: &[Test]) {
+    for (name, test) in tests {
+        let start = scheduler::ticks();
+        test();
+        let elapsed = (scheduler::ticks() - start) * 1000 / TICKS_PER_SECOND;
+        println!("[ok] {name} ({elapsed} ms)");
+    }
+    println!("[ok] pruebas completadas");
+}
+
+/// Marcos libres, contando como libres los que se ha quedado el montón.
+fn available_frames() -> usize {
+    frames::stats().0 + heap::stats().1 / PAGE_SIZE as usize
+}
+
+/// Generador xorshift: siempre da la misma secuencia.
+fn next_random(state: &mut u64) -> u64 {
+    *state ^= *state << 13;
+    *state ^= *state >> 7;
+    *state ^= *state << 17;
+    *state
+}
+
+fn exceptions() {
+    let before = BREAKPOINTS.load(Ordering::Relaxed);
+    let (mut a, mut b) = (0x1111_u64, 0x2222_u64);
+    // SAFETY: el manejador de `int3` vuelve conservando los registros.
+    unsafe { asm!("int3", inout("r12") a, inout("rax") b) };
+    assert_eq!((a, b), (0x1111, 0x2222));
+    assert_eq!(BREAKPOINTS.load(Ordering::Relaxed), before + 1);
+}
+
+fn physical_frames() {
+    let before = available_frames();
+    let mut list: Vec<u64> = (0..500).map(|_| frames::allocate().unwrap()).collect();
+    for &phys in &list {
+        // SAFETY: el marco es nuestro.
+        unsafe {
+            assert_eq!(*phys_to_virt::<u64>(phys), 0);
+            *phys_to_virt::<u64>(phys) = phys;
+        }
+    }
+    for &phys in &list {
+        // SAFETY: igual que arriba.
+        assert_eq!(unsafe { *phys_to_virt::<u64>(phys) }, phys);
+    }
+    list.sort_unstable();
+    assert!(
+        list.windows(2).all(|pair| pair[0] < pair[1]),
+        "hay marcos repetidos"
+    );
+    // SAFETY: nadie más los usa.
+    list.into_iter()
+        .for_each(|phys| unsafe { frames::free(phys) });
+    assert_eq!(available_frames(), before);
+}
+
+fn page_tables() {
+    let root = paging::current_root();
+    // La primera vuelta crea las tablas intermedias, que se conservan.
+    for round in 0..2 {
+        let before = available_frames();
+        let virt = SCRATCH_BASE + 5 * PAGE_SIZE;
+        assert_eq!(paging::translate(root, virt), None);
+        // Dos marcos distintos en la misma página: si quedara en la TLB la
+        // traducción del primero, la segunda escritura iría a parar a él.
+        for phys in [(); 2].map(|_| frames::allocate().unwrap()) {
+            let expected = phys + 1;
+            paging::map(root, virt, phys, paging::WRITE | paging::NO_EXECUTE).unwrap();
+            assert_eq!(paging::translate(root, virt + 0x123), Some(phys + 0x123));
+            // SAFETY: la página es nuestra.
+            unsafe {
+                (virt as *mut u64).write_volatile(expected);
+                assert_eq!(phys_to_virt::<u64>(phys).read_volatile(), expected);
+                assert_eq!(paging::unmap(root, virt), Some(phys));
+                frames::free(phys);
+            }
+        }
+        assert_eq!(paging::translate(root, virt), None);
+        assert!(round == 0 || available_frames() == before);
+    }
+    let code = run as *const () as u64;
+    let phys = paging::translate(root, code).unwrap();
+    // SAFETY: es código del núcleo, mapeado para lectura por los dos caminos.
+    unsafe { assert_eq!(*(code as *const u64), *phys_to_virt::<u64>(phys)) };
+}
+
+fn heap_allocations() {
+    let before = heap::stats().0;
+    {
+        let numbers: Vec<u64> = (0..50_000).collect();
+        assert_eq!(numbers.iter().sum::<u64>(), 1_249_975_000);
+
+        let mut map = BTreeMap::new();
+        for i in 0..500u32 {
+            map.insert(i * 7919 % 500, alloc::format!("valor {i}"));
+        }
+        assert!(map.len() == 500 && map.keys().is_sorted());
+
+        #[repr(align(4096))]
+        struct Page([u8; 4096]);
+        let pages: Vec<Box<Page>> = (0..4).map(|i| Box::new(Page([i; 4096]))).collect();
+        for (i, page) in pages.iter().enumerate() {
+            assert!((&raw const **page as usize).is_multiple_of(4096));
+            assert!(page.0.iter().all(|&byte| byte == i as u8));
+        }
+        assert_eq!(String::from("ñandú").chars().count(), 5);
+    }
+    assert_eq!(heap::stats().0, before, "se ha perdido memoria del montón");
+}
+
+/// Reserva y libera en desorden, comprobando que ningún bloque pisa a otro.
+fn heap_reuse() {
+    // Al liberar primero los pares y luego los impares hay que juntar cada hueco
+    // con el anterior y con el siguiente; si no, el bloque grande no cabe.
+    const LARGE: usize = 256 * 1024;
+    drop(alloc::vec![0u8; LARGE]);
+    let size = heap::stats().1;
+    let (even, odd): (Vec<_>, Vec<_>) = (0..LARGE / 4096)
+        .map(|i| (i, alloc::vec![0u8; 4096]))
+        .partition(|(i, _)| i % 2 == 0);
+    drop(even);
+    drop(odd);
+    drop(alloc::vec![0u8; LARGE]);
+    assert_eq!(heap::stats().1, size, "los huecos vecinos no se juntan");
+
+    let mut random = 0x1234_5678_9ABC_DEF0;
+    let mut blocks: Vec<Option<Vec<u8>>> = (0..64).map(|_| None).collect();
+    let mut size_after_warmup = 0;
+    for step in 0..20_000 {
+        let slot = next_random(&mut random) as usize % blocks.len();
+        if let Some(block) = blocks[slot].take() {
+            assert!(
+                block.iter().all(|&byte| byte == slot as u8),
+                "un bloque ha pisado a otro"
+            );
+        } else {
+            let size = 1 + next_random(&mut random) as usize % 3000;
+            blocks[slot] = Some(alloc::vec![slot as u8; size]);
+        }
+        if step == 5_000 {
+            size_after_warmup = heap::stats().1;
+        }
+    }
+    // Si los huecos no se juntaran, el montón crecería sin parar.
+    assert!(
+        heap::stats().1 <= size_after_warmup + 128 * 1024,
+        "el montón no reutiliza huecos"
+    );
+}
+
+/// Compara los tics con el reloj de tiempo real, que es independiente.
+fn clock() {
+    fn next_second() -> u64 {
+        let read = |register| {
+            // SAFETY: leer los registros del reloj CMOS no tiene efectos.
+            unsafe {
+                outb(0x70, register);
+                inb(0x71)
+            }
+        };
+        let first = read(0);
+        // El bit 7 del registro A indica que la hora se está actualizando.
+        while read(0x0A) & 0x80 != 0 || read(0) == first {
+            core::hint::spin_loop();
+        }
+        scheduler::ticks()
+    }
+    let start = next_second();
+    let elapsed = next_second() - start;
+    let expected = TICKS_PER_SECOND;
+    assert!(
+        elapsed.abs_diff(expected) <= expected / 10,
+        "{elapsed} tics en un segundo"
+    );
+}
+
+fn sleep() {
+    let start = scheduler::ticks();
+    scheduler::sleep_ms(100);
+    let elapsed = scheduler::ticks() - start;
+    assert!(
+        (10..=13).contains(&elapsed),
+        "100 ms han durado {elapsed} tics"
+    );
+}
+
+/// Hilos que nunca ceden la CPU: solo avanzan todos si el temporizador los quita,
+/// y solo aciertan el cálculo si se conservan sus registros.
+fn preemption() {
+    fn work(seed: u64) -> u64 {
+        let mut state = seed;
+        (0..200_000).fold(0, |sum: u64, _| sum.wrapping_add(next_random(&mut state)))
+    }
+    static STOP: AtomicBool = AtomicBool::new(false);
+    static ROUNDS: [AtomicU64; 3] = [const { AtomicU64::new(0) }; 3];
+
+    let threads = [0, 1, 2].map(|i| {
+        let expected = work(i as u64 + 1);
+        spawn("calculo", NORMAL, move || {
+            while !STOP.load(Ordering::Relaxed) {
+                assert_eq!(work(i as u64 + 1), expected, "registros corrompidos");
+                ROUNDS[i].fetch_add(1, Ordering::Relaxed);
+            }
+        })
+        .unwrap()
+    });
+    scheduler::sleep_ms(500);
+    STOP.store(true, Ordering::Relaxed);
+    threads.into_iter().for_each(scheduler::join);
+    let rounds = ROUNDS.each_ref().map(|r| r.load(Ordering::Relaxed));
+    assert!(
+        rounds.iter().all(|&r| r > 0),
+        "algún hilo no ha corrido: {rounds:?}"
+    );
+}
+
+fn priorities() {
+    let order = Arc::new(Mutex::new(Vec::new()));
+    let threads = [("baja", 4), ("media", 6), ("alta", 12)].map(|(name, priority)| {
+        let order = order.clone();
+        spawn(name, priority, move || order.lock().push(priority)).unwrap()
+    });
+    // El de prioridad 12 ya ha corrido; los otros esperan a que este hilo se pare.
+    assert_eq!(*order.lock(), [12]);
+    threads.into_iter().for_each(scheduler::join);
+    assert_eq!(*order.lock(), [12, 6, 4]);
+}
+
+fn mutual_exclusion() {
+    let counter = Arc::new(Mutex::new(0));
+    let threads = [(); 4].map(|_| {
+        let counter = counter.clone();
+        spawn("contador", NORMAL, move || {
+            for _ in 0..250 {
+                let mut value = counter.lock();
+                let read = *value;
+                scheduler::yield_now(); // el peor momento posible
+                *value = read + 1;
+            }
+        })
+        .unwrap()
+    });
+    threads.into_iter().for_each(scheduler::join);
+    assert_eq!(*counter.lock(), 1000);
+}
+
+fn thread_cleanup() {
+    let churn = || {
+        for _ in 0..200 {
+            scheduler::join(spawn("efimero", NORMAL, || {}).unwrap());
+        }
+        // Deja correr al hilo inactivo, que libera el último.
+        scheduler::sleep_ms(20);
+    };
+    churn();
+    let before = (available_frames(), heap::stats().0);
+    churn();
+    assert_eq!(
+        (available_frames(), heap::stats().0),
+        before,
+        "se pierde memoria por hilo"
+    );
+}
+
+fn bad_write() {
+    // SAFETY: ninguna; se busca el fallo de página.
+    unsafe { ((SCRATCH_BASE + 0xDEAD_0000) as *mut u64).write_volatile(1) };
+}
+
+#[allow(unconditional_recursion)]
+fn recurse(depth: u64) -> u64 {
+    black_box(recurse(black_box(depth + 1))) + 1
+}
+
+/// Ejecuta código de máquina en modo usuario, en un proceso propio.
+fn start_code(code: &[u8], argument: u64) -> (Arc<Process>, scheduler::ThreadId) {
+    let mut space = AddressSpace::new().unwrap();
+    let mut allocate = |protection| {
+        let (base, size) = space.reserve(None, 0x4000).unwrap();
+        // La primera página de cada zona queda sin memoria.
+        space
+            .commit(base + 0x1000, size - 0x1000, protection)
+            .unwrap();
+        base
+    };
+    let code_base = allocate(memory::EXECUTE_READ) + 0x1000;
+    let data = allocate(memory::READ_WRITE);
+    let stack = allocate(memory::READ_WRITE);
+    space.initialize(code_base, code).unwrap();
+    let process = Process::new("prueba", space, stack);
+    let entry = UserEntry {
+        rip: code_base,
+        rsp: stack + 0x4000 - 0x28,
+        rcx: argument,
+        rdx: data + 0x1000,
+        teb: data + 0x1000,
+    };
+    let thread = process.start(entry).unwrap();
+    (process, thread)
+}
+
+fn run_code(code: &[u8], argument: u64) -> Status {
+    let (process, thread) = start_code(code, argument);
+    crate::process::wait(process, thread)
+}
+
+/// Código de máquina de un fragmento de ensamblador.
+macro_rules! code {
+    ($($line:tt)*) => {{
+        #[unsafe(naked)]
+        extern "C" fn fragment() {
+            core::arch::naked_asm!("8:", $($line)*, "9:", ".quad 9b - 8b")
+        }
+        let start = fragment as *const u8;
+        // Tras el código va su tamaño: se busca el punto en el que coincide.
+        // SAFETY: es código del núcleo, que se puede leer.
+        unsafe {
+            let length = (0..).find(|&n| start.add(n).cast::<u64>().read_unaligned() == n as u64);
+            core::slice::from_raw_parts(start, length.unwrap())
+        }
+    }};
+}
+
+fn user_mode() {
+    let churn = || {
+        // Termina devolviendo como código el argumento que recibe.
+        let exit = code!(
+            "mov edx, ecx",
+            "mov r10, -1",
+            "xor eax, eax",
+            "syscall",
+            "ud2"
+        );
+        assert_eq!(run_code(exit, 1234), Status(1234));
+        // GS apunta al bloque de entorno, que aquí está vacío.
+        let gs = code!(
+            "mov rdx, gs:[0x30]",
+            "mov r10, -1",
+            "xor eax, eax",
+            "syscall",
+            "ud2"
+        );
+        assert_eq!(run_code(gs, 0), Status(0));
+
+        let write = code!("mov qword ptr [rcx], 1", "ud2");
+        let kernel = user_mode as *const () as u64;
+        for address in [0, kernel, SCRATCH_BASE, 0x5000_0000] {
+            assert_eq!(run_code(write, address), Status::ACCESS_VIOLATION);
+        }
+        let jump = code!("jmp rcx");
+        assert_eq!(run_code(jump, kernel), Status::ACCESS_VIOLATION);
+        // La pila no se puede ejecutar.
+        assert_eq!(run_code(code!("jmp rsp"), 0), Status::ACCESS_VIOLATION);
+        let overflow = code!("2:", "push rcx", "jmp 2b");
+        assert_eq!(run_code(overflow, 0), Status::STACK_OVERFLOW);
+
+        assert_eq!(run_code(code!("cli"), 0), Status::PRIVILEGED_INSTRUCTION);
+        assert_eq!(run_code(code!("int 0x21"), 0), Status::ACCESS_VIOLATION);
+        assert_eq!(run_code(code!("ud2"), 0), Status::ILLEGAL_INSTRUCTION);
+        assert_eq!(run_code(code!("int3"), 0), Status::BREAKPOINT);
+        assert_eq!(run_code(code!("int 0x29"), 0), Status::STACK_BUFFER_OVERRUN);
+        let divide = code!("xor ecx, ecx", "div ecx");
+        assert_eq!(run_code(divide, 0), Status::INTEGER_DIVIDE_BY_ZERO);
+
+        // NtDisplayString y NtWriteFile con punteros del núcleo o sin mapear: la
+        // llamada debe dar error, que aquí se devuelve como código de salida.
+        let bad_pointer = code!(
+            "mov r10, rcx",
+            "mov eax, 1",
+            "syscall",
+            "mov edx, eax",
+            "mov r10, -1",
+            "xor eax, eax",
+            "syscall",
+            "ud2"
+        );
+        for address in [0, kernel, SCRATCH_BASE, u64::MAX - 4, 0x5000_0000] {
+            assert_eq!(run_code(bad_pointer, address), Status::ACCESS_VIOLATION);
+        }
+        let bad_number = code!(
+            "mov eax, 0xFFFF",
+            "syscall",
+            "mov edx, eax",
+            "mov r10, -1",
+            "xor eax, eax",
+            "syscall",
+            "ud2"
+        );
+        assert_eq!(run_code(bad_number, 0), Status::INVALID_SYSTEM_SERVICE);
+        scheduler::sleep_ms(20);
+    };
+    churn();
+    let before = (available_frames(), heap::stats().0);
+    churn();
+    assert_eq!(
+        (available_frames(), heap::stats().0),
+        before,
+        "se pierde memoria por proceso"
+    );
+}
+
+/// Varios procesos en bucle, cada uno con un valor en un registro general y en
+/// otro SSE: si el cambio de contexto los mezcla, terminan con otro código.
+fn user_registers() {
+    let spin = code!(
+        "mov r12, rcx",
+        "movq xmm7, rcx",
+        "mov r13d, 60000000",
+        "2:",
+        "movq rax, xmm7",
+        "cmp rax, r12",
+        "jne 4f",
+        "dec r13d",
+        "jnz 2b",
+        "4:",
+        "movq rdx, xmm7",
+        "mov r10, -1",
+        "xor eax, eax",
+        "syscall",
+        "ud2"
+    );
+    let running = [11, 22, 33].map(|value| (value, start_code(spin, value)));
+    let start = scheduler::ticks();
+    for (value, (process, thread)) in running {
+        assert_eq!(crate::process::wait(process, thread), Status(value as u32));
+    }
+    let elapsed = scheduler::ticks() - start;
+    assert!(
+        elapsed > 3,
+        "han acabado sin llegar a turnarse: {elapsed} tics"
+    );
+}
+
+fn module(name: &str) -> &'static [u8] {
+    let mut modules = limine::modules();
+    modules
+        .find(|(path, _)| path.ends_with(name))
+        .expect("falta un módulo")
+        .1
+}
+
+/// Carga un programa que no usa DLL y espera a que termine.
+fn run_image(file: &[u8], occupy_preferred_base: bool) -> Status {
+    let mut space = AddressSpace::new().unwrap();
+    let image = Image::parse(file).unwrap();
+    if occupy_preferred_base {
+        space.reserve(Some(0x1_4000_0000), 1).unwrap();
+    }
+    let mapped = image.map(&mut space).unwrap();
+    assert_eq!(mapped.relocated, occupy_preferred_base);
+    let (stack, size) = space.reserve(None, 0x1_0000).unwrap();
+    space.commit(stack, size, memory::READ_WRITE).unwrap();
+    let process = Process::new("minimo.exe", space, stack);
+    let entry = UserEntry {
+        rip: mapped.entry,
+        rsp: stack + size - 0x28,
+        rcx: 0,
+        rdx: 0,
+        teb: 0,
+    };
+    let thread = process.start(entry).unwrap();
+    crate::process::wait(process, thread)
+}
+
+fn pe_loader() {
+    let file = module("minimo.exe");
+    assert_eq!(run_image(file, false), Status(42));
+    assert_eq!(run_image(file, true), Status(42));
+}
+
+/// Cambia bytes al azar: el cargador puede aceptar o rechazar el archivo, pero
+/// nunca fallar él ni perder memoria.
+fn damaged_images() {
+    let original = module("minimo.exe");
+    for length in (0..original.len()).step_by(7) {
+        // Cortado puede faltar solo el relleno final, así que no siempre falla.
+        let _ = Image::parse(&original[..length]);
+    }
+    let mut random = 0xFEED_BEEF;
+    let mut accepted = 0;
+    let mut before = None;
+    for round in 0..3000 {
+        let mut file = original.to_vec();
+        for _ in 0..1 + next_random(&mut random) % 4 {
+            // La mitad de las veces, en las cabeceras, que es lo delicado.
+            let limit = if next_random(&mut random) % 2 == 0 {
+                0x300
+            } else {
+                file.len()
+            };
+            let at = next_random(&mut random) as usize % limit;
+            file[at] = next_random(&mut random) as u8;
+        }
+        if let Ok(image) = Image::parse(&file) {
+            let mut space = AddressSpace::new().unwrap();
+            space.reserve(Some(0x1_4000_0000), 1).unwrap();
+            accepted += image.map(&mut space).is_ok() as u32;
+        }
+        drop(file);
+        if round == 1000 {
+            before = Some((available_frames(), heap::stats().0));
+        }
+    }
+    assert!((100..3000).contains(&accepted), "{accepted} aceptados");
+    assert_eq!(Some((available_frames(), heap::stats().0)), before);
+}
+
+/// Ejecuta `hola.exe` tras cambiar uno de los nombres que contiene.
+fn run_patched(from: &str, to: &str) -> Status {
+    let mut data = module(r"\hola.exe").to_vec();
+    let at = data.windows(from.len()).position(|w| w == from.as_bytes());
+    data[at.unwrap()..][..to.len()].copy_from_slice(to.as_bytes());
+    create("roto.exe").write(Some(0), &data).unwrap();
+    let status = crate::process::run(r"C:\roto.exe", "");
+    delete("roto.exe").unwrap();
+    status.unwrap()
+}
+
+fn programs() {
+    let run = |path, arguments| crate::process::run(path, arguments);
+    let round = || {
+        assert_eq!(run("C:\\hola-nt.exe", ""), Ok(Status(5)));
+        assert_eq!(run("C:\\minimo.exe", ""), Ok(Status(42)));
+        assert_eq!(run("C:\\hola.exe", ""), Ok(Status(0)));
+        assert_eq!(run("C:\\pruebas.exe", "abc"), Ok(Status(103)));
+        assert_eq!(run("C:\\nada.exe", ""), Err(Status::OBJECT_NAME_NOT_FOUND));
+        for (from, to, expected) in [
+            ("ExitProcess", "ExitProcesx", Status::ENTRYPOINT_NOT_FOUND),
+            ("KERNEL32", "KERNEL99", Status::DLL_NOT_FOUND),
+        ] {
+            assert_eq!(run_patched(from, to), expected);
+        }
+        scheduler::sleep_ms(20);
+    };
+    round();
+    let before = (available_frames(), heap::stats().0);
+    round();
+    assert_eq!(
+        (available_frames(), heap::stats().0),
+        before,
+        "se pierde memoria por proceso"
+    );
+}
+
+fn dates() {
+    let date = |year, month, day, hour, minute, second| Date {
+        year,
+        month,
+        day,
+        hour,
+        minute,
+        second,
+    };
+    assert_eq!(date(1601, 1, 1, 0, 0, 0).to_units(), 0);
+    assert_eq!(
+        date(1970, 1, 1, 0, 0, 0).to_units(),
+        116_444_736_000_000_000
+    );
+    assert_eq!(
+        date(2000, 3, 1, 12, 30, 15).to_units(),
+        125_963_874_150_000_000
+    );
+    let mut random = 77;
+    let mut previous = date(1601, 1, 1, 0, 0, 0);
+    for day in 0..200_000 {
+        let units = (day * 86_400 + (next_random(&mut random) % 86_400) as i64) * 10_000_000;
+        let current = Date::from_units(units);
+        assert_eq!(current.to_units(), units);
+        let next_day = (current.year, current.month, current.day)
+            > (previous.year, previous.month, previous.day);
+        assert!(next_day || day == 0, "{previous:?} {current:?}");
+        previous = current;
+    }
+    let now = Date::from_units(time::now());
+    assert!((2024..2100).contains(&now.year), "{now:?}");
+    let start = time::uptime();
+    let mut last = start;
+    for _ in 0..20_000 {
+        let now = time::uptime();
+        assert!(now >= last);
+        last = now;
+    }
+    // Mucho más fino que un tic, que son 100 000 unidades.
+    scheduler::sleep_ms(50);
+    assert!((500_000..5_000_000).contains(&(time::uptime() - last)));
+}
+
+const READ_WRITE: u32 = file::GENERIC_READ | file::GENERIC_WRITE;
+const SHARE_ALL: u32 = file::SHARE_READ | file::SHARE_WRITE | file::SHARE_DELETE;
+
+fn open(
+    name: &str,
+    access: u32,
+    share: u32,
+    disposition: u32,
+    options: u32,
+) -> Result<OpenFile, Status> {
+    let path = alloc::format!(r"\??\C:\{name}");
+    let options = OpenOptions {
+        access,
+        share,
+        disposition,
+        options,
+        attributes: 0,
+    };
+    fs::open(&path, &options).map(|(opened, _)| opened)
+}
+
+fn create(name: &str) -> OpenFile {
+    open(name, READ_WRITE, SHARE_ALL, file::OVERWRITE_IF, 0).unwrap()
+}
+
+fn delete(name: &str) -> Result<(), Status> {
+    open(name, file::DELETE, SHARE_ALL, file::OPEN, 0)?.set_delete(true)
+}
+
+fn pattern(length: usize, seed: u64) -> Vec<u8> {
+    let mut random = seed;
+    (0..length)
+        .map(|_| next_random(&mut random) as u8)
+        .collect()
+}
+
+fn files() {
+    let free = fs::free_clusters().unwrap();
+    let data = pattern(200_000, 9);
+    let opened = create("datos.bin");
+    // Trozos que no encajan con los sectores.
+    let mut at = 0;
+    for size in [1, 510, 512, 513, 1023, 70_000].into_iter().cycle() {
+        let end = data.len().min(at + size);
+        opened.write(Some(at as u64), &data[at..end]).unwrap();
+        at = end;
+        if at == data.len() {
+            break;
+        }
+    }
+    assert_eq!(opened.entry().unwrap().size, 200_000);
+    for (offset, length) in [(0, 200_000), (1, 5), (511, 2), (512, 512), (1000, 65_537)] {
+        let mut read = alloc::vec![0; length];
+        assert_eq!(opened.read(offset as u64, &mut read), Ok(length));
+        assert!(read == data[offset..offset + length]);
+    }
+    let mut end = [0; 10];
+    assert_eq!(opened.read(199_995, &mut end), Ok(5));
+    assert_eq!(opened.read(200_000, &mut end), Ok(0));
+
+    // Escribir más allá del final deja ceros en medio, aunque ahí hubiera datos.
+    opened.set_size(1000).unwrap();
+    opened.write(Some(5000), b"fin").unwrap();
+    let mut read = alloc::vec![1; 6000];
+    assert_eq!(opened.read(0, &mut read), Ok(5003));
+    assert!(read[..1000] == data[..1000]);
+    assert!(read[1000..5000].iter().all(|&b| b == 0));
+    assert_eq!(&read[5000..5003], b"fin");
+    assert_eq!(opened.write(None, b"al"), Ok(5003));
+    drop(opened);
+
+    // Todo sigue ahí tras volver a leer el disco.
+    fs::remount().unwrap();
+    let read = fs::read_file(r"C:\datos.bin").unwrap();
+    assert!(read[..1000] == data[..1000] && read[5000..] == *b"final");
+    delete("DATOS.BIN").unwrap();
+    assert_eq!(
+        fs::read_file(r"C:\datos.bin"),
+        Err(Status::OBJECT_NAME_NOT_FOUND)
+    );
+    assert_eq!(fs::free_clusters().unwrap(), free, "se pierde espacio");
+}
+
+fn file_names() {
+    let free = fs::free_clusters().unwrap();
+    let folder = file::DIRECTORY_FILE;
+    open(
+        "Carpeta de prueba",
+        file::READ_ATTRIBUTES,
+        SHARE_ALL,
+        file::CREATE,
+        folder,
+    )
+    .unwrap();
+    let mut expected: Vec<String> = [".", "..", "CORTO.TXT", "minúsculas y ñ 日本.txt", ".oculto"]
+        .map(String::from)
+        .into();
+    // Todos con el mismo principio, para que choquen los nombres cortos.
+    expected.extend((0..60).map(|i| alloc::format!("nombre bastante largo {i}.texto")));
+    expected.push("x".repeat(200));
+    for name in &expected[2..] {
+        let opened = create(&alloc::format!(r"Carpeta de prueba\{name}"));
+        opened.write(Some(0), name.as_bytes()).unwrap();
+    }
+    fs::remount().unwrap();
+    let list = |path| fs::names(path).unwrap();
+    assert_eq!(list(r"C:\Carpeta de prueba"), expected);
+    for name in &expected[2..] {
+        let path = alloc::format!(r"C:\CARPETA DE PRUEBA\{}", name.to_uppercase());
+        assert_eq!(fs::read_file(&path).unwrap(), name.as_bytes());
+    }
+
+    let matching = |pattern: &str| {
+        let directory = open(
+            "Carpeta de prueba",
+            file::GENERIC_READ,
+            SHARE_ALL,
+            file::OPEN,
+            0,
+        );
+        let directory = directory.unwrap();
+        let mut count = 0;
+        let mut result = directory.next_entry(Some(pattern), false);
+        while result.is_ok() {
+            count += 1;
+            result = directory.next_entry(None, false);
+        }
+        count
+    };
+    let cases = [
+        ("*", 66),
+        ("*.TXT", 2),
+        ("nombre*?.texto", 60),
+        ("*largo 5?.*", 10),
+        ("nada*", 0),
+    ];
+    for (pattern, count) in cases.into_iter().chain([("corto.txt", 1), ("*o*o*", 62)]) {
+        assert_eq!(matching(pattern), count, "{pattern}");
+    }
+
+    let error = |name: &str| open(name, READ_WRITE, SHARE_ALL, file::CREATE, 0).err();
+    assert_eq!(error("a?b"), Some(Status::OBJECT_NAME_INVALID));
+    assert_eq!(error("punto."), Some(Status::OBJECT_NAME_INVALID));
+    assert_eq!(
+        error("carpeta de prueba"),
+        Some(Status::OBJECT_NAME_COLLISION)
+    );
+    assert_eq!(error(r"no existe\a"), Some(Status::OBJECT_PATH_NOT_FOUND));
+    assert_eq!(
+        error(r"Carpeta de prueba\corto.txt\a"),
+        Some(Status::OBJECT_PATH_NOT_FOUND)
+    );
+    assert_eq!(
+        error(r"Carpeta de prueba\..\a"),
+        Some(Status::OBJECT_NAME_INVALID)
+    );
+
+    assert_eq!(
+        delete("Carpeta de prueba"),
+        Err(Status::DIRECTORY_NOT_EMPTY)
+    );
+    for name in &expected[2..] {
+        delete(&alloc::format!(r"Carpeta de prueba\{name}")).unwrap();
+    }
+    assert_eq!(list(r"C:\Carpeta de prueba"), [".", ".."]);
+    delete("Carpeta de prueba").unwrap();
+    assert_eq!(fs::free_clusters().unwrap(), free, "se pierde espacio");
+}
+
+fn sharing() {
+    const READ: u32 = file::GENERIC_READ;
+    let try_open = |access, share| open("comun.txt", access, share, file::OPEN, 0);
+    create("comun.txt").write(Some(0), b"uno").unwrap();
+
+    let reader = try_open(READ, file::SHARE_READ).unwrap();
+    assert!(try_open(READ, file::SHARE_READ).is_ok());
+    assert_eq!(
+        try_open(READ_WRITE, SHARE_ALL).err(),
+        Some(Status::SHARING_VIOLATION)
+    );
+    assert_eq!(try_open(READ, 0).err(), Some(Status::SHARING_VIOLATION));
+    assert!(try_open(file::READ_ATTRIBUTES, 0).is_ok());
+    assert_eq!(delete("comun.txt"), Err(Status::SHARING_VIOLATION));
+    assert_eq!(reader.write(Some(0), b"x"), Err(Status::ACCESS_DENIED));
+    drop(reader);
+
+    // Dos aperturas ven los mismos datos.
+    let first = try_open(READ_WRITE, SHARE_ALL).unwrap();
+    let second = try_open(READ_WRITE | file::DELETE, SHARE_ALL).unwrap();
+    first.write(None, b" y dos").unwrap();
+    let mut text = [0; 20];
+    assert_eq!(second.read(0, &mut text), Ok(9));
+    assert_eq!(&text[..9], b"uno y dos");
+
+    // Se borra al cerrar el último, y mientras tanto no se puede abrir.
+    second.set_delete(true).unwrap();
+    drop(second);
+    assert_eq!(
+        try_open(READ, SHARE_ALL).err(),
+        Some(Status::DELETE_PENDING)
+    );
+    assert_eq!(first.read(0, &mut text), Ok(9));
+    drop(first);
+    assert_eq!(
+        try_open(READ, SHARE_ALL).err(),
+        Some(Status::OBJECT_NAME_NOT_FOUND)
+    );
+
+    let options = file::DELETE_ON_CLOSE;
+    let temporary = open(
+        "temporal",
+        READ_WRITE | file::DELETE,
+        0,
+        file::CREATE,
+        options,
+    );
+    temporary.unwrap().write(Some(0), b"hasta luego").unwrap();
+    let options = |options| open("temporal", READ_WRITE, 0, file::OPEN, options).err();
+    assert_eq!(options(0), Some(Status::OBJECT_NAME_NOT_FOUND));
+    assert_eq!(
+        options(file::DELETE_ON_CLOSE),
+        Some(Status::INVALID_PARAMETER)
+    );
+
+    // Solo lectura.
+    let opened = create("fijo.txt");
+    opened.set_basic(file::ATTRIBUTE_READ_ONLY, 0, 0).unwrap();
+    drop(opened);
+    let error = open("fijo.txt", READ_WRITE, SHARE_ALL, file::OPEN, 0).err();
+    assert_eq!(error, Some(Status::ACCESS_DENIED));
+    assert_eq!(delete("fijo.txt"), Err(Status::CANNOT_DELETE));
+    let attributes = open("fijo.txt", file::WRITE_ATTRIBUTES, SHARE_ALL, file::OPEN, 0);
+    attributes
+        .unwrap()
+        .set_basic(file::ATTRIBUTE_ARCHIVE, 0, 0)
+        .unwrap();
+    delete("fijo.txt").unwrap();
+}
+
+fn full_disk() {
+    let free = fs::free_clusters().unwrap();
+    let opened = create("enorme");
+    opened.write(Some(0), b"principio").unwrap();
+    assert_eq!(opened.set_size(80 << 20), Err(Status::DISK_FULL));
+    assert_eq!(opened.set_size(5 << 30), Err(Status::DISK_FULL));
+    let mut text = [0; 20];
+    assert_eq!(opened.read(0, &mut text), Ok(9));
+    assert_eq!(&text[..9], b"principio");
+    drop(opened);
+    delete("enorme").unwrap();
+    assert_eq!(fs::free_clusters().unwrap(), free, "se pierde espacio");
+}
+
+/// Operaciones al azar sobre varios archivos, comparadas con copias en memoria.
+fn random_files() {
+    let free = fs::free_clusters().unwrap();
+    // En una carpeta propia: al borrarla debe recuperarse todo el espacio.
+    let folder = file::DIRECTORY_FILE;
+    open(
+        "Azar",
+        file::READ_ATTRIBUTES,
+        SHARE_ALL,
+        file::CREATE,
+        folder,
+    )
+    .unwrap();
+    let mut model: BTreeMap<String, Vec<u8>> = BTreeMap::new();
+    let mut random = 0x5EED;
+    for step in 0..1500 {
+        let mut pick = |limit: u64| (next_random(&mut random) >> 8) % limit;
+        let name = alloc::format!(r"Azar\Archivo al azar {}.dat", pick(8));
+        match pick(10) {
+            0 => {
+                let expected = match model.remove(&name) {
+                    Some(_) => Ok(()),
+                    None => Err(Status::OBJECT_NAME_NOT_FOUND),
+                };
+                assert_eq!(delete(&name), expected);
+            }
+            1 => {
+                let size = pick(9000) as usize;
+                let opened = open(&name, READ_WRITE, SHARE_ALL, file::OPEN_IF, 0).unwrap();
+                opened.set_size(size as u64).unwrap();
+                model.entry(name).or_default().resize(size, 0);
+            }
+            2..6 => {
+                let (at, length) = (pick(8000) as usize, 1 + pick(3000) as usize);
+                let data = pattern(length, step + 1);
+                let opened = open(&name, READ_WRITE, SHARE_ALL, file::OPEN_IF, 0).unwrap();
+                opened.write(Some(at as u64), &data).unwrap();
+                let copy = model.entry(name).or_default();
+                copy.resize(copy.len().max(at + length), 0);
+                copy[at..at + length].copy_from_slice(&data);
+            }
+            _ => match (
+                fs::read_file(&alloc::format!(r"C:\{name}")),
+                model.get(&name),
+            ) {
+                (Ok(read), Some(copy)) => assert!(read == *copy, "{name}, paso {step}"),
+                (Err(Status::OBJECT_NAME_NOT_FOUND), None) => {}
+                (result, _) => panic!("{name}, paso {step}: {:?}", result.err()),
+            },
+        }
+        if step % 500 == 0 {
+            fs::remount().unwrap();
+        }
+    }
+    for (name, copy) in model {
+        assert!(fs::read_file(&alloc::format!(r"C:\{name}")).unwrap() == copy);
+        delete(&name).unwrap();
+    }
+    delete("Azar").unwrap();
+    assert_eq!(fs::free_clusters().unwrap(), free, "se pierde espacio");
+}

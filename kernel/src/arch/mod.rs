@@ -1,0 +1,8 @@
+//! Todo lo específico de x86-64.
+
+pub mod apic;
+pub mod cpu;
+pub mod gdt;
+pub mod interrupts;
+pub mod port;
+pub mod syscall;

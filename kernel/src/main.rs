@@ -1,0 +1,117 @@
+#![no_std]
+#![no_main]
+
+extern crate alloc;
+
+mod arch;
+mod console;
+mod font;
+mod fs;
+mod limine;
+mod memory;
+mod object;
+mod pe;
+mod process;
+mod scheduler;
+mod serial;
+mod stack;
+mod sync;
+mod syscall;
+mod tests;
+mod time;
+
+use arch::{apic, cpu, gdt, interrupts};
+use comun::nt::Status;
+use core::panic::PanicInfo;
+use memory::{PAGE_SIZE, frames};
+
+/// Punto de entrada. Limine salta aquí en modo de 64 bits, con paginación
+/// activa, las interrupciones desactivadas y una pila de al menos 64 KiB.
+#[unsafe(no_mangle)]
+extern "C" fn kmain() -> ! {
+    serial::init();
+    assert!(
+        limine::base_revision_supported(),
+        "Limine no admite la revisión de protocolo pedida"
+    );
+    match limine::framebuffer() {
+        Some(fb) => {
+            console::init(fb);
+            println!("mi-os {}", env!("CARGO_PKG_VERSION"));
+            println!("Pantalla: {}x{}, {} bpp", fb.width, fb.height, fb.bpp);
+        }
+        None => println!("mi-os: sin framebuffer: solo hay salida por el puerto serie"),
+    }
+
+    // SAFETY: se ejecuta una sola vez, en este orden y sin interrupciones.
+    unsafe {
+        gdt::init();
+        interrupts::init();
+        memory::init();
+        arch::syscall::init();
+    }
+    let (free, total) = frames::stats();
+    let mib = |frames: usize| (frames as u64 * PAGE_SIZE) >> 20;
+    println!("Memoria: {} MiB libres de {} MiB", mib(free), mib(total));
+
+    let hz = apic::init().expect("sin memoria para el APIC");
+    println!(
+        "Temporizador: {} kHz, {} tics por segundo",
+        hz / 1000,
+        scheduler::TICKS_PER_SECOND
+    );
+    scheduler::init().expect("sin memoria para el planificador");
+    // SAFETY: la IDT está cargada y no hay cerrojos tomados.
+    unsafe { cpu::enable_interrupts() };
+
+    time::init();
+    match fs::init() {
+        Ok(size) => {
+            println!("Disco: C:, {} MiB", size >> 20);
+            match fs::install(limine::modules()) {
+                Ok(0) => {}
+                Ok(count) => println!("Archivos del sistema actualizados: {count}"),
+                Err(error) => println!("No se pueden instalar los archivos: {:#x}", error.0),
+            }
+        }
+        Err(Status::NO_SUCH_FILE) => println!("Disco: no hay"),
+        Err(error) => println!("Disco: error {:#x}", error.0),
+    }
+
+    let command = limine::command_line();
+    if command.starts_with("prueba=") {
+        tests::run(command);
+    } else {
+        // Varios programas se separan con punto y coma.
+        let programs = command
+            .strip_prefix("ejecutar=")
+            .unwrap_or(DEFAULT_PROGRAMS);
+        programs.split(';').for_each(run_program);
+        // `cargo xtask test` espera esta línea para dar el arranque por bueno.
+        println!("[ok] programas completados");
+    }
+    scheduler::exit()
+}
+
+const DEFAULT_PROGRAMS: &str = r"C:\hola-nt.exe;C:\hola.exe";
+
+/// Ejecuta una línea de órdenes: la ruta de un programa y sus argumentos.
+fn run_program(line: &str) {
+    println!("> {line}");
+    let (path, arguments) = line.split_once(' ').unwrap_or((line, ""));
+    match process::run(path, arguments) {
+        Ok(status) => println!("[código de salida: {:#x}]", status.0),
+        Err(error) => println!("[no se puede ejecutar: error {:#x}]", error.0),
+    }
+}
+
+#[panic_handler]
+fn panic(info: &PanicInfo) -> ! {
+    // SAFETY: de aquí no se vuelve.
+    unsafe { console::enter_panic() };
+    println!(
+        "\n*** PÁNICO DEL NÚCLEO ***\nHilo: {}\n{info}",
+        scheduler::current_name()
+    );
+    cpu::halt()
+}

@@ -1,0 +1,321 @@
+//! Escritor mínimo de ISO 9660 con arranque El Torito para BIOS y UEFI.
+//! Evita depender de xorriso, que no tiene versión oficial para Windows.
+
+const SECTOR: usize = 2048;
+const PVD_LBA: u32 = 16;
+const BOOT_RECORD_LBA: u32 = 17;
+const TERMINATOR_LBA: u32 = 18;
+const PATH_TABLE_L_LBA: u32 = 19;
+const PATH_TABLE_M_LBA: u32 = 20;
+const CATALOG_LBA: u32 = 21;
+const FIRST_FREE_LBA: u32 = 22;
+
+struct Node {
+    name: String,
+    iso_name: String,
+    parent: usize,
+    /// `None` si es un directorio.
+    data: Option<Vec<u8>>,
+    children: Vec<usize>,
+    lba: u32,
+}
+
+pub struct Iso {
+    nodes: Vec<Node>,
+}
+
+impl Iso {
+    pub fn new() -> Self {
+        let root = Node {
+            name: String::new(),
+            iso_name: "\0".into(),
+            parent: 0,
+            data: None,
+            children: vec![],
+            lba: 0,
+        };
+        Self { nodes: vec![root] }
+    }
+
+    /// Añade un archivo y crea los directorios que falten.
+    pub fn add(&mut self, path: &str, data: Vec<u8>) {
+        let (dirs, file) = path.rsplit_once('/').unwrap_or(("", path));
+        let mut dir = 0;
+        for name in dirs.split('/').filter(|n| !n.is_empty()) {
+            dir = match self.child(dir, name) {
+                Some(existing) => existing,
+                None => self.insert(dir, name, None),
+            };
+        }
+        assert!(self.child(dir, file).is_none(), "{path} está repetido");
+        self.insert(dir, file, Some(data));
+    }
+
+    fn child(&self, dir: usize, name: &str) -> Option<usize> {
+        let children = &self.nodes[dir].children;
+        children
+            .iter()
+            .copied()
+            .find(|&c| self.nodes[c].name == name)
+    }
+
+    fn insert(&mut self, parent: usize, name: &str, data: Option<Vec<u8>>) -> usize {
+        let mut iso_name: String = name
+            .to_ascii_uppercase()
+            .chars()
+            .map(|c| {
+                if c.is_ascii_alphanumeric() || c == '.' {
+                    c
+                } else {
+                    '_'
+                }
+            })
+            .collect();
+        if data.is_some() {
+            iso_name.push_str(";1");
+        }
+        self.nodes.push(Node {
+            name: name.into(),
+            iso_name,
+            parent,
+            data,
+            children: vec![],
+            lba: 0,
+        });
+        let id = self.nodes.len() - 1;
+        self.nodes[parent].children.push(id);
+        id
+    }
+
+    /// Genera la imagen. `bios` y `uefi` son rutas de archivos ya añadidos.
+    pub fn build(mut self, bios: &str, uefi: &str) -> Vec<u8> {
+        // El estándar pide los directorios ordenados, por niveles.
+        let mut dirs = vec![0];
+        let mut next = 0;
+        while next < dirs.len() {
+            let mut children = std::mem::take(&mut self.nodes[dirs[next]].children);
+            children.sort_by(|&a, &b| self.nodes[a].iso_name.cmp(&self.nodes[b].iso_name));
+            dirs.extend(children.iter().filter(|&&c| self.nodes[c].data.is_none()));
+            self.nodes[dirs[next]].children = children;
+            next += 1;
+        }
+
+        let mut lba = FIRST_FREE_LBA;
+        for &dir in &dirs {
+            self.nodes[dir].lba = lba;
+            lba += 1;
+        }
+        for node in &mut self.nodes {
+            if let Some(data) = &node.data {
+                node.lba = lba;
+                lba += data.len().div_ceil(SECTOR) as u32;
+            }
+        }
+        let total = lba;
+
+        let bios = self.find(bios);
+        let uefi = self.find(uefi);
+        self.patch_boot_info(bios);
+
+        let mut image = vec![0; total as usize * SECTOR];
+        let mut put = |lba: u32, bytes: &[u8]| {
+            let start = lba as usize * SECTOR;
+            image[start..start + bytes.len()].copy_from_slice(bytes);
+        };
+
+        let path_table_l = self.path_table(&dirs, false);
+        let path_table_m = self.path_table(&dirs, true);
+        assert!(path_table_l.len() <= SECTOR, "demasiados directorios");
+        put(0, &self.partition_table(uefi));
+        put(PVD_LBA, &self.primary_descriptor(total, path_table_l.len()));
+        put(BOOT_RECORD_LBA, &boot_record());
+        put(TERMINATOR_LBA, b"\xFFCD001\x01");
+        put(PATH_TABLE_L_LBA, &path_table_l);
+        put(PATH_TABLE_M_LBA, &path_table_m);
+        put(CATALOG_LBA, &self.boot_catalog(bios, uefi));
+        for &dir in &dirs {
+            put(self.nodes[dir].lba, &self.directory(dir));
+        }
+        for node in &self.nodes {
+            if let Some(data) = &node.data {
+                put(node.lba, data);
+            }
+        }
+        image
+    }
+
+    fn find(&self, path: &str) -> usize {
+        path.split('/').fold(0, |dir, name| {
+            self.child(dir, name)
+                .unwrap_or_else(|| panic!("{path} no está en la imagen"))
+        })
+    }
+
+    /// Tabla de información que el arranque de Limine espera en el byte 8.
+    fn patch_boot_info(&mut self, node: usize) {
+        let lba = self.nodes[node].lba;
+        let data = self.nodes[node].data.as_mut().unwrap();
+        let checksum = data[64..].chunks(4).fold(0u32, |sum, chunk| {
+            let mut word = [0; 4];
+            word[..chunk.len()].copy_from_slice(chunk);
+            sum.wrapping_add(u32::from_le_bytes(word))
+        });
+        let len = data.len() as u32;
+        for (i, value) in [PVD_LBA, lba, len, checksum].into_iter().enumerate() {
+            data[8 + i * 4..12 + i * 4].copy_from_slice(&value.to_le_bytes());
+        }
+        data[24..64].fill(0);
+    }
+
+    /// MBR con la imagen UEFI como partición. El firmware no la necesita, pero
+    /// Limine la usa para reconocer de qué volumen ha arrancado.
+    fn partition_table(&self, uefi: usize) -> [u8; 512] {
+        let node = &self.nodes[uefi];
+        let sectors = node.data.as_ref().unwrap().len().div_ceil(512) as u32;
+        let mut mbr = [0; 512];
+        let entry = &mut mbr[446..462];
+        entry[1..4].fill(0xFF); // sin dirección CHS: se usa la LBA
+        entry[4] = 0xEF; // partición de sistema EFI
+        entry[5..8].fill(0xFF);
+        entry[8..12].copy_from_slice(&(node.lba * (SECTOR / 512) as u32).to_le_bytes());
+        entry[12..].copy_from_slice(&sectors.to_le_bytes());
+        mbr[510..].copy_from_slice(&[0x55, 0xAA]);
+        mbr
+    }
+
+    fn boot_catalog(&self, bios: usize, uefi: usize) -> Vec<u8> {
+        let entry = |node: usize, sectors: u16| {
+            let mut e = [0u8; 32];
+            e[0] = 0x88; // arrancable, sin emulación de disquete
+            e[6..8].copy_from_slice(&sectors.to_le_bytes());
+            e[8..12].copy_from_slice(&self.nodes[node].lba.to_le_bytes());
+            e
+        };
+        let mut validation = [0u8; 32];
+        validation[0] = 1;
+        validation[30..].copy_from_slice(&[0x55, 0xAA]);
+        let sum = validation.chunks(2).fold(0u16, |sum, w| {
+            sum.wrapping_add(u16::from_le_bytes([w[0], w[1]]))
+        });
+        validation[28..30].copy_from_slice(&sum.wrapping_neg().to_le_bytes());
+
+        let mut section = [0u8; 32];
+        section[..4].copy_from_slice(&[0x91, 0xEF, 1, 0]); // última sección: UEFI
+
+        let uefi_len = self.nodes[uefi].data.as_ref().unwrap().len();
+        let uefi_sectors = u16::try_from(uefi_len.div_ceil(512)).expect("imagen UEFI enorme");
+        [
+            validation,
+            entry(bios, 4),
+            section,
+            entry(uefi, uefi_sectors),
+        ]
+        .concat()
+    }
+
+    fn path_table(&self, dirs: &[usize], big_endian: bool) -> Vec<u8> {
+        let mut table = vec![];
+        for &dir in dirs {
+            let node = &self.nodes[dir];
+            let parent = dirs.iter().position(|&d| d == node.parent).unwrap() as u16 + 1;
+            table.extend([node.iso_name.len() as u8, 0]);
+            if big_endian {
+                table.extend(node.lba.to_be_bytes());
+                table.extend(parent.to_be_bytes());
+            } else {
+                table.extend(node.lba.to_le_bytes());
+                table.extend(parent.to_le_bytes());
+            }
+            table.extend(node.iso_name.bytes());
+            if node.iso_name.len() % 2 == 1 {
+                table.push(0);
+            }
+        }
+        table
+    }
+
+    fn directory(&self, dir: usize) -> Vec<u8> {
+        let node = &self.nodes[dir];
+        // SP anuncia que las entradas llevan nombres largos Rock Ridge (NM).
+        let sp: &[u8] = if dir == 0 {
+            b"SP\x07\x01\xBE\xEF\0"
+        } else {
+            &[]
+        };
+        let mut out = self.record(dir, b"\0", sp);
+        out.extend(self.record(node.parent, b"\x01", &[]));
+        for &child in &node.children {
+            let name = &self.nodes[child].name;
+            let mut nm = vec![b'N', b'M', 5 + name.len() as u8, 1, 0];
+            nm.extend(name.bytes());
+            out.extend(self.record(child, self.nodes[child].iso_name.as_bytes(), &nm));
+        }
+        assert!(out.len() <= SECTOR, "demasiados archivos en un directorio");
+        out
+    }
+
+    fn record(&self, id: usize, name: &[u8], system_use: &[u8]) -> Vec<u8> {
+        let node = &self.nodes[id];
+        let size = node.data.as_ref().map_or(SECTOR, Vec::len) as u32;
+        let mut r = vec![0, 0];
+        r.extend(both32(node.lba));
+        r.extend(both32(size));
+        r.extend([126, 1, 1, 0, 0, 0, 0]); // fecha fija: imágenes reproducibles
+        r.push(if node.data.is_none() { 2 } else { 0 });
+        r.extend([0, 0]);
+        r.extend(both16(1));
+        r.push(name.len() as u8);
+        r.extend(name);
+        if r.len() % 2 == 1 {
+            r.push(0);
+        }
+        r.extend(system_use);
+        if r.len() % 2 == 1 {
+            r.push(0);
+        }
+        r[0] = u8::try_from(r.len()).expect("nombre demasiado largo");
+        r
+    }
+
+    fn primary_descriptor(&self, total: u32, path_table_len: usize) -> Vec<u8> {
+        let mut d = vec![0; SECTOR];
+        let mut put = |at: usize, bytes: &[u8]| d[at..at + bytes.len()].copy_from_slice(bytes);
+        put(0, b"\x01CD001\x01");
+        put(8, &[b' '; 64]);
+        put(40, b"MI_OS");
+        put(80, &both32(total));
+        put(120, &both16(1));
+        put(124, &both16(1));
+        put(128, &both16(SECTOR as u16));
+        put(132, &both32(path_table_len as u32));
+        put(140, &PATH_TABLE_L_LBA.to_le_bytes());
+        put(148, &PATH_TABLE_M_LBA.to_be_bytes());
+        put(156, &self.record(0, b"\0", &[]));
+        put(190, &[b' '; 623]);
+        for at in [813, 830, 847, 864] {
+            put(at, &[b'0'; 16]); // fecha sin especificar
+        }
+        put(881, &[1]);
+        d
+    }
+}
+
+fn boot_record() -> Vec<u8> {
+    let mut d = vec![0; 75];
+    d[..7].copy_from_slice(b"\0CD001\x01");
+    d[7..30].copy_from_slice(b"EL TORITO SPECIFICATION");
+    d[71..75].copy_from_slice(&CATALOG_LBA.to_le_bytes());
+    d
+}
+
+fn both16(v: u16) -> [u8; 4] {
+    let (l, b) = (v.to_le_bytes(), v.to_be_bytes());
+    [l[0], l[1], b[0], b[1]]
+}
+
+fn both32(v: u32) -> [u8; 8] {
+    let mut out = [0; 8];
+    out[..4].copy_from_slice(&v.to_le_bytes());
+    out[4..].copy_from_slice(&v.to_be_bytes());
+    out
+}

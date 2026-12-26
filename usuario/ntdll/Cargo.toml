@@ -1,0 +1,12 @@
+[package]
+name = "ntdll"
+version.workspace = true
+edition.workspace = true
+
+[dependencies]
+comun = { path = "../../comun" }
+
+[lib]
+crate-type = ["cdylib"]
+test = false
+doctest = false

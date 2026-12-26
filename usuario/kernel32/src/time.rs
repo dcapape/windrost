@@ -1,0 +1,140 @@
+use crate::native::*;
+use crate::{Bool, TRUE, check, error, fail};
+use comun::date::{Date, UNITS_PER_DAY, UNITS_PER_SECOND};
+
+const UNITS_PER_MS: i64 = 10_000;
+const INFINITE: u32 = u32::MAX;
+
+/// `SYSTEMTIME`.
+#[repr(C)]
+#[derive(Clone, Copy)]
+pub struct SystemTime {
+    year: u16,
+    month: u16,
+    day_of_week: u16,
+    day: u16,
+    hour: u16,
+    minute: u16,
+    second: u16,
+    milliseconds: u16,
+}
+
+#[unsafe(no_mangle)]
+pub extern "system" fn Sleep(ms: u32) {
+    let interval = -(ms as i64) * UNITS_PER_MS;
+    loop {
+        // SAFETY: el puntero es válido durante la llamada.
+        unsafe { NtDelayExecution(0, &interval) };
+        if ms != INFINITE {
+            break;
+        }
+    }
+}
+
+/// Unidades de 100 ns desde el arranque.
+fn uptime() -> i64 {
+    let (mut counter, mut frequency) = (0, 1);
+    // SAFETY: los punteros son válidos durante la llamada.
+    unsafe { NtQueryPerformanceCounter(&mut counter, &mut frequency) };
+    (counter as i128 * UNITS_PER_SECOND as i128 / frequency as i128) as i64
+}
+
+#[unsafe(no_mangle)]
+pub extern "system" fn GetTickCount64() -> u64 {
+    (uptime() / UNITS_PER_MS) as u64
+}
+
+#[unsafe(no_mangle)]
+pub extern "system" fn GetTickCount() -> u32 {
+    GetTickCount64() as u32
+}
+
+#[unsafe(no_mangle)]
+pub unsafe extern "system" fn QueryPerformanceCounter(counter: *mut i64) -> Bool {
+    check(unsafe { NtQueryPerformanceCounter(counter, core::ptr::null_mut()) })
+}
+
+#[unsafe(no_mangle)]
+pub unsafe extern "system" fn QueryPerformanceFrequency(frequency: *mut i64) -> Bool {
+    let mut counter = 0;
+    check(unsafe { NtQueryPerformanceCounter(&mut counter, frequency) })
+}
+
+fn now() -> i64 {
+    let mut time = 0;
+    // SAFETY: el puntero es válido durante la llamada.
+    unsafe { NtQuerySystemTime(&mut time) };
+    time
+}
+
+/// `FILETIME` solo está alineado a cuatro bytes.
+#[unsafe(no_mangle)]
+pub unsafe extern "system" fn GetSystemTimeAsFileTime(time: *mut i64) {
+    unsafe { time.write_unaligned(now()) };
+}
+
+fn to_system(units: i64) -> SystemTime {
+    let date = Date::from_units(units);
+    SystemTime {
+        year: date.year as u16,
+        month: date.month as u16,
+        // El 1 de enero de 1601 fue lunes; el domingo es el cero.
+        day_of_week: ((units / UNITS_PER_DAY + 1) % 7) as u16,
+        day: date.day as u16,
+        hour: date.hour as u16,
+        minute: date.minute as u16,
+        second: date.second as u16,
+        milliseconds: (units % UNITS_PER_SECOND / UNITS_PER_MS) as u16,
+    }
+}
+
+#[unsafe(no_mangle)]
+pub unsafe extern "system" fn GetSystemTime(time: *mut SystemTime) {
+    unsafe { *time = to_system(now()) };
+}
+
+/// Todavía no hay zonas horarias: la hora local es la del reloj de la máquina.
+#[unsafe(no_mangle)]
+pub unsafe extern "system" fn GetLocalTime(time: *mut SystemTime) {
+    unsafe { GetSystemTime(time) };
+}
+
+#[unsafe(no_mangle)]
+pub unsafe extern "system" fn FileTimeToSystemTime(
+    source: *const i64,
+    target: *mut SystemTime,
+) -> Bool {
+    let units = unsafe { source.read_unaligned() };
+    if units < 0 {
+        return fail(error::INVALID_PARAMETER);
+    }
+    unsafe { *target = to_system(units) };
+    TRUE
+}
+
+#[unsafe(no_mangle)]
+pub unsafe extern "system" fn SystemTimeToFileTime(
+    source: *const SystemTime,
+    target: *mut i64,
+) -> Bool {
+    let time = unsafe { *source };
+    let date = Date {
+        year: time.year as i64,
+        month: time.month as i64,
+        day: time.day as i64,
+        hour: time.hour as i64,
+        minute: time.minute as i64,
+        second: time.second as i64,
+    };
+    let units = date.to_units();
+    // Una fecha que no existe, como el 30 de febrero, sale convertida en otra.
+    let valid = date.year >= 1601
+        && (1..=12).contains(&date.month)
+        && time.milliseconds < 1000
+        && Date::from_units(units) == date;
+    if !valid {
+        return fail(error::INVALID_PARAMETER);
+    }
+    unsafe { target.write_unaligned(units + time.milliseconds as i64 * UNITS_PER_MS) };
+    TRUE
+}

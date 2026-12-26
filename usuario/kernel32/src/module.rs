@@ -1,0 +1,148 @@
+use crate::native::*;
+use crate::text::{copy_text, pointer, to_wide, units, wide};
+use crate::{Bool, FALSE, TRUE, error, fail, finish};
+use alloc::string::String;
+use comun::nt::{Status, UnicodeString};
+
+// Posiciones documentadas de `PEB_LDR_DATA` y `LDR_DATA_TABLE_ENTRY`, vistas
+// desde la lista de módulos en memoria.
+const MEMORY_ORDER_LIST: u64 = 0x20;
+const LINK_TO_BASE: u64 = 0x20;
+const LINK_TO_FULL_NAME: u64 = 0x38;
+
+unsafe fn unicode(name: *const u16) -> UnicodeString {
+    let bytes = unsafe { wide(name) }.len() as u16 * 2;
+    UnicodeString {
+        length: bytes,
+        maximum_length: bytes,
+        buffer: name.cast_mut(),
+    }
+}
+
+/// Deja el error anotado y devuelve cero si algo falla.
+fn module_or_zero(status: Status, base: u64) -> u64 {
+    if finish(status.ok().map(drop)) == FALSE {
+        0
+    } else {
+        base
+    }
+}
+
+#[unsafe(no_mangle)]
+pub unsafe extern "system" fn GetModuleHandleW(name: *const u16) -> u64 {
+    if name.is_null() {
+        return unsafe { (*peb()).image_base };
+    }
+    let (none, mut base) = (core::ptr::null(), 0);
+    let status = unsafe { LdrGetDllHandle(none, core::ptr::null(), &unicode(name), &mut base) };
+    module_or_zero(status, base)
+}
+
+#[unsafe(no_mangle)]
+pub unsafe extern "system" fn GetModuleHandleA(name: *const u8) -> u64 {
+    unsafe { GetModuleHandleW(pointer(&to_wide(name))) }
+}
+
+#[unsafe(no_mangle)]
+pub unsafe extern "system" fn LoadLibraryW(name: *const u16) -> u64 {
+    if name.is_null() {
+        fail(error::INVALID_PARAMETER);
+        return 0;
+    }
+    let (none, mut base) = (core::ptr::null(), 0);
+    let status = unsafe { LdrLoadDll(none, core::ptr::null(), &unicode(name), &mut base) };
+    module_or_zero(status, base)
+}
+
+#[unsafe(no_mangle)]
+pub unsafe extern "system" fn LoadLibraryA(name: *const u8) -> u64 {
+    unsafe { LoadLibraryW(pointer(&to_wide(name))) }
+}
+
+/// Las DLL se quedan cargadas hasta que termina el proceso.
+#[unsafe(no_mangle)]
+pub extern "system" fn FreeLibrary(module: u64) -> Bool {
+    if full_name(module).is_some() {
+        TRUE
+    } else {
+        fail(error::INVALID_HANDLE)
+    }
+}
+
+#[unsafe(no_mangle)]
+pub unsafe extern "system" fn GetProcAddress(module: u64, name: *const u8) -> u64 {
+    let base = if module == 0 {
+        unsafe { (*peb()).image_base }
+    } else {
+        module
+    };
+    let mut address = 0;
+    // Un puntero tan bajo no es un nombre, sino el número de la función.
+    let status = if (name as u64) < 0x1_0000 {
+        let none = core::ptr::null();
+        unsafe { LdrGetProcedureAddress(base, none, name as u32, &mut address) }
+    } else {
+        let length = unsafe { crate::text::lstrlenA(name) } as u16;
+        let name = AnsiString {
+            length,
+            maximum_length: length,
+            buffer: name,
+        };
+        unsafe { LdrGetProcedureAddress(base, &name, 0, &mut address) }
+    };
+    module_or_zero(status, address)
+}
+
+/// Ruta de un módulo cargado.
+fn full_name(module: u64) -> Option<&'static [u16]> {
+    // SAFETY: `ntdll` mantiene la lista, que es circular, y no borra elementos.
+    unsafe {
+        let list = (*peb()).loader_data + MEMORY_ORDER_LIST;
+        let mut link = *(list as *const u64);
+        while link != list {
+            if *((link + LINK_TO_BASE) as *const u64) == module {
+                return Some(units(
+                    &*((link + LINK_TO_FULL_NAME) as *const UnicodeString),
+                ));
+            }
+            link = *(link as *const u64);
+        }
+    }
+    None
+}
+
+/// Si no cabe, se corta: es la excepción al convenio de los demás textos.
+unsafe fn copy_cut<T: Copy + Default>(text: &[T], buffer: *mut T, size: u32) -> u32 {
+    if size == 0 {
+        return fail(error::INSUFFICIENT_BUFFER) as u32;
+    }
+    if text.len() < size as usize {
+        return unsafe { copy_text(text, buffer, size) };
+    }
+    unsafe { copy_text(&text[..size as usize - 1], buffer, size) };
+    fail(error::INSUFFICIENT_BUFFER);
+    size
+}
+
+fn name_of(module: u64) -> Option<&'static [u16]> {
+    // SAFETY: el bloque del proceso siempre es válido.
+    let program = unsafe { (*peb()).image_base };
+    let name = full_name(if module == 0 { program } else { module });
+    if name.is_none() {
+        finish(Err(Status::DLL_NOT_FOUND));
+    }
+    name
+}
+
+#[unsafe(no_mangle)]
+pub unsafe extern "system" fn GetModuleFileNameW(module: u64, buffer: *mut u16, size: u32) -> u32 {
+    name_of(module).map_or(0, |name| unsafe { copy_cut(name, buffer, size) })
+}
+
+#[unsafe(no_mangle)]
+pub unsafe extern "system" fn GetModuleFileNameA(module: u64, buffer: *mut u8, size: u32) -> u32 {
+    name_of(module).map_or(0, |name| {
+        let name = String::from_utf16_lossy(name);
+        unsafe { copy_cut(name.as_bytes(), buffer, size) }
+    })
+}

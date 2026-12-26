@@ -1,0 +1,541 @@
+//! Tareas del proyecto: `cargo xtask <build|run|test>`.
+
+mod iso;
+mod vbox;
+
+use std::error::Error;
+use std::fs;
+use std::os::windows::process::CommandExt;
+use std::path::{Path, PathBuf};
+use std::process::{Command, ExitCode, Stdio};
+use std::sync::atomic::{AtomicUsize, Ordering};
+use std::thread;
+use std::time::{Duration, Instant};
+use vbox::{Firmware, Vm};
+
+type Result<T = ()> = std::result::Result<T, Box<dyn Error + Send + Sync>>;
+
+const WINDOWS: &str = "x86_64-pc-windows-gnu";
+/// Nombre y carpeta de destino, dentro de `C:\\`.
+const PROGRAMS: [(&str, &str); 6] = [
+    ("ntdll.dll", "Windows\\System32\\"),
+    ("kernel32.dll", "Windows\\System32\\"),
+    ("minimo.exe", ""),
+    ("hola-nt.exe", ""),
+    ("hola.exe", ""),
+    ("pruebas.exe", ""),
+];
+
+/// Línea del núcleo que indica que los programas han terminado.
+const PROGRAMS_DONE: &str = "[ok] programas completados";
+/// En lugar de una línea de órdenes: ejecuta `COMPARED`.
+const COMPARE: &str = "comparar";
+/// Programas que deben dar el mismo resultado en Windows y en mi-os.
+const COMPARED: [&str; 10] = [
+    "hola-nt.exe",
+    "hola.exe",
+    "pruebas.exe uno  \"dos tres\"",
+    "pruebas.exe archivos",
+    "pruebas.exe api",
+    "pruebas.exe acceso",
+    "pruebas.exe division",
+    "pruebas.exe pila",
+    "pruebas.exe interrupcion",
+    "pruebas.exe instruccion",
+];
+
+const VM_NAME: &str = "mi-os";
+const DISK_MEGABYTES: u32 = 64;
+/// Máquinas de prueba encendidas a la vez.
+const PARALLEL_VMS: usize = 6;
+const BOOT_TIMEOUT: Duration = Duration::from_secs(30);
+const USAGE: &str = "\
+Uso: cargo xtask <orden>
+
+  build         compila el núcleo y genera target/mi-os.iso
+  run [--efi] [programa.exe [argumentos]]
+                arranca la máquina virtual «mi-os», con ese programa si se indica
+  test [nombre] ejecuta las pruebas en máquinas virtuales temporales";
+
+fn main() -> ExitCode {
+    let args: Vec<String> = std::env::args().skip(1).collect();
+    let args: Vec<&str> = args.iter().map(String::as_str).collect();
+    let result = match args[..] {
+        ["build"] => build().map(|iso| println!("{}", iso.display())),
+        ["run", "--efi", ref program @ ..] => run(Firmware::Efi, program),
+        ["run", ref program @ ..] => run(Firmware::Bios, program),
+        ["test", ref names @ ..] => test(names),
+        _ => Err(USAGE.into()),
+    };
+    match result {
+        Ok(()) => ExitCode::SUCCESS,
+        Err(e) => {
+            eprintln!("{e}");
+            ExitCode::FAILURE
+        }
+    }
+}
+
+fn root() -> &'static Path {
+    Path::new(env!("CARGO_MANIFEST_DIR")).parent().unwrap()
+}
+
+fn read(path: &Path) -> Result<Vec<u8>> {
+    fs::read(path).map_err(|e| format!("no se pudo leer {}: {e}", path.display()).into())
+}
+
+/// Compila el núcleo y devuelve el ejecutable.
+fn build_kernel() -> Result<Vec<u8>> {
+    let status = Command::new(env!("CARGO"))
+        .current_dir(root())
+        .args([
+            "build",
+            "--package",
+            "kernel",
+            "--target",
+            "x86_64-unknown-none",
+        ])
+        .status()?;
+    if !status.success() {
+        return Err("el núcleo no compila".into());
+    }
+
+    read(&root().join("target/x86_64-unknown-none/debug/kernel"))
+}
+
+/// Un archivo que se instala en el disco de mi-os.
+struct Installed {
+    destination: String,
+    data: Vec<u8>,
+}
+
+/// Todo lo que hace falta para generar una ISO.
+struct Build {
+    kernel: Vec<u8>,
+    files: Vec<Installed>,
+}
+
+/// Compila los programas de Windows. Se enlazan con `ld.lld`, sin el arranque de
+/// la biblioteca de C que añade el enlazador por defecto.
+fn build_programs() -> Result<Vec<Installed>> {
+    let sysroot = Command::new("rustc")
+        .args(["--print", "sysroot"])
+        .output()?;
+    let sysroot = String::from_utf8(sysroot.stdout)?.trim().replace('\\', "/");
+    let tools = format!("{sysroot}/lib/rustlib/{WINDOWS}");
+    let flags = [
+        format!("-Clinker={tools}/bin/gcc-ld/ld.lld.exe"),
+        "-Clinker-flavor=ld".into(),
+        "-Clink-self-contained=no".into(),
+        format!("-L{tools}/lib/self-contained"),
+    ];
+    let status = Command::new(env!("CARGO"))
+        .current_dir(root())
+        .args(["build", "--profile", "usuario", "--target", WINDOWS])
+        .args(["--config", &format!("target.{WINDOWS}.rustflags={flags:?}")])
+        .args(["--package", "ntdll", "--package", "kernel32"])
+        .args(["--package", "programas"])
+        .status()?;
+    if !status.success() {
+        return Err("los programas no compilan".into());
+    }
+    let install = |(name, folder): &(&str, &str)| {
+        Ok(Installed {
+            destination: format!("C:\\{folder}{name}"),
+            data: read(&programs_dir().join(name))?,
+        })
+    };
+    PROGRAMS.iter().map(install).collect()
+}
+
+fn programs_dir() -> PathBuf {
+    root().join("target").join(WINDOWS).join("usuario")
+}
+
+fn build_all() -> Result<Build> {
+    Ok(Build {
+        files: build_programs()?,
+        kernel: build_kernel()?,
+    })
+}
+
+fn build() -> Result<PathBuf> {
+    build_iso(&[])
+}
+
+/// Genera la ISO. Si se indica un programa, lo incluye y lo ejecuta al arrancar.
+fn build_iso(program: &[&str]) -> Result<PathBuf> {
+    let iso = root().join("target/mi-os.iso");
+    let mut build = build_all()?;
+    let mut command_line = String::new();
+    if let [path, arguments @ ..] = program {
+        let path = Path::new(path);
+        let name = path.file_name().and_then(|name| name.to_str());
+        let name = name.ok_or("el nombre del programa no es válido")?;
+        if name.contains([' ', ';']) || arguments.iter().any(|a| a.contains([';', '\n'])) {
+            return Err("de momento no se admiten espacios en el nombre ni «;»".into());
+        }
+        let destination = format!("C:\\{name}");
+        command_line = format!("ejecutar={destination} {}", arguments.join(" "));
+        command_line.truncate(command_line.trim_end().len());
+        build.files.push(Installed {
+            data: read(path)?,
+            destination,
+        });
+    }
+    write_iso(&iso, &build, &command_line)?;
+    Ok(iso)
+}
+
+/// Genera una ISO que arranca el núcleo con la línea de órdenes indicada.
+fn write_iso(iso: &Path, build: &Build, command_line: &str) -> Result {
+    let limine = root().join("third_party/limine");
+    if !limine.exists() {
+        return Err("falta Limine en third_party/limine (ver README.md)".into());
+    }
+    let mut config = String::from_utf8(read(&root().join("limine.conf"))?)?;
+    let mut image = iso::Iso::new();
+    if !command_line.is_empty() {
+        config += &format!("    cmdline: {command_line}\n");
+    }
+    for (index, file) in build.files.iter().enumerate() {
+        config += &format!("    module_path: boot():/boot/modulos/{index}\n");
+        config += &format!("    module_string: {}\n", file.destination);
+        image.add(&format!("boot/modulos/{index}"), file.data.clone());
+    }
+    image.add("boot/kernel.elf", build.kernel.clone());
+    image.add("boot/limine/limine.conf", config.into_bytes());
+    for file in [
+        "limine-bios.sys",
+        "limine-bios-cd.bin",
+        "limine-uefi-cd.bin",
+    ] {
+        image.add(&format!("boot/limine/{file}"), read(&limine.join(file))?);
+    }
+    let bytes = image.build(
+        "boot/limine/limine-bios-cd.bin",
+        "boot/limine/limine-uefi-cd.bin",
+    );
+    fs::write(iso, bytes).map_err(|e| format!("no se pudo escribir {}: {e}", iso.display()).into())
+}
+
+fn run(firmware: Firmware, program: &[&str]) -> Result {
+    let folder = root().join("vm");
+    fs::create_dir_all(&folder)?;
+    let serial_log = folder.join("serie.log");
+    let vm = Vm {
+        name: VM_NAME,
+        folder: &folder,
+        serial_log: &serial_log,
+    };
+
+    if !vm.exists()? {
+        vm.create()?;
+    } else if vm.is_on()? {
+        // Encendida tiene bloqueada la ISO. El núcleo no deja escrituras a medias
+        // más allá de la operación en curso.
+        vm.power_off()?;
+        wait_off(&vm)?;
+    }
+    let iso = build_iso(program)?;
+    // El disco se conserva de una vez para otra.
+    let disk = folder.join("disco.vhd");
+    if !disk.exists() {
+        vbox::create_disk(&disk, DISK_MEGABYTES)?;
+    }
+    vm.configure(&iso, Some(&disk), firmware)?;
+    vm.start("gui")?;
+    println!("Puerto serie: {}", serial_log.display());
+    Ok(())
+}
+
+fn wait_off(vm: &Vm) -> Result {
+    let start = Instant::now();
+    loop {
+        // Mientras se cierra la ventana, VirtualBox puede rechazar la consulta.
+        let busy = vm.is_on().and_then(|on| Ok(on || vm.is_locked()?));
+        if let Ok(false) = busy {
+            return Ok(());
+        }
+        if start.elapsed() > Duration::from_secs(10) {
+            busy?;
+            return Err(format!("la máquina {} no se apaga", vm.name).into());
+        }
+        thread::sleep(Duration::from_millis(200));
+    }
+}
+
+struct Scenario {
+    name: &'static str,
+    firmware: Firmware,
+    command_line: &'static str,
+    disk: bool,
+    /// Textos que deben aparecer en el puerto serie. El último cierra la prueba.
+    expected: &'static [&'static str],
+}
+
+const SCENARIOS: [Scenario; 11] = [
+    Scenario {
+        name: "normal",
+        firmware: Firmware::Bios,
+        command_line: "",
+        disk: true,
+        expected: &["¡Hola, mundo, desde kernel32.dll!", PROGRAMS_DONE],
+    },
+    Scenario {
+        name: "comparar",
+        firmware: Firmware::Bios,
+        command_line: COMPARE,
+        disk: true,
+        expected: &[PROGRAMS_DONE],
+    },
+    Scenario {
+        name: "bios-nucleo",
+        firmware: Firmware::Bios,
+        command_line: "prueba=nucleo",
+        disk: true,
+        expected: &["[ok] pruebas completadas"],
+    },
+    Scenario {
+        name: "bios-usuario",
+        firmware: Firmware::Bios,
+        command_line: "prueba=usuario",
+        disk: true,
+        expected: &["[ok] pruebas completadas"],
+    },
+    Scenario {
+        name: "bios-disco",
+        firmware: Firmware::Bios,
+        command_line: "prueba=disco",
+        disk: true,
+        expected: &["[ok] pruebas completadas"],
+    },
+    Scenario {
+        name: "efi-nucleo",
+        firmware: Firmware::Efi,
+        command_line: "prueba=nucleo",
+        disk: true,
+        expected: &["[ok] pruebas completadas"],
+    },
+    Scenario {
+        name: "efi-usuario",
+        firmware: Firmware::Efi,
+        command_line: "prueba=usuario",
+        disk: true,
+        expected: &["[ok] pruebas completadas"],
+    },
+    Scenario {
+        name: "efi-disco",
+        firmware: Firmware::Efi,
+        command_line: "prueba=disco",
+        disk: true,
+        expected: &["[ok] pruebas completadas"],
+    },
+    Scenario {
+        name: "fallo-pagina",
+        firmware: Firmware::Bios,
+        command_line: "prueba=fallo-pagina",
+        disk: false,
+        expected: &[
+            "#PF fallo de página",
+            "Hilo: inicio",
+            "Al escribir en 0xfffff000dead0000: página no presente",
+            "Sistema detenido.",
+        ],
+    },
+    Scenario {
+        name: "desbordamiento",
+        firmware: Firmware::Bios,
+        command_line: "prueba=desbordamiento",
+        disk: false,
+        expected: &[
+            "#DF doble fallo",
+            "Hilo: recursivo",
+            "Desbordamiento de pila en 0xffffd000",
+            "Sistema detenido.",
+        ],
+    },
+    Scenario {
+        name: "interbloqueo",
+        firmware: Firmware::Bios,
+        command_line: "prueba=interbloqueo",
+        disk: false,
+        expected: &[
+            "PÁNICO",
+            "tests.rs",
+            "interbloqueo: el cerrojo ya estaba tomado",
+        ],
+    },
+];
+
+fn test(names: &[&str]) -> Result {
+    let selected: Vec<&Scenario> = SCENARIOS
+        .iter()
+        .filter(|s| names.is_empty() || names.contains(&s.name))
+        .collect();
+    if selected.is_empty() {
+        let all = SCENARIOS.map(|s| s.name).join(", ");
+        return Err(format!("no existe esa prueba; hay: {all}").into());
+    }
+    let build = build_all()?;
+    let folder = root().join("target/test-vm");
+    fs::create_dir_all(&folder)?;
+    let next = AtomicUsize::new(0);
+    let failures = AtomicUsize::new(0);
+    thread::scope(|s| {
+        for _ in 0..PARALLEL_VMS {
+            s.spawn(|| {
+                while let Some(scenario) = selected.get(next.fetch_add(1, Ordering::Relaxed)) {
+                    match test_scenario(scenario, &build, &folder) {
+                        Ok(()) => println!("[ok] {}", scenario.name),
+                        Err(e) => {
+                            failures.fetch_add(1, Ordering::Relaxed);
+                            println!("[FALLO] {}: {e}", scenario.name);
+                        }
+                    }
+                }
+            });
+        }
+    });
+    println!("Salida y capturas: {}", folder.display());
+    match failures.into_inner() {
+        0 => Ok(()),
+        n => Err(format!("fallan {n} de {} pruebas", selected.len()).into()),
+    }
+}
+
+/// Arranca en una máquina temporal, que se borra al acabar.
+fn test_scenario(scenario: &Scenario, build: &Build, folder: &Path) -> Result {
+    let file = |extension: &str| folder.join(format!("{}.{extension}", scenario.name));
+    let (iso, serial_log, png) = (file("iso"), file("log"), file("png"));
+    let disk = file("vhd");
+    let name = format!("{VM_NAME}-test-{}", scenario.name);
+    let vm = Vm {
+        name: &name,
+        folder,
+        serial_log: &serial_log,
+    };
+
+    // Restos de una prueba interrumpida.
+    if vm.exists()? {
+        if vm.is_on()? {
+            vm.power_off()?;
+            wait_off(&vm)?;
+        }
+        vm.delete()?;
+    }
+    for old in [&serial_log, &png, &disk] {
+        if old.exists() {
+            fs::remove_file(old)?;
+        }
+    }
+
+    let compare = scenario.command_line == COMPARE;
+    let command_line = if compare {
+        let lines = COMPARED.map(|line| format!("C:\\{line}"));
+        format!("ejecutar={}", lines.join(";"))
+    } else {
+        scenario.command_line.to_owned()
+    };
+    write_iso(&iso, build, &command_line)?;
+    vm.create()?;
+    let result = (|| {
+        if scenario.disk {
+            vbox::create_disk(&disk, DISK_MEGABYTES)?;
+        }
+        let disk = scenario.disk.then_some(disk.as_path());
+        vm.configure(&iso, disk, scenario.firmware)?;
+        vm.start("headless")?;
+        let output = wait_output(&vm, scenario.expected);
+        let shot = vm.screenshot(&png);
+        vm.power_off()?;
+        wait_off(&vm)?;
+        output.and(shot)
+    })();
+    let deleted = vm.delete();
+    result.and(deleted)?;
+    if compare {
+        let bytes = read(&serial_log)?;
+        compare_with_windows(&String::from_utf8_lossy(&bytes), &folder.join("windows"))?;
+    }
+    Ok(())
+}
+
+/// Ejecuta en este Windows los mismos programas y compara lo que escriben y el
+/// código con el que terminan.
+fn compare_with_windows(log: &str, folder: &Path) -> Result {
+    fs::create_dir_all(folder)?;
+    let mut differences = String::new();
+    for line in COMPARED {
+        let (name, arguments) = line.split_once(' ').unwrap_or((line, ""));
+        let output = Command::new(programs_dir().join(name))
+            .raw_arg(arguments)
+            .current_dir(folder)
+            .stdin(Stdio::null())
+            .output()?;
+        let expected = String::from_utf8_lossy(&output.stdout).replace('\r', "");
+        let code = output.status.code().unwrap_or_default() as u32;
+
+        let log = log.replace('\r', "");
+        let start = format!("> C:\\{line}\n");
+        let result = log
+            .split_once(&start)
+            .and_then(|(_, rest)| rest.split_once("[código de salida: "))
+            .and_then(|(output, rest)| Some((output, rest.split_once(']')?.0)));
+        let Some((actual, actual_code)) = result else {
+            differences += &format!("{line}: no ha terminado en mi-os\n");
+            continue;
+        };
+        // Cuando un programa falla, el núcleo de mi-os añade una explicación.
+        let failed = code >= 0x8000_0000;
+        let mut actual_lines = actual.lines();
+        for expected in expected.lines() {
+            let actual = actual_lines.next().unwrap_or("(nada)");
+            if actual != expected {
+                differences += &format!("{line}:\n  Windows: {expected}\n  mi-os:   {actual}\n");
+            }
+        }
+        if let (Some(extra), false) = (actual_lines.next(), failed) {
+            differences += &format!("{line}: en mi-os sobra «{extra}»\n");
+        }
+        if actual_code != format!("{code:#x}") {
+            differences +=
+                &format!("{line}: código {code:#x} en Windows y {actual_code} en mi-os\n");
+        }
+    }
+    if differences.is_empty() {
+        Ok(())
+    } else {
+        Err(format!("no coincide con Windows:\n{differences}").into())
+    }
+}
+
+fn wait_output(vm: &Vm, expected: &[&str]) -> Result {
+    let start = Instant::now();
+    let mut failed_at = None;
+    loop {
+        let bytes = fs::read(vm.serial_log).unwrap_or_default();
+        let output = String::from_utf8_lossy(&bytes);
+        let missing = expected.iter().find(|text| !output.contains(**text));
+        let Some(missing) = missing else {
+            return Ok(());
+        };
+        // Tras un pánico se deja un momento para que acabe de salir el mensaje.
+        if failed_at.is_none() && (output.contains("PÁNICO") || output.contains("EXCEPCIÓN")) {
+            failed_at = Some(Instant::now());
+        }
+        let crashed = vm.has_crashed()?;
+        if crashed
+            || failed_at.is_some_and(|at| at.elapsed() > Duration::from_secs(1))
+            || start.elapsed() > BOOT_TIMEOUT
+        {
+            let cause = if crashed {
+                "la CPU virtual se ha detenido; "
+            } else {
+                ""
+            };
+            return Err(format!("{cause}no aparece «{missing}». Puerto serie:\n{output}").into());
+        }
+        thread::sleep(Duration::from_millis(200));
+    }
+}

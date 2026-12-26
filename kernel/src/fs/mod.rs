@@ -1,0 +1,569 @@
+//! Sistema de archivos: la unidad `C:` y los archivos abiertos.
+
+mod ata;
+mod fat;
+
+use crate::println;
+use crate::sync::Mutex;
+use alloc::string::String;
+use alloc::vec::Vec;
+use comun::nt::{Status, file};
+use core::sync::atomic::{AtomicU64, Ordering};
+pub use fat::Entry;
+use fat::Volume;
+
+type Result<T = ()> = core::result::Result<T, Status>;
+
+const READ_ACCESS: u32 = file::READ_DATA;
+const WRITE_ACCESS: u32 = file::WRITE_DATA | file::APPEND_DATA;
+/// Permisos que se tienen en cuenta al compartir un archivo.
+const SHARED_ACCESS: u32 = READ_ACCESS | WRITE_ACCESS | file::DELETE;
+
+static FILES: Mutex<Option<Files>> = Mutex::new(None);
+
+struct Files {
+    volume: Volume,
+    /// Archivos abiertos; todos sus identificadores comparten estos datos.
+    open: Vec<Shared>,
+}
+
+struct Shared {
+    entry: Entry,
+    handles: Vec<Handle>,
+    /// Se borrará al cerrar el último identificador.
+    delete_pending: bool,
+}
+
+struct Handle {
+    id: u64,
+    access: u32,
+    share: u32,
+}
+
+/// Archivo o carpeta abiertos. Se cierra al soltarlo.
+pub struct OpenFile {
+    id: u64,
+    access: u32,
+    delete_on_close: bool,
+    pub position: Mutex<u64>,
+    pub scan: Mutex<Option<Scan>>,
+}
+
+/// Recorrido de una carpeta a medias.
+pub struct Scan {
+    entries: Vec<Entry>,
+    next: usize,
+}
+
+/// Parámetros de `NtCreateFile`.
+pub struct OpenOptions {
+    pub access: u32,
+    pub share: u32,
+    pub disposition: u32,
+    pub options: u32,
+    pub attributes: u32,
+}
+
+impl OpenOptions {
+    const fn read_only() -> Self {
+        Self {
+            access: file::GENERIC_READ,
+            share: file::SHARE_READ,
+            disposition: file::OPEN,
+            options: file::NON_DIRECTORY_FILE,
+            attributes: 0,
+        }
+    }
+}
+
+/// Monta el disco. Devuelve su capacidad en bytes.
+pub fn init() -> Result<u64> {
+    let disk = ata::Disk::detect().ok_or(Status::NO_SUCH_FILE)?;
+    let volume = Volume::mount(disk)?;
+    let capacity = volume.capacity();
+    *FILES.lock() = Some(Files {
+        volume,
+        open: Vec::new(),
+    });
+    Ok(capacity)
+}
+
+/// Vuelve a leerlo todo del disco, como al reiniciar.
+pub fn remount() -> Result {
+    let mut files = FILES.lock();
+    let old = files.take().ok_or(Status::NO_SUCH_FILE)?;
+    assert!(old.open.is_empty(), "quedan archivos abiertos");
+    let volume = Volume::mount(old.volume.unmount())?;
+    *files = Some(Files {
+        volume,
+        open: Vec::new(),
+    });
+    Ok(())
+}
+
+fn with_files<T>(action: impl FnOnce(&mut Files) -> Result<T>) -> Result<T> {
+    let mut files = FILES.lock();
+    action(files.as_mut().ok_or(Status::OBJECT_PATH_NOT_FOUND)?)
+}
+
+/// Permisos concretos a los que equivalen los genéricos.
+fn expand_access(access: u32) -> u32 {
+    let mut expanded = access;
+    if access & (file::GENERIC_READ | file::GENERIC_ALL) != 0 {
+        expanded |= file::READ_DATA | file::READ_ATTRIBUTES;
+    }
+    if access & (file::GENERIC_WRITE | file::GENERIC_ALL) != 0 {
+        expanded |= WRITE_ACCESS | file::WRITE_ATTRIBUTES;
+    }
+    if access & file::GENERIC_ALL != 0 {
+        expanded |= file::DELETE;
+    }
+    expanded
+}
+
+/// ¿Permite `share` que otro tenga abierto el archivo con estos permisos?
+fn allows(share: u32, access: u32) -> bool {
+    (access & READ_ACCESS == 0 || share & file::SHARE_READ != 0)
+        && (access & WRITE_ACCESS == 0 || share & file::SHARE_WRITE != 0)
+        && (access & file::DELETE == 0 || share & file::SHARE_DELETE != 0)
+}
+
+/// Separa una ruta de NT (`\??\C:\a\b`) en sus partes.
+fn split_path(path: &str) -> Result<(Vec<&str>, bool)> {
+    let path = path
+        .strip_prefix(r"\??\")
+        .ok_or(Status::OBJECT_PATH_NOT_FOUND)?;
+    let (drive, rest) = path
+        .split_at_checked(2)
+        .ok_or(Status::OBJECT_NAME_INVALID)?;
+    if !drive.eq_ignore_ascii_case("C:") {
+        return Err(Status::OBJECT_PATH_NOT_FOUND);
+    }
+    let rest = rest.strip_prefix('\\').ok_or(Status::OBJECT_NAME_INVALID)?;
+    let (rest, needs_directory) = match rest.strip_suffix('\\') {
+        Some(rest) => (rest, true),
+        None => (rest, rest.is_empty()),
+    };
+    if rest.is_empty() {
+        return Ok((Vec::new(), true));
+    }
+    let parts: Vec<&str> = rest.split('\\').collect();
+    // Los puntos ya los ha resuelto `ntdll`.
+    if parts.iter().any(|part| matches!(*part, "" | "." | "..")) {
+        return Err(Status::OBJECT_NAME_INVALID);
+    }
+    Ok((parts, needs_directory))
+}
+
+impl Files {
+    /// Datos al día de un archivo, si está abierto.
+    fn shared(&mut self, id: u64) -> Result<&mut Shared> {
+        let mut open = self.open.iter_mut();
+        open.find(|shared| shared.handles.iter().any(|h| h.id == id))
+            .ok_or(Status::INVALID_HANDLE)
+    }
+
+    /// Devuelve el identificador interno y qué ha pasado: abierto, creado…
+    fn open(&mut self, path: &str, access: u32, request: &OpenOptions) -> Result<(u64, u64)> {
+        let (parts, slash) = split_path(path)?;
+        let wants_directory = request.options & file::DIRECTORY_FILE != 0;
+        if wants_directory && request.options & file::NON_DIRECTORY_FILE != 0 {
+            return Err(Status::INVALID_PARAMETER);
+        }
+        let delete = request.options & file::DELETE_ON_CLOSE != 0;
+        if delete && access & file::DELETE == 0 {
+            return Err(Status::INVALID_PARAMETER);
+        }
+
+        let mut parent = self.volume.root();
+        let mut existing = Some(parent.clone());
+        for (index, name) in parts.iter().enumerate() {
+            parent = match existing {
+                Some(entry) if entry.is_directory() => entry,
+                _ => return Err(Status::OBJECT_PATH_NOT_FOUND),
+            };
+            // Lo que se creara en una carpeta que se va a borrar se perdería.
+            let mut open = self.open.iter();
+            if open.any(|s| s.delete_pending && s.entry.location == parent.location) {
+                return Err(Status::DELETE_PENDING);
+            }
+            existing = self.volume.find(&parent, name)?;
+            if existing.is_none() && index + 1 < parts.len() {
+                return Err(Status::OBJECT_PATH_NOT_FOUND);
+            }
+        }
+
+        let Some(entry) = existing else {
+            return match request.disposition {
+                file::OPEN | file::OVERWRITE => Err(Status::OBJECT_NAME_NOT_FOUND),
+                _ if slash && !wants_directory => Err(Status::OBJECT_NAME_INVALID),
+                _ => {
+                    let kind = if wants_directory {
+                        fat::DIRECTORY
+                    } else {
+                        fat::ARCHIVE
+                    };
+                    let read_only = request.attributes as u8 & fat::READ_ONLY;
+                    let name = parts[parts.len() - 1];
+                    let entry = self.volume.create(&parent, name, kind | read_only)?;
+                    Ok((self.register(entry, access, request), file::CREATED))
+                }
+            };
+        };
+
+        // Si ya está abierto, la copia de memoria es la que vale.
+        let position = self
+            .open
+            .iter()
+            .position(|s| s.entry.location == entry.location);
+        if let Some(shared) = position.map(|i| &self.open[i]) {
+            if shared.delete_pending {
+                return Err(Status::DELETE_PENDING);
+            }
+            // Quien solo mira los atributos no estorba a nadie.
+            let compatible = |h: &Handle| {
+                access & SHARED_ACCESS == 0
+                    || h.access & SHARED_ACCESS == 0
+                    || allows(h.share, access) && allows(request.share, h.access)
+            };
+            if !shared.handles.iter().all(compatible) {
+                return Err(Status::SHARING_VIOLATION);
+            }
+        }
+        if request.disposition == file::CREATE {
+            return Err(Status::OBJECT_NAME_COLLISION);
+        }
+        if entry.is_directory() {
+            if request.options & file::NON_DIRECTORY_FILE != 0 {
+                return Err(Status::FILE_IS_A_DIRECTORY);
+            }
+            if !matches!(request.disposition, file::OPEN | file::OPEN_IF) {
+                return Err(Status::OBJECT_NAME_COLLISION);
+            }
+        } else if wants_directory || slash {
+            return Err(Status::NOT_A_DIRECTORY);
+        }
+        let read_only = entry.attributes & fat::READ_ONLY != 0;
+        let truncate = !matches!(request.disposition, file::OPEN | file::OPEN_IF);
+        if read_only && !entry.is_directory() && (access & WRITE_ACCESS != 0 || truncate) {
+            return Err(Status::ACCESS_DENIED);
+        }
+        if read_only && delete {
+            return Err(Status::CANNOT_DELETE);
+        }
+
+        let mut entry = entry;
+        if truncate {
+            self.volume.set_size(&mut entry, 0, 0)?;
+            if let Some(index) = position {
+                self.open[index].entry = entry.clone();
+            }
+        }
+        let id = self.register(entry, access, request);
+        let information = match request.disposition {
+            file::SUPERSEDE => file::SUPERSEDED,
+            _ if truncate => file::OVERWRITTEN,
+            _ => file::OPENED,
+        };
+        Ok((id, information))
+    }
+
+    fn register(&mut self, entry: Entry, access: u32, request: &OpenOptions) -> u64 {
+        static NEXT_ID: AtomicU64 = AtomicU64::new(1);
+        let id = NEXT_ID.fetch_add(1, Ordering::Relaxed);
+        let handle = Handle {
+            id,
+            access,
+            share: request.share,
+        };
+        let location = entry.location;
+        match self.open.iter_mut().find(|s| s.entry.location == location) {
+            Some(shared) => shared.handles.push(handle),
+            None => self.open.push(Shared {
+                entry,
+                handles: alloc::vec![handle],
+                delete_pending: false,
+            }),
+        }
+        id
+    }
+
+    fn remove(&mut self, entry: &Entry) -> Result {
+        // Entre que se marcó y ahora ha podido dejar de estar vacía.
+        if Volume::is_root(entry) || entry.is_directory() && !self.volume.is_empty(entry)? {
+            return Err(Status::DIRECTORY_NOT_EMPTY);
+        }
+        self.volume.remove(entry)
+    }
+
+    fn close(&mut self, id: u64, delete: bool) {
+        let Ok(shared) = self.shared(id) else {
+            return;
+        };
+        shared.delete_pending |= delete;
+        shared.handles.retain(|h| h.id != id);
+        if shared.handles.is_empty() {
+            let location = shared.entry.location;
+            let index = self.open.iter().position(|s| s.entry.location == location);
+            let shared = self.open.swap_remove(index.expect("se acaba de encontrar"));
+            let result = if shared.delete_pending {
+                self.remove(&shared.entry)
+            } else {
+                Ok(())
+            };
+            if let Err(error) = result.and_then(|()| self.volume.flush()) {
+                println!("C: error {:#x} al cerrar {}", error.0, shared.entry.name);
+            }
+        }
+    }
+}
+
+/// Abre un archivo. El número indica qué ha pasado: abierto, creado…
+pub fn open(path: &str, options: &OpenOptions) -> Result<(OpenFile, u64)> {
+    let access = expand_access(options.access);
+    let (id, information) = with_files(|files| files.open(path, access, options))?;
+    let opened = OpenFile {
+        id,
+        access,
+        delete_on_close: options.options & file::DELETE_ON_CLOSE != 0,
+        position: Mutex::new(0),
+        scan: Mutex::new(None),
+    };
+    Ok((opened, information))
+}
+
+impl OpenFile {
+    /// Datos al día del archivo.
+    pub fn entry(&self) -> Result<Entry> {
+        with_files(|files| Ok(files.shared(self.id)?.entry.clone()))
+    }
+
+    pub fn is_delete_pending(&self) -> Result<bool> {
+        with_files(|files| Ok(files.shared(self.id)?.delete_pending))
+    }
+
+    fn require(&self, access: u32) -> Result {
+        if self.access & access != 0 {
+            Ok(())
+        } else {
+            Err(Status::ACCESS_DENIED)
+        }
+    }
+
+    pub fn read(&self, offset: u64, buffer: &mut [u8]) -> Result<usize> {
+        self.require(READ_ACCESS)?;
+        with_files(|files| {
+            let entry = files.shared(self.id)?.entry.clone();
+            if entry.is_directory() {
+                return Err(Status::INVALID_PARAMETER);
+            }
+            files.volume.read(&entry, offset, buffer)
+        })
+    }
+
+    /// Escribe en `offset`, o al final si es `None`. Devuelve dónde ha escrito.
+    pub fn write(&self, offset: Option<u64>, data: &[u8]) -> Result<u64> {
+        self.require(WRITE_ACCESS)?;
+        // Con solo permiso para añadir, la posición pedida no cuenta.
+        let append = self.access & file::WRITE_DATA == 0;
+        self.modify(|volume, entry| {
+            let offset = match offset {
+                Some(offset) if !append => offset,
+                _ => entry.size as u64,
+            };
+            volume.write(entry, offset, data)?;
+            Ok(offset)
+        })
+    }
+
+    pub fn set_size(&self, size: u64) -> Result {
+        self.require(file::WRITE_DATA)?;
+        self.modify(|volume, entry| volume.set_size(entry, size, size))
+    }
+
+    fn modify<T>(&self, action: impl FnOnce(&mut Volume, &mut Entry) -> Result<T>) -> Result<T> {
+        with_files(|files| {
+            let mut entry = files.shared(self.id)?.entry.clone();
+            if entry.is_directory() {
+                return Err(Status::INVALID_PARAMETER);
+            }
+            let result = action(&mut files.volume, &mut entry);
+            files.shared(self.id)?.entry = entry;
+            result
+        })
+    }
+
+    /// Cambia los atributos y las fechas; un cero deja el valor que hubiera.
+    pub fn set_basic(&self, attributes: u32, created: i64, modified: i64) -> Result {
+        const SETTABLE: u32 = 0x27; // solo lectura, oculto, sistema y archivo
+        self.require(file::WRITE_ATTRIBUTES)?;
+        with_files(|files| {
+            let mut entry = files.shared(self.id)?.entry.clone();
+            if attributes != 0 {
+                entry.attributes =
+                    (attributes & SETTABLE) as u8 | entry.attributes & fat::DIRECTORY;
+            }
+            if created > 0 {
+                entry.created = created;
+            }
+            if modified > 0 {
+                entry.modified = modified;
+            }
+            files.volume.update(&entry)?;
+            files.shared(self.id)?.entry = entry;
+            Ok(())
+        })
+    }
+
+    /// Marca el archivo para borrarlo al cerrarse, o lo desmarca.
+    pub fn set_delete(&self, delete: bool) -> Result {
+        self.require(file::DELETE)?;
+        with_files(|files| {
+            let entry = files.shared(self.id)?.entry.clone();
+            if delete {
+                if Volume::is_root(&entry) || entry.attributes & fat::READ_ONLY != 0 {
+                    return Err(Status::CANNOT_DELETE);
+                }
+                if entry.is_directory() && !files.volume.is_empty(&entry)? {
+                    return Err(Status::DIRECTORY_NOT_EMPTY);
+                }
+            }
+            files.shared(self.id)?.delete_pending = delete;
+            Ok(())
+        })
+    }
+
+    /// Siguiente entrada de la carpeta. El patrón solo cuenta al empezar.
+    pub fn next_entry(&self, pattern: Option<&str>, restart: bool) -> Result<Entry> {
+        let mut scan = self.scan.lock();
+        let first = restart || scan.is_none();
+        if first {
+            let mut entries = with_files(|files| {
+                let directory = files.shared(self.id)?.entry.clone();
+                if !directory.is_directory() {
+                    return Err(Status::INVALID_PARAMETER);
+                }
+                files.volume.list(&directory)
+            })?;
+            if let Some(pattern) = pattern {
+                let pattern: Vec<char> = pattern.chars().collect();
+                entries.retain(|entry| {
+                    let name: Vec<char> = entry.name.chars().collect();
+                    matches(&pattern, &name)
+                });
+            }
+            *scan = Some(Scan { entries, next: 0 });
+        }
+        let scan = scan.as_mut().expect("se acaba de crear");
+        let entry = scan.entries.get(scan.next).cloned();
+        scan.next += 1;
+        entry.ok_or(if first {
+            Status::NO_SUCH_FILE
+        } else {
+            Status::NO_MORE_FILES
+        })
+    }
+}
+
+impl Drop for OpenFile {
+    fn drop(&mut self) {
+        let _ = with_files(|files| {
+            files.close(self.id, self.delete_on_close);
+            Ok(())
+        });
+    }
+}
+
+/// Compara un nombre con un patrón con `*` y `?`, sin distinguir mayúsculas.
+fn matches(pattern: &[char], name: &[char]) -> bool {
+    let same = |a: char, b: char| a == b || a.to_uppercase().eq(b.to_uppercase());
+    // Tras un fallo se vuelve al último `*` y se le da un carácter más.
+    let (mut p, mut n) = (0, 0);
+    let mut retry: Option<(usize, usize)> = None;
+    while n < name.len() {
+        if pattern.get(p) == Some(&'*') {
+            retry = Some((p, n));
+            p += 1;
+        } else if pattern
+            .get(p)
+            .is_some_and(|&c| c == '?' || same(c, name[n]))
+        {
+            (p, n) = (p + 1, n + 1);
+        } else if let Some((star, start)) = retry {
+            retry = Some((star, start + 1));
+            (p, n) = (star + 1, start + 1);
+        } else {
+            return false;
+        }
+    }
+    pattern[p..].iter().all(|&c| c == '*')
+}
+
+/// Lee un archivo entero.
+pub fn read_file(path: &str) -> Result<Vec<u8>> {
+    const MAX_SIZE: u32 = 64 << 20;
+    let (opened, _) = open(&alloc::format!(r"\??\{path}"), &OpenOptions::read_only())?;
+    let size = opened.entry()?.size;
+    if size > MAX_SIZE {
+        return Err(Status::NO_MEMORY);
+    }
+    let mut data = Vec::new();
+    data.try_reserve_exact(size as usize)
+        .map_err(|_| Status::NO_MEMORY)?;
+    data.resize(size as usize, 0);
+    opened.read(0, &mut data)?;
+    Ok(data)
+}
+
+/// Copia al disco los archivos que vienen en la ISO, si han cambiado. Devuelve
+/// cuántos ha escrito.
+pub fn install(files: impl Iterator<Item = (&'static str, &'static [u8])>) -> Result<usize> {
+    let mut written = 0;
+    for (path, data) in files {
+        if read_file(path).is_ok_and(|current| current == data) {
+            continue;
+        }
+        let nt_path = alloc::format!(r"\??\{path}");
+        for (at, _) in path.match_indices('\\').skip(1) {
+            open(
+                &alloc::format!(r"\??\{}", &path[..at]),
+                &OpenOptions {
+                    access: file::READ_ATTRIBUTES,
+                    share: file::SHARE_READ | file::SHARE_WRITE,
+                    disposition: file::OPEN_IF,
+                    options: file::DIRECTORY_FILE,
+                    attributes: 0,
+                },
+            )?;
+        }
+        let options = OpenOptions {
+            access: file::GENERIC_WRITE,
+            share: 0,
+            disposition: file::OVERWRITE_IF,
+            options: file::NON_DIRECTORY_FILE,
+            attributes: 0,
+        };
+        open(&nt_path, &options)?.0.write(Some(0), data)?;
+        written += 1;
+    }
+    Ok(written)
+}
+
+/// Grupos libres del volumen, para las pruebas.
+pub fn free_clusters() -> Result<u32> {
+    with_files(|files| files.volume.free_clusters())
+}
+
+/// Nombres de una carpeta, para las pruebas.
+pub fn names(path: &str) -> Result<Vec<String>> {
+    let options = OpenOptions {
+        options: file::DIRECTORY_FILE,
+        ..OpenOptions::read_only()
+    };
+    let (directory, _) = open(&alloc::format!(r"\??\{path}"), &options)?;
+    let mut names = Vec::new();
+    while let Ok(entry) = directory.next_entry(None, false) {
+        names.push(entry.name);
+    }
+    Ok(names)
+}
