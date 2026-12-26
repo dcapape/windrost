@@ -44,6 +44,7 @@ mod thread;
 mod time;
 mod volume;
 mod waiter;
+mod zone;
 
 use comun::nt::Status;
 

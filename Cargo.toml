@@ -22,6 +22,7 @@ members = [
     "usuario/secur32",
     "usuario/shell32",
     "usuario/shutdown",
+    "usuario/tzutil",
     "usuario/user32",
     "usuario/uxtheme",
     "usuario/version",
