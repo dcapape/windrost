@@ -141,6 +141,18 @@ dependencies = [
 ]
 
 [[package]]
+name = "compcol"
+version = "0.7.9"
+source = "registry+https://github.com/rust-lang/crates.io-index"
+checksum = "fbe9a1760292869e621e78fe025e3588acfbf29b2947758aacd2eb31cc179dd3"
+
+[[package]]
+name = "compcol"
+version = "0.8.3"
+source = "registry+https://github.com/rust-lang/crates.io-index"
+checksum = "bbbbf6bd3532a52d89b1247fce23780714c161dbd6adbaca6760517e1d61bafc"
+
+[[package]]
 name = "comun"
 version = "0.1.0"
 
@@ -714,6 +726,26 @@ dependencies = [
 ]
 
 [[package]]
+name = "purecrypto"
+version = "0.10.9"
+source = "registry+https://github.com/rust-lang/crates.io-index"
+checksum = "b731129add2ff5c383543ad98bbd081c58c71df3debb0bfa3ca8e27b7ffa5102"
+dependencies = [
+ "compcol 0.8.3",
+]
+
+[[package]]
+name = "puressh"
+version = "0.2.10"
+source = "registry+https://github.com/rust-lang/crates.io-index"
+checksum = "7c145b4dc74a9d0c671b7c6f2e5d5ed10b510eb3e026230b79b39dfbe0ad839f"
+dependencies = [
+ "compcol 0.7.9",
+ "libc",
+ "purecrypto",
+]
+
+[[package]]
 name = "quote"
 version = "1.0.47"
 source = "registry+https://github.com/rust-lang/crates.io-index"
@@ -848,6 +880,13 @@ dependencies = [
  "ring",
  "rustls-pki-types",
  "untrusted",
+]
+
+[[package]]
+name = "scp"
+version = "0.1.0"
+dependencies = [
+ "puressh",
 ]
 
 [[package]]
