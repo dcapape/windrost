@@ -10,7 +10,7 @@ const LESS: i32 = 1;
 const EQUAL: i32 = 2;
 const GREATER: i32 = 3;
 
-fn upper(c: u16) -> u16 {
+pub fn upper(c: u16) -> u16 {
     change(c, |c| c.to_uppercase())
 }
 

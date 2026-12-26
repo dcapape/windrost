@@ -82,6 +82,21 @@ seguridad, y `shell32.dll` no abre documentos ni programas.
 firmas, fechas, uso y nombre. No sabe si se han revocado, y lo dice a quien lo pregunta.
 Tampoco puede enseñar la lista de raíces: el almacén `ROOT` no se abre.
 
+## Registro
+
+Los programas pueden leer y escribir en `HKEY_LOCAL_MACHINE`, `HKEY_CURRENT_USER`,
+`HKEY_CLASSES_ROOT` y `HKEY_USERS`. Lo que escribe uno lo ven los demás en el acto, y se
+conserva entre arranques. Al principio está vacío, salvo las claves `Software` y
+`Software\Classes`, que los programas dan por hechas.
+
+Se guarda en `C:\Windows\System32\config`, en `registro.0` o `registro.1`: es un diario, y
+si una escritura se corta a medias solo se pierde ese cambio. Para vaciarlo, borra esos
+archivos sin ningún programa abierto. `usuario/kernel32/src/registry/store.rs` explica el
+formato.
+
+No hay permisos por clave, enlaces entre claves, `HKEY_CURRENT_CONFIG` ni datos de
+rendimiento, y la vista de 32 bits es la misma que la de 64.
+
 ## Ventanas
 
 La consola queda al fondo y las ventanas se abren encima. Para ver una de prueba:
@@ -243,6 +258,7 @@ Sin las herramientas de C++ de Visual Studio, Rust necesita el entorno GNU:
   `gdi32.dll` y `msimg32.dll` (dibujo) y `gestor.exe`, con el `lanzador.exe` que usa para
   las órdenes. `scp/` compila el de `puressh`, y `shutdown/` es también `halt`, `poweroff` y
   `reboot`.
+  - `kernel32/src/registry/`: el registro, del que el núcleo no sabe nada.
 - `programas/` y `ejemplos/`: programas de prueba; los segundos, enlazados como
   cualquier programa de Rust. `cargo xtask test comparar` los ejecuta en Windows y en
   mi-os, y exige la misma salida y el mismo código. Para el dibujo compara cada píxel.

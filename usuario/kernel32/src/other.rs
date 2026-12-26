@@ -97,26 +97,6 @@ pub unsafe extern "system" fn GetUserProfileDirectoryW(
     unsafe { copy_sized(&path.encode_utf16().collect::<Vec<_>>(), buffer, size) }
 }
 
-/// No hay registro: todas las claves faltan. Estas funciones devuelven el error.
-macro_rules! empty_registry {
-    ($($name:ident)*) => { $(
-        #[unsafe(no_mangle)]
-        pub extern "system" fn $name() -> u32 {
-            error::FILE_NOT_FOUND
-        }
-    )* };
-}
-
-empty_registry! {
-    RegOpenKeyA RegOpenKeyW RegOpenKeyExA RegOpenKeyExW RegQueryValueExA RegQueryValueExW
-    RegGetValueA RegGetValueW RegEnumKeyExA RegEnumKeyExW RegEnumValueA RegEnumValueW
-}
-
-#[unsafe(no_mangle)]
-pub extern "system" fn RegCloseKey(_key: u64) -> u32 {
-    0
-}
-
 /// Listas de procesos y módulos, avisos de cambios y temporizadores.
 macro_rules! unsupported {
     ($($name:ident)*) => { $(
