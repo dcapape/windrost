@@ -32,8 +32,8 @@ VirtualBox (Archivo > Herramientas > Medios).
 
 Los `.exe` de consola de 64 bits cuyas funciones estén en las DLL de mi-os:
 `ntdll.dll`, `kernel32.dll`, `msvcrt.dll`, `ws2_32.dll` y las que estas sustituyen.
-Entre ellos están los programas corrientes de Rust y, de las apps del gestor, ripgrep.
-Si falta una DLL o una función, la pantalla dice cuál es.
+Entre ellos están los programas corrientes de Rust y, de las apps del gestor, ripgrep
+y otras diez (ver más abajo). Si falta una DLL o una función, la pantalla dice cuál es.
 
 ## Gestor de aplicaciones
 
@@ -61,12 +61,22 @@ Mientras mi-os no tenga intérprete de comandos, se usa con
 - **Instalar no es ejecutar**: muchas piden todavía DLL o funciones que mi-os no tiene.
   Al instalarlas, el gestor dice cuáles. A veces funcionan igualmente, porque no llegan
   a usarlas.
-- GitHub admite 60 consultas por hora sin cuenta, y cada instalación gasta una.
-  `novedades` no gasta ninguna.
+- GitHub admite 60 consultas por hora sin cuenta. Cada versión se consulta una sola vez:
+  el gestor guarda la respuesta en `C:\Apps\versiones.txt`. `novedades` no gasta ninguna.
+- Si una instalación o actualización se corta, la versión anterior sigue intacta.
 
 `cargo xtask apps [nombre]...` instala y usa cada app en una máquina temporal, según
 `usuario/gestor/pruebas.txt`, y dice cuáles funcionan. De los editores y demás
 programas interactivos guarda una captura en `target/apps`, que hay que mirar.
+
+De las 44 probadas, a 26 de diciembre de 2026:
+
+- Hacen su trabajo: ripgrep, grep, findutils, sed, sd, diffutils, difftastic, hexyl, xan,
+  choose y turso.
+- Arrancan y muestran su ayuda o su versión, sin más pruebas: viu, skim, wasmi, trippy y
+  resvg.
+- Las demás aún no arrancan. Sobre todo les faltan `combase.dll`, `shell32.dll`, las
+  excepciones de C++ de `VCRUNTIME140.dll` y los puertos de E/S (`CreateIoCompletionPort`).
 
 También funciona en Windows, con la variable `GESTOR_CARPETA` para elegir dónde
 instala.
@@ -93,7 +103,7 @@ exactas: nada cambia sin pedirlo. Para usar una biblioteca nueva hay que fijarla
 ```powershell
 winget install Rustlang.Rustup
 winget install Oracle.VirtualBox
-git clone --depth 1 --branch v11.x-binary https://github.com/limine-bootloader/limine.git third_party/limine
+cargo xtask componentes preparar     # baja Limine, el arrancador
 ```
 
 Sin las herramientas de C++ de Visual Studio, Rust necesita el entorno GNU:

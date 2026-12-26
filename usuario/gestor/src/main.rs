@@ -200,17 +200,23 @@ struct Asset {
 fn release(client: &Client, app: &App, version: Option<&str>) -> Result<Release> {
     app.program
         .map_err(|reason| alloc::format!("{} no se puede instalar: {reason}", app.id))?;
-    let which = match version {
+    // La última se averigua sin gastar consultas, y lo que GitHub ya dijo de una
+    // versión no hace falta volver a preguntarlo.
+    let version = match version {
         Some(version) => {
             let valid = |c: char| c.is_ascii_alphanumeric() || "._-+".contains(c);
             if version.is_empty() || !version.chars().all(valid) {
                 return Err("versión no válida".into());
             }
-            alloc::format!("tags/{version}")
+            version.to_string()
         }
-        None => "latest".into(),
+        None => client.latest(app.repository)?,
     };
-    let text = client.query(&alloc::format!("repos/{}/releases/{which}", app.repository))?;
+    if let Some(known) = store::remembered(app, &version) {
+        return Ok(known);
+    }
+    let path = alloc::format!("repos/{}/releases/tags/{version}", app.repository);
+    let text = client.query(&path)?;
     let json = Json::parse(&text).ok_or("GitHub ha dado una respuesta que no se entiende")?;
     let field = |json: &Json, name: &str| json.get(name).and_then(Json::text).map(str::to_string);
     let version = field(&json, "tag_name").ok_or("la versión no tiene nombre")?;
@@ -222,7 +228,7 @@ fn release(client: &Client, app: &App, version: Option<&str>) -> Result<Release>
     })?;
     let chosen = &assets[chosen];
     let hash = field(chosen, "digest");
-    Ok(Release {
+    let release = Release {
         version,
         date: field(&json, "published_at").unwrap_or_default(),
         asset: Asset {
@@ -231,7 +237,9 @@ fn release(client: &Client, app: &App, version: Option<&str>) -> Result<Release>
             size: chosen.get("size").and_then(Json::number).unwrap_or(0.0) as usize,
             hash: hash.and_then(|hash| hash.strip_prefix("sha256:").map(str::to_string)),
         },
-    })
+    };
+    store::remember(app, &release)?;
+    Ok(release)
 }
 
 fn megabytes(size: usize) -> String {
@@ -279,7 +287,13 @@ fn install(client: &Client, app: &App, version: Option<&str>) -> Result<Installe
             return Ok(installed);
         }
     }
-    put(client, app, &release(client, app, version)?)
+    let release = release(client, app, version)?;
+    let result = put(client, app, &release);
+    if result.is_err() {
+        // Quizá el autor ha cambiado el archivo: la próxima vez se pregunta de nuevo.
+        store::forget(app, &release.version)?;
+    }
+    result
 }
 
 /// Baja y coloca una versión. Lo que hubiera antes no se toca hasta tenerlo todo

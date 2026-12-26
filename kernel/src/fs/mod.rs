@@ -588,7 +588,7 @@ fn matches(pattern: &[char], name: &[char]) -> bool {
 
 /// Lee un archivo entero.
 pub fn read_file(path: &str) -> Result<Vec<u8>> {
-    const MAX_SIZE: u32 = 64 << 20;
+    const MAX_SIZE: u32 = 256 << 20;
     let (opened, _) = open(&alloc::format!(r"\??\{path}"), &OpenOptions::read_only())?;
     let size = opened.entry()?.size;
     if size > MAX_SIZE {

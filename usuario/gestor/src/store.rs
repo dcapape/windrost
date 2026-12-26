@@ -2,10 +2,13 @@
 //! último: sin ella, la instalación no llegó a terminar.
 
 use crate::catalog::App;
-use crate::{Result, system};
+use crate::{Asset, Release, Result, system};
 use alloc::string::{String, ToString};
+use alloc::vec::Vec;
 
 const RECORD: &str = "gestor.txt";
+/// Lo que GitHub ha dicho de cada versión, para no gastar otra consulta.
+const VERSIONS: &str = "versiones.txt";
 
 pub struct Installed {
     pub version: String,
@@ -75,4 +78,72 @@ pub fn remove(app: &App) -> Result {
         system::delete_file(&record)?;
     }
     system::delete_folder(&folder)
+}
+
+fn versions() -> String {
+    let path = alloc::format!("{}\\{VERSIONS}", root());
+    let data = match system::exists(&path) {
+        true => system::read(&path).unwrap_or_default(),
+        false => Vec::new(),
+    };
+    String::from_utf8(data).unwrap_or_default()
+}
+
+/// Principio de la línea de una versión.
+fn key(app: &App, version: &str) -> String {
+    alloc::format!("{}|{version}|", app.repository)
+}
+
+pub fn remembered(app: &App, version: &str) -> Option<Release> {
+    let (text, key) = (versions(), key(app, version));
+    let line = text.lines().find_map(|line| line.strip_prefix(&key))?;
+    let [date, name, size, hash, url] = line.splitn(5, '|').collect::<Vec<_>>()[..] else {
+        return None;
+    };
+    // El catálogo puede pedir ahora otro archivo.
+    crate::catalog::choose(app, [name].into_iter())?;
+    Some(Release {
+        version: version.to_string(),
+        date: date.to_string(),
+        asset: Asset {
+            name: name.to_string(),
+            url: url.to_string(),
+            size: size.parse().ok()?,
+            hash: (!hash.is_empty()).then(|| hash.to_string()),
+        },
+    })
+}
+
+pub fn forget(app: &App, version: &str) -> Result {
+    let (text, key) = (versions(), key(app, version));
+    let others = text.lines().filter(|line| !line.starts_with(&key));
+    let others: String = others.map(|line| alloc::format!("{line}\r\n")).collect();
+    match others.len() == text.len() {
+        true => Ok(()),
+        false => system::write(&alloc::format!("{}\\{VERSIONS}", root()), others.as_bytes()),
+    }
+}
+
+pub fn remember(app: &App, release: &Release) -> Result {
+    let Release {
+        version,
+        date,
+        asset,
+    } = release;
+    let hash = asset.hash.as_deref().unwrap_or_default();
+    let fields = [version, date, &asset.name, hash, &asset.url];
+    if fields.iter().any(|field| field.contains(['|', '\r', '\n'])) {
+        return Ok(());
+    }
+    forget(app, version)?;
+    system::create_folder(&root())?;
+    let line = alloc::format!(
+        "{}{date}|{}|{}|{hash}|{}\r\n",
+        key(app, version),
+        asset.name,
+        asset.size,
+        asset.url
+    );
+    let path = alloc::format!("{}\\{VERSIONS}", root());
+    system::write(&path, (versions() + &line).as_bytes())
 }

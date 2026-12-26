@@ -273,7 +273,7 @@ fn run_installed(program: &str, arguments: &[&str]) -> Result {
 fn write_iso(iso: &Path, build: &Build, command_line: &str) -> Result {
     let limine = root().join("third_party/limine");
     if !limine.exists() {
-        return Err("falta Limine en third_party/limine (ver README.md)".into());
+        return Err("falta Limine: ejecuta «cargo xtask componentes preparar»".into());
     }
     let mut config = String::from_utf8(read(&root().join("limine.conf"))?)?;
     let mut image = iso::Iso::new();

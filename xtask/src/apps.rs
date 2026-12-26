@@ -2,10 +2,11 @@
 //! dice cuáles funcionan.
 
 use crate::{
-    BOOT_TIMEOUT, Build, MEMORY_MEGABYTES, PROGRAMS_DONE, Result, Scenario, build_all, read, root,
-    run_temporary, vbox::Firmware, vbox::Vm,
+    BOOT_TIMEOUT, Build, Installed, MEMORY_MEGABYTES, PROGRAMS_DONE, Result, Scenario, build_all,
+    programs_dir, read, root, run_temporary, vbox::Firmware, vbox::Vm,
 };
 use std::path::Path;
+use std::process::Command;
 use std::sync::Mutex;
 use std::sync::atomic::{AtomicUsize, Ordering};
 use std::time::{Duration, Instant};
@@ -75,6 +76,15 @@ fn last_output<'a>(log: &'a str, app: &App) -> Option<&'a str> {
     )
 }
 
+/// La app ha arrancado y ha acabado por su cuenta. El texto buscado también podría
+/// aparecer en un mensaje de error.
+fn has_worked(output: &str) -> bool {
+    let code = output
+        .rsplit_once("[código de salida: 0x")
+        .and_then(|(_, rest)| u32::from_str_radix(rest.split_once(']')?.0, 16).ok());
+    code.is_some_and(|code| code < 0x100) && !output.contains("Error: no se puede ejecutar")
+}
+
 /// Con la máquina encendida, espera el resultado.
 fn watch(vm: &Vm, app: &App) -> Result {
     let start = Instant::now();
@@ -96,7 +106,7 @@ fn watch(vm: &Vm, app: &App) -> Result {
             }
         } else if done {
             return match last_output(&log, app) {
-                Some(output) if output.contains(&app.expected) => Ok(()),
+                Some(output) if has_worked(output) && output.contains(&app.expected) => Ok(()),
                 _ => Err(reason(&log).into()),
             };
         }
@@ -140,6 +150,27 @@ fn try_app(app: &App, build: &Build, folder: &Path) -> Result {
     })
 }
 
+/// GitHub admite pocas consultas, y las máquinas temporales lo olvidan todo. Las hace
+/// aquí el mismo gestor, que las guarda, y cada máquina recibe el resultado.
+fn ask_versions(apps: &[App], folder: &Path) -> Result<Installed> {
+    let folder = folder.join("consultas");
+    fs::create_dir_all(&folder)?;
+    for app in apps {
+        let output = Command::new(programs_dir().join("gestor.exe"))
+            .args(["info", &app.id])
+            .env("GESTOR_CARPETA", &folder)
+            .output()?;
+        if !output.status.success() {
+            let text = String::from_utf8_lossy(&output.stdout);
+            println!("{}: {}", app.id, text.lines().last().unwrap_or_default());
+        }
+    }
+    Ok(Installed {
+        data: fs::read(folder.join("versiones.txt")).unwrap_or_default(),
+        destination: r"C:\Apps\versiones.txt".into(),
+    })
+}
+
 pub fn run(names: &[&str]) -> Result {
     let mut apps = apps()?;
     if let Some(unknown) = names
@@ -150,9 +181,10 @@ pub fn run(names: &[&str]) -> Result {
     }
     apps.retain(|app| names.is_empty() || names.contains(&app.id.as_str()));
 
-    let build = build_all()?;
+    let mut build = build_all()?;
     let folder = root().join("target/apps");
     fs::create_dir_all(&folder)?;
+    build.files.push(ask_versions(&apps, &folder)?);
     let next = AtomicUsize::new(0);
     let failed = Mutex::new(Vec::new());
     thread::scope(|s| {

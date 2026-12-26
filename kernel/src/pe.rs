@@ -20,7 +20,7 @@ const DIRECTORY_RELOCATIONS: usize = 5;
 const RELOCATION_PADDING: u16 = 0;
 const RELOCATION_64_BITS: u16 = 10;
 
-const MAX_IMAGE_SIZE: usize = 64 << 20;
+const MAX_IMAGE_SIZE: usize = 256 << 20;
 
 type Result<T = ()> = core::result::Result<T, Status>;
 const INVALID: Status = Status::INVALID_IMAGE_FORMAT;

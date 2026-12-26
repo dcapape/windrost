@@ -29,6 +29,7 @@ Uso: cargo xtask componentes [orden]
 
   (sin orden)   regenera COMPONENTES.md con todo lo que se usa
   comprobar     falla si COMPONENTES.md no está al día
+  preparar      baja la versión de Limine del inventario, si no está ya
   novedades     muestra qué componentes tienen una versión nueva
   actualizar [nombre [versión]]
                 cambia ese componente, pasa todas las pruebas y, si alguna falla,
@@ -43,6 +44,7 @@ pub fn run(args: &[&str]) -> Result {
             Ok(())
         }
         ["comprobar"] => check(),
+        ["preparar"] => prepare(),
         ["novedades"] => news(),
         ["actualizar"] => update_compatible(),
         ["actualizar", name] => update(name, None),
@@ -263,7 +265,10 @@ pub fn check() -> Result {
     let limine = tool("limine")?;
     if !limine_is(&root().join("third_party/limine"), &limine.version)? {
         let version = limine.version;
-        return Err(format!("third_party/limine no es la versión {version} del inventario").into());
+        return Err(format!(
+            "third_party/limine no es la {version}: ejecuta «cargo xtask componentes preparar»"
+        )
+        .into());
     }
     let rust = output(Command::new("rustc").arg("--version"))?;
     let installed = rust.split(' ').nth(1).unwrap_or_default();
@@ -588,20 +593,56 @@ fn update_compatible() -> Result {
     })
 }
 
-fn update_limine(version: &str) -> Result {
-    let valid = |c: char| c.is_ascii_digit() || c == '.';
-    if version.is_empty() || !version.chars().all(valid) {
-        return Err("versión de Limine no válida".into());
+/// Pone en `third_party` la versión de Limine del inventario, si no está ya.
+fn prepare() -> Result {
+    let version = tool("limine")?.version;
+    let folder = root().join("third_party/limine");
+    if folder.join(LIMINE_FILES[0]).exists() && limine_is(&folder, &version)? {
+        println!("limine: ya está la {version}");
+        return Ok(());
     }
+    println!("limine: bajando la {version}");
+    copy_limine(&download_limine(&version)?)
+}
+
+fn copy_limine(from: &Path) -> Result {
+    let folder = root().join("third_party/limine");
+    fs::create_dir_all(&folder)?;
+    for name in LIMINE_FILES {
+        fs::write(folder.join(name), read(&from.join(name))?)?;
+    }
+    Ok(())
+}
+
+fn update_limine(version: &str) -> Result {
     let current = tool("limine")?.version;
     if version == current {
         println!("limine: ya es la {current}");
         return Ok(());
     }
+    println!("limine: {current} -> {version}");
+    let folder = download_limine(version)?;
+    attempt(|| {
+        copy_limine(&folder)?;
+        let old = format!("limine | {current} |");
+        let inventory = text(INVENTORY)?;
+        if !inventory.contains(&old) {
+            return Err(format!("no encuentro «{old}» en {INVENTORY}").into());
+        }
+        let inventory = inventory.replacen(&old, &format!("limine | {version} |"), 1);
+        Ok(fs::write(root().join(INVENTORY), inventory)?)
+    })
+}
+
+/// Baja una versión y devuelve la carpeta donde están sus archivos.
+fn download_limine(version: &str) -> Result<PathBuf> {
+    let valid = |c: char| c.is_ascii_digit() || c == '.';
+    if version.is_empty() || !version.chars().all(valid) {
+        return Err("versión de Limine no válida".into());
+    }
     let folder = root().join("target").join(format!("limine-{version}"));
     fs::create_dir_all(&folder)?;
     let archive = folder.join("limine-binary.zip");
-    println!("limine: {current} -> {version}");
     let url = format!("{LIMINE}/releases/download/v{version}/limine-binary.zip");
     let mut command = Command::new("curl");
     command.args(["-sSfL", "-m", "300", "-A", "xtask/1.0", "-o"]);
@@ -621,21 +662,7 @@ fn update_limine(version: &str) -> Result {
     if !limine_is(&folder, version)? {
         return Err(format!("lo que se ha bajado no es Limine {version}").into());
     }
-    attempt(|| {
-        for name in LIMINE_FILES {
-            fs::write(
-                root().join("third_party/limine").join(name),
-                read(&folder.join(name))?,
-            )?;
-        }
-        let old = format!("limine | {current} |");
-        let inventory = text(INVENTORY)?;
-        if !inventory.contains(&old) {
-            return Err(format!("no encuentro «{old}» en {INVENTORY}").into());
-        }
-        let inventory = inventory.replacen(&old, &format!("limine | {version} |"), 1);
-        Ok(fs::write(root().join(INVENTORY), inventory)?)
-    })
+    Ok(folder)
 }
 
 #[cfg(test)]
