@@ -1,0 +1,227 @@
+//! Portapapeles. El núcleo guarda los datos, para que los vean todos los programas.
+
+use crate::class::registered;
+use crate::native::*;
+use crate::text::{units, wide};
+use crate::{Bool, FALSE, TRUE};
+use alloc::string::String;
+use alloc::vec::Vec;
+use comun::user::Lock;
+
+#[link(name = "kernel32")]
+unsafe extern "system" {
+    fn GlobalAlloc(flags: u32, size: usize) -> u64;
+    fn GlobalFree(block: u64) -> u64;
+    fn GlobalSize(block: u64) -> usize;
+    fn GlobalLock(block: u64) -> *mut u8;
+    fn GlobalUnlock(block: u64) -> Bool;
+}
+
+const TEXT: u32 = 1;
+const OEM_TEXT: u32 = 7;
+const UNICODE_TEXT: u32 = 13;
+
+struct Clipboard {
+    open: bool,
+    owner: u64,
+    /// Bloques entregados al programa, que son del portapapeles.
+    lent: Vec<u64>,
+}
+
+static CLIPBOARD: Lock<Clipboard> = Lock::new(Clipboard {
+    open: false,
+    owner: 0,
+    lent: Vec::new(),
+});
+
+#[unsafe(no_mangle)]
+pub extern "system" fn OpenClipboard(window: u64) -> Bool {
+    let mut clipboard = CLIPBOARD.lock();
+    if clipboard.open {
+        return FALSE;
+    }
+    clipboard.open = true;
+    clipboard.owner = window;
+    for block in core::mem::take(&mut clipboard.lent) {
+        unsafe { GlobalFree(block) };
+    }
+    TRUE
+}
+
+#[unsafe(no_mangle)]
+pub extern "system" fn CloseClipboard() -> Bool {
+    core::mem::replace(&mut CLIPBOARD.lock().open, false) as Bool
+}
+
+fn is_open() -> bool {
+    let open = CLIPBOARD.lock().open;
+    if !open {
+        set_error(error::CLIPBOARD_NOT_OPEN);
+    }
+    open
+}
+
+#[unsafe(no_mangle)]
+pub extern "system" fn EmptyClipboard() -> Bool {
+    (is_open() && request(operation::SET_CLIPBOARD, 0, [0; 4]).is_ok()) as Bool
+}
+
+#[unsafe(no_mangle)]
+pub unsafe extern "system" fn SetClipboardData(format: u32, block: u64) -> u64 {
+    if !is_open() || block == 0 {
+        return 0;
+    }
+    unsafe {
+        let data = GlobalLock(block);
+        let size = GlobalSize(block);
+        let asked = [format as u64, data as u64, size as u64, 0];
+        let done = request(operation::SET_CLIPBOARD, 0, asked).is_ok();
+        GlobalUnlock(block);
+        if !done {
+            return 0;
+        }
+    }
+    // Ahora el bloque es del portapapeles.
+    CLIPBOARD.lock().lent.push(block);
+    block
+}
+
+fn read(format: u32) -> Option<Vec<u8>> {
+    let mut data = Vec::new();
+    let mut length = 0u32;
+    loop {
+        let (target, capacity) = (data.as_mut_ptr() as u64, data.len() as u64);
+        let asked = [format as u64, target, capacity, address(&mut length)];
+        request(operation::GET_CLIPBOARD, 0, asked).ok()?;
+        if length as usize <= data.len() {
+            data.truncate(length as usize);
+            return Some(data);
+        }
+        data.resize(length as usize, 0);
+    }
+}
+
+fn is_narrow(format: u32) -> bool {
+    matches!(format, TEXT | OEM_TEXT)
+}
+
+#[unsafe(no_mangle)]
+pub extern "system" fn GetClipboardData(format: u32) -> u64 {
+    const MOVABLE: u32 = 2;
+    if !is_open() {
+        return 0;
+    }
+    // Entre los dos tipos de texto se convierte sobre la marcha.
+    let data = read(format).or_else(|| match format {
+        UNICODE_TEXT => {
+            let text = read(TEXT)?;
+            let text = text.split(|&byte| byte == 0).next()?;
+            let units = String::from_utf8_lossy(text).into_owned();
+            Some(
+                units
+                    .encode_utf16()
+                    .chain([0])
+                    .flat_map(u16::to_le_bytes)
+                    .collect(),
+            )
+        }
+        _ if is_narrow(format) => {
+            let data = read(UNICODE_TEXT)?;
+            let units = data
+                .as_chunks()
+                .0
+                .iter()
+                .map(|&unit| u16::from_le_bytes(unit));
+            let units: Vec<u16> = units.take_while(|&unit| unit != 0).collect();
+            let mut text = String::from_utf16_lossy(&units).into_bytes();
+            text.push(0);
+            Some(text)
+        }
+        _ => None,
+    });
+    let Some(data) = data else {
+        return 0;
+    };
+    unsafe {
+        let block = GlobalAlloc(MOVABLE, data.len());
+        let target = GlobalLock(block);
+        if target.is_null() {
+            return 0;
+        }
+        core::ptr::copy_nonoverlapping(data.as_ptr(), target, data.len());
+        GlobalUnlock(block);
+        CLIPBOARD.lock().lent.push(block);
+        block
+    }
+}
+
+/// Formatos que hay y cuántas veces ha cambiado.
+fn formats() -> (Vec<u32>, u32) {
+    let mut formats = alloc::vec![0u32; 64];
+    let (mut count, mut changes) = (0u32, 0u32);
+    let target = formats.as_mut_ptr() as u64;
+    let asked = [target, 64, address(&mut count), address(&mut changes)];
+    let _ = request(operation::CLIPBOARD_FORMATS, 0, asked);
+    formats.truncate(count as usize);
+    (formats, changes)
+}
+
+#[unsafe(no_mangle)]
+pub extern "system" fn IsClipboardFormatAvailable(format: u32) -> Bool {
+    let (formats, _) = formats();
+    let is_text = |format: u32| format == UNICODE_TEXT || is_narrow(format);
+    let same = |&other: &u32| other == format || is_text(format) && is_text(other);
+    formats.iter().any(same) as Bool
+}
+
+#[unsafe(no_mangle)]
+pub extern "system" fn CountClipboardFormats() -> i32 {
+    formats().0.len() as i32
+}
+
+#[unsafe(no_mangle)]
+pub extern "system" fn EnumClipboardFormats(format: u32) -> u32 {
+    let (formats, _) = formats();
+    let next = match format {
+        0 => 0,
+        _ => formats
+            .iter()
+            .position(|&f| f == format)
+            .map_or(usize::MAX, |at| at + 1),
+    };
+    // Que cero signifique que no hay más, y no un error.
+    set_error(0);
+    formats.get(next).copied().unwrap_or(0)
+}
+
+#[unsafe(no_mangle)]
+pub extern "system" fn GetClipboardSequenceNumber() -> u32 {
+    formats().1
+}
+
+#[unsafe(no_mangle)]
+pub extern "system" fn GetClipboardOwner() -> u64 {
+    CLIPBOARD.lock().owner
+}
+
+#[unsafe(no_mangle)]
+pub unsafe extern "system" fn RegisterClipboardFormatW(name: *const u16) -> u32 {
+    registered(unsafe { units(name) })
+}
+
+#[unsafe(no_mangle)]
+pub unsafe extern "system" fn RegisterClipboardFormatA(name: *const u8) -> u32 {
+    let name = unsafe { wide(name) };
+    registered(name.strip_suffix(&[0]).unwrap_or(&name))
+}
+
+/// Nadie avisa de los cambios.
+#[unsafe(no_mangle)]
+pub extern "system" fn AddClipboardFormatListener(_: u64) -> Bool {
+    FALSE
+}
+
+#[unsafe(no_mangle)]
+pub extern "system" fn RemoveClipboardFormatListener(_: u64) -> Bool {
+    FALSE
+}

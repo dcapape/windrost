@@ -25,6 +25,7 @@ mod other;
 mod overlapped;
 mod pipe;
 mod process;
+mod resource;
 mod search;
 mod sync;
 mod system;

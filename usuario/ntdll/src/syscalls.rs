@@ -28,6 +28,8 @@ system_calls! {
         buffer: *const u8, length: u32, offset: *const i64, key: *const u32) = WRITE_FILE;
     #[unsafe(no_mangle)] NtReadFile(file: u64, event: u64, routine: u64, context: u64, io: *mut IoStatus,
         buffer: *mut u8, length: u32, offset: *const i64, key: *const u32) = READ_FILE;
+    #[unsafe(no_mangle)] NtUserWindowControl(operation: u32, window: u64, a: u64, b: u64, c: u64, d: u64)
+        = WINDOW_CONTROL;
     #[unsafe(no_mangle)] NtClose(handle: u64) = CLOSE;
     #[unsafe(no_mangle)] NtAllocateVirtualMemory(process: u64, base: *mut u64, zero_bits: u64, size: *mut u64,
         kind: u32, protection: u32) = ALLOCATE_VIRTUAL_MEMORY;

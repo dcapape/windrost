@@ -1,0 +1,46 @@
+//! `user32.dll` de mi-os: clases, ventanas, mensajes, marcos y menús. El núcleo
+//! sabe dónde está cada ventana y guarda las colas; aquí se llama a los programas.
+
+#![no_std]
+#![allow(non_snake_case)]
+// Las funciones exportadas siguen la documentación de Microsoft: quien llama
+// responde de los punteros, como en cualquier función de Windows.
+#![allow(clippy::missing_safety_doc, clippy::too_many_arguments)]
+
+extern crate alloc;
+
+mod class;
+mod clipboard;
+mod controls;
+mod default;
+mod frame;
+mod graphics;
+mod icon;
+mod input;
+mod menu;
+mod message;
+mod native;
+mod notice;
+mod paint;
+mod rect;
+mod system;
+mod text;
+mod window;
+
+type Bool = i32;
+const TRUE: Bool = 1;
+const FALSE: Bool = 0;
+
+/// Función de una ventana (`WNDPROC`).
+type Procedure = unsafe extern "system" fn(u64, u32, u64, u64) -> u64;
+
+comun::runtime!();
+
+#[unsafe(no_mangle)]
+pub extern "system" fn inicio_user32(_module: u64, reason: u32, _reserved: u64) -> Bool {
+    const PROCESS_ATTACH: u32 = 1;
+    if reason == PROCESS_ATTACH {
+        controls::register();
+    }
+    TRUE
+}

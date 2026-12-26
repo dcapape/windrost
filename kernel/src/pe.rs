@@ -21,6 +21,9 @@ const RELOCATION_PADDING: u16 = 0;
 const RELOCATION_64_BITS: u16 = 10;
 
 const MAX_IMAGE_SIZE: usize = 256 << 20;
+/// Lo que puede ocupar un programa de más respecto a su archivo. Sin este tope, uno
+/// diminuto y dañado podría gastar toda la memoria.
+const MAX_EXTRA_SIZE: usize = 64 << 20;
 
 type Result<T = ()> = core::result::Result<T, Status>;
 const INVALID: Status = Status::INVALID_IMAGE_FORMAT;
@@ -96,7 +99,8 @@ impl Image {
         require(preferred_base.is_multiple_of(0x1_0000))?;
         let size = u32_at(file, optional + 56)? as usize;
         let headers_size = u32_at(file, optional + 60)? as usize;
-        require(size > 0 && size <= MAX_IMAGE_SIZE && headers_size <= size)?;
+        let largest = MAX_IMAGE_SIZE.min(file.len() + MAX_EXTRA_SIZE);
+        require(size > 0 && size <= largest && headers_size <= size)?;
         let entry = u32_at(file, optional + 16)? as u64;
         require(entry < size as u64)?;
 

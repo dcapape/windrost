@@ -76,6 +76,7 @@ pub fn move_disk(from: &Path, to: &Path) -> Result {
 fn scancodes(key: &str) -> Option<Vec<u8>> {
     const SHIFT: u8 = 0x2A;
     const CONTROL: u8 = 0x1D;
+    const ALT: u8 = 0x38;
     let press = |code: u8| vec![code, code | 0x80];
     let extended = |code: u8| vec![0xE0, code, 0xE0, code | 0x80];
     let with = |modifier: u8, code: u8| vec![modifier, code, code | 0x80, modifier | 0x80];
@@ -94,6 +95,13 @@ fn scancodes(key: &str) -> Option<Vec<u8>> {
         "<intro>" => press(0x1C),
         "<atrás>" => press(0x0E),
         "<f1>" => press(0x3B),
+        "<f5>" => press(0x3F),
+        "<esc>" => press(0x01),
+        "<tab>" => press(0x0F),
+        "<alt>" => press(0x38),
+        "<alt+f4>" => with(ALT, 0x3E),
+        "<alt+tab>" => with(ALT, 0x0F),
+        "<abajo>" => extended(0x50),
         "<arriba>" => extended(0x48),
         "<izquierda>" => extended(0x4B),
         "<inicio>" => extended(0x47),
@@ -114,6 +122,47 @@ fn scancodes(key: &str) -> Option<Vec<u8>> {
                 false => press(letter(c)?),
             }
         }
+    })
+}
+
+/// Pasa una acción del ratón a los movimientos y botones que la forman. El ratón de
+/// la máquina solo sabe moverse respecto a donde está.
+fn mouse_events(action: &str) -> Option<Vec<[i32; 4]>> {
+    const LEFT: i32 = 1;
+    const RIGHT: i32 = 2;
+    /// Lo más que cabe en un aviso del ratón es 255.
+    const STEP: i32 = 200;
+    /// Más que cualquier pantalla: lleva a la esquina.
+    const FAR: i32 = 4000;
+    let (name, arguments) = action.split_once(' ').unwrap_or((action, ""));
+    let numbers = || {
+        let (x, y) = arguments.split_once(',')?;
+        Some((x.parse::<i32>().ok()?, y.parse::<i32>().ok()?))
+    };
+    let travel = |(mut x, mut y): (i32, i32), button: i32| {
+        let mut events = Vec::new();
+        while (x, y) != (0, 0) {
+            let step = (x.clamp(-STEP, STEP), y.clamp(-STEP, STEP));
+            events.push([step.0, step.1, 0, button]);
+            (x, y) = (x - step.0, y - step.1);
+        }
+        events
+    };
+    let click = |button: i32| vec![[0, 0, 0, button], [0, 0, 0, 0]];
+    Some(match name {
+        "ir" => [travel((-FAR, -FAR), 0), travel(numbers()?, 0)].concat(),
+        "clic" => click(LEFT),
+        "doble" => [click(LEFT), click(LEFT)].concat(),
+        "derecho" => click(RIGHT),
+        "arrastrar" => {
+            let mut events = vec![[0, 0, 0, LEFT]];
+            events.extend(travel(numbers()?, LEFT));
+            events.push([0, 0, 0, 0]);
+            events
+        }
+        // Hacia arriba, como la cuenta Windows: al revés que VirtualBox.
+        "rueda" => vec![[0, 0, -arguments.parse::<i32>().ok()?, 0]],
+        _ => return None,
     })
 }
 
@@ -263,8 +312,36 @@ impl Vm<'_> {
         manage(&["controlvm", self.name, "poweroff"]).map(drop)
     }
 
-    /// Teclea un texto con la distribución española. Las teclas sin carácter van
-    /// entre ángulos.
+    /// `VBoxManage` no sabe mover el ratón, pero la interfaz COM de VirtualBox sí.
+    fn move_mouse(&self, events: &[[i32; 4]]) -> Result {
+        let mut script = format!(
+            "$ErrorActionPreference = 'Stop'
+            $machine = (New-Object -ComObject VirtualBox.VirtualBox).FindMachine('{}')
+            $session = New-Object -ComObject VirtualBox.Session
+            $machine.LockMachine($session, 1)
+            $mouse = $session.Console.Mouse\n",
+            self.name
+        );
+        for [x, y, wheel, buttons] in events {
+            script += &format!(
+                "$mouse.PutMouseEvent({x}, {y}, {wheel}, 0, {buttons})
+                Start-Sleep -Milliseconds 15\n"
+            );
+        }
+        script += "$session.UnlockMachine()";
+        let out = Command::new("powershell")
+            .args(["-NoProfile", "-NonInteractive", "-Command", &script])
+            .output()?;
+        if !out.status.success() {
+            let stderr = String::from_utf8_lossy(&out.stderr);
+            return Err(format!("no se pudo mover el ratón:\n{stderr}").into());
+        }
+        Ok(())
+    }
+
+    /// Teclea un texto con la distribución española. Las teclas sin carácter y las
+    /// acciones del ratón van entre ángulos, y también `<foto nombre>`, que guarda la
+    /// pantalla en la carpeta de la máquina.
     pub fn type_keys(&self, text: &str) -> Result {
         let mut rest = text;
         while let Some(c) = rest.chars().next() {
@@ -273,6 +350,17 @@ impl Vm<'_> {
                 _ => &rest[..c.len_utf8()],
             };
             rest = &rest[key.len()..];
+            if let Some(name) = key.strip_prefix("<foto ") {
+                // Un momento, para que la pantalla esté al día.
+                std::thread::sleep(std::time::Duration::from_millis(300));
+                let name = name.trim_end_matches('>');
+                self.screenshot(&self.folder.join(format!("{name}.png")))?;
+                continue;
+            }
+            if let Some(events) = mouse_events(key.trim_matches(['<', '>'])) {
+                self.move_mouse(&events)?;
+                continue;
+            }
             let codes = scancodes(key).ok_or_else(|| format!("no sé teclear {key}"))?;
             let codes: Vec<String> = codes.iter().map(|code| format!("{code:02x}")).collect();
             let mut args = vec!["controlvm", self.name, "keyboardputscancode"];

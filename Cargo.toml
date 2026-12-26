@@ -5,10 +5,13 @@ members = [
     "ejemplos",
     "kernel",
     "programas",
+    "usuario/gdi32",
     "usuario/gestor",
     "usuario/kernel32",
+    "usuario/msimg32",
     "usuario/msvcrt",
     "usuario/ntdll",
+    "usuario/user32",
     "usuario/ws2_32",
     "xtask",
 ]

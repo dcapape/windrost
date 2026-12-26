@@ -1,7 +1,7 @@
 # mi-os
 
 Núcleo propio en Rust, inspirado en la arquitectura NT. El objetivo es ejecutar
-programas `.exe` de consola sencillos. Se prueba en VirtualBox.
+programas `.exe` sencillos, de consola y con ventanas. Se prueba en VirtualBox.
 
 ## Uso
 
@@ -30,10 +30,27 @@ VirtualBox (Archivo > Herramientas > Medios).
 
 ## Qué programas funcionan
 
-Los `.exe` de consola de 64 bits cuyas funciones estén en las DLL de mi-os:
-`ntdll.dll`, `kernel32.dll`, `msvcrt.dll`, `ws2_32.dll` y las que estas sustituyen.
+Los `.exe` de 64 bits cuyas funciones estén en las DLL de mi-os: `ntdll.dll`,
+`kernel32.dll`, `msvcrt.dll`, `ws2_32.dll`, `user32.dll`, `gdi32.dll`, `msimg32.dll` y
+las que estas sustituyen.
 Entre ellos están los programas corrientes de Rust y, de las apps del gestor, ripgrep
 y otras diez (ver más abajo). Si falta una DLL o una función, la pantalla dice cuál es.
+
+## Ventanas
+
+La consola queda al fondo y las ventanas se abren encima. Para ver una de prueba:
+
+```powershell
+cargo xtask build
+cargo xtask run target\x86_64-pc-windows-gnu\usuario\ventanas.exe
+```
+
+Haz clic dentro de la máquina virtual para que capture el ratón; la tecla Ctrl derecha
+lo suelta. Alt+Tab pasa de una ventana a otra y a la consola, y Alt+F4 cierra.
+
+El núcleo guarda las ventanas, reparte el teclado y el ratón y compone la pantalla.
+`user32.dll` hace lo demás dentro de cada programa: clases, mensajes, marcos, menús,
+botones y `MessageBox`. `gdi32.dll` dibuja en la memoria del programa.
 
 ## Gestor de aplicaciones
 
@@ -117,14 +134,17 @@ Sin las herramientas de C++ de Visual Studio, Rust necesita el entorno GNU:
   - `scheduler.rs`, `stack.rs`, `sync.rs`: hilos, sus pilas y cerrojos.
   - `pe.rs`, `process.rs`: carga de ejecutables y creación de procesos.
   - `syscall.rs`, `object.rs`: llamadas al sistema y sus objetos.
+  - `window.rs`, `desktop.rs`, `input.rs`: ventanas, pantalla, teclado y ratón.
   - `fs/`: disco IDE, FAT32 y archivos abiertos.
   - `net/`: tarjeta Intel e1000, IPv4, UDP, TCP y DHCP.
   - `tests.rs`: pruebas que se ejecutan dentro del núcleo.
 - `comun/`: constantes y estructuras de NT que comparten todos.
 - `usuario/`: `ntdll.dll` (llamadas al sistema, cargador de DLL, montón),
-  `kernel32.dll`, `ws2_32.dll` (sockets y DNS) y `gestor.exe`.
-- `programas/`: programas de prueba. `cargo xtask test comparar` los ejecuta en
-  Windows y en mi-os, y exige la misma salida y el mismo código.
+  `kernel32.dll`, `msvcrt.dll`, `ws2_32.dll` (sockets y DNS), `user32.dll` (ventanas),
+  `gdi32.dll` y `msimg32.dll` (dibujo) y `gestor.exe`.
+- `programas/` y `ejemplos/`: programas de prueba; los segundos, enlazados como
+  cualquier programa de Rust. `cargo xtask test comparar` los ejecuta en Windows y en
+  mi-os, y exige la misma salida y el mismo código. Para el dibujo compara cada píxel.
 - `xtask/`: genera la ISO de arranque y maneja VirtualBox.
 - `limine.conf`: configuración del arrancador.
 
@@ -139,6 +159,14 @@ Sin las herramientas de C++ de Visual Studio, Rust necesita el entorno GNU:
 - El disco se usa sin DMA ni interrupciones, y FAT32 no resiste un corte a media
   escritura.
 - No hay zonas horarias, permisos de usuario ni forma de renombrar archivos.
+- Ventanas:
+  - Una sola fuente, de mapa de bits, para todos los textos.
+  - No hay `Edit`, `ListBox`, `ComboBox` ni diálogos de recursos.
+  - Los punteros propios de un programa se ven como la flecha, y los iconos en PNG no
+    se ven.
+  - Lo pendiente de dibujar se guarda como un solo rectángulo.
+  - Si un programa se cuelga, su ventana no se puede mover.
+  - No hay ventanas con forma, ganchos (`SetWindowsHookEx`) ni atajos globales.
 - Se siguen usando las tablas de páginas de Limine y no se recupera su memoria.
 
 ## Hitos
@@ -149,6 +177,6 @@ Sin las herramientas de C++ de Visual Studio, Rust necesita el entorno GNU:
 - [x] 4. Cargador de ejecutables PE
 - [x] 5. `ntdll` mínimo para un «hola mundo» de Windows
 - [x] 6. Sistema de archivos y `kernel32`
-- [ ] 7. Ventanas y gráficos
+- [x] 7. Ventanas y gráficos
 
 Solo se usa documentación pública: nada de código filtrado ni descompilado de Windows.

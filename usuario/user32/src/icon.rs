@@ -1,0 +1,736 @@
+//! Iconos, punteros e imágenes de los recursos.
+
+use crate::native::*;
+use crate::text::{is_number, units, wide};
+use crate::window::with;
+use crate::{Bool, FALSE, TRUE};
+use alloc::sync::Arc;
+use alloc::vec::Vec;
+use comun::user::Lock;
+use core::sync::atomic::Ordering::Relaxed;
+
+#[link(name = "kernel32")]
+unsafe extern "system" {
+    fn FindResourceW(module: u64, name: u64, kind: u64) -> u64;
+    fn LoadResource(module: u64, resource: u64) -> u64;
+    fn SizeofResource(module: u64, resource: u64) -> u32;
+}
+
+#[repr(C)]
+#[derive(Clone, Copy, Default)]
+struct Header {
+    size: u32,
+    width: i32,
+    height: i32,
+    planes: u16,
+    depth: u16,
+    compression: u32,
+    image_size: u32,
+    resolution: [i32; 2],
+    used: u32,
+    important: u32,
+}
+
+#[link(name = "gdi32")]
+unsafe extern "system" {
+    fn CreateDIBSection(
+        context: u64,
+        info: *const Header,
+        usage: u32,
+        bits: *mut *mut u32,
+        section: u64,
+        offset: u32,
+    ) -> u64;
+    fn CreateDIBitmap(
+        context: u64,
+        header: *const Header,
+        flags: u32,
+        bits: *const u8,
+        info: *const Header,
+        usage: u32,
+    ) -> u64;
+    fn GetDIBits(
+        context: u64,
+        bitmap: u64,
+        start: u32,
+        count: u32,
+        bits: *mut u32,
+        info: *mut Header,
+        usage: u32,
+    ) -> i32;
+    fn CreateBitmap(width: i32, height: i32, planes: u32, depth: u32, bits: *const u8) -> u64;
+    fn GetObjectW(object: u64, size: i32, target: *mut u8) -> i32;
+    fn GdiAlphaBlend(
+        context: u64,
+        x: i32,
+        y: i32,
+        width: i32,
+        height: i32,
+        source: u64,
+        source_x: i32,
+        source_y: i32,
+        source_width: i32,
+        source_height: i32,
+        function: u32,
+    ) -> Bool;
+}
+
+/// Datos de un recurso de un módulo.
+pub unsafe fn resource(module: u64, kind: u64, name: u64) -> Option<&'static [u8]> {
+    unsafe {
+        let found = FindResourceW(module, name, kind);
+        if found == 0 {
+            return None;
+        }
+        let data = LoadResource(module, found) as *const u8;
+        let size = SizeofResource(module, found) as usize;
+        Some(core::slice::from_raw_parts(data, size))
+    }
+}
+
+struct Icon {
+    width: i32,
+    height: i32,
+    /// Con el color ya multiplicado por la opacidad.
+    pixels: Vec<u32>,
+    hot: (i32, i32),
+    is_icon: bool,
+}
+
+static ICONS: Lock<Vec<Option<Arc<Icon>>>> = Lock::new(Vec::new());
+const FIRST_ICON: u64 = 0x2_0000;
+
+fn add(icon: Icon) -> u64 {
+    let mut icons = ICONS.lock();
+    let at = icons.iter().position(Option::is_none).unwrap_or_else(|| {
+        icons.push(None);
+        icons.len() - 1
+    });
+    icons[at] = Some(Arc::new(icon));
+    FIRST_ICON + at as u64 * 4
+}
+
+fn find(handle: u64) -> Option<Arc<Icon>> {
+    let at = handle.checked_sub(FIRST_ICON)? / 4;
+    ICONS.lock().get(at as usize)?.clone()
+}
+
+const FIRST_CURSOR: u64 = 0x1_0000;
+
+/// Identificador de uno de los punteros del sistema.
+pub const fn cursor(shape: u32) -> u64 {
+    FIRST_CURSOR + shape as u64
+}
+
+/// Forma con la que lo dibuja el núcleo.
+pub fn shape(cursor: u64) -> u32 {
+    match cursor.wrapping_sub(FIRST_CURSOR) as u32 {
+        _ if cursor == 0 => cursor::NONE,
+        shape @ 1..=cursor::LAST if cursor < FIRST_ICON => shape,
+        _ => cursor::ARROW,
+    }
+}
+
+/// Interpreta un icono guardado como un BMP sin cabecera de archivo: los colores
+/// y, detrás, una máscara de un bit con lo transparente.
+fn decode(data: &[u8], hot: (i32, i32), is_icon: bool) -> Option<Icon> {
+    let word =
+        |at: usize| -> Option<u32> { Some(u32::from_le_bytes(*data.get(at..)?.first_chunk()?)) };
+    let size = word(0)? as usize;
+    let (width, height) = (word(4)? as usize, word(8)? as usize / 2);
+    let depth = (word(12)? >> 16) as usize;
+    if size < 40 || !(1..=256).contains(&width) || !(1..=256).contains(&height) {
+        return None; // también los PNG
+    }
+    let colors = match (depth, word(32)? as usize) {
+        (1 | 4 | 8, 0) => 1 << depth,
+        (1 | 4 | 8, used) => used.min(1 << depth),
+        (24 | 32, _) => 0,
+        _ => return None,
+    };
+    let stride = |depth: usize| (width * depth).div_ceil(32) * 4;
+    let color_bits = size + colors * 4;
+    let mask_bits = color_bits + stride(depth) * height;
+    let color = |x: usize, y: usize| -> Option<u32> {
+        let row = color_bits + (height - 1 - y) * stride(depth);
+        Some(match depth {
+            32 => word(row + x * 4)?,
+            24 => {
+                let bytes = data.get(row + x * 3..row + x * 3 + 3)?;
+                u32::from_le_bytes([bytes[0], bytes[1], bytes[2], 0])
+            }
+            _ => {
+                let byte = *data.get(row + x * depth / 8)? as usize;
+                let shift = 8 - depth - x * depth % 8;
+                word(size + (byte >> shift & ((1 << depth) - 1)) * 4)? & 0xFF_FFFF
+            }
+        })
+    };
+    let masked = |x: usize, y: usize| {
+        let row = mask_bits + (height - 1 - y) * stride(1);
+        data.get(row + x / 8)
+            .is_some_and(|byte| byte >> (7 - x % 8) & 1 != 0)
+    };
+    let points = || (0..height).flat_map(|y| (0..width).map(move |x| (x, y)));
+    let has_alpha = depth == 32 && points().any(|(x, y)| color(x, y).is_some_and(|c| c >> 24 != 0));
+    let mut pixels = Vec::with_capacity(width * height);
+    for (x, y) in points() {
+        let color = color(x, y)?;
+        pixels.push(match has_alpha {
+            true => multiplied(color),
+            false if masked(x, y) => 0,
+            false => color | 0xFF00_0000,
+        });
+    }
+    Some(Icon {
+        width: width as i32,
+        height: height as i32,
+        pixels,
+        hot,
+        is_icon,
+    })
+}
+
+/// El color, multiplicado por su propia opacidad.
+fn multiplied(color: u32) -> u32 {
+    let alpha = color >> 24;
+    let part = |shift: u32| ((color >> shift & 0xFF) * alpha / 255) << shift;
+    alpha << 24 | part(16) | part(8) | part(0)
+}
+
+/// De las imágenes de un grupo, la que mejor sirve para un tamaño.
+unsafe fn load_group(module: u64, name: u64, size: i32, is_icon: bool) -> u64 {
+    const CURSOR: u64 = 1;
+    const ICON: u64 = 3;
+    const TO_GROUP: u64 = 11;
+    let kind = if is_icon { ICON } else { CURSOR };
+    let Some(group) = (unsafe { resource(module, kind + TO_GROUP, name) }) else {
+        return 0;
+    };
+    let mut choices: Vec<(i32, u16, u16)> = Vec::new();
+    for entry in group.get(6..).unwrap_or(&[]).as_chunks::<14>().0 {
+        let half = |at: usize| u16::from_le_bytes([entry[at], entry[at + 1]]);
+        let width = match is_icon {
+            true if entry[0] == 0 => 256,
+            true => entry[0] as i32,
+            false => half(0) as i32,
+        };
+        choices.push((width, half(6), half(12)));
+    }
+    // Primero las que no hay que agrandar, de la más parecida a la menos.
+    choices.sort_by_key(|&(width, depth, _)| {
+        (
+            (width < size) as i32,
+            (width - size).abs(),
+            u16::MAX - depth,
+        )
+    });
+    for (_, _, number) in choices {
+        let Some(mut data) = (unsafe { resource(module, kind, number as u64) }) else {
+            continue;
+        };
+        let mut hot = (0, 0);
+        if !is_icon && let Some((spot, rest)) = data.split_first_chunk::<4>() {
+            hot = (
+                u16::from_le_bytes([spot[0], spot[1]]) as i32,
+                u16::from_le_bytes([spot[2], spot[3]]) as i32,
+            );
+            data = rest;
+        }
+        if let Some(icon) = decode(data, hot, is_icon) {
+            return add(icon);
+        }
+    }
+    0
+}
+
+/// Icono de los programas que no traen ninguno: una ventana.
+fn default_icon() -> u64 {
+    static DEFAULT: Lock<u64> = Lock::new(0);
+    let mut default = DEFAULT.lock();
+    if *default == 0 {
+        const SIZE: i32 = 32;
+        let mut pixels = Vec::new();
+        for y in 0..SIZE {
+            for x in 0..SIZE {
+                let edge = |x: i32| !(4..=27).contains(&x);
+                pixels.push(match (x, y) {
+                    _ if !(3..29).contains(&x) || !(5..27).contains(&y) => 0,
+                    (_, 5..=10) => 0xFF00_78D7,
+                    _ if edge(x) || y > 25 => 0xFF69_6969,
+                    _ => 0xFFFF_FFFF,
+                });
+            }
+        }
+        *default = add(Icon {
+            width: SIZE,
+            height: SIZE,
+            pixels,
+            hot: (0, 0),
+            is_icon: true,
+        });
+    }
+    *default
+}
+
+/// Icono de una ventana, sea suyo o de su clase.
+pub fn of_window(window: u64, big: bool) -> u64 {
+    with(window, |window| {
+        let class = &window.class;
+        let (small_icon, big_icon) = (class.small_icon.load(Relaxed), class.icon.load(Relaxed));
+        let choices = match big {
+            true => [window.icons[1], big_icon, window.icons[0], small_icon],
+            false => [window.icons[0], window.icons[1], small_icon, big_icon],
+        };
+        choices.into_iter().find(|&icon| icon != 0)
+    })
+    .flatten()
+    .unwrap_or_else(default_icon)
+}
+
+#[unsafe(no_mangle)]
+pub unsafe extern "system" fn LoadCursorW(module: u64, name: u64) -> u64 {
+    if module != 0 {
+        return unsafe { load_group(module, name, 32, false) };
+    }
+    let shape = match name {
+        32512 => cursor::ARROW,
+        32513 => cursor::TEXT,
+        32514 | 32650 => cursor::WAIT,
+        32515 => cursor::CROSS,
+        32642 => cursor::SIZE_NWSE,
+        32643 => cursor::SIZE_NESW,
+        32644 => cursor::SIZE_WE,
+        32645 => cursor::SIZE_NS,
+        32646 => cursor::SIZE_ALL,
+        32648 => cursor::NO,
+        32649 => cursor::HAND,
+        32516 | 32631 | 32651 => cursor::ARROW,
+        _ => {
+            set_error(1814); // ERROR_RESOURCE_NAME_NOT_FOUND
+            return 0;
+        }
+    };
+    cursor(shape)
+}
+
+#[unsafe(no_mangle)]
+pub unsafe extern "system" fn LoadCursorA(module: u64, name: u64) -> u64 {
+    if is_number(name) {
+        return unsafe { LoadCursorW(module, name) };
+    }
+    let name = unsafe { wide(name as *const u8) };
+    unsafe { LoadCursorW(module, name.as_ptr() as u64) }
+}
+
+#[unsafe(no_mangle)]
+pub unsafe extern "system" fn LoadIconW(module: u64, name: u64) -> u64 {
+    match module {
+        0 => default_icon(),
+        _ => unsafe { load_group(module, name, 32, true) },
+    }
+}
+
+#[unsafe(no_mangle)]
+pub unsafe extern "system" fn LoadIconA(module: u64, name: u64) -> u64 {
+    if is_number(name) {
+        return unsafe { LoadIconW(module, name) };
+    }
+    let name = unsafe { wide(name as *const u8) };
+    unsafe { LoadIconW(module, name.as_ptr() as u64) }
+}
+
+/// Crea el mapa de bits que describe un BMP sin cabecera de archivo.
+unsafe fn bitmap_from(data: &[u8], bits: Option<usize>, section: bool) -> u64 {
+    if data.len() < size_of::<Header>() {
+        return 0;
+    }
+    let info = data.as_ptr().cast::<Header>();
+    let header = unsafe { info.read_unaligned() };
+    let colors = match (header.depth, header.used) {
+        (1..=8, 0) => 1 << header.depth,
+        (_, used) => used as usize,
+    };
+    let masks = if header.compression == 3 && header.size == 40 {
+        12
+    } else {
+        0
+    };
+    let start = bits.unwrap_or(header.size as usize + masks + colors * 4);
+    let Some(source) = data.get(start..) else {
+        return 0;
+    };
+    let stride = (header.width as usize * header.depth as usize).div_ceil(32) * 4;
+    let size = stride * header.height.unsigned_abs() as usize;
+    if source.len() < size {
+        return 0;
+    }
+    unsafe {
+        if section {
+            let mut target = core::ptr::null_mut();
+            let bitmap = CreateDIBSection(0, info, 0, &mut target, 0, 0);
+            if bitmap != 0 {
+                core::ptr::copy_nonoverlapping(source.as_ptr(), target.cast(), size);
+            }
+            return bitmap;
+        }
+        const INITIALIZE: u32 = 4;
+        let screen = crate::paint::GetDC(0);
+        let bitmap = CreateDIBitmap(screen, info, INITIALIZE, source.as_ptr(), info, 0);
+        crate::paint::ReleaseDC(0, screen);
+        bitmap
+    }
+}
+
+unsafe fn read_file(name: &[u16]) -> Option<Vec<u8>> {
+    #[link(name = "kernel32")]
+    unsafe extern "system" {
+        fn CreateFileW(
+            name: *const u16,
+            access: u32,
+            share: u32,
+            security: u64,
+            creation: u32,
+            flags: u32,
+            template: u64,
+        ) -> u64;
+        fn GetFileSize(file: u64, high: *mut u32) -> u32;
+        fn ReadFile(file: u64, data: *mut u8, size: u32, read: *mut u32, overlapped: u64) -> Bool;
+        fn CloseHandle(handle: u64) -> Bool;
+    }
+    const READ: u32 = 0x8000_0000;
+    const OPEN_EXISTING: u32 = 3;
+    const MAXIMUM: u32 = 64 << 20;
+    let name: Vec<u16> = name.iter().copied().chain([0]).collect();
+    unsafe {
+        let file = CreateFileW(name.as_ptr(), READ, 1, 0, OPEN_EXISTING, 0, 0);
+        if file == u64::MAX {
+            return None;
+        }
+        let size = GetFileSize(file, core::ptr::null_mut());
+        let mut data = alloc::vec![0; size.min(MAXIMUM) as usize];
+        let mut read = 0;
+        ReadFile(file, data.as_mut_ptr(), data.len() as u32, &mut read, 0);
+        CloseHandle(file);
+        data.truncate(read as usize);
+        Some(data)
+    }
+}
+
+#[unsafe(no_mangle)]
+pub unsafe extern "system" fn LoadImageW(
+    module: u64,
+    name: u64,
+    kind: u32,
+    width: i32,
+    height: i32,
+    flags: u32,
+) -> u64 {
+    const BITMAP: u32 = 0;
+    const ICON: u32 = 1;
+    const FROM_FILE: u32 = 0x10;
+    const DEFAULT_SIZE: u32 = 0x40;
+    const SECTION: u32 = 0x2000;
+    let size = match width.max(height) {
+        0 if flags & DEFAULT_SIZE != 0 => 32,
+        0 => 256,
+        size => size,
+    };
+    if flags & FROM_FILE != 0 {
+        let name = unsafe { units(name as *const u16) };
+        let Some(data) = (unsafe { read_file(name) }) else {
+            return 0;
+        };
+        if kind == BITMAP {
+            // Tras la cabecera del archivo, de 14 bytes, va lo mismo.
+            let start = data
+                .get(10..14)
+                .map(|b| u32::from_le_bytes([b[0], b[1], b[2], b[3]]));
+            return match (start, data.get(14..)) {
+                (Some(start), Some(rest)) => {
+                    let start = (start as usize).saturating_sub(14);
+                    unsafe { bitmap_from(rest, Some(start), flags & SECTION != 0) }
+                }
+                _ => 0,
+            };
+        }
+        return from_file(&data, size, kind == ICON);
+    }
+    match kind {
+        BITMAP => {
+            let data = unsafe { resource(module, 2, name) };
+            data.map_or(0, |data| unsafe {
+                bitmap_from(data, None, flags & SECTION != 0)
+            })
+        }
+        ICON if module == 0 => default_icon(),
+        ICON => unsafe { load_group(module, name, size, true) },
+        _ if module == 0 => unsafe { LoadCursorW(0, name) },
+        _ => unsafe { load_group(module, name, size, false) },
+    }
+}
+
+/// Un archivo `.ico` o `.cur`.
+fn from_file(data: &[u8], size: i32, is_icon: bool) -> u64 {
+    let mut choices: Vec<(i32, [u8; 16])> = Vec::new();
+    let count = data.get(4).copied().unwrap_or(0) as usize;
+    let entries = data.get(6..).unwrap_or(&[]).as_chunks::<16>().0;
+    for entry in entries.iter().take(count) {
+        let width = if entry[0] == 0 { 256 } else { entry[0] as i32 };
+        choices.push((width, *entry));
+    }
+    choices.sort_by_key(|&(width, _)| ((width < size) as i32, (width - size).abs()));
+    for (_, entry) in choices {
+        let word = |at: usize| {
+            u32::from_le_bytes([entry[at], entry[at + 1], entry[at + 2], entry[at + 3]])
+        };
+        let hot = (word(4) as u16 as i32, (word(4) >> 16) as i32);
+        let image = data.get(word(12) as usize..).unwrap_or(&[]);
+        if let Some(icon) = decode(image, if is_icon { (0, 0) } else { hot }, is_icon) {
+            return add(icon);
+        }
+    }
+    0
+}
+
+#[unsafe(no_mangle)]
+pub unsafe extern "system" fn LoadImageA(
+    module: u64,
+    name: u64,
+    kind: u32,
+    width: i32,
+    height: i32,
+    flags: u32,
+) -> u64 {
+    if is_number(name) {
+        return unsafe { LoadImageW(module, name, kind, width, height, flags) };
+    }
+    let name = unsafe { wide(name as *const u8) };
+    unsafe { LoadImageW(module, name.as_ptr() as u64, kind, width, height, flags) }
+}
+
+#[unsafe(no_mangle)]
+pub unsafe extern "system" fn LoadBitmapW(module: u64, name: u64) -> u64 {
+    unsafe { LoadImageW(module, name, 0, 0, 0, 0) }
+}
+
+#[unsafe(no_mangle)]
+pub unsafe extern "system" fn CreateIconFromResourceEx(
+    data: *const u8,
+    size: u32,
+    is_icon: Bool,
+    _: u32,
+    _: i32,
+    _: i32,
+    _: u32,
+) -> u64 {
+    let data = unsafe { core::slice::from_raw_parts(data, size as usize) };
+    let (data, hot) = match (is_icon, data.split_first_chunk::<4>()) {
+        (FALSE, Some((spot, rest))) => (rest, (spot[0] as i32, spot[2] as i32)),
+        _ => (data, (0, 0)),
+    };
+    decode(data, hot, is_icon != 0).map_or(0, add)
+}
+
+#[unsafe(no_mangle)]
+pub unsafe extern "system" fn CreateIconFromResource(
+    data: *const u8,
+    size: u32,
+    is_icon: Bool,
+    version: u32,
+) -> u64 {
+    unsafe { CreateIconFromResourceEx(data, size, is_icon, version, 0, 0, 0) }
+}
+
+/// `ICONINFO`.
+#[repr(C)]
+pub struct IconInfo {
+    is_icon: Bool,
+    hot_x: u32,
+    hot_y: u32,
+    mask: u64,
+    color: u64,
+}
+
+/// Tamaño y píxeles de un mapa de bits, de arriba abajo.
+unsafe fn read_bitmap(bitmap: u64) -> Option<(i32, i32, Vec<u32>)> {
+    let mut size = [0i32; 8];
+    let target = size.as_mut_ptr().cast();
+    if unsafe { GetObjectW(bitmap, 32, target) } == 0 {
+        return None;
+    }
+    let (width, height) = (size[1], size[2]);
+    let mut header = Header {
+        size: size_of::<Header>() as u32,
+        width,
+        height: -height,
+        planes: 1,
+        depth: 32,
+        ..Header::default()
+    };
+    let mut pixels = alloc::vec![0; (width * height) as usize];
+    let bits = pixels.as_mut_ptr();
+    unsafe { GetDIBits(0, bitmap, 0, height as u32, bits, &mut header, 0) };
+    Some((width, height, pixels))
+}
+
+#[unsafe(no_mangle)]
+pub unsafe extern "system" fn CreateIconIndirect(info: *const IconInfo) -> u64 {
+    let info = unsafe { &*info };
+    let Some((mask_width, mask_height, mask)) = (unsafe { read_bitmap(info.mask) }) else {
+        return 0;
+    };
+    let color = unsafe { read_bitmap(info.color) };
+    // Sin colores, la máscara lleva detrás una segunda mitad que los da.
+    let (width, height, colors) = match color {
+        Some(color) => color,
+        None => {
+            let half = (mask_width * mask_height / 2) as usize;
+            (mask_width, mask_height / 2, mask[half..].to_vec())
+        }
+    };
+    let has_alpha = colors.iter().any(|color| color >> 24 != 0);
+    let pixels = colors.iter().enumerate().map(|(at, &color)| {
+        let hidden = mask.get(at).is_some_and(|mask| mask & 0xFF_FFFF != 0);
+        match (has_alpha, hidden) {
+            (true, _) => multiplied(color),
+            (false, true) => 0,
+            (false, false) => color | 0xFF00_0000,
+        }
+    });
+    add(Icon {
+        width,
+        height,
+        pixels: pixels.collect(),
+        hot: (info.hot_x as i32, info.hot_y as i32),
+        is_icon: info.is_icon != 0,
+    })
+}
+
+#[unsafe(no_mangle)]
+pub unsafe extern "system" fn CreateIcon(
+    _: u64,
+    width: i32,
+    height: i32,
+    planes: u8,
+    depth: u8,
+    mask: *const u8,
+    color: *const u8,
+) -> u64 {
+    unsafe {
+        let info = IconInfo {
+            is_icon: TRUE,
+            hot_x: 0,
+            hot_y: 0,
+            mask: CreateBitmap(width, height, 1, 1, mask),
+            color: CreateBitmap(width, height, planes as u32, depth as u32, color),
+        };
+        let icon = CreateIconIndirect(&info);
+        DeleteObject(info.mask);
+        DeleteObject(info.color);
+        icon
+    }
+}
+
+#[unsafe(no_mangle)]
+pub unsafe extern "system" fn GetIconInfo(icon: u64, target: *mut IconInfo) -> Bool {
+    let Some(icon) = find(icon) else {
+        return FALSE;
+    };
+    let stride = (icon.width as usize).div_ceil(16) * 2;
+    let mut mask = alloc::vec![0u8; stride * icon.height as usize];
+    for (at, pixel) in icon.pixels.iter().enumerate() {
+        if pixel >> 24 == 0 {
+            let (x, y) = (at % icon.width as usize, at / icon.width as usize);
+            mask[y * stride + x / 8] |= 0x80 >> (x % 8);
+        }
+    }
+    let pixels = icon.pixels.as_ptr().cast();
+    unsafe {
+        *target = IconInfo {
+            is_icon: icon.is_icon as Bool,
+            hot_x: icon.hot.0 as u32,
+            hot_y: icon.hot.1 as u32,
+            mask: CreateBitmap(icon.width, icon.height, 1, 1, mask.as_ptr()),
+            color: CreateBitmap(icon.width, icon.height, 1, 32, pixels),
+        }
+    };
+    TRUE
+}
+
+#[unsafe(no_mangle)]
+pub extern "system" fn DestroyIcon(icon: u64) -> Bool {
+    if icon == default_icon() || icon < FIRST_ICON {
+        return TRUE;
+    }
+    let at = (icon - FIRST_ICON) / 4;
+    let removed = ICONS.lock().get_mut(at as usize).and_then(Option::take);
+    removed.is_some() as Bool
+}
+
+#[unsafe(no_mangle)]
+pub extern "system" fn DestroyCursor(cursor: u64) -> Bool {
+    DestroyIcon(cursor)
+}
+
+#[unsafe(no_mangle)]
+pub extern "system" fn CopyIcon(icon: u64) -> u64 {
+    match find(icon) {
+        Some(icon) => add(Icon {
+            width: icon.width,
+            height: icon.height,
+            pixels: icon.pixels.clone(),
+            hot: icon.hot,
+            is_icon: icon.is_icon,
+        }),
+        None => icon,
+    }
+}
+
+#[unsafe(no_mangle)]
+pub unsafe extern "system" fn DrawIconEx(
+    context: u64,
+    x: i32,
+    y: i32,
+    icon: u64,
+    width: i32,
+    height: i32,
+    _: u32,
+    brush: u64,
+    flags: u32,
+) -> Bool {
+    const DEFAULT_SIZE: u32 = 8;
+    /// Opacidad de cada píxel, con el color ya multiplicado.
+    const BLEND: u32 = 0x01FF_0000;
+    let Some(icon) = find(icon) else {
+        return FALSE;
+    };
+    let choose = |size: i32, own: i32| match size {
+        0 if flags & DEFAULT_SIZE != 0 => 32,
+        0 => own,
+        size => size,
+    };
+    let (width, height) = (choose(width, icon.width), choose(height, icon.height));
+    let pixels = icon.pixels.as_ptr().cast();
+    unsafe {
+        if brush != 0 {
+            let area = Rect::sized(x, y, width, height);
+            crate::graphics::FillRect(context, &area, brush);
+        }
+        let bitmap = CreateBitmap(icon.width, icon.height, 1, 32, pixels);
+        let source = CreateCompatibleDC(0);
+        SelectObject(source, bitmap);
+        let (own_width, own_height) = (icon.width, icon.height);
+        GdiAlphaBlend(
+            context, x, y, width, height, source, 0, 0, own_width, own_height, BLEND,
+        );
+        DeleteDC(source);
+        DeleteObject(bitmap);
+    }
+    TRUE
+}
+
+#[unsafe(no_mangle)]
+pub unsafe extern "system" fn DrawIcon(context: u64, x: i32, y: i32, icon: u64) -> Bool {
+    unsafe { DrawIconEx(context, x, y, icon, 32, 32, 0, 0, 3) }
+}

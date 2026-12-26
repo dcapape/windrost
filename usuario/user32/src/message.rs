@@ -1,0 +1,518 @@
+//! Mensajes: recogerlos, repartirlos y mandarlos.
+
+use crate::native::*;
+use crate::window::with;
+use crate::{Bool, FALSE, Procedure, TRUE, input, notice, window};
+use alloc::collections::BTreeMap;
+use alloc::vec::Vec;
+use comun::nt::Status;
+use comun::user::Lock;
+
+#[link(name = "kernel32")]
+unsafe extern "system" {
+    fn GetCurrentProcessId() -> u32;
+}
+
+/// Llama a la función de una ventana.
+pub fn call(procedure: Procedure, window: u64, message: u32, wparam: u64, lparam: u64) -> u64 {
+    // SAFETY: es la que ha dado el programa para esto.
+    unsafe { procedure(window, message, wparam, lparam) }
+}
+
+/// Entrega un mensaje a una ventana de este hilo.
+fn deliver(window: u64, message: u32, wparam: u64, lparam: u64) -> u64 {
+    if message == notice::PLACE {
+        // SAFETY: lo manda `SetWindowPos` de este mismo proceso, que espera.
+        let place = unsafe { &*(lparam as *const window::Position) };
+        let (width, height) = (place.width, place.height);
+        let (after, flags) = (place.after, place.flags);
+        return window::SetWindowPos(window, after, place.x, place.y, width, height, flags) as u64;
+    }
+    let procedure = with(window, |window| window.procedure).unwrap_or(0);
+    if procedure == 0 {
+        return 0;
+    }
+    // SAFETY: es la función con la que se registró la clase, o la que la sustituye.
+    let procedure = unsafe { core::mem::transmute::<u64, Procedure>(procedure) };
+    call(procedure, window, message, wparam, lparam)
+}
+
+/// Atiende lo que mandan otros hilos.
+fn answer(retrieved: &Retrieved) {
+    let Message {
+        window,
+        message,
+        wparam,
+        lparam,
+        ..
+    } = retrieved.message;
+    let result = deliver(window, message, wparam, lparam);
+    let _ = request(operation::REPLY, 0, [retrieved.reply, result, 0, 0]);
+}
+
+/// Manda un mensaje y espera la respuesta, como mucho `ms`.
+fn send_within(
+    window: u64,
+    message: u32,
+    wparam: u64,
+    lparam: u64,
+    ms: u32,
+) -> Result<u64, Status> {
+    let thread = with(window, |window| window.thread);
+    if thread == Some(thread_id()) {
+        return Ok(deliver(window, message, wparam, lparam));
+    }
+    let Some(info) = info(window) else {
+        return Err(Status::INVALID_HANDLE);
+    };
+    // SAFETY: solo lee el TEB.
+    if info.process != unsafe { GetCurrentProcessId() } {
+        // Los punteros no valen en otro proceso.
+        match message {
+            wm::GET_TEXT_LENGTH => {
+                return Ok(window::kernel_text(window, false).map_or(0, |t| t.len() as u64));
+            }
+            wm::GET_TEXT => {
+                let (target, size) = (lparam as *mut u16, wparam as i32);
+                return Ok(unsafe { window::GetWindowTextW(window, target, size) } as u64);
+            }
+            wm::SET_TEXT => {
+                let title = unsafe { crate::text::units(lparam as *const u16) };
+                return Ok(window::set_title(window, title) as u64);
+            }
+            0x004A | wm::NC_CALC_SIZE | wm::GET_MIN_MAX_INFO | notice::PLACE => return Ok(0),
+            _ => {}
+        }
+    }
+    let mut reply = 0u64;
+    let asked = [message as u64, wparam, lparam, address(&mut reply)];
+    request(operation::SEND, window, asked)?;
+    loop {
+        let mut retrieved = Retrieved::default();
+        let asked = [reply, ms as u64, address(&mut retrieved), 0];
+        request(operation::AWAIT_REPLY, 0, asked)?;
+        match retrieved.kind {
+            Retrieved::REPLIED => return Ok(retrieved.message.lparam),
+            Retrieved::SENT => answer(&retrieved),
+            _ => return Err(Status::INVALID_HANDLE),
+        }
+    }
+}
+
+pub fn send(window: u64, message: u32, wparam: u64, lparam: u64) -> u64 {
+    if window == 0 {
+        return 0;
+    }
+    send_within(window, message, wparam, lparam, u32::MAX).unwrap_or(0)
+}
+
+pub fn post(window: u64, message: u32, wparam: u64, lparam: u64) -> bool {
+    request(operation::POST, window, [message as u64, wparam, lparam, 0]).is_ok()
+}
+
+const BROADCAST: u64 = 0xFFFF;
+
+#[unsafe(no_mangle)]
+pub extern "system" fn SendMessageW(window: u64, message: u32, wparam: u64, lparam: u64) -> u64 {
+    if window == BROADCAST {
+        for window in children(0) {
+            send(window, message, wparam, lparam);
+        }
+        return 1;
+    }
+    send(window, message, wparam, lparam)
+}
+
+#[unsafe(no_mangle)]
+pub extern "system" fn SendMessageA(window: u64, message: u32, wparam: u64, lparam: u64) -> u64 {
+    SendMessageW(window, message, wparam, lparam)
+}
+
+#[unsafe(no_mangle)]
+pub unsafe extern "system" fn SendMessageTimeoutW(
+    window: u64,
+    message: u32,
+    wparam: u64,
+    lparam: u64,
+    _: u32,
+    ms: u32,
+    result: *mut u64,
+) -> u64 {
+    if window == BROADCAST {
+        return SendMessageW(window, message, wparam, lparam);
+    }
+    match send_within(window, message, wparam, lparam, ms) {
+        Ok(answer) => {
+            if !result.is_null() {
+                unsafe { *result = answer };
+            }
+            1
+        }
+        Err(Status::TIMEOUT) => {
+            set_error(error::TIMEOUT);
+            0
+        }
+        Err(_) => 0,
+    }
+}
+
+#[unsafe(no_mangle)]
+pub extern "system" fn SendNotifyMessageW(
+    window: u64,
+    message: u32,
+    wparam: u64,
+    lparam: u64,
+) -> Bool {
+    if with(window, |window| window.thread) == Some(thread_id()) {
+        send(window, message, wparam, lparam);
+        return TRUE;
+    }
+    post(window, message, wparam, lparam) as Bool
+}
+
+#[unsafe(no_mangle)]
+pub extern "system" fn PostMessageW(window: u64, message: u32, wparam: u64, lparam: u64) -> Bool {
+    if window == 0 {
+        return PostThreadMessageW(thread_id(), message, wparam, lparam);
+    }
+    post(window, message, wparam, lparam) as Bool
+}
+
+#[unsafe(no_mangle)]
+pub extern "system" fn PostMessageA(window: u64, message: u32, wparam: u64, lparam: u64) -> Bool {
+    PostMessageW(window, message, wparam, lparam)
+}
+
+#[unsafe(no_mangle)]
+pub extern "system" fn PostThreadMessageW(
+    thread: u32,
+    message: u32,
+    wparam: u64,
+    lparam: u64,
+) -> Bool {
+    let asked = [thread as u64, message as u64, wparam, lparam];
+    request(operation::POST_THREAD, 0, asked).is_ok() as Bool
+}
+
+#[unsafe(no_mangle)]
+pub extern "system" fn PostThreadMessageA(
+    thread: u32,
+    message: u32,
+    wparam: u64,
+    lparam: u64,
+) -> Bool {
+    PostThreadMessageW(thread, message, wparam, lparam)
+}
+
+#[unsafe(no_mangle)]
+pub extern "system" fn PostQuitMessage(code: i32) {
+    let _ = request(operation::QUIT, 0, [code as u32 as u64, 0, 0, 0]);
+}
+
+/// Último mensaje recogido por cada hilo: `(momento, posición, respuesta pendiente)`.
+static LAST: Lock<BTreeMap<u32, (u32, u64, u64)>> = Lock::new(BTreeMap::new());
+
+/// Recoge el siguiente mensaje para el programa. Lo que no es para él se atiende
+/// aquí.
+fn next(window: u64, (first, last): (u32, u32), flags: u32) -> Result<Option<Message>, Status> {
+    loop {
+        // SAFETY: solo pasa al núcleo lo ya dibujado.
+        unsafe { GdiFlush() };
+        let mut retrieved = Retrieved::default();
+        let target = address(&mut retrieved);
+        let asked = [target, first as u64, last as u64, flags as u64];
+        request(operation::GET_MESSAGE, window, asked)?;
+        let keep = flags & operation::KEEP != 0;
+        let message = match retrieved.kind {
+            Retrieved::NONE => return Ok(None),
+            Retrieved::SENT => {
+                answer(&retrieved);
+                continue;
+            }
+            Retrieved::SYSTEM => {
+                notice::handle(&retrieved.message);
+                continue;
+            }
+            Retrieved::MOUSE => match input::locate(retrieved.message, keep) {
+                Some(message)
+                    if (first, last) == (0, 0) || (first..=last).contains(&message.message) =>
+                {
+                    message
+                }
+                _ if keep => {
+                    // No es para el programa: se quita y se mira el siguiente.
+                    let kind = retrieved.message.message as u64;
+                    let asked = [target, kind, kind, 0];
+                    let window = retrieved.message.window;
+                    request(operation::GET_MESSAGE, window, asked)?;
+                    match retrieved.kind {
+                        Retrieved::SENT => answer(&retrieved),
+                        Retrieved::SYSTEM => notice::handle(&retrieved.message),
+                        _ => {}
+                    }
+                    continue;
+                }
+                _ => continue,
+            },
+            _ => retrieved.message,
+        };
+        let position = pack(message.x, message.y);
+        LAST.lock().insert(thread_id(), (message.time, position, 0));
+        return Ok(Some(message));
+    }
+}
+
+/// `-1` quiere decir solo los que no son para ninguna ventana.
+fn filter(window: u64) -> u64 {
+    if window as i64 == -1 {
+        u64::MAX
+    } else {
+        window
+    }
+}
+
+#[unsafe(no_mangle)]
+pub unsafe extern "system" fn GetMessageW(
+    target: *mut Message,
+    window: u64,
+    first: u32,
+    last: u32,
+) -> Bool {
+    match next(filter(window), (first, last), operation::WAIT) {
+        Ok(Some(message)) => {
+            unsafe { *target = message };
+            (message.message != wm::QUIT) as Bool
+        }
+        _ => -1,
+    }
+}
+
+#[unsafe(no_mangle)]
+pub unsafe extern "system" fn GetMessageA(
+    target: *mut Message,
+    window: u64,
+    first: u32,
+    last: u32,
+) -> Bool {
+    unsafe { GetMessageW(target, window, first, last) }
+}
+
+#[unsafe(no_mangle)]
+pub unsafe extern "system" fn PeekMessageW(
+    target: *mut Message,
+    window: u64,
+    first: u32,
+    last: u32,
+    flags: u32,
+) -> Bool {
+    const REMOVE: u32 = 1;
+    let keep = if flags & REMOVE != 0 {
+        0
+    } else {
+        operation::KEEP
+    };
+    match next(filter(window), (first, last), keep) {
+        Ok(Some(message)) => {
+            if !target.is_null() {
+                unsafe { *target = message };
+            }
+            TRUE
+        }
+        _ => FALSE,
+    }
+}
+
+#[unsafe(no_mangle)]
+pub unsafe extern "system" fn PeekMessageA(
+    target: *mut Message,
+    window: u64,
+    first: u32,
+    last: u32,
+    flags: u32,
+) -> Bool {
+    unsafe { PeekMessageW(target, window, first, last, flags) }
+}
+
+#[unsafe(no_mangle)]
+pub unsafe extern "system" fn DispatchMessageW(message: *const Message) -> u64 {
+    let Message {
+        window,
+        message,
+        wparam,
+        lparam,
+        ..
+    } = unsafe { *message };
+    if message == wm::TIMER && lparam != 0 {
+        type TimerProcedure = unsafe extern "system" fn(u64, u32, u64, u32);
+        unsafe {
+            let procedure = core::mem::transmute::<u64, TimerProcedure>(lparam);
+            procedure(window, message, wparam, GetTickCount());
+        }
+        return 0;
+    }
+    if window == 0 {
+        return 0;
+    }
+    deliver(window, message, wparam, lparam)
+}
+
+#[unsafe(no_mangle)]
+pub unsafe extern "system" fn DispatchMessageA(message: *const Message) -> u64 {
+    unsafe { DispatchMessageW(message) }
+}
+
+#[unsafe(no_mangle)]
+pub unsafe extern "system" fn TranslateMessage(message: *const Message) -> Bool {
+    let message = unsafe { &*message };
+    let kind = match message.message {
+        wm::KEY_DOWN => wm::CHAR,
+        wm::SYSTEM_KEY_DOWN => wm::SYSTEM_CHAR,
+        wm::KEY_UP | wm::SYSTEM_KEY_UP => return TRUE,
+        _ => return FALSE,
+    };
+    let mut character = 0u32;
+    let asked = [message.lparam, address(&mut character), 0, 0];
+    let _ = request(operation::CHARACTER, 0, asked);
+    if character != 0 {
+        post(message.window, kind, character as u64, message.lparam);
+    }
+    TRUE
+}
+
+#[unsafe(no_mangle)]
+pub extern "system" fn GetMessageTime() -> i32 {
+    LAST.lock()
+        .get(&thread_id())
+        .map_or(0, |last| last.0 as i32)
+}
+
+#[unsafe(no_mangle)]
+pub extern "system" fn GetMessagePos() -> u32 {
+    LAST.lock()
+        .get(&thread_id())
+        .map_or(0, |last| last.1 as u32)
+}
+
+#[unsafe(no_mangle)]
+pub extern "system" fn GetMessageExtraInfo() -> i64 {
+    0
+}
+
+#[unsafe(no_mangle)]
+pub extern "system" fn SetMessageExtraInfo(_: i64) -> i64 {
+    0
+}
+
+#[unsafe(no_mangle)]
+pub extern "system" fn InSendMessage() -> Bool {
+    FALSE
+}
+
+#[unsafe(no_mangle)]
+pub extern "system" fn InSendMessageEx(_: u64) -> u32 {
+    0
+}
+
+#[unsafe(no_mangle)]
+pub extern "system" fn ReplyMessage(_: u64) -> Bool {
+    FALSE
+}
+
+/// Objeto por el que se espera a que lleguen mensajes a este hilo.
+fn queue() -> Option<u64> {
+    static QUEUES: Lock<BTreeMap<u32, u64>> = Lock::new(BTreeMap::new());
+    let mut queues = QUEUES.lock();
+    if let Some(&queue) = queues.get(&thread_id()) {
+        return Some(queue);
+    }
+    let mut queue = 0u64;
+    request(operation::QUEUE, 0, [address(&mut queue), 0, 0, 0]).ok()?;
+    queues.insert(thread_id(), queue);
+    Some(queue)
+}
+
+#[unsafe(no_mangle)]
+pub unsafe extern "system" fn MsgWaitForMultipleObjectsEx(
+    count: u32,
+    handles: *const u64,
+    ms: u32,
+    _: u32,
+    flags: u32,
+) -> u32 {
+    const WAIT_ALL: u32 = 1;
+    const ALERTABLE: u32 = 2;
+    const FAILED: u32 = u32::MAX;
+    // SAFETY: solo pasa al núcleo lo ya dibujado.
+    unsafe { GdiFlush() };
+    let mut all: Vec<u64> = match count {
+        0 => Vec::new(),
+        _ => unsafe { core::slice::from_raw_parts(handles, count as usize) }.to_vec(),
+    };
+    let Some(queue) = queue() else {
+        return FAILED;
+    };
+    all.push(queue);
+    // En unidades de 100 ns, y en negativo por ser desde ahora.
+    let timeout = -(ms as i64 * 10_000);
+    let timeout = match ms {
+        u32::MAX => core::ptr::null(),
+        _ => &raw const timeout,
+    };
+    let status = unsafe {
+        NtWaitForMultipleObjects(
+            all.len() as u32,
+            all.as_ptr(),
+            (flags & WAIT_ALL == 0) as u32,
+            (flags & ALERTABLE != 0) as u8,
+            timeout,
+        )
+    };
+    match status {
+        Status::TIMEOUT => 0x102,
+        status if status.is_success() => status.0,
+        _ => FAILED,
+    }
+}
+
+#[unsafe(no_mangle)]
+pub unsafe extern "system" fn MsgWaitForMultipleObjects(
+    count: u32,
+    handles: *const u64,
+    all: Bool,
+    ms: u32,
+    mask: u32,
+) -> u32 {
+    let flags = (all != 0) as u32;
+    unsafe { MsgWaitForMultipleObjectsEx(count, handles, ms, mask, flags) }
+}
+
+#[unsafe(no_mangle)]
+pub extern "system" fn WaitMessage() -> Bool {
+    let none = core::ptr::null();
+    let result = unsafe { MsgWaitForMultipleObjectsEx(0, none, u32::MAX, 0, 0) };
+    (result == 0) as Bool
+}
+
+#[unsafe(no_mangle)]
+pub extern "system" fn GetQueueStatus(wanted: u32) -> u32 {
+    let mut status = 0u32;
+    let _ = request(operation::QUEUE_STATUS, 0, [address(&mut status), 0, 0, 0]);
+    let status = status & wanted;
+    status << 16 | status
+}
+
+#[unsafe(no_mangle)]
+pub extern "system" fn GetInputState() -> Bool {
+    const KEYS_AND_BUTTONS: u32 = 5;
+    (GetQueueStatus(KEYS_AND_BUTTONS) != 0) as Bool
+}
+
+#[unsafe(no_mangle)]
+pub extern "system" fn ChangeWindowMessageFilterEx(_: u64, _: u32, _: u32, _: u64) -> Bool {
+    TRUE
+}
+
+#[unsafe(no_mangle)]
+pub extern "system" fn ChangeWindowMessageFilter(_: u32, _: u32) -> Bool {
+    TRUE
+}

@@ -290,6 +290,8 @@ pub mod operation {
     pub const CLIPBOARD_FORMATS: u32 = 35;
     /// Clases de mensajes que esperan. `(*u32)`
     pub const QUEUE_STATUS: u32 = 36;
+    /// Píxeles del borde que no se ven, salvo por arriba. `(ancho)`
+    pub const SET_MARGIN: u32 = 37;
 
     /// De `GET_MESSAGE`.
     pub const WAIT: u32 = 1;
