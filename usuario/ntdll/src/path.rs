@@ -43,11 +43,27 @@ fn current_directory() -> Vec<u16> {
     unsafe { units(&(*(*peb()).parameters).current_directory).to_vec() }
 }
 
+/// Con esto empiezan las rutas de los dispositivos, como `\\.\pipe\nombre`.
+const DEVICES: &[u8; 4] = br"\\.\";
+
+fn is_device(path: &[u16]) -> bool {
+    match path {
+        [first, second, dot, last, ..] => {
+            let mut separators = [first, second, last].into_iter();
+            separators.all(|&c| is_separator(c)) && *dot == b'.' as u16
+        }
+        _ => false,
+    }
+}
+
 /// Convierte una ruta cualquiera en otra completa, como `C:\carpeta\archivo`.
 fn full_path(path: &[u16]) -> Vec<u16> {
     let current = current_directory();
     let has_drive = path.len() >= 2 && path[1] == COLON;
-    let (drive, rest) = if has_drive {
+    let devices = DEVICES.map(u16::from);
+    let (drive, rest) = if is_device(path) {
+        (&devices[..3], &path[3..])
+    } else if has_drive {
         path.split_at(2)
     } else {
         (&current[..2], path)
@@ -96,7 +112,11 @@ pub fn to_nt(path: &[u16]) -> Vec<u16> {
     let mut nt = prefix.to_vec();
     match path.strip_prefix(&verbatim).or(path.strip_prefix(&prefix)) {
         Some(rest) => nt.extend(rest),
-        None => nt.extend(full_path(path)),
+        None => {
+            let full = full_path(path);
+            let start = if is_device(&full) { DEVICES.len() } else { 0 };
+            nt.extend(&full[start..]);
+        }
     }
     nt.push(0);
     nt

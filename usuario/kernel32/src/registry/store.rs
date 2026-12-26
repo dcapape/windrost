@@ -26,9 +26,11 @@
 //! escribir entero el nuevo, así que siempre hay uno que vale. Si quedan los dos, vale el que esté bien y tenga la
 //! generación más alta.
 //!
-//! Sin archivos, el registro está vacío; el primero lo crea la primera escritura.
+//! Sin archivos, el registro solo tiene lo de fábrica: las claves fijas y la zona horaria.
+//! El primero lo crea la primera escritura.
 
 use super::tree::{Change, Tree, decode};
+use super::zone;
 use crate::file::{
     CreateDirectoryW, DeleteFileW, FlushFileBuffers, Handle, Request, open, query, set,
 };
@@ -248,6 +250,17 @@ fn parse_block(data: &[u8], before: u64) -> Option<(Vec<Change>, u64)> {
     Some((decode(body)?, check))
 }
 
+/// El registro tal como es antes de que nadie lo cambie.
+fn factory() -> Tree {
+    let mut tree = Tree::new();
+    if let Some(zone) = crate::zone::initial() {
+        for change in zone::changes(&zone) {
+            tree.apply(change);
+        }
+    }
+    tree
+}
+
 /// Lee de principio a fin uno de los archivos. `None` si no existe o si no llegó a
 /// escribirse entera la copia con la que empieza.
 fn load(index: usize) -> Result<Option<(Tree, Position)>> {
@@ -258,7 +271,7 @@ fn load(index: usize) -> Result<Option<(Tree, Position)>> {
     let Some((generation, mut check)) = parse_header(&data) else {
         return Ok(None);
     };
-    let (mut tree, mut end, mut base) = (Tree::new(), HEADER, 0);
+    let (mut tree, mut end, mut base) = (factory(), HEADER, 0);
     while let Some((changes, after)) = parse_block(&data[end..], check) {
         changes.into_iter().for_each(|change| tree.apply(change));
         end += block_size(&data[end..]).unwrap_or(0);
@@ -307,7 +320,7 @@ impl Store {
             }
             (a, b) => a.or(b),
         };
-        (self.tree, self.position) = best.unwrap_or_else(|| (Tree::new(), Position::default()));
+        (self.tree, self.position) = best.unwrap_or_else(|| (factory(), Position::default()));
         if self.tree.boot != boot() {
             self.tree.remove_volatile();
         }

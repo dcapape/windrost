@@ -29,16 +29,18 @@ impl Overlapped {
 }
 
 /// Cómo se pide una operación al núcleo.
-struct Request {
-    io: *mut IoStatus,
-    event: u64,
-    routine: u64,
-    context: u64,
+pub struct Request {
+    pub io: *mut IoStatus,
+    pub event: u64,
+    pub routine: u64,
+    pub context: u64,
     offset: *const i64,
 }
 
-/// Hace una operación con los argumentos de `ReadFile` y `WriteFile`.
-unsafe fn transfer(
+/// Hace una operación con los argumentos de `ReadFile` y `WriteFile`. Sin `OVERLAPPED`
+/// espera a que acabe, y `handle` es por lo que se espera.
+pub unsafe fn transfer(
+    handle: u64,
     count: *mut u32,
     overlapped: *mut Overlapped,
     operation: impl FnOnce(&Request) -> Status,
@@ -54,7 +56,8 @@ unsafe fn transfer(
     if !overlapped.is_null() {
         request.io = overlapped.cast();
         let event = unsafe { (*overlapped).event };
-        request.event = event & !1;
+        // Si no hay nada más que ese bit, el núcleo dirá que no vale.
+        request.event = if event == 1 { event } else { event & !1 };
         // Con ese bit no se quiere aviso en el puerto del archivo.
         if event & 1 == 0 {
             request.context = overlapped as u64;
@@ -66,16 +69,45 @@ unsafe fn transfer(
             *count = 0;
         }
         let io = request.io;
-        let status = operation(&request);
-        if status == Status::SUCCESS && !count.is_null() {
+        let mut status = operation(&request);
+        if status == Status::PENDING && overlapped.is_null() {
+            status = wait_for(handle, io, INFINITE, FALSE);
+        }
+        if status != Status::PENDING && !status.is_failure() && !count.is_null() {
             *count = (*io).information as u32;
         }
         status
     }
 }
 
+/// Espera por el propio archivo a que acabe una operación, y dice cómo ha acabado. Si la
+/// espera termina por otra cosa, devuelve por cuál.
+unsafe fn wait_for(handle: u64, io: *const IoStatus, ms: u32, alertable: Bool) -> Status {
+    // El núcleo lo cambia desde fuera de este hilo.
+    let status = || Status(unsafe { (&raw const (*io).status).read_volatile() } as u32);
+    let start = crate::time::GetTickCount64();
+    while status() == Status::PENDING {
+        let waited = crate::time::GetTickCount64() - start;
+        let left = match ms {
+            INFINITE => INFINITE,
+            _ if waited >= ms as u64 => return Status::TIMEOUT,
+            _ => ms - waited as u32,
+        };
+        let result = crate::sync::WaitForSingleObjectEx(handle, left, alertable);
+        if result == Status::USER_APC.0 {
+            return Status::USER_APC;
+        }
+        // Lo que ha acabado puede ser otra operación, o quizá por esto no se pueda
+        // esperar: entonces se mira de vez en cuando.
+        if status() == Status::PENDING && result != Status::TIMEOUT.0 {
+            crate::thread::SleepEx(1, FALSE);
+        }
+    }
+    status()
+}
+
 /// Una operación pendiente no ha fallado, pero se anuncia como un error.
-fn finish(status: Status) -> Bool {
+pub fn finish(status: Status) -> Bool {
     match status {
         Status::PENDING => fail(error::IO_PENDING),
         _ => check(status),
@@ -91,7 +123,7 @@ pub unsafe extern "system" fn WriteFile(
     overlapped: *mut Overlapped,
 ) -> Bool {
     let status = unsafe {
-        transfer(written, overlapped, |r| {
+        transfer(handle, written, overlapped, |r| {
             let key = ptr::null();
             NtWriteFile(
                 handle, r.event, r.routine, r.context, r.io, buffer, length, r.offset, key,
@@ -110,7 +142,7 @@ pub unsafe extern "system" fn ReadFile(
     overlapped: *mut Overlapped,
 ) -> Bool {
     let status = unsafe {
-        transfer(read, overlapped, |r| {
+        transfer(handle, read, overlapped, |r| {
             let key = ptr::null();
             NtReadFile(
                 handle, r.event, r.routine, r.context, r.io, buffer, length, r.offset, key,
@@ -196,7 +228,7 @@ pub unsafe extern "system" fn WriteFileEx(
 
 #[unsafe(no_mangle)]
 pub unsafe extern "system" fn GetOverlappedResultEx(
-    _handle: u64,
+    handle: u64,
     overlapped: *const Overlapped,
     transferred: *mut u32,
     ms: u32,
@@ -211,9 +243,11 @@ pub unsafe extern "system" fn GetOverlappedResultEx(
         if ms == 0 {
             return fail(error::IO_INCOMPLETE);
         }
-        // Sin suceso no hay nada por lo que esperar: se mira de vez en cuando.
         let result = match event {
-            0 => crate::thread::SleepEx(1, alertable),
+            0 => match unsafe { wait_for(handle, overlapped.cast(), ms, alertable) } {
+                stopped @ (Status::USER_APC | Status::TIMEOUT) => stopped.0,
+                _ => 0,
+            },
             _ => crate::sync::WaitForSingleObjectEx(event, ms, alertable),
         };
         match result {

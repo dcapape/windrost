@@ -84,6 +84,27 @@ aviso**: lo que no se haya guardado en ellos se pierde.
 Los programas pueden pedirlo con `ExitWindowsEx`. El núcleo sigue lo que dicen las tablas
 ACPI del equipo; solo se ha probado en VirtualBox, con BIOS y con UEFI.
 
+## Zona horaria
+
+Al principio es la del Windows en el que se prepara mi-os. Para cambiarla, desde brush o
+cualquier programa:
+
+| Orden | Qué hace |
+|---|---|
+| `tzutil /g` | dice cuál hay |
+| `tzutil /l argentina` | busca en la lista; sin texto, salen todas |
+| `tzutil /s Madrid` | elige una, por una ciudad de su descripción o por su nombre entero |
+
+Los programas abiertos lo notan en el acto, salvo los que usan la hora de la biblioteca de C,
+que en Windows tampoco se enteran hasta que se vuelven a abrir. Se conserva entre arranques:
+está en el registro, donde la guarda Windows. El horario de verano cambia solo, y las fechas
+antiguas usan las reglas de su año.
+
+La lista sale del Windows en el que se compila mi-os, que la recibe con sus
+actualizaciones, y no está en este repositorio. Por dentro el reloj va siempre en hora
+universal, y también las fechas de los archivos: si se abre el disco desde Windows, que las
+espera en hora local, salen con esa diferencia.
+
 ## Órdenes con su nombre de Windows
 
 Vienen con mi-os, sin instalar nada, y las encuentra cualquier programa desde cualquier
@@ -168,7 +189,7 @@ programas que las piden al arrancar. No hay impresoras: `StartDoc` siempre falla
 Los programas pueden leer y escribir en `HKEY_LOCAL_MACHINE`, `HKEY_CURRENT_USER`,
 `HKEY_CLASSES_ROOT` y `HKEY_USERS`. Lo que escribe uno lo ven los demás en el acto, y se
 conserva entre arranques. Al principio está vacío, salvo las claves `Software` y
-`Software\Classes`, que los programas dan por hechas.
+`Software\Classes`, que los programas dan por hechas, y la zona horaria.
 
 Se guarda en `C:\Windows\System32\config`, en `registro.0` o `registro.1`: es un diario, y
 si una escritura se corta a medias solo se pierde ese cambio. Si se va la corriente se puede
@@ -335,6 +356,7 @@ Sin las herramientas de C++ de Visual Studio, Rust necesita el entorno GNU:
   - `information.rs`: lo que los programas pueden saber de los demás procesos.
   - `syscall.rs`, `object.rs`, `port.rs`: llamadas al sistema, sus objetos y los puertos
     de finalización.
+  - `pipe.rs`, `pipe/`: tuberías, con nombre (`\\.\pipe\…`) y sin él.
   - `window.rs`, `desktop.rs`, `input.rs`: ventanas, pantalla, teclado y ratón.
   - `power.rs`: apagar y reiniciar, por ACPI.
   - `fs/`: disco IDE, FAT32, su diario y archivos abiertos.
@@ -349,7 +371,8 @@ Sin las herramientas de C++ de Visual Studio, Rust necesita el entorno GNU:
   `user32.dll` (ventanas), `gdi32.dll` y `msimg32.dll` (dibujo), `version.dll` (la versión
   de un archivo), `imm32.dll`, `dwmapi.dll` y `uxtheme.dll` (dicen que no hay), `winmm.dll`
   (avisos periódicos) y `gestor.exe`, con el `lanzador.exe` que usa para
-  las órdenes. `ordenes/` tiene las de Windows, como `dir`. `scp/` compila el de `puressh`, y `shutdown/` es también `halt`, `poweroff` y
+  las órdenes. `ordenes/` tiene las de Windows, como `dir`, y `tzutil/` elige la zona
+  horaria. `scp/` compila el de `puressh`, y `shutdown/` es también `halt`, `poweroff` y
   `reboot`.
   - `kernel32/src/registry/`: el registro, del que el núcleo no sabe nada.
 - `programas/` y `ejemplos/`: programas de prueba; los segundos, enlazados como
@@ -369,8 +392,10 @@ Sin las herramientas de C++ de Visual Studio, Rust necesita el entorno GNU:
 - Las pruebas `red` y `gestor` necesitan Internet.
 - `\Device\Afd` solo admite esperar por un socket en cada petición, que es como lo usa
   `mio`.
+- Las tuberías con nombre solo comunican programas del mismo equipo, no se pueden listar
+  con `FindFirstFile` y su servidor no puede hacerse pasar por el cliente.
 - El disco se usa sin DMA ni interrupciones, aunque mueve muchos sectores por espera.
-- No hay zonas horarias ni permisos de usuario.
+- No hay permisos de usuario.
 - Ventanas:
   - Solo hay dos tipos de letra, cada uno con su negrita: los nombres de ancho fijo dan
     Cousine y los demás, Selawik. En las listas de letras salen los dos y los de Windows

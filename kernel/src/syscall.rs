@@ -9,7 +9,7 @@ use crate::memory::user::bytes_of;
 use crate::net::{self, Afd, Socket};
 use crate::object::{self, Object};
 use crate::pe::Image;
-use crate::pipe::{self, Access, Completion};
+use crate::pipe::{self, Access, Completion, Operation, PipeEnd};
 use crate::port::{Link, Port};
 use crate::process::{self, Apc, Creation, Process, UserThread};
 use crate::wait::{self, Event, Mutant, Semaphore};
@@ -20,14 +20,16 @@ use alloc::vec::Vec;
 use comun::nt::{
     self, AfdPollInfo, CURRENT_PROCESS, CURRENT_THREAD, ClientId, CompletionPacket, Context,
     DeviceInformation, Endpoint, ExceptionRecord, FileBasicInformation, FileDirectoryInformation,
-    FileRenameInformation, FileStandardInformation, IoStatus, NewProcess, ObjectAttributes, Status,
-    ThreadBasicInformation, UnicodeString, VolumeSizeInformation, file, memory, network, syscall,
+    FileRenameInformation, FileStandardInformation, IoStatus, NewProcess, ObjectAttributes,
+    PipePeek, PipeWait, Status, ThreadBasicInformation, UnicodeString, VolumeSizeInformation, file,
+    memory, network, syscall,
 };
 use core::net::{Ipv4Addr, SocketAddrV4};
 
 /// Trozo máximo que se copia de una vez entre el proceso y el núcleo.
 const CHUNK: usize = 64 * 1024;
 
+mod pipes;
 mod window;
 
 type Result<T = ()> = core::result::Result<T, Status>;
@@ -132,7 +134,7 @@ impl Call<'_> {
             syscall::QUERY_SOCKET => self.query_socket(),
             syscall::CONSOLE_CONTROL => self.console_control(),
             syscall::CREATE_PIPE => self.create_pipe(),
-            syscall::QUERY_PIPE => self.query_pipe(),
+            syscall::FS_CONTROL_FILE => self.control_pipe(),
             syscall::CREATE_NAMED_PIPE => self.create_named_pipe(),
             syscall::CANCEL_IO => self.cancel_io(),
             syscall::DEVICE_IO_CONTROL => self.control_device(),
@@ -271,8 +273,8 @@ impl Call<'_> {
             let folder = match folder {
                 Object::File(folder) => folder,
                 Object::Pipe(pipe) if path.is_empty() => {
-                    // Sin nombre, abre el otro extremo de esa canalización.
-                    let other = pipe.connect(self.pipe_access(self.arg(8)?)?)?;
+                    // Sin nombre, abre el otro extremo de esa tubería.
+                    let other = pipe.connect(self.pipe_access(self.arg(8)?)?, self.process.id)?;
                     let object = Object::Pipe(Arc::new(other));
                     self.insert(handle_at, object, attributes.attributes)?;
                     return self.finish_io(io_status, file::OPENED);
@@ -284,8 +286,8 @@ impl Call<'_> {
         }
         let device = path.strip_prefix(r"\??\").unwrap_or("");
         let is = |name: &str| name.eq_ignore_ascii_case(device);
-        let (object, information) = if path.eq_ignore_ascii_case(r"\Device\NamedPipe\") {
-            (Object::PipeFolder, file::OPENED)
+        let (object, information) = if let Some(name) = pipes::name(&path) {
+            (self.open_pipe(name)?, file::OPENED)
         } else if Afd::is_path(&path) {
             (Object::Afd(Arc::new(Afd::open())), file::OPENED)
         } else if path.starts_with(r"\Device\") {
@@ -336,13 +338,8 @@ impl Call<'_> {
     fn write_file(&self) -> Result<Status> {
         let object = self.object(0)?;
         let (io_status, buffer, length) = (self.arg(4)?, self.arg(5)?, self.arg(6)? as u32);
-        if let Object::Pipe(pipe) = &object
-            && pipe.asynchronous
-        {
-            let mut data = alloc::vec![0; length as usize];
-            self.process.space.lock().read(buffer, &mut data)?;
-            self.process.io.add_write(length as u64);
-            return pipe.start_write(self.completion(Some(&pipe.link))?, data);
+        if let Object::Pipe(pipe) = &object {
+            return self.write_pipe(pipe);
         }
         let requested = self.offset()?;
         let mut done = 0;
@@ -352,7 +349,6 @@ impl Call<'_> {
             match &object {
                 Object::ConsoleOutput => console::write(&String::from_utf8_lossy(&chunk)),
                 Object::Null => {}
-                Object::Pipe(pipe) => pipe.write(self.thread, &chunk)?,
                 Object::File(opened) => {
                     let mut position = opened.position.lock();
                     let at = match requested {
@@ -382,18 +378,12 @@ impl Call<'_> {
         let opened = match object {
             Object::File(opened) => opened,
             Object::Null => return Err(Status::END_OF_FILE),
-            Object::Pipe(pipe) if pipe.asynchronous => {
-                return pipe.start_read(
-                    self.completion(Some(&pipe.link))?,
-                    buffer,
-                    length as usize,
-                );
+            Object::Pipe(pipe) => {
+                let operation = Operation::Read(length as usize);
+                return self.operate_pipe(&pipe, operation, buffer);
             }
-            Object::ConsoleInput | Object::Pipe(_) => {
-                let data = match &object {
-                    Object::Pipe(pipe) => pipe.read(self.thread, length as usize)?,
-                    _ => terminal::read_bytes(self.thread, length as usize)?,
-                };
+            Object::ConsoleInput => {
+                let data = terminal::read_bytes(self.thread, length as usize)?;
                 if data.is_empty() && length > 0 {
                     return Err(Status::END_OF_FILE);
                 }
@@ -451,12 +441,19 @@ impl Call<'_> {
 
     // NtFlushBuffersFile(archivo, *estado)
     fn flush_file(&self) -> Result<Status> {
+        if let Object::Pipe(pipe) = self.object(0)? {
+            pipe.run(self.thread, Operation::Flush)?;
+            return self.finish_io(self.arg(1)?, 0);
+        }
         self.file(0)?.flush()?;
         self.finish_io(self.arg(1)?, 0)
     }
 
     // NtQueryInformationFile(archivo, estado, datos, tamaño, clase)
     fn query_file(&self) -> Result<Status> {
+        if let Object::Pipe(pipe) = self.object(0)? {
+            return self.query_pipe(&pipe);
+        }
         let opened = self.file(0)?;
         let entry = opened.entry()?;
         match self.arg(4)? as u32 {
@@ -545,6 +542,9 @@ impl Call<'_> {
     fn set_file(&self) -> Result<Status> {
         if self.set_link()? {
             return self.finish_io(self.arg(1)?, 0);
+        }
+        if let Object::Pipe(pipe) = self.object(0)? {
+            return self.set_pipe(&pipe);
         }
         let opened = self.file(0)?;
         let not_negative = |value: i64| u64::try_from(value).map_err(|_| Status::INVALID_PARAMETER);
@@ -1253,42 +1253,6 @@ impl Call<'_> {
         Ok(Status::SUCCESS)
     }
 
-    // Propia de mi-os: (*lectura, *escritura, heredables)
-    fn create_pipe(&self) -> Result<Status> {
-        let attributes = match self.arg(2)? {
-            0 => 0,
-            _ => nt::object::INHERIT,
-        };
-        let (reader, writer) = pipe::create()?;
-        self.insert(self.arg(0)?, Object::Pipe(Arc::new(reader)), attributes)?;
-        self.insert(self.arg(1)?, Object::Pipe(Arc::new(writer)), attributes)?;
-        Ok(Status::SUCCESS)
-    }
-
-    fn pipe_access(&self, options: u64) -> Result<Access> {
-        let access = self.arg(1)? as u32;
-        Ok(Access {
-            reads: access & (file::GENERIC_READ | file::READ_DATA) != 0,
-            writes: access & (file::GENERIC_WRITE | file::WRITE_DATA) != 0,
-            asynchronous: options as u32 & file::SYNCHRONOUS_ANY == 0,
-        })
-    }
-
-    // NtCreateNamedPipeFile(*identificador, acceso, *atributos, *estado, compartir,
-    // disposición, opciones, …). Solo sin nombre.
-    fn create_named_pipe(&self) -> Result<Status> {
-        let attributes: ObjectAttributes = self.read(self.arg(2)?)?;
-        let name = self.read_string(attributes.object_name as u64)?;
-        let folder = self.process.handles.lock().get(attributes.root_directory);
-        if !name.is_empty() || !matches!(folder, Ok(Object::PipeFolder)) {
-            return Err(Status::NOT_SUPPORTED);
-        }
-        let pipe = pipe::listen(self.pipe_access(self.arg(6)?)?);
-        let object = Object::Pipe(Arc::new(pipe));
-        self.insert(self.arg(0)?, object, attributes.attributes)?;
-        self.finish_io(self.arg(3)?, file::CREATED)
-    }
-
     // Propia de mi-os: (archivo, *estado de la operación o cero para todas)
     fn cancel_io(&self) -> Result<Status> {
         let any = match self.object(0)? {
@@ -1347,20 +1311,6 @@ impl Call<'_> {
         let apc = self.thread.take_apc().ok_or(Status::NOT_FOUND)?;
         let [a, b, c] = apc.arguments;
         self.write(self.arg(0)?, [apc.routine, a, b, c])?;
-        Ok(Status::SUCCESS)
-    }
-
-    // Propia de mi-os: (canalización, destino, tamaño, *copiados, *disponibles)
-    fn query_pipe(&self) -> Result<Status> {
-        let Object::Pipe(pipe) = self.object(0)? else {
-            return Err(Status::OBJECT_TYPE_MISMATCH);
-        };
-        let (data, available) = pipe.peek(self.arg(2)? as u32 as usize)?;
-        if !data.is_empty() {
-            self.process.space.lock().write(self.arg(1)?, &data)?;
-        }
-        self.write_optional(self.arg(3)?, data.len() as u32)?;
-        self.write_optional(self.arg(4)?, available as u32)?;
         Ok(Status::SUCCESS)
     }
 

@@ -13,3 +13,4 @@ pub mod random;
 #[cfg(windows)]
 pub mod user;
 pub mod window;
+pub mod zone;

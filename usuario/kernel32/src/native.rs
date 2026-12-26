@@ -213,12 +213,33 @@ unsafe extern "system" {
     pub fn NtSetHandleInherit(handle: u64, inherit: u32, now: *mut u32) -> Status;
     pub fn NtCreateProcessFromRequest(request: *mut NewProcess) -> Status;
     pub fn NtCreateAnonymousPipe(reader: *mut u64, writer: *mut u64, inherit: u32) -> Status;
-    pub fn NtPeekPipe(
-        pipe: u64,
-        target: *mut u8,
-        size: u32,
-        copied: *mut u32,
-        available: *mut u32,
+    pub fn NtCreateNamedPipeFile(
+        handle: *mut u64,
+        access: u32,
+        attributes: *const ObjectAttributes,
+        io: *mut IoStatus,
+        share: u32,
+        disposition: u32,
+        options: u32,
+        messages: u32,
+        read_messages: u32,
+        no_wait: u32,
+        instances: u32,
+        incoming: u32,
+        outgoing: u32,
+        timeout: *const i64,
+    ) -> Status;
+    pub fn NtFsControlFile(
+        file: u64,
+        event: u64,
+        routine: u64,
+        context: u64,
+        io: *mut IoStatus,
+        code: u32,
+        input: *const u8,
+        input_size: u32,
+        output: *mut u8,
+        output_size: u32,
     ) -> Status;
     pub fn NtCancelIoFileEx(file: u64, operation: *const IoStatus, io: *mut IoStatus) -> Status;
     pub fn NtCreateIoCompletion(

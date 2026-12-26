@@ -10,6 +10,7 @@ mod iso;
 #[allow(dead_code)]
 mod shortcut;
 mod vbox;
+mod zones;
 
 use std::error::Error;
 use std::fs;
@@ -26,7 +27,7 @@ type Result<T = ()> = std::result::Result<T, Box<dyn Error + Send + Sync>>;
 
 const WINDOWS: &str = "x86_64-pc-windows-gnu";
 /// Paquetes que se compilan, en orden: cada uno usa los anteriores.
-const PACKAGES: [&str; 21] = [
+const PACKAGES: [&str; 22] = [
     "ntdll",
     "kernel32",
     "msvcrt",
@@ -48,6 +49,7 @@ const PACKAGES: [&str; 21] = [
     "programas",
     "gestor",
     "shutdown",
+    "tzutil",
 ];
 /// Programas corrientes de Rust, enlazados como en cualquier Windows. Alguno necesita
 /// `dlltool`, por las DLL de las que Rust no trae la biblioteca de importación.
@@ -61,7 +63,7 @@ const SYSTEM: &str = r"C:\Windows\System32";
 const TESTS: &str = r"C:\Pruebas";
 const MANAGER: &str = r"C:\Windows\System32\gestor.exe";
 /// Nombre y carpeta de destino.
-const PROGRAMS: [(&str, &str); 51] = [
+const PROGRAMS: [(&str, &str); 56] = [
     ("ntdll.dll", SYSTEM),
     ("kernel32.dll", SYSTEM),
     ("msvcrt.dll", SYSTEM),
@@ -113,6 +115,11 @@ const PROGRAMS: [(&str, &str); 51] = [
     ("permisos.exe", TESTS),
     ("nombres.exe", TESTS),
     ("sueltas.exe", TESTS),
+    ("tzutil.exe", SYSTEM),
+    ("zona.exe", TESTS),
+    ("tuberias.exe", TESTS),
+    ("tuberias_asincronas.exe", TESTS),
+    ("tuberias_tokio.exe", TESTS),
 ];
 /// Otros nombres de `shutdown.exe`, que mira con cuál lo han llamado.
 const POWER: &str = "shutdown.exe";
@@ -144,7 +151,7 @@ const CUTS: u64 = 5;
 /// En lugar de una línea de órdenes: ejecuta `COMPARED`.
 const COMPARE: &str = "comparar";
 /// Programas que deben dar el mismo resultado en Windows y en mi-os.
-const COMPARED: [&str; 30] = [
+const COMPARED: [&str; 34] = [
     "hola-nt.exe",
     "hola.exe",
     "pruebas.exe uno  \"dos tres\"",
@@ -175,6 +182,10 @@ const COMPARED: [&str; 30] = [
     "permisos.exe",
     "nombres.exe",
     "sueltas.exe comparar",
+    "zona.exe",
+    "tuberias.exe",
+    "tuberias_asincronas.exe",
+    "tuberias_tokio.exe",
 ];
 /// En `COMPARED`, la dirección de un `LocalServer`, que no es la misma en los dos.
 const SERVER: &str = "<servidor>";
@@ -186,7 +197,7 @@ const VULKAN: &str = "vulkan";
 const VULKAN_COMPARED: [&str; 1] = ["vulkan.exe comparar"];
 
 /// Pruebas en las que mi-os se reinicia y después se apaga solo.
-const SHUTDOWN: [&str; 3] = ["bios-apagar", "efi-apagar", "bios-registro"];
+const SHUTDOWN: [&str; 4] = ["bios-apagar", "efi-apagar", "bios-registro", "zona"];
 const SHUTDOWN_EXPECTED: &[&str] = &[
     "hay un temporal: true",
     "Reiniciando.",
@@ -400,8 +411,17 @@ fn build_programs() -> Result<Vec<Installed>> {
             data: shortcut::create(&launcher, &shortcut::Target { program, argument }),
         })
     });
+    let zones = zones::list().map(|list| Installed {
+        destination: comun::zone::FILE.into(),
+        data: list.into_bytes(),
+    });
     let programs = PROGRAMS.iter().map(install);
-    programs.chain(power).chain(orders).chain(fonts).collect()
+    let files = programs
+        .chain(power)
+        .chain(orders)
+        .chain(fonts)
+        .chain([zones]);
+    files.collect()
 }
 
 fn programs_dir() -> PathBuf {
@@ -624,7 +644,7 @@ struct Scenario<'a> {
     expected: &'static [&'static str],
 }
 
-const SCENARIOS: [Scenario<'static>; 28] = [
+const SCENARIOS: [Scenario<'static>; 29] = [
     Scenario {
         name: WITH_COREUTILS,
         firmware: Firmware::Bios,
@@ -1008,6 +1028,33 @@ const SCENARIOS: [Scenario<'static>; 28] = [
             "tercera vez: (0, 1, 32, [])",
             "sigue: 23 0",
             "[ok] registro",
+            "Apagando.",
+        ],
+    },
+    Scenario {
+        name: SHUTDOWN[3],
+        firmware: Firmware::Bios,
+        command_line: r"ejecutar=C:\Pruebas\zona.exe reinicio",
+        disk: true,
+        network: false,
+        keys: &[],
+        expected: &[
+            "de fábrica: true",
+            "orden: true",
+            "elegir: 0 |",
+            "Tokio: Tokyo Standard Time (Tokyo Standard Time), estado false, -540 -540 minutos",
+            "ahora: -540",
+            "biblioteca de C: 9",
+            "otro proceso: -540",
+            "no existe: 1 Error: no hay ninguna zona con «Marte»",
+            "varias: true",
+            "Nueva York sin verano: Eastern Standard Time (Eastern Standard Time), estado false, 300 300 minutos",
+            "orden: 0 Eastern Standard Time_dstoff|",
+            "universal: UTC (Coordinated Universal Time), estado false, 0 0 minutos",
+            "Reiniciando.",
+            "tras reiniciar: India Standard Time (India Standard Time), estado false, -330 -330 minutos",
+            "ahora: -330",
+            "[ok] zona",
             "Apagando.",
         ],
     },

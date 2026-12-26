@@ -17,12 +17,17 @@ const MACHINE_SOFTWARE: Id = 4;
 const USER_SOFTWARE: Id = 5;
 pub const MACHINE_CLASSES: Id = 6;
 pub const USER_CLASSES: Id = 7;
+const SYSTEM: Id = 8;
+const CONTROL_SET: Id = 9;
+const CONTROL: Id = 10;
+/// La zona horaria (ver `zone.rs`).
+pub const TIME_ZONE: Id = 11;
 /// La primera de las que crean los programas.
 const FIRST: Id = 16;
 
 /// Las que existen siempre, que no se guardan ni se pueden borrar. `Software` tiene que
 /// estar: hay programas que la abren sin crearla.
-const FIXED: [(Id, Id, &str); 7] = [
+const FIXED: [(Id, Id, &str); 11] = [
     (MACHINE, 0, ""),
     (USERS, 0, ""),
     // El usuario de `security.rs`.
@@ -31,6 +36,10 @@ const FIXED: [(Id, Id, &str); 7] = [
     (USER_SOFTWARE, USER, "Software"),
     (MACHINE_CLASSES, MACHINE_SOFTWARE, "Classes"),
     (USER_CLASSES, USER_SOFTWARE, "Classes"),
+    (SYSTEM, MACHINE, "SYSTEM"),
+    (CONTROL_SET, SYSTEM, "CurrentControlSet"),
+    (CONTROL, CONTROL_SET, "Control"),
+    (TIME_ZONE, CONTROL, "TimeZoneInformation"),
 ];
 
 #[derive(Default)]

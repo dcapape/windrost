@@ -6,3 +6,4 @@ license.workspace = true
 
 [dependencies]
 ash = { workspace = true }
+tokio = { workspace = true, features = ["io-util", "macros", "net", "rt-multi-thread", "time"] }

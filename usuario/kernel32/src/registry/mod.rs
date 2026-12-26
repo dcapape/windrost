@@ -9,6 +9,7 @@
 mod notify;
 mod store;
 mod tree;
+mod zone;
 
 use crate::environment::ExpandEnvironmentStringsW;
 use crate::text::{copy_text, wide};
@@ -21,6 +22,7 @@ use comun::user::Lock;
 use core::slice;
 use store::{Store, with};
 use tree::{Change, Id, Key, Tree, Value};
+pub use zone::{read_zone, save_zone};
 
 /// Un error de Win32, que es lo que devuelven todas estas funciones.
 type Result<T = ()> = core::result::Result<T, u32>;
@@ -37,6 +39,7 @@ const UNSUPPORTED_TYPE: u32 = 1630;
 const SZ: u32 = 1;
 const EXPAND_SZ: u32 = 2;
 const BINARY: u32 = 3;
+const DWORD: u32 = 4;
 const MULTI_SZ: u32 = 7;
 const QWORD: u32 = 11;
 

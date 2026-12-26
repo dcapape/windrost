@@ -1,4 +1,4 @@
-//! Fechas y horas. La hora local es la universal: mi-os no tiene husos horarios.
+//! Fechas y horas. La zona horaria es la de Windows, salvo que lo diga la variable `TZ`.
 
 use crate::Global;
 use crate::errno::{self, EINVAL, ERANGE, thread_data};
@@ -7,6 +7,8 @@ use crate::sys::*;
 use alloc::string::String;
 use alloc::vec::Vec;
 use comun::date::{self, UNITS_PER_SECOND};
+use comun::user::Lock;
+use comun::zone::{self, Rule, SystemTime, ZoneInformation};
 use core::fmt::Write;
 use core::ptr;
 
@@ -29,10 +31,18 @@ pub struct Date {
 
 /// Segundos entre 1601 y 1970.
 const EPOCH: i64 = 11_644_473_600;
-/// Final del año 3000, lo máximo que admite la biblioteca de Windows.
-const LATEST: i64 = 32_535_291_599;
-/// Antes de 1970 solo hay medio día de margen, por los husos horarios.
+/// Antes de 1970 solo hay medio día de margen, por los husos horarios. En hora local, ni
+/// eso.
 const EARLIEST: i64 = -43_200;
+
+/// Lo máximo que admite la biblioteca de Windows, hacia el final del año 3000, en hora
+/// universal y en hora local.
+fn latest() -> (i64, i64) {
+    match crate::convert::modern() {
+        true => (32_536_850_399, 32_536_799_999),
+        false => (32_535_291_599, 32_535_244_799),
+    }
+}
 
 const DAYS: [&str; 7] = [
     "Sunday",
@@ -135,8 +145,64 @@ impl Date {
     }
 }
 
+/// Hora universal, si está entre las que se admiten.
+fn universal(time: i64) -> Option<Date> {
+    (EARLIEST..=latest().0).contains(&time).then(|| {
+        let mut date = Date::new(time);
+        if time < 0 {
+            // El último día de 1969 fue miércoles, pero Windows dice jueves.
+            date.week_day = 4;
+        }
+        date
+    })
+}
+
+/// Hora local, si está entre las que se admiten.
+fn local(time: i64) -> Option<Date> {
+    if !(0..=latest().1).contains(&time) {
+        return None;
+    }
+    start_zone();
+    let standard = time - zone_global(&_timezone) as i64;
+    let daylight = is_daylight(standard);
+    let shift = if daylight {
+        zone_global(&_dstbias) as i64
+    } else {
+        0
+    };
+    let mut date = Date::new(standard - shift);
+    date.daylight = daylight as i32;
+    Some(date)
+}
+
+/// Lo contrario de `universal`.
+fn from_universal(date: &Date) -> Option<(i64, Date)> {
+    let time = date.to_seconds();
+    Some((time, universal(time)?))
+}
+
+/// Lo contrario de `local`. El programa dice con `tm_isdst` si es horario de verano, o que
+/// no lo sabe; entonces, la hora que se repite en otoño se toma como de invierno.
+fn from_local(date: &Date) -> Option<(i64, Date)> {
+    start_zone();
+    let standard = date.to_seconds();
+    let daylight = match date.daylight {
+        ..0 => is_daylight(standard),
+        0 => false,
+        1.. => true,
+    };
+    let shift = if daylight {
+        zone_global(&_dstbias) as i64
+    } else {
+        0
+    };
+    let time = standard + zone_global(&_timezone) as i64 + shift;
+    Some((time, local(time)?))
+}
+
 macro_rules! time_family {
-    ($($kind:ty: [$($time:ident)*] [$($broken:ident)*] [$($broken_s:ident)*] [$($make:ident)*]
+    ($($kind:ty: [$($time:ident)*] [$($broken:ident $from:ident)*]
+     [$($broken_s:ident $from_s:ident)*] [$($make:ident $into:ident)*]
      [$($ctime:ident)*] [$($wctime:ident)*] [$($difference:ident)*];)*) => { $(
         $(
             #[unsafe(no_mangle)]
@@ -153,12 +219,12 @@ macro_rules! time_family {
             #[unsafe(no_mangle)]
             pub unsafe extern "C" fn $broken(time: *const $kind) -> *mut Date {
                 let time = if time.is_null() { i64::MIN } else { unsafe { *time as i64 } };
-                if !(EARLIEST..=LATEST).contains(&time) {
+                let Some(date) = $from(time) else {
                     errno::set(EINVAL);
                     return ptr::null_mut();
-                }
+                };
                 let data = thread_data();
-                data.date = Date::new(time);
+                data.date = date;
                 &mut data.date
             }
         )*
@@ -167,11 +233,11 @@ macro_rules! time_family {
             #[unsafe(no_mangle)]
             pub unsafe extern "C" fn $broken_s(target: *mut Date, time: *const $kind) -> i32 {
                 let time = if time.is_null() { i64::MIN } else { unsafe { *time as i64 } };
-                if target.is_null() || !(EARLIEST..=LATEST).contains(&time) {
+                let (false, Some(date)) = (target.is_null(), $from_s(time)) else {
                     errno::set(EINVAL);
                     return EINVAL;
-                }
-                unsafe { *target = Date::new(time) };
+                };
+                unsafe { *target = date };
                 0
             }
         )*
@@ -179,39 +245,34 @@ macro_rules! time_family {
         $(
             #[unsafe(no_mangle)]
             pub unsafe extern "C" fn $make(date: *mut Date) -> $kind {
-                unsafe {
-                    let time = (*date).to_seconds();
-                    if !(EARLIEST..=LATEST).contains(&time) {
-                        errno::set(EINVAL);
-                        return -1;
-                    }
-                    *date = Date::new(time);
-                    time as $kind
-                }
+                let Some((time, fixed)) = $into(unsafe { &*date }) else {
+                    errno::set(EINVAL);
+                    return -1;
+                };
+                unsafe { *date = fixed };
+                time as $kind
             }
         )*
 
         $(
             #[unsafe(no_mangle)]
             pub unsafe extern "C" fn $ctime(time: *const $kind) -> *const u8 {
-                let time = unsafe { *time as i64 };
-                if !(0..=LATEST).contains(&time) {
+                let Some(date) = local(unsafe { *time as i64 }) else {
                     errno::set(EINVAL);
                     return ptr::null();
-                }
-                unsafe { asctime(&Date::new(time)) }
+                };
+                unsafe { asctime(&date) }
             }
         )*
 
         $(
             #[unsafe(no_mangle)]
             pub unsafe extern "C" fn $wctime(time: *const $kind) -> *const u16 {
-                let time = unsafe { *time as i64 };
-                if !(0..=LATEST).contains(&time) {
+                let Some(date) = local(unsafe { *time as i64 }) else {
                     errno::set(EINVAL);
                     return ptr::null();
-                }
-                unsafe { _wasctime(&Date::new(time)) }
+                };
+                unsafe { _wasctime(&date) }
             }
         )*
 
@@ -225,10 +286,15 @@ macro_rules! time_family {
 }
 
 time_family! {
-    i64: [time _time64] [gmtime _gmtime64 localtime _localtime64]
-        [_gmtime64_s _localtime64_s] [mktime _mktime64 _mkgmtime _mkgmtime64]
+    i64: [time _time64]
+        [gmtime universal _gmtime64 universal localtime local _localtime64 local]
+        [_gmtime64_s universal _localtime64_s local]
+        [mktime from_local _mktime64 from_local
+         _mkgmtime from_universal _mkgmtime64 from_universal]
         [ctime _ctime64] [_wctime _wctime64] [difftime _difftime64];
-    i32: [_time32] [_gmtime32 _localtime32] [_gmtime32_s _localtime32_s] [_mktime32 _mkgmtime32]
+    i32: [_time32] [_gmtime32 universal _localtime32 local]
+        [_gmtime32_s universal _localtime32_s local]
+        [_mktime32 from_local _mkgmtime32 from_universal]
         [_ctime32] [_wctime32] [_difftime32];
 }
 
@@ -363,8 +429,23 @@ fn describe<T: Unit>(pattern: &[T], date: &Date, output: &mut String) -> Option<
             'F' => nested(output, "%Y-%m-%d")?,
             'R' => nested(output, "%H:%M")?,
             'r' => nested(output, "%I:%M:%S %p")?,
-            'z' => output.push_str("+0000"),
-            'Z' => output.push_str("UTC"),
+            'z' if crate::convert::modern() => {
+                start_zone();
+                let mut west = zone_global(&_timezone);
+                if date.daylight != 0 {
+                    west += zone_global(&_dstbias);
+                }
+                let (sign, minutes) = (if west > 0 { '-' } else { '+' }, west.abs() / 60);
+                write!(output, "{sign}{:02}{:02}", minutes / 60, minutes % 60).ok()?
+            }
+            // La biblioteca antigua escribe el nombre en los dos casos.
+            'z' | 'Z' => {
+                start_zone();
+                let name = zone_global(&_tzname)[(date.daylight != 0) as usize];
+                // SAFETY: los nombres acaban en nulo y no se liberan.
+                let name = unsafe { crate::strings::bytes(name.cast()) };
+                output.extend(name.iter().map(|&byte| byte as char));
+            }
             'n' => output.push('\n'),
             't' => output.push('\t'),
             '%' => output.push('%'),
@@ -442,14 +523,14 @@ pub unsafe extern "C" fn wcsftime(
 
 #[unsafe(no_mangle)]
 pub unsafe extern "C" fn _strdate(target: *mut u8) -> *mut u8 {
-    let date = Date::new(from_windows(now()));
+    let date = local(from_windows(now())).unwrap_or_default();
     unsafe { format(target, 9, c"%m/%d/%y".as_ptr().cast(), &date) };
     target
 }
 
 #[unsafe(no_mangle)]
 pub unsafe extern "C" fn _strtime(target: *mut u8) -> *mut u8 {
-    let date = Date::new(from_windows(now()));
+    let date = local(from_windows(now())).unwrap_or_default();
     unsafe { format(target, 9, c"%H:%M:%S".as_ptr().cast(), &date) };
     target
 }
@@ -472,12 +553,13 @@ macro_rules! moment_family {
             pub unsafe extern "C" fn $name(target: *mut Moment<$kind>) {
                 let now = now();
                 let milliseconds = now.rem_euclid(UNITS_PER_SECOND) / 10_000;
+                let date = local(from_windows(now)).unwrap_or_default();
                 unsafe {
                     target.write(Moment {
                         time: from_windows(now) as $kind,
                         milliseconds: milliseconds as u16,
-                        zone: 0,
-                        daylight: 0,
+                        zone: (zone_global(&_timezone) / 60) as i16,
+                        daylight: date.daylight as i16,
                     });
                 }
             }
@@ -579,46 +661,241 @@ pub unsafe extern "C" fn _futime(file: i32, times: *const [i64; 2]) -> i32 {
 
 // --- Husos horarios ---
 
+// Los valores de antes de la primera llamada a `_tzset`, que también son estos en Windows.
+/// Segundos que hay que sumar a la hora local de invierno para tener la universal.
 #[unsafe(no_mangle)]
-pub static _timezone: Global<i32> = Global::new(0);
+pub static _timezone: Global<i32> = Global::new(8 * 3600);
+/// Si hay horario de verano en algún momento del año.
 #[unsafe(no_mangle)]
-pub static _daylight: Global<i32> = Global::new(0);
+pub static _daylight: Global<i32> = Global::new(1);
+/// Lo que se añade a `_timezone` en verano.
 #[unsafe(no_mangle)]
-pub static _dstbias: Global<i32> = Global::new(0);
+pub static _dstbias: Global<i32> = Global::new(-3600);
+/// Nombres en invierno y en verano.
 #[unsafe(no_mangle)]
-pub static _tzname: Global<[*const i8; 2]> = Global::new([c"UTC".as_ptr(), c"UTC".as_ptr()]);
+pub static _tzname: Global<[*const i8; 2]> = Global::new([c"PST".as_ptr(), c"PDT".as_ptr()]);
 
-#[unsafe(no_mangle)]
-pub extern "C" fn _tzset() {}
+/// El programa puede cambiarlos cuando quiera.
+fn zone_global<T: Copy>(global: &Global<T>) -> T {
+    // SAFETY: son datos sencillos, sin protección entre hilos, como en Windows.
+    unsafe { global.get().read() }
+}
 
-#[unsafe(no_mangle)]
-pub extern "C" fn __timezone() -> *mut i32 {
-    _timezone.get()
+/// De dónde salen las fechas del cambio de hora.
+enum Source {
+    System(Rule),
+    /// Con `TZ` se usan siempre las de Estados Unidos.
+    Variable,
+}
+
+/// `None` hasta la primera vez que haga falta.
+static SOURCE: Lock<Option<Source>> = Lock::new(None);
+
+const fn sunday(month: u16, which: u16) -> SystemTime {
+    SystemTime {
+        year: 0,
+        month,
+        day_of_week: 0,
+        day: which,
+        hour: 2,
+        minute: 0,
+        second: 0,
+        milliseconds: 0,
+    }
+}
+
+fn american(year: i64) -> Rule {
+    let (daylight, standard) = if year < 2007 {
+        (sunday(4, 1), sunday(10, 5))
+    } else {
+        (sunday(3, 2), sunday(11, 1))
+    };
+    Rule {
+        daylight,
+        standard,
+        ..Rule::default()
+    }
+}
+
+/// Si es verano en un momento dado en la hora local de invierno.
+fn is_daylight(standard: i64) -> bool {
+    if zone_global(&_daylight) == 0 {
+        return false;
+    }
+    let time = to_windows(standard);
+    let year = date::Date::from_units(time).year;
+    let rule = match &*SOURCE.lock() {
+        Some(Source::System(rule)) => *rule,
+        _ => american(year),
+    };
+    let Ok(Some((start, end))) = rule.changes(year) else {
+        return false;
+    };
+    // El final viene en hora de verano.
+    let end = end + zone_global(&_dstbias) as i64 * UNITS_PER_SECOND;
+    zone::between(time, start, end)
+}
+
+/// Un número al principio de un texto, tras los espacios, y cuántos bytes ocupa sin ellos.
+fn leading_number(text: &[u8]) -> i32 {
+    let digits = text.trim_ascii_start().iter();
+    let digits = digits.take_while(|byte| byte.is_ascii_digit());
+    digits.fold(0_i32, |number, digit| {
+        number.wrapping_mul(10).wrapping_add((digit - b'0') as i32)
+    })
+}
+
+fn skip_digits(text: &[u8]) -> &[u8] {
+    let count = text.iter().take_while(|byte| byte.is_ascii_digit());
+    &text[count.count()..]
+}
+
+/// Lee `TZ`: tres letras, la diferencia (`horas[:minutos[:segundos]]`, positiva al oeste)
+/// y, si hay horario de verano, otras tres.
+fn parse_variable(text: &[u8]) -> (i32, [&[u8]; 2]) {
+    let (name, rest) = text.split_at(text.len().min(3));
+    let (negative, mut rest) = match rest {
+        [b'-', rest @ ..] => (true, rest),
+        [b'+', rest @ ..] => (false, rest),
+        _ => (false, rest),
+    };
+    let mut seconds = leading_number(rest).wrapping_mul(3600);
+    rest = skip_digits(rest);
+    for unit in [60, 1] {
+        let [b':', after @ ..] = rest else {
+            break;
+        };
+        seconds = seconds.wrapping_add(leading_number(after).wrapping_mul(unit));
+        rest = skip_digits(after);
+    }
+    let summer = &rest[..rest.len().min(3)];
+    (if negative { -seconds } else { seconds }, [name, summer])
+}
+
+fn publish(timezone: i32, daylight: bool, bias: i32, names: [&[u8]; 2]) {
+    // Los nombres anteriores pueden seguir en uso, así que solo se cambian si son otros.
+    let old = zone_global(&_tzname);
+    let mut index = 0;
+    let names = names.map(|name| {
+        // SAFETY: los nombres acaban en nulo.
+        let same = unsafe { crate::strings::bytes(old[index].cast()) } == name;
+        index += 1;
+        match same {
+            true => old[index - 1],
+            false => crate::strings::duplicate(name).cast_const().cast(),
+        }
+    });
+    // SAFETY: igual que en `zone_global`.
+    unsafe {
+        *_timezone.get() = timezone;
+        *_daylight.get() = daylight as i32;
+        *_dstbias.get() = bias;
+        *_tzname.get() = names;
+    }
+}
+
+/// Lee la zona la primera vez que hace falta. Después solo cambia con `_tzset`.
+fn start_zone() {
+    let mut source = SOURCE.lock();
+    if source.is_none() {
+        *source = Some(read_zone());
+    }
+}
+
+fn read_zone() -> Source {
+    let name: Vec<u16> = "TZ".encode_utf16().collect();
+    let variable = crate::environment::variable(&name).filter(|text| !text.is_empty());
+    if let Some(text) = variable {
+        let text = narrow(&text);
+        let (seconds, names) = parse_variable(&text);
+        publish(seconds, !names[1].is_empty(), -3600, names);
+        return Source::Variable;
+    }
+    let mut zone = ZoneInformation::EMPTY;
+    // SAFETY: el puntero es válido durante la llamada.
+    unsafe { GetTimeZoneInformation(&mut zone) };
+    let rule = zone.rule();
+    let winter = rule.bias_in(false);
+    let summer = rule.bias_in(true) - winter;
+    let daylight = rule.has_daylight() && rule.daylight_bias != 0;
+    let names =
+        [zone.standard_name, zone.daylight_name].map(|name| narrow(zone::until_null(&name)));
+    publish(
+        (winter * 60) as i32,
+        daylight,
+        if daylight { summer as i32 * 60 } else { 0 },
+        [&names[0], &names[1]],
+    );
+    Source::System(rule)
 }
 
 #[unsafe(no_mangle)]
-pub extern "C" fn __daylight() -> *mut i32 {
-    _daylight.get()
+pub extern "C" fn _tzset() {
+    let mut source = SOURCE.lock();
+    *source = Some(read_zone());
 }
 
-#[unsafe(no_mangle)]
-pub extern "C" fn __dstbias() -> *mut i32 {
-    _dstbias.get()
+macro_rules! zone_getters {
+    ($($kind:ty: $global:ident [$($name:ident)*];)*) => { $($(
+        #[unsafe(no_mangle)]
+        pub extern "C" fn $name() -> *mut $kind {
+            $global.get()
+        }
+    )*)* };
 }
 
-#[unsafe(no_mangle)]
-pub extern "C" fn __tzname() -> *mut [*const i8; 2] {
-    _tzname.get()
+zone_getters! {
+    i32: _timezone [__timezone __p__timezone];
+    i32: _daylight [__daylight __p__daylight];
+    i32: _dstbias [__dstbias __p__dstbias];
+    [*const i8; 2]: _tzname [__tzname __p__tzname];
 }
 
-#[unsafe(no_mangle)]
-pub unsafe extern "C" fn _get_timezone(target: *mut i32) -> i32 {
-    unsafe { *target = 0 };
-    0
+macro_rules! zone_copies {
+    ($($name:ident $global:ident)*) => { $(
+        #[unsafe(no_mangle)]
+        pub unsafe extern "C" fn $name(target: *mut i32) -> i32 {
+            if target.is_null() {
+                errno::set(EINVAL);
+                return EINVAL;
+            }
+            unsafe { *target = zone_global(&$global) };
+            0
+        }
+    )* };
 }
 
+zone_copies! {
+    _get_timezone _timezone
+    _get_daylight _daylight
+    _get_dstbias _dstbias
+}
+
+/// Copia uno de los dos nombres. Sin sitio donde ponerlo, solo dice lo que ocupa.
 #[unsafe(no_mangle)]
-pub unsafe extern "C" fn _get_daylight(target: *mut i32) -> i32 {
-    unsafe { *target = 0 };
+pub unsafe extern "C" fn _get_tzname(
+    needed: *mut usize,
+    target: *mut u8,
+    size: usize,
+    index: i32,
+) -> i32 {
+    if needed.is_null() || target.is_null() != (size == 0) || !(0..2).contains(&index) {
+        errno::set(EINVAL);
+        return EINVAL;
+    }
+    let name = zone_global(&_tzname)[index as usize];
+    // SAFETY: los nombres acaban en nulo, y el destino es de quien llama.
+    unsafe {
+        let name = crate::strings::bytes(name.cast());
+        *needed = name.len() + 1;
+        if target.is_null() {
+            return 0;
+        }
+        *target = 0;
+        if name.len() >= size {
+            return ERANGE;
+        }
+        crate::strings::put(target, name);
+    }
     0
 }

@@ -146,6 +146,7 @@ unsafe extern "system" {
     pub fn GetStdHandle(which: u32) -> u64;
     pub fn GetSystemTimeAsFileTime(time: *mut i64);
     pub fn GetTempPathW(size: u32, buffer: *mut u16) -> u32;
+    pub fn GetTimeZoneInformation(zone: *mut comun::zone::ZoneInformation) -> u32;
     pub fn HeapSize(heap: u64, flags: u32, block: *const u8) -> usize;
     pub fn InitializeCriticalSection(section: *mut CriticalSection);
     pub fn LeaveCriticalSection(section: *mut CriticalSection);

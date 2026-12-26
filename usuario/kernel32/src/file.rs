@@ -16,6 +16,7 @@ const OPEN_EXISTING: u32 = 3;
 const OPEN_ALWAYS: u32 = 4;
 const TRUNCATE_EXISTING: u32 = 5;
 
+const FLAG_OVERLAPPED: u32 = 0x4000_0000;
 const FLAG_DELETE_ON_CLOSE: u32 = 0x0400_0000;
 const FLAG_BACKUP_SEMANTICS: u32 = 0x0200_0000;
 const ATTRIBUTES_MASK: u32 = 0x7FB7;
@@ -56,6 +57,16 @@ impl Drop for Handle {
 
 /// Abre una ruta de Win32. El número indica qué ha pasado: abierto, creado…
 pub unsafe fn open(path: *const u16, request: &Request) -> Result<(Handle, u64), Status> {
+    unsafe { open_as(path, request, file::SYNCHRONOUS) }
+}
+
+/// Como `open`, pero se elige si quien use el identificador esperará. El núcleo solo lo
+/// distingue en las tuberías: en los archivos siempre se espera.
+unsafe fn open_as(
+    path: *const u16,
+    request: &Request,
+    waiting: u32,
+) -> Result<(Handle, u64), Status> {
     let mut name = UnicodeString {
         length: 0,
         maximum_length: 0,
@@ -109,7 +120,7 @@ pub unsafe fn open(path: *const u16, request: &Request) -> Result<(Handle, u64),
             request.attributes,
             request.share,
             request.disposition,
-            request.options | file::SYNCHRONOUS,
+            request.options | waiting,
             0,
             0,
         )
@@ -178,7 +189,11 @@ pub unsafe extern "system" fn CreateFileW(
         request.options |= file::DELETE_ON_CLOSE;
         request.access |= file::DELETE;
     }
-    match unsafe { open(path, &request) } {
+    let waiting = match flags & FLAG_OVERLAPPED {
+        0 => file::SYNCHRONOUS,
+        _ => 0,
+    };
+    match unsafe { open_as(path, &request, waiting) } {
         Ok((handle, information)) => {
             let existed = information != file::CREATED;
             let reported = matches!(creation, CREATE_ALWAYS | OPEN_ALWAYS);
@@ -238,11 +253,12 @@ pub extern "system" fn CloseHandle(handle: u64) -> Bool {
     check(unsafe { NtClose(handle) })
 }
 
-/// Solo hay algo que esperar en los archivos: lo demás se entrega en el momento.
+/// En los archivos espera al disco, y en las tuberías, a que el otro lado lo lea todo. Lo
+/// demás se entrega en el momento.
 #[unsafe(no_mangle)]
 pub extern "system" fn FlushFileBuffers(handle: u64) -> Bool {
     let result = device_type(handle).and_then(|kind| {
-        if kind != file::DEVICE_DISK {
+        if kind != file::DEVICE_DISK && kind != file::DEVICE_PIPE {
             return Ok(());
         }
         // SAFETY: el estado es válido durante la llamada.
