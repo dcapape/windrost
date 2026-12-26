@@ -25,6 +25,8 @@ use comun::nt::{
 /// Trozo máximo que se copia de una vez entre el proceso y el núcleo.
 const CHUNK: usize = 64 * 1024;
 
+mod window;
+
 type Result<T = ()> = core::result::Result<T, Status>;
 
 struct Call<'a> {
@@ -123,6 +125,7 @@ impl Call<'_> {
             syscall::CANCEL_IO => self.cancel_io(),
             syscall::QUEUE_APC => self.queue_apc(),
             syscall::TAKE_APC => self.take_apc(),
+            syscall::WINDOW_CONTROL => self.window_control(),
             _ => Err(Status::INVALID_SYSTEM_SERVICE),
         }
     }

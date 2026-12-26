@@ -5,7 +5,7 @@ use crate::arch::port::{inb, outb};
 use crate::keyboard::Keyboard;
 use crate::scheduler;
 use crate::sync::SpinLock;
-use crate::terminal;
+use crate::{terminal, window};
 use comun::nt::console::InputRecord;
 use core::sync::atomic::{AtomicBool, Ordering};
 
@@ -34,6 +34,42 @@ static QUEUE: SpinLock<Queue> = SpinLock::new(Queue {
 });
 
 static READY: AtomicBool = AtomicBool::new(false);
+/// El ratón manda un cuarto byte con lo que gira la rueda.
+static HAS_WHEEL: AtomicBool = AtomicBool::new(false);
+
+/// Un movimiento del ratón a medio recibir.
+#[derive(Default)]
+struct Mouse {
+    bytes: [u8; 4],
+    count: usize,
+}
+
+impl Mouse {
+    fn feed(&mut self, byte: u8) {
+        const ALWAYS_SET: u8 = 1 << 3;
+        const OVERFLOW: u8 = 0b11 << 6;
+        if self.count == 0 && byte & ALWAYS_SET == 0 {
+            return; // se ha perdido algo: se busca el siguiente comienzo
+        }
+        self.bytes[self.count] = byte;
+        self.count += 1;
+        let size = 3 + HAS_WHEEL.load(Ordering::Relaxed) as usize;
+        if self.count < size {
+            return;
+        }
+        self.count = 0;
+        let [state, x, y, wheel] = core::mem::take(&mut self.bytes);
+        // El noveno bit de cada desplazamiento, el del signo, va en el estado.
+        let moved = |value: u8, sign: u8| value as i32 - ((state as i32) << sign & 0x100);
+        let (x, y) = match state & OVERFLOW {
+            0 => (moved(x, 4), moved(y, 3)),
+            _ => (0, 0),
+        };
+        // En el ratón, arriba y girar hacia uno mismo son positivos.
+        let wheel = ((wheel << 4) as i8 >> 4) as i32;
+        window::mouse(x, -y, state & 0b111, -wheel);
+    }
+}
 
 fn status() -> u8 {
     // SAFETY: leer el estado no cambia nada.
@@ -86,7 +122,15 @@ pub fn init() -> Result<(), crate::memory::OutOfMemory> {
     );
     send(CONTROL, 0xAE);
     send(CONTROL, 0xA8);
-    let has_mouse = mouse_command(0xF6) && mouse_command(0xF4);
+    let has_mouse = mouse_command(0xF6);
+    // Con estas tres velocidades seguidas, un ratón con rueda dice que la tiene.
+    let has_wheel = [200, 100, 80]
+        .into_iter()
+        .all(|rate| mouse_command(0xF3) && mouse_command(rate))
+        && mouse_command(0xF2)
+        && receive() == Some(3);
+    HAS_WHEEL.store(has_wheel, Ordering::Relaxed);
+    let has_mouse = has_mouse && mouse_command(0xF4);
     send(DATA, 0xF4); // el teclado empieza a mandar
     receive();
     send(CONTROL, 0x60);
@@ -132,8 +176,16 @@ fn key() -> usize {
     &raw const QUEUE as usize
 }
 
+/// Da una tecla a la ventana que tenga el foco o, si no hay, a la consola.
+fn push(record: InputRecord) {
+    if !window::key(&record) {
+        terminal::push(record);
+    }
+}
+
 fn serve() {
     let mut keyboard = Keyboard::new();
+    let mut mouse = Mouse::default();
     loop {
         let next = {
             let mut queue = QUEUE.lock();
@@ -145,12 +197,12 @@ fn serve() {
             })
         };
         match next {
-            Some((true, _)) => {}
+            Some((true, byte)) => mouse.feed(byte),
             Some((false, byte)) => {
                 if let Some(record) = keyboard.feed(byte) {
-                    terminal::push(record);
+                    push(record);
                     if let Some(c) = keyboard.take_left_over() {
-                        terminal::push(InputRecord {
+                        push(InputRecord {
                             character: c as u32 as u16,
                             ..record
                         });

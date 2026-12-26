@@ -54,6 +54,8 @@ pub mod syscall {
     pub const CANCEL_IO: u32 = 47;
     pub const QUEUE_APC: u32 = 48;
     pub const TAKE_APC: u32 = 49;
+    // Del 60 al 69, para la red.
+    pub const WINDOW_CONTROL: u32 = 70;
 }
 
 /// Código `NTSTATUS`.

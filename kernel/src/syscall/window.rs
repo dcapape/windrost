@@ -1,0 +1,149 @@
+//! Lo que piden `user32` y `gdi32`.
+
+use super::{Call, Result};
+use crate::object::Object;
+use crate::{scheduler, window};
+use alloc::vec::Vec;
+use comun::nt::Status;
+use comun::window::operation::*;
+use comun::window::{NewWindow, Placement, Present, Rect};
+
+/// Ningún texto ni lista del programa puede ser mayor.
+const MAXIMUM: usize = 1 << 16;
+const MAXIMUM_CLIPBOARD: usize = 16 << 20;
+
+impl Call<'_> {
+    // Propia de mi-os: (operación, ventana, a, b, c, d)
+    pub(super) fn window_control(&self) -> Result<Status> {
+        let operation = self.arg(0)? as u32;
+        let handle = self.arg(1)?;
+        let window = handle as u32;
+        let (a, b, c, d) = (self.arg(2)?, self.arg(3)?, self.arg(4)?, self.arg(5)?);
+        let thread = self.thread;
+        match operation {
+            CREATE => {
+                let new: NewWindow = self.read(a)?;
+                let creation = window::Creation {
+                    class: self.units(new.class as u64, new.class_length as usize)?,
+                    title: self.units(new.title as u64, new.title_length as usize)?,
+                    style: new.style,
+                    ex_style: new.ex_style,
+                    parent: new.parent as u32,
+                    owner: new.owner as u32,
+                    frame: new.frame,
+                    client: new.client,
+                };
+                let window = window::create(thread, creation)?;
+                self.write(b, window as u64)?;
+            }
+            DESTROY => window::destroy(thread, window)?,
+            INFO => self.write(a, window::info(window)?)?,
+            SET_STYLE => window::set_style(thread, window, a as u32, b as u32)?,
+            SET_TITLE => window::set_title(window, self.units(a, b as u32 as usize)?)?,
+            GET_TEXT => {
+                let text = window::text(window, d as u32 != 0)?;
+                self.write_many(a, &text[..text.len().min(b as u32 as usize)])?;
+                self.write(c, text.len() as u32)?;
+            }
+            PLACE => window::place(thread, window, &self.read::<Placement>(a)?)?,
+            PRESENT => {
+                let present: Present = self.read(a)?;
+                let size = (present.width, present.height);
+                window::present(
+                    thread,
+                    window,
+                    present.pixels as u64,
+                    size,
+                    &present.changed,
+                )?;
+            }
+            INVALIDATE => window::invalidate(window, self.optional_rect(a)?, b as u32 != 0)?,
+            VALIDATE => window::validate(window, self.optional_rect(a)?)?,
+            GET_MESSAGE => {
+                let range = (b as u32, c as u32);
+                let found = window::get_message(thread, handle, range, d as u32)?;
+                self.write(a, found)?;
+            }
+            POST => window::post(window, a as u32, b, c)?,
+            POST_THREAD => window::post_thread(a as u32 as u64, b as u32, c, d)?,
+            SEND => {
+                let id = window::send(thread, window, a as u32, b, c)?;
+                self.write(d, id)?;
+            }
+            AWAIT_REPLY => {
+                let forever = b as u32 == u32::MAX;
+                let until = (!forever).then(|| scheduler::deadline(b as u32 as u64));
+                self.write(c, window::await_reply(thread, a, until)?)?;
+            }
+            REPLY => window::reply(thread, a, b),
+            SET_TIMER => window::set_timer(thread, window, a, b as u32 as u64, c)?,
+            KILL_TIMER => window::kill_timer(thread, window, a)?,
+            SET_FOCUS => window::set_focus(thread, window)?,
+            SET_FOREGROUND => {
+                let old = window::set_foreground(thread, window)?;
+                self.write(a, old as u64)?;
+            }
+            SET_CAPTURE => window::set_capture(thread, window)?,
+            STATE => self.write(a, window::state(thread))?,
+            KEYS => self.write(a, window::keys(thread, b as u32 != 0))?,
+            SET_CURSOR => window::set_cursor(a as u32),
+            MOVE_CURSOR => window::move_cursor(a as i32, b as i32),
+            CHILDREN => {
+                let children = window::children(window)?;
+                let handles: Vec<u64> = children.iter().map(|&w| w as u64).collect();
+                self.write_many(a, &handles[..handles.len().min(b as u32 as usize)])?;
+                self.write(c, handles.len() as u32)?;
+            }
+            FROM_POINT => self.write(c, window::from_point(a as i32, b as i32) as u64)?,
+            QUEUE => {
+                let object = Object::Messages(window::signal(thread));
+                let handle = self.process.handles.lock().insert(object, false)?;
+                self.write(a, handle)?;
+            }
+            CHARACTER => self.write(b, window::character(thread, a) as u32)?,
+            TRACK => window::track(thread, window, a as u32 != 0)?,
+            SET_LAYER => window::set_layer(thread, window, a as u32, b as u32, c as u32)?,
+            QUIT => window::quit(thread, a),
+            SET_PARENT => window::set_parent(thread, window, a as u32)?,
+            SET_CLIPBOARD => {
+                let length = c as usize;
+                if length > MAXIMUM_CLIPBOARD {
+                    return Err(Status::NO_MEMORY);
+                }
+                let mut data = alloc::vec![0; length];
+                self.process.space.lock().read(b, &mut data)?;
+                window::set_clipboard(a as u32, data);
+            }
+            GET_CLIPBOARD => {
+                let data = window::clipboard(a as u32).ok_or(Status::NOT_FOUND)?;
+                let count = data.len().min(c as usize);
+                self.process.space.lock().write(b, &data[..count])?;
+                self.write(d, data.len() as u32)?;
+            }
+            CLIPBOARD_FORMATS => {
+                let (formats, changes) = window::clipboard_formats();
+                self.write_many(a, &formats[..formats.len().min(b as u32 as usize)])?;
+                self.write(c, formats.len() as u32)?;
+                self.write(d, changes)?;
+            }
+            QUEUE_STATUS => self.write(a, window::queue_status(thread))?,
+            _ => return Err(Status::INVALID_PARAMETER),
+        }
+        Ok(Status::SUCCESS)
+    }
+
+    fn units(&self, address: u64, count: usize) -> Result<Vec<u16>> {
+        match count {
+            0 => Ok(Vec::new()),
+            1..=MAXIMUM => self.read_many(address, count),
+            _ => Err(Status::INVALID_PARAMETER),
+        }
+    }
+
+    fn optional_rect(&self, address: u64) -> Result<Option<Rect>> {
+        match address {
+            0 => Ok(None),
+            _ => self.read(address).map(Some),
+        }
+    }
+}

@@ -5,6 +5,7 @@ use crate::pipe::PipeEnd;
 use crate::process::{Process, UserThread};
 use crate::sync::Mutex;
 use crate::wait::{Event, Mutant, Semaphore, Waitable};
+use crate::window::Signal;
 use alloc::collections::BTreeMap;
 use alloc::string::String;
 use alloc::sync::Arc;
@@ -32,6 +33,8 @@ pub enum Object {
     Semaphore(Arc<Semaphore>),
     Thread(Arc<UserThread>),
     Process(Arc<Process>),
+    /// La cola de mensajes de un hilo, para esperar por ella.
+    Messages(Arc<Signal>),
 }
 
 impl Object {
@@ -45,6 +48,7 @@ impl Object {
             Self::Semaphore(semaphore) => Waitable::Semaphore(semaphore.clone()),
             Self::Thread(thread) => Waitable::Thread(thread.clone()),
             Self::Process(process) => Waitable::Process(process.clone()),
+            Self::Messages(signal) => Waitable::Messages(signal.clone()),
         })
     }
 

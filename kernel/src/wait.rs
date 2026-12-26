@@ -40,6 +40,7 @@ pub enum Waitable {
     Thread(Arc<UserThread>),
     Process(Arc<crate::process::Process>),
     ConsoleInput,
+    Messages(Arc<crate::window::Signal>),
     /// Los archivos: toda operación acaba antes de volver.
     Always,
 }
@@ -158,6 +159,7 @@ impl Waitable {
             Self::Thread(thread) => thread.exit_key(),
             Self::Process(process) => process.exit_key(),
             Self::ConsoleInput => crate::terminal::wait_key(),
+            Self::Messages(signal) => signal.key(),
             Self::Always => 0,
         }
     }
@@ -173,6 +175,7 @@ impl Waitable {
             Self::Thread(thread) => thread.has_exited(),
             Self::Process(process) => process.has_ended(),
             Self::ConsoleInput => crate::terminal::has_input(),
+            Self::Messages(signal) => signal.is_ready(),
             Self::Always => true,
         }
     }
