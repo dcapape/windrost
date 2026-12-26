@@ -292,3 +292,16 @@ Sin las herramientas de C++ de Visual Studio, Rust necesita el entorno GNU:
 - [x] 7. Ventanas y gráficos
 
 Solo se usa documentación pública: nada de código filtrado ni descompilado de Windows.
+
+## Licencia
+
+Copyright © 2026 dcapape
+
+mi-os es software libre: puedes usarlo, cambiarlo y distribuirlo según la licencia
+[GPL, versión 3](LICENSE) o cualquier posterior. Se ofrece sin ninguna garantía.
+
+Quien distribuya mi-os, modificado o no, tiene que dar también su código con esta licencia.
+Los programas que se ejecutan en él no: una [excepción](EXCEPCION.md) deja que tengan la
+licencia que quieran.
+
+Lo ajeno conserva su propia licencia: está en [COMPONENTES.md](COMPONENTES.md).
