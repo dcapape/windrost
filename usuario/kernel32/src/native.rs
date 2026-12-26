@@ -1,7 +1,7 @@
 //! Lo que se usa de `ntdll.dll`.
 
 use comun::nt::{
-    CompletionPacket, ExceptionRecord, IoStatus, NewProcess, ObjectAttributes, Peb,
+    ClientId, CompletionPacket, ExceptionRecord, IoStatus, NewProcess, ObjectAttributes, Peb,
     ProcessParameters, Status, UnicodeString,
 };
 
@@ -142,6 +142,25 @@ unsafe extern "system" {
         buffer: *mut u8,
         length: u32,
         written: *mut u32,
+    ) -> Status;
+    pub fn NtQuerySystemInformation(
+        class: u32,
+        buffer: *mut u8,
+        length: u32,
+        written: *mut u32,
+    ) -> Status;
+    pub fn NtOpenProcess(
+        process: *mut u64,
+        access: u32,
+        attributes: *const ObjectAttributes,
+        who: *const ClientId,
+    ) -> Status;
+    pub fn NtReadVirtualMemory(
+        process: u64,
+        address: u64,
+        buffer: *mut u8,
+        length: u64,
+        read: *mut u64,
     ) -> Status;
     pub fn NtWaitForSingleObject(object: u64, alertable: u8, timeout: *const i64) -> Status;
     pub fn NtWaitForMultipleObjects(

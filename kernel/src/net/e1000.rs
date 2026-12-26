@@ -10,6 +10,7 @@ use crate::memory::paging::{self, NO_CACHE, NO_EXECUTE, WRITE};
 use crate::memory::{NETWORK_BASE, OutOfMemory, PAGE_SIZE, frames, phys_to_virt};
 use crate::scheduler;
 use alloc::vec::Vec;
+use comun::nt::Traffic;
 use core::ptr;
 use core::sync::atomic::{Ordering, fence};
 
@@ -85,6 +86,7 @@ struct TransmitDescriptor {
 
 pub struct E1000 {
     pub mac: Mac,
+    pub traffic: Traffic,
     receive: *mut ReceiveDescriptor,
     receive_next: usize,
     transmit: *mut TransmitDescriptor,
@@ -221,6 +223,7 @@ impl E1000 {
 
         Ok(Self {
             mac,
+            traffic: Traffic::default(),
             receive,
             receive_next: 0,
             transmit,
@@ -260,6 +263,8 @@ impl E1000 {
             write(RECEIVE_RING + TAIL, self.receive_next as u32);
             self.receive_next = (self.receive_next + 1) % RECEIVE_COUNT;
             if valid {
+                self.traffic.received += 1;
+                self.traffic.received_bytes += length as u64;
                 return true;
             }
         }
@@ -286,6 +291,8 @@ impl E1000 {
         // SAFETY: igual que arriba.
         unsafe { slot.write_volatile(descriptor) };
         fence(Ordering::Release);
+        self.traffic.sent += 1;
+        self.traffic.sent_bytes += frame.len() as u64;
         self.transmit_next = (self.transmit_next + 1) % TRANSMIT_COUNT;
         write(TRANSMIT_RING + TAIL, self.transmit_next as u32);
     }

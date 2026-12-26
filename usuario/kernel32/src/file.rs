@@ -233,6 +233,7 @@ pub unsafe extern "system" fn CreateFileA(
 #[unsafe(no_mangle)]
 pub extern "system" fn CloseHandle(handle: u64) -> Bool {
     crate::mapping::closed(handle);
+    crate::processes::closed(handle);
     // SAFETY: si no es válido, el núcleo lo rechaza.
     check(unsafe { NtClose(handle) })
 }

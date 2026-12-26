@@ -33,6 +33,8 @@ default-members = ["xtask"]
 [workspace.package]
 version = "0.1.0"
 edition = "2024"
+# Con el permiso adicional de EXCEPCION.md.
+license = "GPL-3.0-or-later"
 
 # Bibliotecas externas: `fontdue` dibuja las letras, `puressh` trae `scp.exe`, `ash` es de
 # `vulkan.exe` y las demás son de `gestor.exe` y `crypt32.dll`. La versión es exacta: se

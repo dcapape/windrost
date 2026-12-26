@@ -303,6 +303,7 @@ pub fn information(thread: &UserThread, until: Option<u64>) -> Result<NetworkInf
             dns: config.dns.octets(),
             mac: stack.link.nic.mac,
             reserved: 0,
+            traffic: stack.link.nic.traffic,
         }))
     })
 }

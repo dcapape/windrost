@@ -117,7 +117,7 @@ pub extern "system" fn RegCloseKey(_key: u64) -> u32 {
     0
 }
 
-/// Listas de procesos y módulos, avisos de cambios y temporizadores.
+/// Avisos de cambios, temporizadores y otras.
 macro_rules! unsupported {
     ($($name:ident)*) => { $(
         #[unsafe(no_mangle)]
@@ -128,9 +128,6 @@ macro_rules! unsupported {
 }
 
 unsupported! {
-    Module32First Module32FirstW Module32Next Module32NextW
-    Process32First Process32FirstW Process32Next Process32NextW
-    Thread32First Thread32Next
     SetWaitableTimer SetWaitableTimerEx CancelWaitableTimer
     ReadDirectoryChangesW
     SetSystemTime SetLocalTime SetComputerNameExW ReOpenFile GetLogicalProcessorInformationEx
@@ -151,18 +148,6 @@ pub extern "system" fn GetCurrentProcessorNumber() -> u32 {
 pub unsafe extern "system" fn GetNumaHighestNodeNumber(node: *mut u32) -> Bool {
     unsafe { *node = 0 };
     TRUE
-}
-
-/// Como en `GetProcessTimes`, se da el tiempo transcurrido.
-#[unsafe(no_mangle)]
-pub unsafe extern "system" fn GetThreadTimes(
-    _thread: u64,
-    created: *mut i64,
-    exited: *mut i64,
-    kernel: *mut i64,
-    user: *mut i64,
-) -> Bool {
-    unsafe { crate::process::GetProcessTimes(0, created, exited, kernel, user) }
 }
 
 /// La memoria nunca sale al disco, así que ya está fija.

@@ -13,11 +13,13 @@
 extern crate alloc;
 
 mod console;
+mod counters;
 mod dates;
 mod environment;
 mod exception;
 mod fiber;
 mod file;
+mod machine;
 mod mapping;
 mod memory;
 mod module;
@@ -28,6 +30,7 @@ mod overlapped;
 mod pipe;
 mod port;
 mod process;
+mod processes;
 mod resource;
 mod search;
 mod security;
@@ -67,6 +70,7 @@ mod error {
     pub const IO_PENDING: u32 = 997;
     pub const DIRECTORY: u32 = 267;
     pub const NO_MORE_FILES: u32 = 18;
+    pub const BAD_LENGTH: u32 = 24;
     pub const BAD_EXE_FORMAT: u32 = 193;
     pub const MORE_DATA: u32 = 234;
     pub const MESSAGE_NOT_FOUND: u32 = 317;

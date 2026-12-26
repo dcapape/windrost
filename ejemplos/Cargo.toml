@@ -2,6 +2,7 @@
 name = "ejemplos"
 version.workspace = true
 edition.workspace = true
+license.workspace = true
 
 [dependencies]
 ash = { workspace = true }

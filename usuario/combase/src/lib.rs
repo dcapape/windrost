@@ -144,6 +144,13 @@ pub extern "system" fn CoInitializeSecurity(
     }
 }
 
+/// No hay objetos de otros procesos a los que cambiar la seguridad.
+#[unsafe(no_mangle)]
+pub extern "system" fn CoSetProxyBlanket() -> i32 {
+    const E_NOINTERFACE: i32 = 0x8000_4002_u32 as i32;
+    E_NOINTERFACE
+}
+
 #[unsafe(no_mangle)]
 pub unsafe extern "system" fn CoCreateInstance(
     _class: *const Guid,

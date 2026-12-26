@@ -12,9 +12,14 @@ use crate::memory::{OutOfMemory, paging};
 use crate::process::{self, Process, UserThread};
 use crate::stack::KernelStack;
 use crate::sync::SpinLock;
+use crate::time;
 use alloc::boxed::Box;
 use alloc::sync::Arc;
 use alloc::vec::Vec;
+use comun::nt::{
+    ClientId, IDLE_PROCESS, ProcessorPerformanceInformation, SYSTEM_PROCESS,
+    SystemThreadInformation,
+};
 use core::ptr;
 use core::sync::atomic::{AtomicU64, Ordering};
 
@@ -73,6 +78,10 @@ struct Thread {
     stack: Option<KernelStack>,
     /// `None` en los hilos del núcleo.
     user: Option<UserState>,
+    /// Tiempo de CPU gastado, si es del núcleo. El de los demás está en `UserThread`.
+    time: i64,
+    /// Veces que ha empezado a correr.
+    switches: u32,
 }
 
 struct UserState {
@@ -97,12 +106,24 @@ struct Scheduler {
     threads: Vec<Option<Thread>>,
     current: usize,
     next_id: u64,
+    /// Hasta cuándo se ha apuntado ya el tiempo a alguien.
+    charged: i64,
+    /// Lo gastado por todos desde el arranque.
+    total: ProcessorPerformanceInformation,
 }
 
 static SCHEDULER: SpinLock<Scheduler> = SpinLock::new(Scheduler {
     threads: Vec::new(),
     current: 0,
     next_id: 0,
+    charged: 0,
+    total: ProcessorPerformanceInformation {
+        idle_time: 0,
+        kernel_time: 0,
+        user_time: 0,
+        reserved: [0; 2],
+        interrupts: 0,
+    },
 });
 
 static TICKS: AtomicU64 = AtomicU64::new(0);
@@ -135,12 +156,39 @@ impl Scheduler {
             frame,
             stack,
             user,
+            time: 0,
+            switches: 0,
         });
         match self.threads.iter_mut().find(|slot| slot.is_none()) {
             Some(slot) => *slot = thread,
             None => self.threads.push(thread),
         }
         id
+    }
+
+    /// Apunta al hilo actual el tiempo pasado desde la última vez. Se reparte entre el
+    /// núcleo y el programa según dónde estuviera al interrumpirlo.
+    fn charge(&mut self, in_user_mode: bool) {
+        let now = time::uptime();
+        let elapsed = now - core::mem::replace(&mut self.charged, now);
+        let thread = self.current();
+        let is_idle = thread.priority == IDLE;
+        match &thread.user {
+            Some(user) => {
+                user.thread.usage.add(elapsed, in_user_mode);
+                user.thread.process.usage.add(elapsed, in_user_mode);
+            }
+            None => thread.time += elapsed,
+        }
+        if in_user_mode {
+            self.total.user_time += elapsed;
+        } else {
+            self.total.kernel_time += elapsed;
+        }
+        if is_idle {
+            self.total.idle_time += elapsed;
+        }
+        self.total.interrupts += 1;
     }
 
     /// Pone listos los hilos que esperaban esto. Devuelve si alguno tiene más
@@ -416,6 +464,8 @@ pub fn switch(frame: *mut TrapFrame) -> *mut TrapFrame {
     let now = ticks();
     let mut guard = SCHEDULER.lock();
     let scheduler = &mut *guard;
+    // SAFETY: es el marco que acaba de guardar la interrupción.
+    scheduler.charge(unsafe { (*frame).cs } & 3 == 3);
     let current = scheduler.current();
     current.frame = frame;
     if matches!(current.state, State::Running) {
@@ -442,8 +492,10 @@ pub fn switch(frame: *mut TrapFrame) -> *mut TrapFrame {
     }
 
     let (next, _) = best.expect("el hilo inactivo siempre está listo");
+    let changes = next != scheduler.current;
     scheduler.current = next;
     let thread = scheduler.current();
+    thread.switches += changes as u32;
     thread.state = State::Running;
     // Los hilos del núcleo usan siempre la raíz del núcleo: así se puede liberar
     // la de un proceso terminado desde cualquiera de ellos.
@@ -498,6 +550,73 @@ fn reap() {
             return;
         }
     }
+}
+
+/// En qué ha gastado la CPU su tiempo desde el arranque.
+pub fn processor_usage() -> ProcessorPerformanceInformation {
+    SCHEDULER.lock().total
+}
+
+/// Todos los hilos, con el proceso al que pertenecen. Los del núcleo se reparten entre
+/// `IDLE_PROCESS` y `SYSTEM_PROCESS`.
+pub fn threads() -> Vec<SystemThreadInformation> {
+    const READY: u32 = 1;
+    const RUNNING: u32 = 2;
+    const WAITING: u32 = 5;
+    const DELAY: u64 = 4;
+    const SUSPENDED: u64 = 5;
+    const REQUEST: u64 = 6;
+    let scheduler = SCHEDULER.lock();
+    let alive = scheduler.threads.iter().flatten();
+    let alive = alive.filter(|thread| !matches!(thread.state, State::Dead));
+    let describe = |thread: &Thread| {
+        let (state, wait_reason) = match thread.state {
+            State::Ready => (READY, 0),
+            State::Blocked { on: None, .. } => (WAITING, DELAY),
+            State::Blocked { .. } => match &thread.user {
+                Some(user) if user.thread.is_suspended() => (WAITING, SUSPENDED),
+                _ => (WAITING, REQUEST),
+            },
+            _ => (RUNNING, 0),
+        };
+        let common = SystemThreadInformation {
+            priority: thread.priority as i32,
+            base_priority: thread.priority as i32,
+            switches: thread.switches,
+            state,
+            wait_reason,
+            ..SystemThreadInformation::default()
+        };
+        let Some(user) = &thread.user else {
+            let process = match thread.priority {
+                IDLE => IDLE_PROCESS,
+                _ => SYSTEM_PROCESS,
+            };
+            return SystemThreadInformation {
+                kernel_time: thread.time,
+                created: time::boot_time(),
+                // Los de los programas son múltiplos de cuatro: así no coinciden.
+                id: ClientId {
+                    process,
+                    thread: thread.id.0 * 4 + 1,
+                },
+                ..common
+            };
+        };
+        let times = user.thread.usage.times();
+        SystemThreadInformation {
+            kernel_time: times.kernel,
+            user_time: times.user,
+            created: times.created,
+            start: user.thread.start,
+            id: ClientId {
+                process: user.thread.process.id,
+                thread: user.thread.id,
+            },
+            ..common
+        }
+    };
+    alive.map(describe).collect()
 }
 
 /// El hilo actual, si es de usuario.

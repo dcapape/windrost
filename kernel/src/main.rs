@@ -8,6 +8,7 @@ mod console;
 mod desktop;
 mod exception;
 mod fs;
+mod information;
 mod input;
 mod keyboard;
 mod letters;

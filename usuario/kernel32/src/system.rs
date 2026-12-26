@@ -1,10 +1,14 @@
 //! Información del sistema y textos de los errores.
 
+use crate::processes::{ask_process, ask_system};
 use crate::text::{copy_text, wide};
 use crate::{Bool, FALSE, SetLastError, TRUE, error, fail};
 use alloc::string::String;
 use alloc::vec::Vec;
-use comun::nt::WINDOWS_VERSION as VERSION;
+use comun::nt::{
+    CURRENT_PROCESS, SystemPerformanceInformation, VmCounters, WINDOWS_VERSION as VERSION, process,
+    system,
+};
 use core::arch::x86_64::__cpuid;
 
 /// `SYSTEM_INFO`.
@@ -206,15 +210,22 @@ pub extern "system" fn GetUserDefaultUILanguage() -> u16 {
     0x0C0A
 }
 
-/// `MEMORYSTATUSEX`: cifras orientativas.
+/// `MEMORYSTATUSEX`. No hay archivo de paginación: solo cuenta la memoria.
 #[unsafe(no_mangle)]
 pub unsafe extern "system" fn GlobalMemoryStatusEx(status: *mut u64) -> Bool {
-    const TOTAL: u64 = 256 << 20;
     const SPACE: u64 = 0x7FFF_FFFE_0000;
+    let memory: SystemPerformanceInformation = match ask_system(system::PERFORMANCE) {
+        Ok(memory) => memory,
+        Err(error) => return crate::finish(Err(error)),
+    };
+    let own = ask_process::<VmCounters>(CURRENT_PROCESS, process::MEMORY).unwrap_or_default();
+    let total = memory.commit_limit as u64 * 4096;
+    let free = memory.available_pages as u64 * 4096;
+    let used = (total - free) * 100 / total.max(1);
     unsafe {
         // Tras el tamaño y el porcentaje de uso van siete cantidades.
-        *status = *status & 0xFFFF_FFFF | 50 << 32;
-        let amounts = [TOTAL, TOTAL / 2, TOTAL, TOTAL / 2, SPACE, SPACE, 0];
+        *status = *status & 0xFFFF_FFFF | used << 32;
+        let amounts = [total, free, total, free, SPACE, SPACE - own.virtual_size, 0];
         status.add(1).copy_from_nonoverlapping(amounts.as_ptr(), 7);
     }
     TRUE
@@ -404,7 +415,6 @@ macro_rules! unsupported {
 }
 
 unsupported! {
-    CreateToolhelp32Snapshot(u32, u32) -> u64 = crate::INVALID_HANDLE;
     CreateHardLinkW(u64, u64, u64) -> Bool = FALSE;
     CreateSymbolicLinkW(u64, u64, u32) -> u8 = 0;
     DeviceIoControl(u64, u32, u64, u32, u64, u32, u64, u64) -> Bool = FALSE;

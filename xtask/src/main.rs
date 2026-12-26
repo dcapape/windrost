@@ -54,7 +54,7 @@ const SYSTEM: &str = r"C:\Windows\System32";
 const TESTS: &str = r"C:\Pruebas";
 const MANAGER: &str = r"C:\Windows\System32\gestor.exe";
 /// Nombre y carpeta de destino.
-const PROGRAMS: [(&str, &str); 43] = [
+const PROGRAMS: [(&str, &str); 44] = [
     ("ntdll.dll", SYSTEM),
     ("kernel32.dll", SYSTEM),
     ("msvcrt.dll", SYSTEM),
@@ -88,6 +88,7 @@ const PROGRAMS: [(&str, &str); 43] = [
     ("scp.exe", SYSTEM),
     ("shutdown.exe", SYSTEM),
     ("procesos.exe", TESTS),
+    ("monitor.exe", TESTS),
     ("teclado.exe", TESTS),
     ("dibujo.exe", TESTS),
     ("ventanas.exe", TESTS),
@@ -112,7 +113,7 @@ const PROGRAMS_DONE: &str = "[ok] programas completados";
 /// En lugar de una línea de órdenes: ejecuta `COMPARED`.
 const COMPARE: &str = "comparar";
 /// Programas que deben dar el mismo resultado en Windows y en mi-os.
-const COMPARED: [&str; 23] = [
+const COMPARED: [&str; 24] = [
     "hola-nt.exe",
     "hola.exe",
     "pruebas.exe uno  \"dos tres\"",
@@ -129,6 +130,7 @@ const COMPARED: [&str; 23] = [
     "biblioteca.exe uno \"dos \\\"tres\" c\\d \\\\ \"\"",
     "rust.exe uno \"dos tres\"",
     "procesos.exe",
+    "monitor.exe",
     "dibujo.exe",
     "ventanas.exe comparar",
     "letras.exe medir",
