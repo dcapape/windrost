@@ -96,6 +96,10 @@ fn run(order: &str, rest: &str) -> Result<u32> {
         }
         ("ejecutar", [name, ..]) => {
             let app = find(name)?;
+            if app.library.is_some() {
+                let text = "es una biblioteca: instálala, y la usarán los programas que la pidan";
+                return Err(alloc::format!("{} {text}", app.id).into());
+            }
             let installed = match store::installed(&app) {
                 Some(installed) => installed,
                 None => install(&Client::new()?, &app, None)?,
@@ -347,8 +351,11 @@ fn unpack(app: &App, asset: &Asset, data: Vec<u8>, folder: &str) -> Result<Strin
         let main = entries.iter().find(is_main);
         let main = main.ok_or_else(|| alloc::format!("el ZIP no trae {name}"))?;
         let used = |entry: &zip::Entry| entry.size.next_multiple_of(4096);
-        check_space(&store::root(), entries.iter().map(used).sum())?;
-        for entry in &entries {
+        // De una biblioteca no hace falta lo que la acompaña.
+        let wanted = |entry: &&zip::Entry| app.library.is_none() || entry.path == main.path;
+        let wanted = || entries.iter().filter(wanted);
+        check_space(&store::root(), wanted().map(used).sum())?;
+        for entry in wanted() {
             let path = alloc::format!("{folder}\\{}", entry.path);
             if entry.is_folder {
                 system::create_folder(&path)?;

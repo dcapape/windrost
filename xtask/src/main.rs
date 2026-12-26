@@ -41,8 +41,10 @@ const PACKAGES: [&str; 15] = [
 ];
 /// Programas corrientes de Rust, enlazados como en cualquier Windows.
 const EXAMPLES: &str = "ejemplos";
+/// También es corriente, pero una de sus bibliotecas necesita `dlltool`.
+const SCP: &str = "scp";
 /// Nombre y carpeta de destino, dentro de `C:\\`.
-const PROGRAMS: [(&str, &str); 33] = [
+const PROGRAMS: [(&str, &str); 35] = [
     ("ntdll.dll", "Windows\\System32\\"),
     ("kernel32.dll", "Windows\\System32\\"),
     ("msvcrt.dll", "Windows\\System32\\"),
@@ -68,6 +70,7 @@ const PROGRAMS: [(&str, &str); 33] = [
     ("red.exe", ""),
     ("gestor.exe", ""),
     ("lanzador.exe", "Windows\\System32\\"),
+    ("scp.exe", "Windows\\System32\\"),
     ("procesos.exe", ""),
     ("teclado.exe", ""),
     ("dibujo.exe", ""),
@@ -76,8 +79,13 @@ const PROGRAMS: [(&str, &str); 33] = [
     ("puertos.exe", ""),
     ("sockets.exe", ""),
     ("certificados.exe", ""),
+    ("vulkan.exe", ""),
 ];
 
+/// Lo que abre el núcleo al encender si está instalado y no se le pide otra cosa.
+const SHELL: &str = r"C:\Apps\brush\brush.exe";
+/// Prueba en la que un programa propio ocupa el lugar de brush.
+const STARTUP: &str = "arranque";
 /// Línea del núcleo que indica que los programas han terminado.
 const PROGRAMS_DONE: &str = "[ok] programas completados";
 /// En lugar de una línea de órdenes: ejecuta `COMPARED`.
@@ -112,6 +120,10 @@ const SERVER: &str = "<servidor>";
 /// Con la que VirtualBox lleva a este Windows.
 const HOST_FROM_VM: &str = "10.0.2.2";
 
+/// La única prueba con SwiftShader, que ocupa 5 MB y no va dentro de mi-os.
+const VULKAN: &str = "vulkan";
+const VULKAN_COMPARED: [&str; 1] = ["vulkan.exe comparar"];
+
 /// Nombre de la máquina virtual. Cada copia de trabajo de git (`git worktree`) usa
 /// las suyas, para no apagar las de otra.
 fn vm_name() -> String {
@@ -139,7 +151,8 @@ Uso: cargo xtask <orden>
 
   build         compila el núcleo y genera target/mi-os.iso
   run [--efi] [programa.exe [argumentos]]
-                arranca la máquina virtual «mi-os», con ese programa si se indica
+                arranca la máquina virtual «mi-os», con ese programa si se indica.
+                Si no, abre brush, en cuanto se haya instalado con el gestor
   gestor <orden> [apps]
                 arranca «mi-os» y ejecuta en ella el gestor de aplicaciones
   componentes [orden]
@@ -158,6 +171,10 @@ fn main() -> ExitCode {
         ["apps", ref names @ ..] => apps::run(names),
         ["componentes", ref arguments @ ..] => components::run(arguments),
         ["gestor", ref arguments @ ..] => run_installed("C:\\gestor.exe", arguments),
+        // Así llama rustc a `dlltool` (ver `build_programs`).
+        ["-d", definition, "-D", dll, "-l", library, ..] => {
+            import_library(Path::new(definition), dll, library)
+        }
         _ => Err(USAGE.into()),
     };
     match result {
@@ -197,25 +214,50 @@ fn build_kernel() -> Result<Vec<u8>> {
 }
 
 /// Un archivo que se instala en el disco de mi-os.
+#[derive(Clone)]
 struct Installed {
     destination: String,
     data: Vec<u8>,
 }
 
 /// Todo lo que hace falta para generar una ISO.
+#[derive(Clone)]
 struct Build {
     kernel: Vec<u8>,
     files: Vec<Installed>,
 }
 
-/// Compila los programas de Windows. Se enlazan con `ld.lld`, sin el arranque de
-/// la biblioteca de C que añade el enlazador por defecto.
-fn build_programs() -> Result<Vec<Installed>> {
+/// Carpeta de Rust con lo necesario para enlazar programas de Windows.
+fn windows_tools() -> Result<String> {
     let sysroot = Command::new("rustc")
         .args(["--print", "sysroot"])
         .output()?;
     let sysroot = String::from_utf8(sysroot.stdout)?.trim().replace('\\', "/");
-    let tools = format!("{sysroot}/lib/rustlib/{WINDOWS}");
+    Ok(format!("{sysroot}/lib/rustlib/{WINDOWS}"))
+}
+
+/// Hace de `dlltool`: crea la biblioteca de importación de una DLL. El que trae Rust
+/// necesita un ensamblador que Rust no incluye; su enlazador no.
+fn import_library(definition: &Path, dll: &str, library: &str) -> Result {
+    let functions = String::from_utf8(read(definition)?)?;
+    let named = definition.with_extension("con-nombre.def");
+    fs::write(&named, format!("LIBRARY \"{dll}\"\n{functions}"))?;
+    let output = Command::new(format!("{}/bin/gcc-ld/lld-link.exe", windows_tools()?))
+        .args(["/lib", "/machine:x64"])
+        .arg(format!("/def:{}", named.display()))
+        .arg(format!("/out:{library}"))
+        .output()?;
+    if !output.status.success() {
+        let error = String::from_utf8_lossy(&output.stderr);
+        return Err(format!("no se pudo crear {library}: {error}").into());
+    }
+    Ok(())
+}
+
+/// Compila los programas de Windows. Se enlazan con `ld.lld`, sin el arranque de
+/// la biblioteca de C que añade el enlazador por defecto.
+fn build_programs() -> Result<Vec<Installed>> {
+    let tools = windows_tools()?;
     // Las DLL propias tienen funciones que no están en las bibliotecas de
     // importación de Rust: cada una se compila antes que las que la usan, y se
     // enlaza con la biblioteca que deja al lado.
@@ -246,6 +288,8 @@ fn build_programs() -> Result<Vec<Installed>> {
         build(package, &flags, "abort")?;
     }
     build(EXAMPLES, &[], "unwind")?;
+    let dlltool = format!("-Cdlltool={}", std::env::current_exe()?.display());
+    build(SCP, &[dlltool], "unwind")?;
     let install = |(name, folder): &(&str, &str)| {
         Ok(Installed {
             destination: format!("C:\\{folder}{name}"),
@@ -440,7 +484,7 @@ struct Scenario<'a> {
     expected: &'static [&'static str],
 }
 
-const SCENARIOS: [Scenario<'static>; 16] = [
+const SCENARIOS: [Scenario<'static>; 18] = [
     Scenario {
         name: "normal",
         firmware: Firmware::Bios,
@@ -448,7 +492,34 @@ const SCENARIOS: [Scenario<'static>; 16] = [
         disk: true,
         network: false,
         keys: &[],
-        expected: &["¡Hola, mundo, desde kernel32.dll!", PROGRAMS_DONE],
+        expected: &[
+            "¡Hola, mundo, desde kernel32.dll!",
+            "cargo xtask gestor instalar coreutils brush",
+            PROGRAMS_DONE,
+        ],
+    },
+    Scenario {
+        name: STARTUP,
+        firmware: Firmware::Bios,
+        command_line: "",
+        disk: true,
+        network: false,
+        keys: &[
+            (
+                "abierto: 1",
+                "ls 'a b' | cat > /x_1; echo $((2*3)) \\ #{}<intro>",
+            ),
+            ("abierto: 2", "x"),
+        ],
+        expected: &[
+            r#"línea: "ls 'a b' | cat > /x_1; echo $((2*3)) \\ #{}\r\n""#,
+            "tecla: 0x58",
+            "[código de salida: 0x3]",
+            "abierto: 3",
+            "respuesta: true",
+            "se ha cerrado sin leer ninguna tecla: no se vuelve a abrir",
+            "cargo xtask gestor instalar brush",
+        ],
     },
     Scenario {
         name: "comparar",
@@ -548,6 +619,21 @@ const SCENARIOS: [Scenario<'static>; 16] = [
             "[código de salida: 0x0]",
             PROGRAMS_DONE,
         ],
+    },
+    Scenario {
+        name: VULKAN,
+        firmware: Firmware::Bios,
+        command_line: r"ejecutar=C:\vulkan.exe comparar <nul;C:\vulkan.exe",
+        disk: true,
+        network: false,
+        keys: &[
+            (
+                "en pantalla: 400x300",
+                "<foto vulkan-ventana><ir 300,65><doble>",
+            ),
+            ("en pantalla: 1024x", "<foto vulkan-maximizada><alt+f4>"),
+        ],
+        expected: &["triángulo dibujado", "ventana cerrada", PROGRAMS_DONE],
     },
     Scenario {
         name: "bios-nucleo",
@@ -753,9 +839,37 @@ fn test_scenario(scenario: &Scenario, build: &Build, folder: &Path) -> Result {
     if scenario.command_line == COMPARE {
         return test_compared(scenario, build, folder);
     }
-    run_temporary(scenario, build, folder, TEST_MEMORY_MEGABYTES, None, |vm| {
-        wait_output(vm, scenario)
-    })
+    let mut build = build.clone();
+    if scenario.name == VULKAN {
+        build.files.push(Installed {
+            // Donde la deja el gestor.
+            destination: r"C:\Apps\bin\vulkan-1.dll".into(),
+            data: read(&components::swiftshader())?,
+        });
+    }
+    if scenario.name == STARTUP {
+        build.files.push(Installed {
+            destination: SHELL.into(),
+            data: read(&programs_dir().join("arranque.exe"))?,
+        });
+    }
+    run_temporary(
+        scenario,
+        &build,
+        folder,
+        TEST_MEMORY_MEGABYTES,
+        None,
+        |vm| wait_output(vm, scenario),
+    )?;
+    if scenario.name == VULKAN {
+        // Windows puede tener su propio Vulkan, pero prefiere el que esté junto al programa.
+        fs::copy(
+            components::swiftshader(),
+            programs_dir().join("vulkan-1.dll"),
+        )?;
+        compare_with_windows(scenario, folder, &VULKAN_COMPARED, None)?;
+    }
+    Ok(())
 }
 
 /// Ejecuta `COMPARED` en mi-os y después aquí.
@@ -770,9 +884,7 @@ fn test_compared(scenario: &Scenario, build: &Build, folder: &Path) -> Result {
     run_temporary(scenario, build, folder, TEST_MEMORY_MEGABYTES, None, |vm| {
         wait_output(vm, scenario)
     })?;
-    let bytes = read(&folder.join(format!("{}.log", scenario.name)))?;
-    let log = String::from_utf8_lossy(&bytes);
-    compare_with_windows(&log, &folder.join("windows"), &server)
+    compare_with_windows(scenario, folder, &COMPARED, Some(&server))
 }
 
 /// Arranca en una máquina temporal, que se borra al acabar. `watch` espera el
@@ -849,21 +961,32 @@ fn run_temporary(
 
 /// Ejecuta en este Windows los mismos programas y compara lo que escriben y el
 /// código con el que terminan.
-fn compare_with_windows(log: &str, folder: &Path, server: &LocalServer) -> Result {
+fn compare_with_windows(
+    scenario: &Scenario,
+    folder: &Path,
+    lines: &[&str],
+    server: Option<&LocalServer>,
+) -> Result {
+    let bytes = read(&folder.join(format!("{}.log", scenario.name)))?;
+    let log = String::from_utf8_lossy(&bytes).replace('\r', "");
+    let folder = &folder.join("windows");
+    let fill = |line: &str, address| match server {
+        Some(server) => server.fill(line, address),
+        None => line.to_owned(),
+    };
     fs::create_dir_all(folder)?;
     let mut differences = String::new();
-    for line in COMPARED {
+    for line in lines {
         let (name, arguments) = line.split_once(' ').unwrap_or((line, ""));
         let output = Command::new(programs_dir().join(name))
-            .raw_arg(server.fill(arguments, "127.0.0.1"))
+            .raw_arg(fill(arguments, "127.0.0.1"))
             .current_dir(folder)
             .stdin(Stdio::null())
             .output()?;
         let expected = String::from_utf8_lossy(&output.stdout).replace('\r', "");
         let code = output.status.code().unwrap_or_default() as u32;
 
-        let log = log.replace('\r', "");
-        let start = format!("> C:\\{} <nul\n", server.fill(line, HOST_FROM_VM));
+        let start = format!("> C:\\{} <nul\n", fill(line, HOST_FROM_VM));
         let result = log
             .split_once(&start)
             .and_then(|(_, rest)| rest.split_once("[código de salida: "))

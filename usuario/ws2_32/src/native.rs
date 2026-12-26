@@ -1,12 +1,23 @@
 //! Lo que se usa de `ntdll.dll`.
 
-use comun::nt::{Endpoint, NetworkInformation, SocketInformation, Status};
+use comun::nt::{Endpoint, NetworkInformation, SocketInformation, Status, Teb};
+use core::arch::asm;
+use core::mem::offset_of;
 
 #[link(name = "ntdll")]
 unsafe extern "system" {
     pub fn RtlGetLastWin32Error() -> u32;
     pub fn RtlSetLastWin32Error(error: u32);
     pub fn NtClose(handle: u64) -> Status;
+    pub fn NtDuplicateObject(
+        process: u64,
+        source: u64,
+        target_process: u64,
+        target: *mut u64,
+        access: u32,
+        attributes: u32,
+        options: u32,
+    ) -> Status;
     pub fn NtDelayExecution(alertable: u8, interval: *const i64) -> Status;
     pub fn NtQuerySystemTime(time: *mut i64) -> Status;
 
@@ -38,4 +49,15 @@ unsafe extern "system" {
 /// Plazo relativo para las llamadas del núcleo, que cuentan en unidades de 100 ns.
 pub fn milliseconds(count: u32) -> i64 {
     -(count as i64 * 10_000)
+}
+
+/// Identificador de este proceso.
+pub fn process_id() -> u32 {
+    let id: u64;
+    // SAFETY: GS apunta siempre al bloque de entorno del hilo.
+    unsafe {
+        asm!("mov {}, gs:[{}]", out(reg) id, const offset_of!(Teb, process_id),
+            options(nostack, readonly, preserves_flags));
+    }
+    id as u32
 }

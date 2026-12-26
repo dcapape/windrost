@@ -77,6 +77,29 @@ pub fn forget_disk(path: &Path) -> Result {
     manage(&["closemedium", "disk", text(path)?]).map(drop)
 }
 
+/// Cifras y signos de la distribución española: código de la tecla y lo que escribe
+/// sola, con mayúsculas y con AltGr.
+const SIGNS: [(u8, [char; 3]); 18] = [
+    (0x29, ['º', 'ª', '\\']),
+    (0x02, ['1', '!', '|']),
+    (0x03, ['2', '"', '@']),
+    (0x04, ['3', '·', '#']),
+    (0x05, ['4', '$', '\0']),
+    (0x06, ['5', '%', '\0']),
+    (0x07, ['6', '&', '¬']),
+    (0x08, ['7', '/', '\0']),
+    (0x09, ['8', '(', '\0']),
+    (0x0A, ['9', ')', '\0']),
+    (0x0B, ['0', '=', '\0']),
+    (0x0C, ['\'', '?', '\0']),
+    (0x0D, ['¡', '¿', '\0']),
+    (0x1B, ['+', '*', ']']),
+    (0x56, ['<', '>', '\0']),
+    (0x33, [',', ';', '\0']),
+    (0x34, ['.', ':', '\0']),
+    (0x35, ['-', '_', '\0']),
+];
+
 /// Códigos de una tecla al pulsarla y al soltarla.
 fn scancodes(key: &str) -> Option<Vec<u8>> {
     const SHIFT: u8 = 0x2A;
@@ -114,14 +137,22 @@ fn scancodes(key: &str) -> Option<Vec<u8>> {
         "<supr>" => extended(0x53),
         "<ctrl+c>" => with(CONTROL, 0x2E),
         " " => press(0x39),
-        "." => press(0x34),
         "´" => press(0x28),
         "è" => [press(0x1A), press(0x12)].concat(),
-        "!" => with(SHIFT, 0x02),
-        "@" => alt_gr(0x03),
         "€" => alt_gr(0x12),
+        "[" => alt_gr(0x1A),
+        "{" => alt_gr(0x28),
+        "}" => alt_gr(0x2B),
         _ => {
             let c = key.chars().next()?;
+            let sign = SIGNS.iter().find(|(_, signs)| signs.contains(&c));
+            if let Some(&(code, [alone, shifted, _])) = sign {
+                return Some(match c {
+                    _ if c == alone => press(code),
+                    _ if c == shifted => with(SHIFT, code),
+                    _ => alt_gr(code),
+                });
+            }
             match c.is_uppercase() {
                 true => with(SHIFT, letter(c.to_lowercase().next()?)?),
                 false => press(letter(c)?),

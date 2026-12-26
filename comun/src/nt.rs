@@ -264,6 +264,9 @@ pub mod memory {
     pub const RESERVE: u32 = 0x2000;
     pub const DECOMMIT: u32 = 0x4000;
     pub const RELEASE: u32 = 0x8000;
+    /// Propio de mi-os, con `RESERVE`: una pila, que recibe memoria según se usa. El
+    /// inicio y el tamaño que devuelve son los de la reserva entera.
+    pub const STACK: u32 = 0x0800_0000;
 
     pub const NO_ACCESS: u32 = 0x01;
     pub const READ_ONLY: u32 = 0x02;
@@ -639,6 +642,9 @@ impl Teb {
     pub const TLS_SLOTS: usize = 0x1480;
     pub const TLS_EXPANSION: usize = 0x1780;
     pub const FLS_SLOTS: usize = 0x17C8;
+    /// La fibra en marcha. Si el hilo no es una fibra, `NO_FIBER`.
+    pub const FIBER: usize = 0x20;
+    pub const NO_FIBER: u64 = 0x1E00;
 }
 
 /// Bloque de entorno del proceso.

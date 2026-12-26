@@ -264,6 +264,7 @@ unsafe extern "system" {
     pub fn RtlTlsFree(index: u32) -> u8;
     pub fn RtlTlsSetValue(index: u32, value: u64) -> u8;
     pub fn RtlTlsGetValue(index: u32, value: *mut u64) -> u8;
+    pub fn RtlProcessFlsData(table: u64, flags: u32);
     pub fn RtlFlsAlloc(callback: u64, index: *mut u32) -> Status;
     pub fn RtlFlsFree(index: u32) -> Status;
     pub fn RtlFlsSetValue(index: u32, value: u64) -> Status;

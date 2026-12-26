@@ -42,6 +42,8 @@ static QUEUE: SpinLock<Queue> = SpinLock::new(Queue {
 
 /// Cuántos sucesos hay, para mirarlo desde el planificador.
 static COUNT: AtomicUsize = AtomicUsize::new(0);
+/// Teclas pulsadas que ya ha recibido algún programa.
+static KEYS_READ: AtomicUsize = AtomicUsize::new(0);
 static MODE: AtomicU32 = AtomicU32::new(DEFAULT_INPUT);
 /// Veces que se ha pulsado Ctrl+C: interrumpe las lecturas.
 static INTERRUPTIONS: AtomicUsize = AtomicUsize::new(0);
@@ -111,6 +113,7 @@ pub fn cancel() -> bool {
 }
 
 fn interrupt(event: u32) {
+    KEYS_READ.fetch_add(1, Relaxed);
     QUIET.store(false, Relaxed);
     INTERRUPTIONS.fetch_add(1, Relaxed);
     scheduler::wake(wait_key());
@@ -157,6 +160,18 @@ pub fn count() -> usize {
     COUNT.load(Relaxed)
 }
 
+/// Cuántas teclas pulsadas han recibido los programas desde el arranque.
+pub fn keys_read() -> usize {
+    KEYS_READ.load(Relaxed)
+}
+
+/// Apunta los sucesos que se entregan. Las respuestas del terminal no llevan tecla.
+fn note_read(records: &[InputRecord]) {
+    let is_press = |record: &&InputRecord| record.down != 0 && record.key != 0;
+    let presses = records.iter().filter(is_press).count();
+    KEYS_READ.fetch_add(presses, Relaxed);
+}
+
 pub fn mode() -> u32 {
     MODE.load(Relaxed)
 }
@@ -177,6 +192,7 @@ fn pop() -> Option<InputRecord> {
     let mut queue = QUEUE.lock();
     let record = queue.pop();
     COUNT.store(queue.length, Relaxed);
+    note_read(record.as_slice());
     record
 }
 
@@ -217,6 +233,7 @@ pub fn records(
                 queue.start = (queue.start + found.len()) % QUEUE_SIZE;
                 queue.length -= found.len();
                 COUNT.store(queue.length, Relaxed);
+                note_read(&found);
             }
         }
         if !found.is_empty() || !wait || maximum == 0 {

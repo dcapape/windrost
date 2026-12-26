@@ -31,7 +31,7 @@ mod wait;
 mod window;
 
 use arch::{apic, cpu, gdt, interrupts, pic};
-use comun::nt::Status;
+use comun::nt::{Status, file};
 use core::panic::PanicInfo;
 use memory::{PAGE_SIZE, frames};
 
@@ -103,11 +103,19 @@ extern "C" fn kmain() -> ! {
     if command.starts_with("prueba=") {
         tests::run(command);
     } else {
-        // Varios programas se separan con punto y coma.
-        let programs = command
-            .strip_prefix("ejecutar=")
-            .unwrap_or(DEFAULT_PROGRAMS);
-        programs.split(';').for_each(run_program);
+        match command.strip_prefix("ejecutar=") {
+            Some(programs) => run_programs(programs),
+            None if is_installed(SHELL) => {
+                keep_open(SHELL);
+                scheduler::exit();
+            }
+            None => {
+                run_programs(DEFAULT_PROGRAMS);
+                println!("Para que al encender se abra un intérprete de comandos, desde Windows:");
+                println!("  cargo xtask gestor instalar coreutils brush");
+                println!("  cargo xtask run");
+            }
+        }
         // `cargo xtask test` espera esta línea para dar el arranque por bueno.
         println!("[ok] programas completados");
     }
@@ -115,6 +123,41 @@ extern "C" fn kmain() -> ! {
 }
 
 const DEFAULT_PROGRAMS: &str = r"C:\hola-nt.exe;C:\hola.exe";
+/// Lo que se abre al encender si no se pide otra cosa. Lo instala `gestor.exe`.
+const SHELL: &str = r"C:\Apps\brush\brush.exe";
+
+fn is_installed(program: &str) -> bool {
+    let options = fs::OpenOptions {
+        access: file::READ_ATTRIBUTES,
+        share: file::SHARE_READ | file::SHARE_WRITE,
+        disposition: file::OPEN,
+        options: file::NON_DIRECTORY_FILE,
+        attributes: 0,
+    };
+    fs::open(&alloc::format!(r"\??\{program}"), &options).is_ok()
+}
+
+/// Abre un programa interactivo y lo vuelve a abrir cada vez que se sale de él. Para
+/// si se cierra sin haber leído ninguna tecla: ha fallado, y volvería a hacerlo.
+fn keep_open(program: &str) {
+    loop {
+        let before = terminal::keys_read();
+        run_program(program);
+        if terminal::keys_read() == before {
+            break;
+        }
+    }
+    println!("{program} se ha cerrado sin leer ninguna tecla: no se vuelve a abrir.");
+    println!("Apaga y enciende para probar otra vez. Si sigue igual, instálalo de nuevo:");
+    println!("  cargo xtask gestor quitar brush");
+    println!("  cargo xtask gestor instalar brush");
+    println!("  cargo xtask run");
+}
+
+/// Varios programas se separan con punto y coma.
+fn run_programs(programs: &str) {
+    programs.split(';').for_each(run_program);
+}
 
 /// Ejecuta una línea de órdenes: la ruta de un programa y sus argumentos. Con
 /// `<nul` al final, el programa no puede leer del teclado.

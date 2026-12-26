@@ -11,6 +11,7 @@ Todo lo ajeno que usa mi-os. Este archivo lo genera `cargo xtask componentes`: n
 |---|---|---|---|
 | [rust](https://github.com/rust-lang/rust) | 1.101.0 | MIT OR Apache-2.0 | compilador y bibliotecas `core` y `alloc` |
 | [limine](https://github.com/limine-bootloader/limine) | 12.12.0 | BSD-2-Clause | cargador de arranque, dentro de la ISO |
+| [swiftshader](https://github.com/electron/electron) | 45.8.2 | Apache-2.0 | Vulkan dibujado por la CPU, para las pruebas: es el que lleva dentro esa versión de Electron, y en mi-os lo instala el gestor |
 
 ## Fuentes
 
@@ -21,13 +22,15 @@ Todo lo ajeno que usa mi-os. Este archivo lo genera `cargo xtask componentes`: n
 
 ## Bibliotecas elegidas
 
-`fontdue` dibuja las letras: al compilar, las de la consola, y dentro de `gdi32.dll`, las de las ventanas. Las demás las usa `gestor.exe`, y las que comprueban certificados también `crypt32.dll`.
+`fontdue` dibuja las letras: al compilar, las de la consola, y dentro de `gdi32.dll`, las de las ventanas. `puressh` trae `scp.exe`, `ash` solo la usa `vulkan.exe`, y las demás, `gestor.exe` y, para comprobar certificados, `crypt32.dll`.
 
 | Nombre | Versión | Licencia | Para qué |
 |---|---|---|---|
+| [ash](https://github.com/ash-rs/ash) | 0.38.0+1.3.281 | MIT OR Apache-2.0 | llamar a Vulkan desde `vulkan.exe`, el programa de prueba |
 | [fontdue](https://github.com/mooman219/fontdue) | 0.9.5 | MIT OR Apache-2.0 OR Zlib | dibujar las letras de las fuentes |
 | [getrandom](https://github.com/rust-random/getrandom) | 0.4.4 | MIT OR Apache-2.0 | punto de entrada de los números aleatorios, que da la CPU |
 | [miniz_oxide](https://github.com/Frommi/miniz_oxide/tree/master/miniz_oxide) | 0.9.1 | MIT OR Zlib OR Apache-2.0 | descomprimir los ZIP |
+| [puressh](https://github.com/KarpelesLab/puressh) | 0.2.10 | MIT | el programa `scp.exe`, para copiar archivos por SSH |
 | [rustls](https://github.com/rustls/rustls) | 0.23.49 | Apache-2.0 OR ISC OR MIT | protocolo TLS 1.3 en el gestor, y sus tipos en `crypt32.dll` |
 | [rustls-rustcrypto](https://github.com/RustCrypto/rustls-rustcrypto) | 0.1.0-pre.0 | MIT OR Apache-2.0 | une `rustls` con los algoritmos de RustCrypto |
 | [rustls-webpki](https://github.com/rustls/webpki) | 0.103.17 | ISC | comprobar los certificados en `crypt32.dll`; es la que usa `rustls` |
@@ -36,7 +39,7 @@ Todo lo ajeno que usa mi-os. Este archivo lo genera `cargo xtask componentes`: n
 
 ## Bibliotecas que traen las anteriores
 
-Son 75, con la versión exacta fijada en `Cargo.lock`.
+Son 78, con la versión exacta fijada en `Cargo.lock`.
 
 | Nombre | Versión | Licencia |
 |---|---|---|
@@ -54,6 +57,7 @@ Son 75, con la versión exacta fijada en `Cargo.lock`.
 | [chacha20poly1305](https://github.com/RustCrypto/AEADs) | 0.11.0 | Apache-2.0 OR MIT |
 | [cipher](https://github.com/RustCrypto/traits) | 0.5.3 | MIT OR Apache-2.0 |
 | [cmov](https://github.com/RustCrypto/utils) | 0.5.4 | Apache-2.0 OR MIT |
+| [compcol](https://github.com/KarpelesLab/compcol) | 0.7.9 | MIT |
 | [const-oid](https://github.com/RustCrypto/formats) | 0.10.3 | Apache-2.0 OR MIT |
 | [core_maths](https://github.com/robertbastian/core_maths) | 0.1.1 | MIT |
 | [cpubits](https://github.com/RustCrypto/utils) | 0.1.1 | MIT OR Apache-2.0 |
@@ -81,6 +85,7 @@ Son 75, con la versión exacta fijada en `Cargo.lock`.
 | [hmac](https://github.com/RustCrypto/MACs) | 0.13.0 | MIT OR Apache-2.0 |
 | [hybrid-array](https://github.com/RustCrypto/hybrid-array) | 0.4.16 | MIT OR Apache-2.0 |
 | [inout](https://github.com/RustCrypto/utils) | 0.2.6 | MIT OR Apache-2.0 |
+| [libc](https://github.com/rust-lang/libc) | 0.2.192 | MIT OR Apache-2.0 |
 | [libm](https://github.com/rust-lang/compiler-builtins) | 0.2.16 | MIT |
 | [num-traits](https://github.com/rust-num/num-traits) | 0.2.19 | MIT OR Apache-2.0 |
 | [once_cell](https://github.com/matklad/once_cell) | 1.21.4 | MIT OR Apache-2.0 |
@@ -95,6 +100,7 @@ Son 75, con la versión exacta fijada en `Cargo.lock`.
 | [primefield](https://github.com/RustCrypto/elliptic-curves) | 0.14.0 | Apache-2.0 OR MIT |
 | [primeorder](https://github.com/RustCrypto/elliptic-curves) | 0.14.0 | Apache-2.0 OR MIT |
 | [proc-macro2](https://github.com/dtolnay/proc-macro2) | 1.0.109 | MIT OR Apache-2.0 |
+| [purecrypto](https://github.com/KarpelesLab/purecrypto) | 0.10.9 | MIT |
 | [quote](https://github.com/dtolnay/quote) | 1.0.47 | MIT OR Apache-2.0 |
 | [rand_core](https://github.com/rust-random/rand_core) | 0.10.1 | MIT OR Apache-2.0 |
 | [rfc6979](https://github.com/RustCrypto/signatures) | 0.6.0 | Apache-2.0 OR MIT |
@@ -165,6 +171,7 @@ No van dentro de mi-os. `gestor instalar` baja la última versión del repositor
 | [xh](https://github.com/ducaale/xh) | MIT | peticiones HTTP |
 | [miniserve](https://github.com/svenstaro/miniserve) | MIT | compartir archivos por HTTP |
 | [trippy](https://github.com/fujiapple852/trippy) | Apache-2.0 | ping y traceroute |
+| [puressh](https://github.com/KarpelesLab/puressh) | MIT | entrar en otro equipo por SSH; no trae scp |
 | [resvg](https://github.com/linebender/resvg) | Apache-2.0 OR MIT | convertir SVG en PNG |
 | [doukutsu-rs](https://github.com/doukutsu-rs/doukutsu-rs) | MIT | motor de Cave Story |
 | [oculante](https://github.com/woelper/oculante) | MIT | visor de imágenes |
@@ -174,4 +181,5 @@ No van dentro de mi-os. `gestor instalar` baja la última versión del repositor
 | [argus](https://github.com/Ray-lea/Argus) | AGPL-3.0-or-later | administrador de tareas |
 | [taskman](https://github.com/aufkrawall/taskman) | MIT | administrador de tareas; dibuja por CPU con TASKMAN_RENDERER=cpu |
 | [lapce](https://github.com/lapce/lapce) | Apache-2.0 | editor de código |
+| [swiftshader](https://github.com/electron/electron) | Apache-2.0 | Vulkan dibujado por la CPU, de Google; viene dentro de Electron |
 | [servo](https://github.com/servo/servo) | MPL-2.0 | motor web |

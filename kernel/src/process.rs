@@ -380,8 +380,10 @@ pub fn wait(process: &Process) -> Status {
 }
 
 const SYSTEM_DLL: &str = r"C:\Windows\System32\ntdll.dll";
+/// El de Windows y `HOME`, que `ssh` y otros programas nacidos en Unix buscan sin mirar
+/// `USERPROFILE`.
 pub const DEFAULT_ENVIRONMENT: &str = "ComSpec=C:\\Windows\\System32\\cmd.exe\0\
-    HOMEDRIVE=C:\0HOMEPATH=\\\0OS=Windows_NT\0PATH=C:\\Windows\\System32;C:\\;C:\\Apps\\bin\0\
+    HOME=C:\\\0HOMEDRIVE=C:\0HOMEPATH=\\\0OS=Windows_NT\0PATH=C:\\Windows\\System32;C:\\;C:\\Apps\\bin\0\
     PATHEXT=.COM;.EXE\0PROCESSOR_ARCHITECTURE=AMD64\0SystemDrive=C:\0\
     SystemRoot=C:\\Windows\0TEMP=C:\\Temp\0TMP=C:\\Temp\0USERPROFILE=C:\\\0\
     windir=C:\\Windows\0\0";
@@ -419,7 +421,7 @@ fn create_teb(
             exception_list: 0,
             stack_base,
             stack_limit: stack_limit + crate::memory::PAGE_SIZE,
-            reserved0: [0; 3],
+            reserved0: [0, Teb::NO_FIBER, 0],
             self_pointer: teb,
             environment: 0,
             process_id,

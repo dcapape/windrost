@@ -8,6 +8,7 @@
 # nombre | versión | origen | licencia | para qué
 rust | 1.101.0 | https://github.com/rust-lang/rust | MIT OR Apache-2.0 | compilador y bibliotecas `core` y `alloc`
 limine | 12.12.0 | https://github.com/limine-bootloader/limine | BSD-2-Clause | cargador de arranque, dentro de la ISO
+swiftshader | 45.8.2 | https://github.com/electron/electron | Apache-2.0 | Vulkan dibujado por la CPU, para las pruebas: es el que lleva dentro esa versión de Electron, y en mi-os lo instala el gestor
 
 [Fuentes]
 # nombre | versión | origen | licencia | para qué
@@ -16,9 +17,11 @@ cousine | e7c22d9f3e21 | https://github.com/google/fonts/tree/main/ofl/cousine |
 
 [Bibliotecas]
 # nombre | para qué
+ash | llamar a Vulkan desde `vulkan.exe`, el programa de prueba
 fontdue | dibujar las letras de las fuentes
 getrandom | punto de entrada de los números aleatorios, que da la CPU
 miniz_oxide | descomprimir los ZIP
+puressh | el programa `scp.exe`, para copiar archivos por SSH
 rustls | protocolo TLS 1.3 en el gestor, y sus tipos en `crypt32.dll`
 rustls-rustcrypto | une `rustls` con los algoritmos de RustCrypto
 rustls-webpki | comprobar los certificados en `crypt32.dll`; es la que usa `rustls`

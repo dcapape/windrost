@@ -3,7 +3,8 @@
 use crate::native::{self, milliseconds};
 use crate::{AF_INET, Result, SOCKET_ERROR, WSASetLastError, check, code, count, error, finish};
 use alloc::collections::BTreeMap;
-use comun::nt::{Endpoint, SocketInformation, Status, network};
+use alloc::sync::Arc;
+use comun::nt::{CURRENT_PROCESS, Endpoint, SocketInformation, Status, network, object};
 use comun::user::Lock;
 use core::ptr;
 
@@ -24,7 +25,12 @@ struct Options {
     receive_closed: bool,
 }
 
-static SOCKETS: Lock<BTreeMap<u64, Options>> = Lock::new(BTreeMap::new());
+/// Los duplicados de un socket comparten sus opciones.
+type Shared = Arc<Lock<Options>>;
+
+static SOCKETS: Lock<BTreeMap<u64, Shared>> = Lock::new(BTreeMap::new());
+/// Los que ha preparado `WSADuplicateSocketW` y aún no ha recogido `WSASocketW`.
+static DUPLICATES: Lock<BTreeMap<u64, Shared>> = Lock::new(BTreeMap::new());
 
 impl Options {
     /// Plazo para el núcleo, si lo hay.
@@ -45,14 +51,17 @@ impl Options {
     }
 }
 
-fn options(socket: u64) -> Result<Options> {
-    let known = SOCKETS.lock().get(&socket).copied();
+fn shared(socket: u64) -> Result<Shared> {
+    let known = SOCKETS.lock().get(&socket).cloned();
     known.ok_or(error::NOT_SOCKET)
 }
 
+fn options(socket: u64) -> Result<Options> {
+    Ok(*shared(socket)?.lock())
+}
+
 fn change(socket: u64, action: impl FnOnce(&mut Options)) -> Result {
-    let mut sockets = SOCKETS.lock();
-    action(sockets.get_mut(&socket).ok_or(error::NOT_SOCKET)?);
+    action(&mut shared(socket)?.lock());
     Ok(())
 }
 
@@ -131,9 +140,14 @@ fn open(family: i32, kind: i32, protocol: i32, inherit: bool) -> u64 {
             send_timeout: 0,
             receive_closed: false,
         };
-        SOCKETS.lock().insert(socket, options);
+        SOCKETS.lock().insert(socket, Arc::new(Lock::new(options)));
         Ok(socket)
     })();
+    or_invalid(result)
+}
+
+/// Resultado de las funciones que devuelven un socket o `INVALID_SOCKET`.
+fn or_invalid(result: Result<u64>) -> u64 {
     result.unwrap_or_else(|error| {
         WSASetLastError(error);
         INVALID_SOCKET
@@ -144,34 +158,123 @@ pub extern "system" fn socket(family: i32, kind: i32, protocol: i32) -> u64 {
     open(family, kind, protocol, true)
 }
 
+/// `WSAPROTOCOL_INFOW`. La de las funciones acabadas en `A` solo cambia en el nombre.
+#[repr(C)]
+#[derive(Clone, Copy)]
+pub struct ProtocolInformation {
+    service_flags: [u32; 4],
+    provider_flags: u32,
+    provider: [u32; 4],
+    catalog_entry: u32,
+    chain: [u32; 8],
+    version: i32,
+    family: i32,
+    maximum_address: i32,
+    minimum_address: i32,
+    kind: i32,
+    protocol: i32,
+    protocol_maximum_offset: i32,
+    network_byte_order: i32,
+    security_scheme: i32,
+    message_size: u32,
+    /// Reservado para quien da el protocolo: aquí, el duplicado que espera.
+    reserved: u32,
+    name: [u16; 256],
+}
+
+const _: () = assert!(size_of::<ProtocolInformation>() == 628);
+
+/// Hace un identificador nuevo para el mismo socket.
+fn copy(socket: u64, inherit: bool, options: u32) -> Result<u64> {
+    let attributes = if inherit { object::INHERIT } else { 0 };
+    let process = CURRENT_PROCESS;
+    let mut copy = 0;
+    // SAFETY: el puntero es válido durante la llamada.
+    check(unsafe {
+        native::NtDuplicateObject(process, socket, process, &mut copy, 0, attributes, options)
+    })?;
+    Ok(copy)
+}
+
+const SAME_ACCESS: u32 = 2;
+const CLOSE_SOURCE: u32 = 1;
+
+/// Prepara un duplicado del socket, que se recoge con `WSASocketW`. Solo para este
+/// mismo proceso: otro no conocería sus opciones.
+#[unsafe(no_mangle)]
+pub unsafe extern "system" fn WSADuplicateSocketW(
+    socket: u64,
+    process: u32,
+    information: *mut ProtocolInformation,
+) -> i32 {
+    finish((|| {
+        let shared = shared(socket)?;
+        if information.is_null() {
+            return Err(error::FAULT);
+        }
+        if process != native::process_id() {
+            return Err(error::NOT_SUPPORTED);
+        }
+        let stream = shared.lock().stream;
+        let copy = copy(socket, false, SAME_ACCESS)?;
+        DUPLICATES.lock().insert(copy, shared);
+        // SAFETY: lo garantiza quien llama. Todo ceros es un valor válido.
+        unsafe {
+            information.write_unaligned(ProtocolInformation {
+                version: 2,
+                family: AF_INET,
+                maximum_address: Address::SIZE,
+                minimum_address: Address::SIZE,
+                kind: if stream { STREAM } else { DATAGRAM },
+                protocol: if stream { PROTOCOL_TCP } else { PROTOCOL_UDP },
+                reserved: copy as u32,
+                ..core::mem::zeroed()
+            });
+        }
+        Ok(())
+    })())
+}
+
+/// Recoge un duplicado. Cada uno sirve una sola vez.
+fn take_duplicate(prepared: u64, inherit: bool) -> Result<u64> {
+    let shared = DUPLICATES.lock().remove(&prepared);
+    let shared = shared.ok_or(error::INVALID)?;
+    let socket = copy(prepared, inherit, SAME_ACCESS | CLOSE_SOURCE)?;
+    SOCKETS.lock().insert(socket, shared);
+    Ok(socket)
+}
+
 const NO_HANDLE_INHERIT: u32 = 0x80;
 
 #[unsafe(no_mangle)]
-pub extern "system" fn WSASocketW(
+pub unsafe extern "system" fn WSASocketW(
     family: i32,
     kind: i32,
     protocol: i32,
-    information: u64,
+    information: *const ProtocolInformation,
     _group: u32,
     flags: u32,
 ) -> u64 {
-    if information != 0 {
-        WSASetLastError(error::NOT_SUPPORTED);
-        return INVALID_SOCKET;
+    let inherit = flags & NO_HANDLE_INHERIT == 0;
+    if information.is_null() {
+        return open(family, kind, protocol, inherit);
     }
-    open(family, kind, protocol, flags & NO_HANDLE_INHERIT == 0)
+    // SAFETY: lo garantiza quien llama.
+    let prepared = unsafe { (&raw const (*information).reserved).read_unaligned() };
+    or_invalid(take_duplicate(prepared as u64, inherit))
 }
 
 #[unsafe(no_mangle)]
-pub extern "system" fn WSASocketA(
+pub unsafe extern "system" fn WSASocketA(
     family: i32,
     kind: i32,
     protocol: i32,
-    information: u64,
+    information: *const ProtocolInformation,
     group: u32,
     flags: u32,
 ) -> u64 {
-    WSASocketW(family, kind, protocol, information, group, flags)
+    // SAFETY: lo garantiza quien llama. No se llega a mirar el nombre.
+    unsafe { WSASocketW(family, kind, protocol, information, group, flags) }
 }
 
 pub extern "system" fn closesocket(socket: u64) -> i32 {

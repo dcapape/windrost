@@ -25,6 +25,22 @@ pub unsafe extern "system" fn CreateThread(
     flags: u32,
     id: *mut u32,
 ) -> u64 {
+    let process = CURRENT_PROCESS;
+    unsafe { CreateRemoteThreadEx(process, security, stack_size, start, argument, flags, 0, id) }
+}
+
+/// El núcleo solo admite el proceso actual. Los atributos adicionales no se usan.
+#[unsafe(no_mangle)]
+pub unsafe extern "system" fn CreateRemoteThreadEx(
+    process: u64,
+    security: *const Security,
+    stack_size: usize,
+    start: u64,
+    argument: u64,
+    flags: u32,
+    _attributes: u64,
+    id: *mut u32,
+) -> u64 {
     let attributes = ObjectAttributes {
         length: size_of::<ObjectAttributes>() as u32,
         root_directory: 0,
@@ -44,7 +60,7 @@ pub unsafe extern "system" fn CreateThread(
             &mut thread,
             0,
             &attributes,
-            CURRENT_PROCESS,
+            process,
             start,
             argument,
             1,
@@ -205,11 +221,6 @@ pub unsafe extern "system" fn SetThreadStackGuarantee(size: *mut u32) -> Bool {
 #[unsafe(no_mangle)]
 pub unsafe extern "system" fn GetCurrentThreadStackLimits(low: *mut u64, high: *mut u64) {
     unsafe { (*low, *high) = ((*teb()).stack_limit, (*teb()).stack_base) };
-}
-
-#[unsafe(no_mangle)]
-pub extern "system" fn IsThreadAFiber() -> Bool {
-    FALSE
 }
 
 #[unsafe(no_mangle)]

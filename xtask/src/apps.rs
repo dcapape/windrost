@@ -40,6 +40,9 @@ fn apps() -> Result<Vec<App>> {
             let id = id.trim().to_owned();
             let commands = commands.split(" ;; ").map(|arguments| {
                 let arguments = arguments.trim();
+                if let Some(line) = arguments.strip_prefix("orden ") {
+                    return line.to_owned();
+                }
                 match arguments.strip_prefix("gestor ") {
                     Some(order) => format!(r"C:\gestor.exe {order}"),
                     None => format!(r"C:\gestor.exe ejecutar {id} {arguments}")

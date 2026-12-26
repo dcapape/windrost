@@ -18,6 +18,9 @@ cargo xtask componentes                  # inventario de lo ajeno (ver más abaj
 
 `run` crea la máquina virtual la primera vez. Si ya está encendida, la apaga
 antes de arrancar la versión nueva. La salida también queda en `vm/serie.log`.
+Si no se le da un programa, mi-os abre `brush` al encender, y lo vuelve a abrir al salir
+de él. Para eso hay que instalarlo antes, con `cargo xtask gestor instalar coreutils
+brush`; mientras tanto, la pantalla lo recuerda.
 En una copia de trabajo de git (`git worktree`) la máquina se llama `mi-os-<carpeta>`,
 para no tocar la de la copia principal.
 
@@ -68,6 +71,19 @@ y la consola, Cousine, con las de Courier New. Están en `C:\Windows\Fonts` y la
 la biblioteca `fontdue`; las de la consola se dibujan al compilar. `letras.exe` las
 muestra a varios tamaños.
 
+## Vulkan
+
+mi-os no usa la tarjeta gráfica, pero puede ejecutar programas con Vulkan: los dibuja la
+CPU con SwiftShader, de Google. No va incluido porque son 5 MB; lo pone el gestor:
+
+```powershell
+cargo xtask gestor instalar swiftshader
+cargo xtask run target\x86_64-pc-windows-gnu\usuario\vulkan.exe
+```
+
+El segundo es el programa de prueba, un triángulo que gira. La descarga son 160 MB, porque
+Google solo publica el código: el gestor lo saca de Electron, que lo lleva ya compilado.
+
 ## Gestor de aplicaciones
 
 `gestor.exe` va incluido en mi-os. Baja apps de sus repositorios oficiales en GitHub y
@@ -90,12 +106,15 @@ demás:
 
 ```
 cargo xtask gestor instalar coreutils brush
-cargo xtask gestor ejecutar brush
+cargo xtask run
 ```
 
 - Las apps instaladas se llaman por el nombre de su programa (`rg`, `bat`…). El gestor
   pone uno pequeño por cada orden en `C:\Apps\bin`, que está en el `PATH`; a las
   instaladas antes de que existiera, se las pone `gestor instalar <app>`.
+- También instala bibliotecas, como `swiftshader`. Se ponen en `C:\Apps\bin`, y las
+  encuentra cualquier programa: las DLL se buscan en su carpeta, en la del sistema y, al
+  final, en el `PATH`.
 - Solo instala lo que está en `usuario/gestor/catalogo.txt`. Para añadir una app basta
   con una línea.
 - Solo habla por HTTPS con servidores de GitHub, y comprueba el certificado y el
@@ -125,6 +144,21 @@ De las 44 probadas, a 26 de diciembre de 2026:
 También funciona en Windows, con la variable `GESTOR_CARPETA` para elegir dónde
 instala.
 
+## Copiar archivos por SSH
+
+`scp` viene con mi-os y copia archivos con otro equipo. Necesita una clave privada sin
+frase en `C:\.ssh\id_ed25519`, creada en otro sitio: no admite contraseñas. `ssh` se
+instala aparte, con `gestor instalar puressh`.
+
+```
+ssh usuario@equipo                              la primera vez, para aceptar el servidor
+scp C:\archivo.txt usuario@equipo:/ruta/        envía
+scp usuario@equipo:/ruta/archivo.txt C:\copia   trae
+```
+
+Comprueba la huella antes de aceptar un servidor. Si `scp` no lo conoce, o si su clave ha
+cambiado, se niega a conectar.
+
 ## Componentes ajenos
 
 [COMPONENTES.md](COMPONENTES.md) lista todo lo que no es de mi-os: versión, licencia,
@@ -147,7 +181,7 @@ exactas: nada cambia sin pedirlo. Para usar una biblioteca nueva hay que fijarla
 ```powershell
 winget install Rustlang.Rustup
 winget install Oracle.VirtualBox
-cargo xtask componentes preparar     # baja Limine, el arrancador, y las fuentes
+cargo xtask componentes preparar     # baja Limine, el arrancador, las fuentes y SwiftShader
 ```
 
 Sin las herramientas de C++ de Visual Studio, Rust necesita el entorno GNU:
@@ -165,14 +199,16 @@ Sin las herramientas de C++ de Visual Studio, Rust necesita el entorno GNU:
     de finalización.
   - `window.rs`, `desktop.rs`, `input.rs`: ventanas, pantalla, teclado y ratón.
   - `fs/`: disco IDE, FAT32 y archivos abiertos.
-  - `net/`: tarjeta Intel e1000, IPv4, UDP, TCP y DHCP.
+  - `net/`: tarjeta Intel e1000, IPv4, UDP, TCP, DHCP y las esperas de `\Device\Afd`,
+    que usa `tokio`.
   - `tests.rs`: pruebas que se ejecutan dentro del núcleo.
 - `comun/`: constantes y estructuras de NT que comparten todos.
 - `usuario/`: `ntdll.dll` (llamadas al sistema, cargador de DLL, montón),
   `kernel32.dll`, `msvcrt.dll`, `combase.dll` y `oleaut32.dll` (COM), `shell32.dll`
   (carpetas del usuario), `secur32.dll`, `crypt32.dll` (certificados), `ws2_32.dll`
-  (sockets y DNS), `iphlpapi.dll` (tarjetas de red), `user32.dll` (ventanas), `gdi32.dll` y `msimg32.dll` (dibujo) y
-  `gestor.exe`, con el `lanzador.exe` que usa para las órdenes.
+  (sockets y DNS), `iphlpapi.dll` (tarjetas de red), `user32.dll` (ventanas),
+  `gdi32.dll` y `msimg32.dll` (dibujo) y `gestor.exe`, con el `lanzador.exe` que usa para
+  las órdenes. `scp/` compila el de `puressh`.
 - `programas/` y `ejemplos/`: programas de prueba; los segundos, enlazados como
   cualquier programa de Rust. `cargo xtask test comparar` los ejecuta en Windows y en
   mi-os, y exige la misma salida y el mismo código. Para el dibujo compara cada píxel.
@@ -187,8 +223,10 @@ Sin las herramientas de C++ de Visual Studio, Rust necesita el entorno GNU:
   tarjeta se consulta cien veces por segundo, sin interrupciones.
 - El gestor necesita una CPU con `RDRAND`; sin ella no puede cifrar y se niega.
 - Las pruebas `red` y `gestor` necesitan Internet.
-- El disco se usa sin DMA ni interrupciones, y FAT32 no resiste un corte a media
-  escritura.
+- `\Device\Afd` solo admite esperar por un socket en cada petición, que es como lo usa
+  `mio`.
+- El disco se usa sin DMA ni interrupciones, aunque mueve muchos sectores por espera, y
+  FAT32 no resiste un corte a media escritura.
 - No hay zonas horarias, permisos de usuario ni forma de renombrar archivos.
 - Ventanas:
   - Solo hay dos tipos de letra, cada uno con su negrita: los nombres de ancho fijo dan

@@ -18,6 +18,12 @@ unsafe extern "system" {
     fn AcquireSRWLockExclusive(lock: *mut u64);
     fn AcquireSRWLockShared(lock: *mut u64);
     fn AddVectoredExceptionHandler(first: u32, handler: Handler) -> u64;
+    fn ConvertFiberToThread() -> i32;
+    fn ConvertThreadToFiberEx(data: u64, flags: u32) -> u64;
+    fn CreateFiberEx(commit: usize, reserve: usize, flags: u32, f: FiberStart, data: u64) -> u64;
+    fn DeleteFiber(fiber: u64);
+    fn IsThreadAFiber() -> i32;
+    fn SwitchToFiber(fiber: u64);
     fn CloseHandle(handle: u64) -> i32;
     fn CreateEventW(security: u64, manual: i32, signaled: i32, name: *const u16) -> u64;
     fn CreateMutexW(security: u64, owned: i32, name: *const u16) -> u64;
@@ -68,6 +74,7 @@ unsafe extern "system" {
 }
 
 type Start = extern "system" fn(u64) -> u32;
+type FiberStart = extern "system" fn(u64);
 type Once = extern "system" fn(*mut u64, u64, *mut u64) -> i32;
 type Handler = extern "system" fn(*mut Pointers) -> i32;
 
@@ -467,6 +474,115 @@ unsafe fn storage() {
     }
 }
 
+static MAIN: AtomicU64 = AtomicU64::new(0);
+
+/// La fibra en marcha y su dato, como los leen las macros de `winnt.h`.
+fn fiber() -> (u64, u64) {
+    let (fiber, data): (u64, u64);
+    // SAFETY: solo se llama desde una fibra.
+    unsafe {
+        asm!("mov {0}, gs:[0x20]", "mov {1}, [{0}]", out(reg) fiber, out(reg) data);
+    }
+    (fiber, data)
+}
+
+/// Gasta pila de verdad, para que tenga que crecer.
+#[inline(never)]
+fn deep(level: u64) -> u64 {
+    let mut space = [level; 256];
+    core::hint::black_box(&mut space);
+    if level == 0 {
+        return 0;
+    }
+    deep(level - 1) + space[level as usize]
+}
+
+extern "system" fn counts(data: u64) {
+    let (mut total, mut round) = (0.5, 0);
+    loop {
+        round += 1;
+        // SAFETY: la fibra principal espera en `SwitchToFiber`.
+        unsafe {
+            let index = INDEX.load(SeqCst);
+            let before = FlsGetValue(index);
+            FlsSetValue(index, before + data);
+            // Un decimal que cruza el cambio en un registro que hay que conservar.
+            total += data as f64;
+            let (rsp, low, high): (u64, u64, u64);
+            asm!(
+                "mov {}, rsp", "mov {}, gs:[0x10]", "mov {}, gs:[8]",
+                out(reg) rsp, out(reg) low, out(reg) high
+            );
+            say!(
+                "fibra {data}, vuelta {round}: {before} {total} {} {} {} {}",
+                fiber().1,
+                rsp % 16,
+                (low..high).contains(&rsp),
+                deep(200)
+            );
+            SwitchToFiber(MAIN.load(SeqCst));
+        }
+    }
+}
+
+extern "system" fn catches(_: u64) {
+    // SAFETY: igual que arriba.
+    unsafe {
+        say!("excepción en una fibra: {:#x}", guarded(raise, 0xE000_0001));
+        SwitchToFiber(MAIN.load(SeqCst));
+    }
+}
+
+extern "system" fn returns(_: u64) {}
+
+/// Un hilo que pasa a una fibra cuya función vuelve: termina con ella.
+extern "system" fn ends_in_fiber(_: u64) -> u32 {
+    // SAFETY: no tiene requisitos.
+    unsafe {
+        ConvertThreadToFiberEx(0, 0);
+        SwitchToFiber(CreateFiberEx(0, 0, 0, returns, 0));
+    }
+    99
+}
+
+unsafe fn fibers() {
+    unsafe {
+        say!("-- Fibras");
+        show!("es una fibra", IsThreadAFiber());
+        show!("no lo es", ConvertFiberToThread());
+        ATOMIC.store(0, SeqCst);
+        let index = FlsAlloc(fls_callback);
+        INDEX.store(index, SeqCst);
+        FlsSetValue(index, 1_000_000);
+        let main = show_valid!("convertir", ConvertThreadToFiberEx(55, 1));
+        show_valid!("otra vez", ConvertThreadToFiberEx(55, 1));
+        MAIN.store(main, SeqCst);
+        show!("es una fibra", IsThreadAFiber());
+        say!("la principal: {} {}", fiber().0 == main, fiber().1);
+        let all = [3, 4].map(|data| CreateFiberEx(0x1000, 0x10_0000, 1, counts, data));
+        for _ in 0..3 {
+            all.into_iter().for_each(|fiber| SwitchToFiber(fiber));
+        }
+        show!("la de la principal", FlsGetValue(index));
+        say!("avisos: {}", ATOMIC.load(SeqCst));
+        DeleteFiber(all[0]);
+        say!("avisos: {}", ATOMIC.load(SeqCst));
+        show!("liberar", FlsFree(index));
+        say!("avisos: {}", ATOMIC.load(SeqCst));
+        DeleteFiber(all[1]);
+        let other = CreateFiberEx(0, 0, 0, catches, 0);
+        SwitchToFiber(other);
+        DeleteFiber(other);
+        // Muchas a la vez: la memoria se da según se usa.
+        let many = [0; 200].map(|_| CreateFiberEx(0, 0x20_0000, 0, returns, 0));
+        say!("muchas: {}", many.iter().all(|&fiber| fiber != 0));
+        many.into_iter().for_each(|fiber| DeleteFiber(fiber));
+        show!("volver a hilo", ConvertFiberToThread());
+        show!("es una fibra", IsThreadAFiber());
+        say!("acaba en otra: {:?}", join([spawn(ends_in_fiber, 0)]));
+    }
+}
+
 // Funciones con `__try`, `__except` y `__finally`, escritas como las genera un
 // compilador de C.
 global_asm!(
@@ -680,6 +796,7 @@ extern "system" fn inicio() -> u32 {
         objects();
         locks();
         storage();
+        fibers();
         exceptions();
         // Termina el proceso con el código de la excepción.
         SetUnhandledExceptionFilter(Some(last_filter));
