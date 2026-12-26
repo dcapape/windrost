@@ -10,7 +10,7 @@ Todo lo ajeno que usa mi-os. Este archivo lo genera `cargo xtask componentes`: n
 | Nombre | Versión | Licencia | Para qué |
 |---|---|---|---|
 | [rust](https://github.com/rust-lang/rust) | 1.101.0 | MIT OR Apache-2.0 | compilador y bibliotecas `core` y `alloc` |
-| [limine](https://github.com/limine-bootloader/limine) | 11.4.1 | BSD-2-Clause | cargador de arranque, dentro de la ISO |
+| [limine](https://github.com/limine-bootloader/limine) | 12.12.0 | BSD-2-Clause | cargador de arranque, dentro de la ISO |
 
 ## Bibliotecas elegidas
 

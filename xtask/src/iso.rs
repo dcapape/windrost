@@ -236,13 +236,20 @@ impl Iso {
 
     fn directory(&self, dir: usize) -> Vec<u8> {
         let node = &self.nodes[dir];
-        // SP anuncia que las entradas llevan nombres largos Rock Ridge (NM).
-        let sp: &[u8] = if dir == 0 {
-            b"SP\x07\x01\xBE\xEF\0"
-        } else {
-            &[]
-        };
-        let mut out = self.record(dir, b"\0", sp);
+        // SP anuncia que las entradas llevan datos adicionales, y ER, que son los
+        // nombres largos de Rock Ridge (NM).
+        let mut extensions = vec![];
+        if dir == 0 {
+            let (id, description) = (
+                "RRIP_1991A",
+                "THE ROCK RIDGE INTERCHANGE PROTOCOL PROVIDES SUPPORT FOR POSIX FILE SYSTEM SEMANTICS",
+            );
+            let (id_size, size) = (id.len() as u8, description.len() as u8);
+            extensions.extend(b"SP\x07\x01\xBE\xEF\0");
+            extensions.extend([b'E', b'R', 8 + id_size + size, 1, id_size, size, 0, 1]);
+            extensions.extend(id.bytes().chain(description.bytes()));
+        }
+        let mut out = self.record(dir, b"\0", &extensions);
         out.extend(self.record(node.parent, b"\x01", &[]));
         for &child in &node.children {
             let name = &self.nodes[child].name;
