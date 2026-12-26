@@ -64,6 +64,9 @@ pub mod syscall {
     pub const RECEIVE_SOCKET: u32 = 65;
     pub const FINISH_SOCKET: u32 = 66;
     pub const QUERY_SOCKET: u32 = 67;
+
+    // Ventanas.
+    pub const WINDOW_CONTROL: u32 = 70;
 }
 
 /// Código `NTSTATUS`.

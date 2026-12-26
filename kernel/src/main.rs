@@ -5,8 +5,8 @@ extern crate alloc;
 
 mod arch;
 mod console;
+mod desktop;
 mod exception;
-mod font;
 mod fs;
 mod input;
 mod keyboard;
@@ -26,6 +26,7 @@ mod terminal;
 mod tests;
 mod time;
 mod wait;
+mod window;
 
 use arch::{apic, cpu, gdt, interrupts, pic};
 use comun::nt::Status;
@@ -73,6 +74,7 @@ extern "C" fn kmain() -> ! {
     unsafe { cpu::enable_interrupts() };
 
     time::init();
+    desktop::init().expect("sin memoria para el escritorio");
     input::init().expect("sin memoria para la entrada");
     match fs::init() {
         Ok(size) => {

@@ -339,6 +339,7 @@ pub fn exit_thread() -> ! {
         let process = &thread.process;
         let mutants = core::mem::take(&mut *thread.mutants.lock());
         mutants.iter().for_each(|mutant| mutant.abandon());
+        crate::window::thread_ended(&thread);
         if process.is_finished() {
             thread.doom(process.exit_status());
         } else {

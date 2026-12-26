@@ -1,17 +1,19 @@
 //! Consola de texto sobre el framebuffer, con copia por el puerto serie.
 
 use crate::arch::cpu;
-use crate::font;
 use crate::limine::Framebuffer;
 use crate::serial;
 use crate::sync::Mutex;
+use crate::{desktop, limine};
 use alloc::string::String;
 use alloc::vec::Vec;
+use comun::font;
 use comun::nt::Status;
 use comun::nt::console::{
     CharInfo, DEFAULT_OUTPUT, NO_AUTO_RETURN, PROCESSED_OUTPUT, ScreenInfo, VIRTUAL_OUTPUT,
     WRAP_OUTPUT,
 };
+use comun::window::Rect;
 use core::fmt::{self, Write};
 use core::sync::atomic::{AtomicBool, Ordering};
 
@@ -72,6 +74,11 @@ fn nearest(color: u32) -> u16 {
 struct Screen {
     address: *mut u8,
     pitch: usize,
+    /// Los píxeles, cuando se dibuja en memoria y es el escritorio quien los pasa
+    /// a la pantalla.
+    pixels: Vec<u32>,
+    /// Lo que ha cambiado desde que se avisó al escritorio.
+    changed: Rect,
     /// Desplazamientos del rojo, el verde y el azul en un píxel.
     shifts: [u8; 3],
     cols: usize,
@@ -136,6 +143,8 @@ static CONSOLE: Mutex<Console> = Mutex::new(Console {
     screen: Screen {
         address: core::ptr::null_mut(),
         pitch: 0,
+        pixels: Vec::new(),
+        changed: Rect::new(0, 0, 0, 0),
         shifts: [16, 8, 0],
         cols: 0,
         rows: 0,
@@ -187,7 +196,37 @@ pub fn init(fb: &Framebuffer) {
     console.ready = screen.cols > 0 && screen.rows > 0;
 }
 
+pub fn is_ready() -> bool {
+    CONSOLE.lock().ready
+}
+
+/// Deja de escribir en la pantalla: lo dibujado queda en memoria y el escritorio
+/// lo recoge con `copy_to`.
+pub fn draw_in_memory(width: usize, height: usize) {
+    let mut console = CONSOLE.lock();
+    let screen = &mut console.screen;
+    screen.shifts = [16, 8, 0];
+    screen.pixels = alloc::vec![PALETTE[0]; width * height];
+    screen.address = screen.pixels.as_mut_ptr().cast();
+    screen.pitch = width * 4;
+    screen.redraw();
+    screen.show_cursor();
+}
+
+/// Copia una zona de la consola en el lienzo del escritorio.
+pub fn copy_to(canvas: &mut desktop::Canvas, area: &Rect) {
+    let console = CONSOLE.lock();
+    let width = canvas.width;
+    canvas.copy(&console.screen.pixels, width, (0, 0), area);
+}
+
 impl Screen {
+    fn redraw(&mut self) {
+        for row in 0..self.rows {
+            (0..self.cols).for_each(|col| self.draw_cell(col, row, 0));
+        }
+    }
+
     /// Un color en el formato del framebuffer.
     fn native(&self, color: u32) -> u32 {
         let [red, green, blue] = self.shifts;
@@ -213,8 +252,11 @@ impl Screen {
     }
 
     /// Dibuja una celda, con las últimas filas del revés si está el cursor.
-    fn draw_cell(&self, col: usize, row: usize, cursor_height: usize) {
+    fn draw_cell(&mut self, col: usize, row: usize, cursor_height: usize) {
         let cell = self.cells[row][col];
+        let (left, top) = ((col * CELL_W) as i32, (row * CELL_H) as i32);
+        let area = Rect::sized(left, top, CELL_W as i32, CELL_H as i32);
+        self.changed = self.changed.union(&area);
         let (fg, bg) = (self.native(cell.fg), self.native(cell.bg));
         for (line, bits) in font::glyph(cell.c).into_iter().enumerate() {
             for half in 0..2 {
@@ -245,6 +287,10 @@ impl Screen {
             let height = (CELL_H * self.cursor_size as usize / 100).clamp(2, CELL_H);
             self.draw_cell(at.0, at.1, height);
             self.cursor = Some(at);
+        }
+        let changed = core::mem::take(&mut self.changed);
+        if !self.pixels.is_empty() {
+            desktop::damage(changed);
         }
     }
 
@@ -838,6 +884,16 @@ pub unsafe fn enter_panic() {
         cpu::halt();
     }
     unsafe { CONSOLE.force_unlock() };
+    // El escritorio ya no funciona: el mensaje va directo a la pantalla.
+    let mut console = CONSOLE.lock();
+    let screen = &mut console.screen;
+    if let Some(fb) = limine::framebuffer().filter(|_| !screen.pixels.is_empty()) {
+        core::mem::forget(core::mem::take(&mut screen.pixels));
+        screen.address = fb.address;
+        screen.pitch = fb.pitch as usize;
+        screen.shifts = [fb.red_mask_shift, fb.green_mask_shift, fb.blue_mask_shift];
+        screen.redraw();
+    }
 }
 
 #[macro_export]

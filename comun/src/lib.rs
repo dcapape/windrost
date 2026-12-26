@@ -6,8 +6,10 @@
 #[cfg(windows)]
 pub mod crt;
 pub mod date;
+pub mod font;
 pub mod holes;
 pub mod nt;
 pub mod random;
 #[cfg(windows)]
 pub mod user;
+pub mod window;
