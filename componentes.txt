@@ -9,8 +9,14 @@
 rust | 1.101.0 | https://github.com/rust-lang/rust | MIT OR Apache-2.0 | compilador y bibliotecas `core` y `alloc`
 limine | 12.12.0 | https://github.com/limine-bootloader/limine | BSD-2-Clause | cargador de arranque, dentro de la ISO
 
+[Fuentes]
+# nombre | versión | origen | licencia | para qué
+selawik | 1.01 | https://github.com/microsoft/Selawik | OFL-1.1 | letra de las ventanas, con las medidas de Segoe UI
+cousine | e7c22d9f3e21 | https://github.com/google/fonts/tree/main/ofl/cousine | OFL-1.1 | letra de la consola y la de ancho fijo, con las medidas de Courier New
+
 [Bibliotecas]
 # nombre | para qué
+fontdue | dibujar las letras de las fuentes
 getrandom | punto de entrada de los números aleatorios, que da la CPU
 miniz_oxide | descomprimir los ZIP
 rustls | protocolo TLS 1.3 y comprobación de certificados

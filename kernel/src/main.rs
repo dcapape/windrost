@@ -10,6 +10,7 @@ mod exception;
 mod fs;
 mod input;
 mod keyboard;
+mod letters;
 mod limine;
 mod memory;
 mod net;

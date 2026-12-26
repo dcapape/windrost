@@ -12,12 +12,20 @@ Todo lo ajeno que usa mi-os. Este archivo lo genera `cargo xtask componentes`: n
 | [rust](https://github.com/rust-lang/rust) | 1.101.0 | MIT OR Apache-2.0 | compilador y bibliotecas `core` y `alloc` |
 | [limine](https://github.com/limine-bootloader/limine) | 12.12.0 | BSD-2-Clause | cargador de arranque, dentro de la ISO |
 
-## Bibliotecas elegidas
-
-Solo las usa `gestor.exe`. El núcleo y las DLL no dependen de ninguna.
+## Fuentes
 
 | Nombre | Versión | Licencia | Para qué |
 |---|---|---|---|
+| [selawik](https://github.com/microsoft/Selawik) | 1.01 | OFL-1.1 | letra de las ventanas, con las medidas de Segoe UI |
+| [cousine](https://github.com/google/fonts/tree/main/ofl/cousine) | e7c22d9f3e21 | OFL-1.1 | letra de la consola y la de ancho fijo, con las medidas de Courier New |
+
+## Bibliotecas elegidas
+
+`fontdue` dibuja las letras: al compilar, las de la consola, y dentro de `gdi32.dll`, las de las ventanas. Las demás solo las usa `gestor.exe`.
+
+| Nombre | Versión | Licencia | Para qué |
+|---|---|---|---|
+| [fontdue](https://github.com/mooman219/fontdue) | 0.9.5 | MIT OR Apache-2.0 OR Zlib | dibujar las letras de las fuentes |
 | [getrandom](https://github.com/rust-random/getrandom) | 0.4.4 | MIT OR Apache-2.0 | punto de entrada de los números aleatorios, que da la CPU |
 | [miniz_oxide](https://github.com/Frommi/miniz_oxide/tree/master/miniz_oxide) | 0.9.1 | MIT OR Zlib OR Apache-2.0 | descomprimir los ZIP |
 | [rustls](https://github.com/rustls/rustls) | 0.23.49 | Apache-2.0 OR ISC OR MIT | protocolo TLS 1.3 y comprobación de certificados |
@@ -27,7 +35,7 @@ Solo las usa `gestor.exe`. El núcleo y las DLL no dependen de ninguna.
 
 ## Bibliotecas que traen las anteriores
 
-Son 69, con la versión exacta fijada en `Cargo.lock`.
+Son 76, con la versión exacta fijada en `Cargo.lock`.
 
 | Nombre | Versión | Licencia |
 |---|---|---|
@@ -35,6 +43,7 @@ Son 69, con la versión exacta fijada en `Cargo.lock`.
 | [aead](https://github.com/RustCrypto/traits) | 0.6.1 | MIT OR Apache-2.0 |
 | [aes](https://github.com/RustCrypto/block-ciphers) | 0.9.4 | MIT OR Apache-2.0 |
 | [aes-gcm](https://github.com/RustCrypto/AEADs) | 0.11.1 | Apache-2.0 OR MIT |
+| [allocator-api2](https://github.com/zakarumych/allocator-api2) | 0.2.22 | MIT OR Apache-2.0 |
 | [autocfg](https://github.com/cuviper/autocfg) | 1.5.2 | Apache-2.0 OR MIT |
 | [base16ct](https://github.com/RustCrypto/formats) | 1.0.0 | Apache-2.0 OR MIT |
 | [base64ct](https://github.com/RustCrypto/formats) | 1.8.3 | Apache-2.0 OR MIT |
@@ -45,6 +54,7 @@ Son 69, con la versión exacta fijada en `Cargo.lock`.
 | [cipher](https://github.com/RustCrypto/traits) | 0.5.3 | MIT OR Apache-2.0 |
 | [cmov](https://github.com/RustCrypto/utils) | 0.5.4 | Apache-2.0 OR MIT |
 | [const-oid](https://github.com/RustCrypto/formats) | 0.10.3 | Apache-2.0 OR MIT |
+| [core_maths](https://github.com/robertbastian/core_maths) | 0.1.1 | MIT |
 | [cpubits](https://github.com/RustCrypto/utils) | 0.1.1 | MIT OR Apache-2.0 |
 | [cpufeatures](https://github.com/RustCrypto/utils) | 0.3.2 | MIT OR Apache-2.0 |
 | [crypto-bigint](https://github.com/RustCrypto/crypto-bigint) | 0.7.12 | Apache-2.0 OR MIT |
@@ -60,13 +70,17 @@ Son 69, con la versión exacta fijada en `Cargo.lock`.
 | [ed25519](https://github.com/RustCrypto/signatures) | 3.0.0 | Apache-2.0 OR MIT |
 | [ed25519-dalek](https://github.com/dalek-cryptography/curve25519-dalek/tree/main/ed25519-dalek) | 3.0.0 | BSD-3-Clause |
 | [elliptic-curve](https://github.com/RustCrypto/traits) | 0.14.3 | Apache-2.0 OR MIT |
+| [equivalent](https://github.com/indexmap-rs/equivalent) | 1.0.3 | Apache-2.0 OR MIT |
 | [ff](https://github.com/zkcrypto/ff) | 0.14.0 | MIT OR Apache-2.0 |
+| [foldhash](https://github.com/orlp/foldhash) | 0.1.5 | Zlib |
 | [ghash](https://github.com/RustCrypto/universal-hashes) | 0.6.0 | Apache-2.0 OR MIT |
 | [group](https://github.com/zkcrypto/group) | 0.14.0 | MIT OR Apache-2.0 |
+| [hashbrown](https://github.com/rust-lang/hashbrown) | 0.15.5 | MIT OR Apache-2.0 |
 | [hkdf](https://github.com/RustCrypto/KDFs/) | 0.13.0 | MIT OR Apache-2.0 |
 | [hmac](https://github.com/RustCrypto/MACs) | 0.13.0 | MIT OR Apache-2.0 |
 | [hybrid-array](https://github.com/RustCrypto/hybrid-array) | 0.4.16 | MIT OR Apache-2.0 |
 | [inout](https://github.com/RustCrypto/utils) | 0.2.6 | MIT OR Apache-2.0 |
+| [libm](https://github.com/rust-lang/compiler-builtins) | 0.2.16 | MIT |
 | [num-traits](https://github.com/rust-num/num-traits) | 0.2.19 | MIT OR Apache-2.0 |
 | [once_cell](https://github.com/matklad/once_cell) | 1.21.4 | MIT OR Apache-2.0 |
 | [p256](https://github.com/RustCrypto/elliptic-curves) | 0.14.0 | Apache-2.0 OR MIT |
@@ -93,6 +107,7 @@ Son 69, con la versión exacta fijada en `Cargo.lock`.
 | [spki](https://github.com/RustCrypto/formats) | 0.8.1 | Apache-2.0 OR MIT |
 | [subtle](https://github.com/dalek-cryptography/subtle) | 2.6.1 | BSD-3-Clause |
 | [syn](https://github.com/dtolnay/syn) | 2.0.119 | MIT OR Apache-2.0 |
+| [ttf-parser](https://github.com/harfbuzz/ttf-parser) | 0.25.1 | MIT OR Apache-2.0 |
 | [typenum](https://github.com/paholg/typenum) | 1.20.1 | MIT OR Apache-2.0 |
 | [unicode-ident](https://github.com/dtolnay/unicode-ident) | 1.0.27 | (MIT OR Apache-2.0) AND Unicode-3.0 |
 | [universal-hash](https://github.com/RustCrypto/traits) | 0.6.1 | MIT OR Apache-2.0 |

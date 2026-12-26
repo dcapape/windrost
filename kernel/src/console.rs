@@ -4,10 +4,9 @@ use crate::arch::cpu;
 use crate::limine::Framebuffer;
 use crate::serial;
 use crate::sync::Mutex;
-use crate::{desktop, limine};
+use crate::{desktop, letters, limine};
 use alloc::string::String;
 use alloc::vec::Vec;
-use comun::font;
 use comun::nt::Status;
 use comun::nt::console::{
     CharInfo, DEFAULT_OUTPUT, NO_AUTO_RETURN, PROCESSED_OUTPUT, ScreenInfo, VIRTUAL_OUTPUT,
@@ -17,9 +16,8 @@ use comun::window::Rect;
 use core::fmt::{self, Write};
 use core::sync::atomic::{AtomicBool, Ordering};
 
-const CELL_W: usize = 8;
-/// Cada fila de la fuente (8x8) se dibuja dos veces.
-const CELL_H: usize = 16;
+const CELL_W: usize = letters::WIDTH;
+const CELL_H: usize = letters::HEIGHT;
 const MAX_COLS: usize = 240;
 const MAX_ROWS: usize = 135;
 const MODEL_RGB: u8 = 1;
@@ -69,6 +67,16 @@ fn nearest(color: u32) -> u16 {
     };
     let best = (0..16).min_by_key(|&i| distance(PALETTE[i as usize]));
     best.unwrap_or(7)
+}
+
+/// El color del texto sobre el del fondo, según cuánto tape la letra.
+fn mix(text: u32, back: u32, covered: u8) -> u32 {
+    let covered = covered as u32;
+    let part = |shift: u32| {
+        let (text, back) = (text >> shift & 0xFF, back >> shift & 0xFF);
+        ((text * covered + back * (255 - covered) + 127) / 255) << shift
+    };
+    part(16) | part(8) | part(0)
 }
 
 struct Screen {
@@ -257,20 +265,13 @@ impl Screen {
         let (left, top) = ((col * CELL_W) as i32, (row * CELL_H) as i32);
         let area = Rect::sized(left, top, CELL_W as i32, CELL_H as i32);
         self.changed = self.changed.union(&area);
-        let (fg, bg) = (self.native(cell.fg), self.native(cell.bg));
-        for (line, bits) in font::glyph(cell.c).into_iter().enumerate() {
-            for half in 0..2 {
-                let dy = line * 2 + half;
-                let bits = if dy + cursor_height >= CELL_H {
-                    !bits
-                } else {
-                    bits
-                };
-                for dx in 0..CELL_W {
-                    let color = if bits >> dx & 1 == 1 { fg } else { bg };
-                    // SAFETY: col < cols y row < rows, calculados según el tamaño.
-                    unsafe { self.put_pixel(col * CELL_W + dx, row * CELL_H + dy, color) };
-                }
+        for (dy, row) in letters::shape(cell.c).into_iter().enumerate() {
+            let inverted = dy + cursor_height >= CELL_H;
+            for (dx, covered) in row.into_iter().enumerate() {
+                let covered = if inverted { 255 - covered } else { covered };
+                let color = self.native(mix(cell.fg, cell.bg, covered));
+                // SAFETY: col < cols y row < rows, calculados según el tamaño.
+                unsafe { self.put_pixel(col * CELL_W + dx, top as usize + dy, color) };
             }
         }
     }

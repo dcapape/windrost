@@ -1,10 +1,9 @@
-//! Texto. De momento todas las fuentes son la de la consola, estirada: aquí se
-//! cambiará por fuentes de verdad.
+//! Texto: medidas y dibujo de las letras de `face`.
 
+use crate::face::{Sized, UNITS};
 use crate::objects::{Object, table};
 use crate::{Bool, FALSE, INVALID_HANDLE, Point, TRUE, fail, wide};
 use alloc::vec::Vec;
-use comun::font::glyph;
 use comun::window::Rect;
 
 /// `LOGFONTW` y, con otro tipo de carácter, `LOGFONTA`.
@@ -92,86 +91,37 @@ impl LogFont {
 
 pub struct Font {
     pub log: LogFont,
-    /// Medios píxeles de pantalla por cada punto de ancho del dibujo. De alto son
-    /// el doble, como en la consola.
-    scale: i32,
-    fixed: bool,
-    bold: bool,
+    letters: Sized,
 }
-
-/// Puntos de ancho de cada dibujo, con el hueco que lo separa del siguiente.
-const FULL: i32 = 8;
 
 impl Font {
     pub fn new(log: LogFont) -> Self {
         const FIXED_PITCH: u8 = 1;
         const FAMILY: u8 = 0xF0;
         const MODERN: u8 = 0x30;
-        let size = if log.height == 0 {
-            16
-        } else {
-            log.height.abs()
-        };
         let units = log.face.iter().take_while(|&&unit| unit != 0);
         let name: Vec<u8> = units.map(|&u| (u as u8).to_ascii_lowercase()).collect();
-        let monospaced = ["consol", "courier", "mono", "terminal", "fixed"];
+        let monospaced = ["consol", "courier", "cousine", "mono", "terminal", "fixed"];
         let named = |part: &&str| name.windows(part.len()).any(|w| w == part.as_bytes());
+        let fixed = log.pitch & 3 == FIXED_PITCH
+            || log.pitch & FAMILY == MODERN
+            || monospaced.iter().any(named);
         Self {
             log,
-            // Con 16 píxeles o menos sale el tamaño de la consola: más pequeño no
-            // se leería.
-            scale: ((size + 4) / 8).clamp(2, 64),
-            fixed: log.pitch & 3 == FIXED_PITCH
-                || log.pitch & FAMILY == MODERN
-                || monospaced.iter().any(named),
-            bold: log.weight >= 600,
+            letters: Sized::new(fixed, log.weight >= 600, log.height),
         }
-    }
-
-    pub fn height(&self) -> i32 {
-        FULL * self.scale
-    }
-
-    pub fn ascent(&self) -> i32 {
-        self.height() * 7 / 8
-    }
-
-    /// Primer punto con dibujo de una letra y cuántos ocupa con su separación.
-    fn columns(&self, c: char) -> (i32, i32) {
-        if self.fixed || c.is_ascii_digit() || !matches!(c, ' '..='\u{24FF}') {
-            return (0, FULL);
-        }
-        let used = glyph(c).iter().fold(0, |all, row| all | row);
-        if used == 0 {
-            return (0, FULL / 2);
-        }
-        let first = used.trailing_zeros() as i32;
-        let last = FULL - used.leading_zeros() as i32;
-        (first, last - first + 1)
     }
 
     fn advance(&self, c: char) -> i32 {
-        if c.is_control() || matches!(c, '\u{200B}'..='\u{200F}' | '\u{FEFF}') {
-            return 0;
+        match is_invisible(c) {
+            true => 0,
+            false => self.letters.advance(c),
         }
-        (self.columns(c).1 * self.scale + 1) / 2 + self.bold as i32
     }
+}
 
-    /// Cuánto tapa la letra un píxel, de 0 a 4.
-    fn coverage(&self, rows: &[u8; 8], first: i32, x: i32, y: i32) -> u32 {
-        let mut covered = 0;
-        for half_y in 0..2 {
-            let row = (y * 2 + half_y) / (self.scale * 2);
-            let Some(row) = rows.get(row as usize) else {
-                continue;
-            };
-            for half_x in 0..2 {
-                let column = (x * 2 + half_x).div_euclid(self.scale) + first;
-                covered += ((0..FULL).contains(&column) && row >> column & 1 != 0) as u32;
-            }
-        }
-        covered
-    }
+fn is_invisible(c: char) -> bool {
+    c.is_control() || matches!(c, '\u{200B}'..='\u{200F}' | '\u{FEFF}')
 }
 
 fn characters(units: &[u16]) -> impl Iterator<Item = char> + '_ {
@@ -306,7 +256,7 @@ pub unsafe extern "system" fn ExtTextOutW(
     let Some(font) = table.font(state.font) else {
         return FALSE;
     };
-    let (height, ascent) = (font.height(), font.ascent());
+    let (height, ascent) = (font.letters.height(), font.letters.ascent());
     // Cada letra con lo que avanza.
     let mut letters = Vec::with_capacity(units.len());
     let mut at = 0;
@@ -336,8 +286,7 @@ pub unsafe extern "system" fn ExtTextOutW(
         BOTTOM => y -= height,
         _ => {}
     }
-    let written = Rect::sized(x, y, width + font.scale, height);
-    let mut changed = written;
+    let mut changed = Rect::sized(x, y, width, height);
     let Some(surface) = table.bitmap(bitmap) else {
         return TRUE;
     };
@@ -360,7 +309,7 @@ pub unsafe extern "system" fn ExtTextOutW(
     let blend = |under: u32, covered: u32| {
         let part = |shift: u32| {
             let (over, under) = (state.text_color >> shift & 0xFF, under >> shift & 0xFF);
-            ((over * covered + under * (4 - covered) + 2) / 4) << shift
+            ((over * covered + under * (255 - covered) + 127) / 255) << shift
         };
         part(16) | part(8) | part(0)
     };
@@ -368,26 +317,23 @@ pub unsafe extern "system" fn ExtTextOutW(
     for (c, advance) in letters {
         let start = pen;
         pen += advance;
-        if font.advance(c) == 0 || c == ' ' {
+        if is_invisible(c) || c == ' ' {
             continue;
         }
-        let rows = glyph(c);
-        let (first, _) = font.columns(c);
+        let shape = font.letters.shape(c);
         let cell = Rect::sized(
-            start,
-            y,
-            (FULL * font.scale + 1) / 2 + font.bold as i32,
-            height,
+            start + shape.left,
+            y + ascent + shape.top,
+            shape.width,
+            shape.height,
         );
+        changed = changed.union(&cell);
         for part in &visible {
             let part = part.intersect(&cell);
             for y in part.top..part.bottom {
                 for x in part.left..part.right {
-                    let (column, row) = (x - cell.left, y - cell.top);
-                    let mut covered = font.coverage(&rows, first, column, row);
-                    if font.bold && column > 0 {
-                        covered = covered.max(font.coverage(&rows, first, column - 1, row));
-                    }
+                    let index = (y - cell.top) * cell.width() + x - cell.left;
+                    let covered = shape.pixels[index as usize] as u32;
                     if covered != 0 {
                         surface.write(x, y, blend(surface.read(x, y), covered));
                     }
@@ -395,16 +341,17 @@ pub unsafe extern "system" fn ExtTextOutW(
             }
         }
     }
-    let thickness = (font.scale / 2).max(1);
+    let size = font.letters.size;
+    let thickness = (size / 14).max(1);
     if font.log.underline != 0 {
         fill(
-            &Rect::sized(x, y + ascent, width, thickness),
+            &Rect::sized(x, y + ascent + size / 12, width, thickness),
             state.text_color,
         );
     }
     if font.log.strike_out != 0 {
         fill(
-            &Rect::sized(x, y + height / 2, width, thickness),
+            &Rect::sized(x, y + ascent - size * 3 / 10, width, thickness),
             state.text_color,
         );
     }
@@ -486,7 +433,7 @@ pub unsafe extern "system" fn GetTextExtentPoint32W(
     let units = unsafe { text(units, count) };
     let measure = |font: &Font, extra| Point {
         x: width_of(font, units, extra),
-        y: font.height(),
+        y: font.letters.height(),
     };
     match with_font(context, measure) {
         Some(measured) => {
@@ -580,15 +527,18 @@ pub struct Metrics<T> {
 fn metrics<T>(font: &Font, [first, last, default, word_break]: [T; 4]) -> Metrics<T> {
     // En Windows, ese bit a uno significa que no todas miden lo mismo.
     const VARIABLE: u8 = 1;
+    let letters = font.letters;
+    let (height, ascent) = (letters.height(), letters.ascent());
+    let scaled = |units: i32| (units * letters.size + UNITS / 2) / UNITS;
     Metrics {
-        height: font.height(),
-        ascent: font.ascent(),
-        descent: font.height() - font.ascent(),
-        internal_leading: 0,
+        height,
+        ascent,
+        descent: height - ascent,
+        internal_leading: (height - letters.size).max(0),
         external_leading: 0,
-        average_width: font.advance('x'),
-        maximum_width: font.advance('0'),
-        weight: if font.bold { 700 } else { 400 },
+        average_width: scaled(letters.face().average),
+        maximum_width: scaled(letters.face().widest),
+        weight: if letters.is_bold() { 700 } else { 400 },
         overhang: 0,
         aspect: [96, 96],
         first,
@@ -598,7 +548,11 @@ fn metrics<T>(font: &Font, [first, last, default, word_break]: [T; 4]) -> Metric
         italic: font.log.italic,
         underlined: font.log.underline,
         struck_out: font.log.strike_out,
-        pitch: if font.fixed { 0x30 } else { 0x20 | VARIABLE },
+        pitch: if letters.is_fixed() {
+            0x30
+        } else {
+            0x20 | VARIABLE
+        },
         charset: font.log.charset,
     }
 }

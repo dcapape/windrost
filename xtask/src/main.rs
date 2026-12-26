@@ -35,7 +35,7 @@ const PACKAGES: [&str; 9] = [
 /// Programas corrientes de Rust, enlazados como en cualquier Windows.
 const EXAMPLES: &str = "ejemplos";
 /// Nombre y carpeta de destino, dentro de `C:\\`.
-const PROGRAMS: [(&str, &str); 20] = [
+const PROGRAMS: [(&str, &str); 21] = [
     ("ntdll.dll", "Windows\\System32\\"),
     ("kernel32.dll", "Windows\\System32\\"),
     ("msvcrt.dll", "Windows\\System32\\"),
@@ -56,6 +56,7 @@ const PROGRAMS: [(&str, &str); 20] = [
     ("teclado.exe", ""),
     ("dibujo.exe", ""),
     ("ventanas.exe", ""),
+    ("letras.exe", ""),
 ];
 
 /// Línea del núcleo que indica que los programas han terminado.
@@ -63,7 +64,7 @@ const PROGRAMS_DONE: &str = "[ok] programas completados";
 /// En lugar de una línea de órdenes: ejecuta `COMPARED`.
 const COMPARE: &str = "comparar";
 /// Programas que deben dar el mismo resultado en Windows y en mi-os.
-const COMPARED: [&str; 16] = [
+const COMPARED: [&str; 17] = [
     "hola-nt.exe",
     "hola.exe",
     "pruebas.exe uno  \"dos tres\"",
@@ -80,6 +81,7 @@ const COMPARED: [&str; 16] = [
     "procesos.exe",
     "dibujo.exe",
     "ventanas.exe comparar",
+    "letras.exe medir",
 ];
 
 /// Nombre de la máquina virtual. Cada copia de trabajo de git (`git worktree`) usa
@@ -222,7 +224,14 @@ fn build_programs() -> Result<Vec<Installed>> {
             data: read(&programs_dir().join(name))?,
         })
     };
-    PROGRAMS.iter().map(install).collect()
+    let font = |(name, path): (&str, PathBuf)| {
+        Ok(Installed {
+            destination: format!("C:\\Windows\\Fonts\\{name}"),
+            data: read(&path)?,
+        })
+    };
+    let fonts = components::font_files().into_iter().map(font);
+    PROGRAMS.iter().map(install).chain(fonts).collect()
 }
 
 fn programs_dir() -> PathBuf {
@@ -403,7 +412,7 @@ struct Scenario<'a> {
     expected: &'static [&'static str],
 }
 
-const SCENARIOS: [Scenario<'static>; 15] = [
+const SCENARIOS: [Scenario<'static>; 16] = [
     Scenario {
         name: "normal",
         firmware: Firmware::Bios,
@@ -456,6 +465,15 @@ const SCENARIOS: [Scenario<'static>; 15] = [
             "[código de salida: 0xc000013a]",
             PROGRAMS_DONE,
         ],
+    },
+    Scenario {
+        name: "letras",
+        firmware: Firmware::Bios,
+        command_line: r"ejecutar=C:\letras.exe",
+        disk: true,
+        network: false,
+        keys: &[("letras dibujadas", "<foto letras-ventana><alt+f4>")],
+        expected: &["[código de salida: 0x0]", PROGRAMS_DONE],
     },
     Scenario {
         name: "ventanas",

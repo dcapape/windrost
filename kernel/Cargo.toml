@@ -6,6 +6,10 @@ edition.workspace = true
 [dependencies]
 comun = { path = "../comun" }
 
+# Solo al compilar: el núcleo no lleva bibliotecas ajenas.
+[build-dependencies]
+fontdue = { workspace = true, features = ["std"] }
+
 [[bin]]
 name = "kernel"
 path = "src/main.rs"
