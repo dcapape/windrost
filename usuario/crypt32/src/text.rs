@@ -56,6 +56,13 @@ fn decode_with_header(text: &[u8]) -> Option<(Vec<u8>, usize)> {
     Some((decode(body)?, start))
 }
 
+/// Con las dos líneas o sin ellas.
+pub fn decode_any(text: &[u8]) -> Option<Vec<u8>> {
+    decode_with_header(text)
+        .map(|(data, _)| data)
+        .or_else(|| decode(text))
+}
+
 struct Decoded {
     data: Vec<u8>,
     skipped: usize,

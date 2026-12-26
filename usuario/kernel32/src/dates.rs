@@ -8,7 +8,7 @@ use alloc::vec::Vec;
 use core::fmt::Write;
 use core::mem::MaybeUninit;
 
-const DAYS: [&str; 7] = [
+pub const DAYS: [&str; 7] = [
     "Sunday",
     "Monday",
     "Tuesday",
@@ -17,7 +17,7 @@ const DAYS: [&str; 7] = [
     "Friday",
     "Saturday",
 ];
-const MONTHS: [&str; 12] = [
+pub const MONTHS: [&str; 12] = [
     "January",
     "February",
     "March",
@@ -207,4 +207,30 @@ pub unsafe extern "system" fn GetTimeFormatW(
         return fail(error::INVALID_PARAMETER);
     };
     unsafe { give(&time_text(time, &picture(format, &usual)), target, size) }
+}
+
+/// Como la que no acaba en `Ex`, con el idioma por su nombre.
+#[unsafe(no_mangle)]
+pub unsafe extern "system" fn GetDateFormatEx(
+    _locale: *const u16,
+    flags: u32,
+    time: *const SystemTime,
+    format: *const u16,
+    target: *mut u16,
+    size: i32,
+    _calendar: *const u16,
+) -> i32 {
+    unsafe { GetDateFormatW(0, flags, time, format, target, size) }
+}
+
+#[unsafe(no_mangle)]
+pub unsafe extern "system" fn GetTimeFormatEx(
+    _locale: *const u16,
+    flags: u32,
+    time: *const SystemTime,
+    format: *const u16,
+    target: *mut u16,
+    size: i32,
+) -> i32 {
+    unsafe { GetTimeFormatW(0, flags, time, format, target, size) }
 }

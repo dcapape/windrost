@@ -10,6 +10,7 @@
 extern crate alloc;
 
 mod colors;
+mod crack;
 mod desktop;
 mod dropped;
 mod icons;

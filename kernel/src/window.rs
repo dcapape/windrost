@@ -180,6 +180,8 @@ struct Desktop {
     switching: Option<(Vec<u32>, usize)>,
     clipboard: Vec<(u32, Vec<u8>)>,
     clipboard_changes: u32,
+    /// La ventana a la que se le cuentan los cambios.
+    clipboard_viewer: u32,
 }
 
 static DESKTOP: Mutex<Desktop> = Mutex::new(Desktop {
@@ -199,6 +201,7 @@ static DESKTOP: Mutex<Desktop> = Mutex::new(Desktop {
     switching: None,
     clipboard: Vec::new(),
     clipboard_changes: 0,
+    clipboard_viewer: 0,
 });
 
 /// Hay alguna ventana: si no, las teclas van derechas a la consola.
@@ -558,7 +561,11 @@ impl Desktop {
         let slot = &mut self.slots[(handle & 0xFFFF) as usize / 2];
         slot.0 = (slot.0 + 1) & 0x7FFF;
         slot.1 = None;
-        for variable in [&mut self.capture, &mut self.hovered] {
+        for variable in [
+            &mut self.capture,
+            &mut self.hovered,
+            &mut self.clipboard_viewer,
+        ] {
             if *variable == handle {
                 *variable = 0;
             }
@@ -815,8 +822,7 @@ impl Desktop {
         self.push_input(message, 0);
     }
 
-    fn wheel(&mut self, notches: i32) {
-        const NOTCH: i32 = 120;
+    fn wheel(&mut self, delta: i32) {
         // Va a la ventana con el foco, como en Windows sin la opción de desplazar
         // las inactivas; aquí se prefiere la que está debajo.
         let (x, y) = self.pointer;
@@ -825,7 +831,7 @@ impl Desktop {
             capture => capture,
         };
         if target != 0 {
-            let delta = (notches * NOTCH) as u16 as u64;
+            let delta = delta as u16 as u64;
             let message = self.message(target, message::WHEEL, delta << 16, pack(x, y));
             self.push_input(message, 0);
         }
@@ -1024,11 +1030,21 @@ pub fn key(record: &InputRecord) -> bool {
     IN_USE.load(Relaxed) && DESKTOP.lock().key(record)
 }
 
+/// Lo que mide una vuelta de la rueda en los mensajes.
+const NOTCH: i32 = 120;
+
+/// La tecla de cada botón y sus mensajes.
+const BUTTONS: [(usize, u32, u32); 3] = [
+    (key::LEFT_BUTTON, message::LEFT_DOWN, message::LEFT_UP),
+    (key::RIGHT_BUTTON, message::RIGHT_DOWN, message::RIGHT_UP),
+    (key::MIDDLE_BUTTON, message::MIDDLE_DOWN, message::MIDDLE_UP),
+];
+
 /// Movimiento del ratón, botones pulsados (1 izquierdo, 2 derecho, 4 central) y
 /// vueltas de la rueda hacia delante.
 pub fn mouse(dx: i32, dy: i32, buttons: u8, wheel: i32) {
-    static BUTTONS: core::sync::atomic::AtomicU8 = core::sync::atomic::AtomicU8::new(0);
-    let changed = BUTTONS.swap(buttons, Relaxed) ^ buttons;
+    static PRESSED: core::sync::atomic::AtomicU8 = core::sync::atomic::AtomicU8::new(0);
+    let changed = PRESSED.swap(buttons, Relaxed) ^ buttons;
     if !IN_USE.load(Relaxed) {
         return;
     }
@@ -1040,21 +1056,50 @@ pub fn mouse(dx: i32, dy: i32, buttons: u8, wheel: i32) {
         let (x, y) = desktop.pointer;
         desktop.move_pointer(x + dx, y + dy);
     }
-    for (bit, key, down, up) in [
-        (1, key::LEFT_BUTTON, message::LEFT_DOWN, message::LEFT_UP),
-        (2, key::RIGHT_BUTTON, message::RIGHT_DOWN, message::RIGHT_UP),
-        (
-            4,
-            key::MIDDLE_BUTTON,
-            message::MIDDLE_DOWN,
-            message::MIDDLE_UP,
-        ),
-    ] {
+    for (index, (key, down, up)) in BUTTONS.into_iter().enumerate() {
+        let bit = 1 << index;
         if changed & bit != 0 {
             desktop.button(key, if buttons & bit != 0 { down } else { up });
         }
     }
     if wheel != 0 {
+        desktop.wheel(wheel * NOTCH);
+    }
+}
+
+/// Lo que pide un programa con `mouse_event`. Los botones cambian en el orden de sus
+/// opciones, que van de dos en dos: pulsar y soltar.
+pub fn pretend_mouse(flags: u32, (x, y): (i32, i32), wheel: i32) {
+    const MOVE: u32 = 1;
+    const WHEEL: u32 = 0x800;
+    /// La pantalla mide entonces 65536 por cada lado.
+    const ABSOLUTE: u32 = 0x8000;
+    if !IN_USE.load(Relaxed) {
+        return;
+    }
+    let mut desktop = DESKTOP.lock();
+    if flags & MOVE != 0 {
+        let scaled = |value: i32, size: i32| ((value as i64 * size as i64) >> 16) as i32;
+        let place = match flags & ABSOLUTE {
+            0 => {
+                let (old_x, old_y) = desktop.pointer;
+                (old_x.saturating_add(x), old_y.saturating_add(y))
+            }
+            _ => (
+                scaled(x, desktop.canvas.width),
+                scaled(y, desktop.canvas.height),
+            ),
+        };
+        desktop.move_pointer(place.0, place.1);
+    }
+    for (index, (key, down, up)) in BUTTONS.into_iter().enumerate() {
+        for (bit, message) in [(2, down), (4, up)] {
+            if flags & bit << (index * 2) != 0 {
+                desktop.button(key, message);
+            }
+        }
+    }
+    if flags & WHEEL != 0 {
         desktop.wheel(wheel);
     }
 }
@@ -1730,6 +1775,19 @@ pub fn clipboard(format: u32) -> Option<Vec<u8>> {
     let desktop = DESKTOP.lock();
     let found = desktop.clipboard.iter().find(|(other, _)| *other == format);
     found.map(|(_, data)| data.clone())
+}
+
+/// La ventana que ve los cambios, tras poner otra si se da. Cero es ninguna.
+pub fn clipboard_viewer(new: Option<u32>) -> Result<u32> {
+    let mut desktop = DESKTOP.lock();
+    let old = desktop.clipboard_viewer;
+    if let Some(new) = new {
+        if new != 0 {
+            desktop.window(new)?;
+        }
+        desktop.clipboard_viewer = new;
+    }
+    Ok(old)
 }
 
 pub fn clipboard_formats() -> (Vec<u32>, u32) {

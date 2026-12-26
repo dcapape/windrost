@@ -18,6 +18,7 @@ mod context;
 mod draw;
 mod face;
 mod objects;
+mod printing;
 mod region;
 mod text;
 

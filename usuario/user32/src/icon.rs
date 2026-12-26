@@ -552,14 +552,34 @@ pub struct IconInfo {
     color: u64,
 }
 
+pub fn size_of_bitmap(bitmap: u64) -> Option<(i32, i32)> {
+    describe(bitmap).map(|description| (description.width, description.height))
+}
+
+/// `BITMAP`.
+#[repr(C)]
+#[derive(Default)]
+struct Description {
+    kind: i32,
+    width: i32,
+    height: i32,
+    stride: i32,
+    planes: u16,
+    depth: u16,
+    bits: u64,
+}
+
+fn describe(bitmap: u64) -> Option<Description> {
+    let mut description = Description::default();
+    let size = size_of::<Description>() as i32;
+    let target = (&raw mut description).cast();
+    // SAFETY: el destino mide lo que se dice.
+    (unsafe { GetObjectW(bitmap, size, target) } != 0).then_some(description)
+}
+
 /// Tamaño y píxeles de un mapa de bits, de arriba abajo.
 unsafe fn read_bitmap(bitmap: u64) -> Option<(i32, i32, Vec<u32>)> {
-    let mut size = [0i32; 8];
-    let target = size.as_mut_ptr().cast();
-    if unsafe { GetObjectW(bitmap, 32, target) } == 0 {
-        return None;
-    }
-    let (width, height) = (size[1], size[2]);
+    let (width, height) = size_of_bitmap(bitmap)?;
     let mut header = Header {
         size: size_of::<Header>() as u32,
         width,
@@ -685,6 +705,197 @@ pub extern "system" fn CopyIcon(icon: u64) -> u64 {
         }),
         None => icon,
     }
+}
+
+/// Cómo se cambia el tamaño. Es lo que hace Windows según lo que cambie.
+#[derive(Clone, Copy)]
+enum Scaling {
+    /// El píxel que cae en el centro de cada uno.
+    Nearest,
+    /// Al agrandar, o encoger menos de la mitad: mezcla los dos más cercanos.
+    Mixed,
+    /// Justo a la mitad: la media de cada cuatro.
+    Halved,
+}
+
+impl Scaling {
+    fn new(sides: [(usize, usize); 2]) -> Self {
+        if sides.iter().all(|&(from, to)| from == to * 2) {
+            Self::Halved
+        } else if sides.iter().all(|&(from, to)| from > 1 && from < to * 2) {
+            Self::Mixed
+        } else {
+            Self::Nearest
+        }
+    }
+
+    /// De qué píxeles sale cada uno de un lado que pasa de medir `from` a medir `to`, y
+    /// cuánto cuenta cada uno.
+    fn parts(self, (from, to): (usize, usize)) -> Vec<Vec<(usize, u64)>> {
+        let part = |at: usize| match self {
+            Self::Nearest => alloc::vec![((at * 2 + 1) * from / (to * 2), 1)],
+            Self::Halved => alloc::vec![(at * 2, 1), (at * 2 + 1, 1)],
+            Self::Mixed => {
+                let (steps, whole) = (at * (from - 1), (to - 1).max(1));
+                let (first, rest) = (steps / whole, (steps % whole) as u64);
+                let parts = [(first, whole as u64 - rest), (first + 1, rest)];
+                parts.into_iter().filter(|part| part.1 != 0).collect()
+            }
+        };
+        (0..to).map(part).collect()
+    }
+}
+
+/// Cambia el tamaño de una imagen.
+fn resize(pixels: &[u32], from: (i32, i32), to: (i32, i32)) -> Vec<u32> {
+    if from == to {
+        return pixels.to_vec();
+    }
+    if from.0 < 1 || from.1 < 1 {
+        return alloc::vec![0; (to.0 * to.1) as usize];
+    }
+    let sides = [(from.0, to.0), (from.1, to.1)];
+    let sides = sides.map(|(from, to)| (from as usize, to as usize));
+    let scaling = Scaling::new(sides);
+    let [columns, rows] = sides.map(|side| scaling.parts(side));
+    let mut resized = Vec::with_capacity(columns.len() * rows.len());
+    for row in &rows {
+        for column in &columns {
+            let (mut sums, mut total) = ([0u64; 4], 0);
+            for &(y, tall) in row {
+                for &(x, wide) in column {
+                    let pixel = pixels[y * from.0 as usize + x].to_le_bytes();
+                    let weight = tall * wide;
+                    total += weight;
+                    for (sum, part) in sums.iter_mut().zip(pixel) {
+                        *sum += part as u64 * weight;
+                    }
+                }
+            }
+            resized.push(u32::from_le_bytes(sums.map(|sum| (sum / total) as u8)));
+        }
+    }
+    resized
+}
+
+/// Un mapa de bits con esos píxeles, que van de arriba abajo. Con `section`, el programa
+/// puede ver los suyos, que van de abajo arriba.
+unsafe fn make_bitmap(
+    pixels: &[u32],
+    (width, height): (i32, i32),
+    mono: bool,
+    section: bool,
+) -> u64 {
+    #[repr(C)]
+    struct Info {
+        header: Header,
+        colors: [u32; 2],
+    }
+    let depth = if mono { 1 } else { 32 };
+    // Los renglones van de cuatro en cuatro bytes en una sección, y de dos en dos fuera.
+    let unit = if section { 4 } else { 2 };
+    let stride = (width as usize * depth as usize).div_ceil(unit * 8) * unit;
+    let mut data = alloc::vec![0u8; stride * height as usize];
+    for (at, &pixel) in pixels.iter().enumerate() {
+        let (x, y) = (at % width as usize, at / width as usize);
+        let y = if section { height as usize - 1 - y } else { y };
+        let line = &mut data[y * stride..][..stride];
+        match mono {
+            true if pixel & 0x80_8080 == 0x80_8080 => line[x / 8] |= 0x80 >> (x % 8),
+            true => {}
+            false => line[x * 4..][..4].copy_from_slice(&pixel.to_le_bytes()),
+        }
+    }
+    // SAFETY: `data` tiene todos los renglones, y la sección mide lo mismo.
+    unsafe {
+        if !section {
+            return CreateBitmap(width, height, 1, depth, data.as_ptr());
+        }
+        let info = Info {
+            header: Header {
+                size: size_of::<Header>() as u32,
+                width,
+                height,
+                planes: 1,
+                depth: depth as u16,
+                ..Header::default()
+            },
+            colors: [0, 0xFF_FFFF],
+        };
+        let mut target = core::ptr::null_mut();
+        let bitmap = CreateDIBSection(0, &info.header, 0, &mut target, 0, 0);
+        if !target.is_null() {
+            target
+                .cast::<u8>()
+                .copy_from_nonoverlapping(data.as_ptr(), data.len());
+        }
+        bitmap
+    }
+}
+
+/// Copia una imagen, si hace falta con otro tamaño.
+#[unsafe(no_mangle)]
+pub unsafe extern "system" fn CopyImage(
+    image: u64,
+    kind: u32,
+    width: i32,
+    height: i32,
+    flags: u32,
+) -> u64 {
+    const BITMAP: u32 = 0;
+    const CURSOR: u32 = 2;
+    const MONOCHROME: u32 = 1;
+    const RETURN_ORIGINAL: u32 = 4;
+    const DELETE_ORIGINAL: u32 = 8;
+    const DEFAULT_SIZE: u32 = 0x40;
+    const SECTION: u32 = 0x2000;
+    if kind > CURSOR || width < 0 || height < 0 {
+        set_error(error::INVALID_PARAMETER);
+        return 0;
+    }
+    let choose = |asked: i32, own: i32| match asked {
+        0 if flags & DEFAULT_SIZE != 0 && kind != BITMAP => 32,
+        0 => own,
+        asked => asked,
+    };
+    if kind == BITMAP {
+        // SAFETY: es un identificador; si no vale, no hay píxeles.
+        let source = describe(image).zip(unsafe { read_bitmap(image) });
+        let Some((description, (own_width, own_height, pixels))) = source else {
+            set_error(error::INVALID_HANDLE);
+            return 0;
+        };
+        let size = (choose(width, own_width), choose(height, own_height));
+        let pixels = resize(&pixels, (own_width, own_height), size);
+        let mono = description.depth == 1 || flags & MONOCHROME != 0;
+        // SAFETY: hay tantos píxeles como dice el tamaño.
+        let copy = unsafe { make_bitmap(&pixels, size, mono, flags & SECTION != 0) };
+        if copy != 0 && flags & DELETE_ORIGINAL != 0 {
+            // SAFETY: lo ha pedido el programa, que es su dueño.
+            unsafe { DeleteObject(image) };
+        }
+        return copy;
+    }
+    let Some(icon) = find(image) else {
+        // Los del sistema no se copian: son siempre los mismos.
+        return CopyIcon(image);
+    };
+    let size = (choose(width, icon.width), choose(height, icon.height));
+    let own = (icon.width, icon.height);
+    if size == own && flags & RETURN_ORIGINAL != 0 {
+        return image;
+    }
+    let copy = add(Icon {
+        width: size.0,
+        height: size.1,
+        pixels: resize(&icon.pixels, own, size),
+        hot: (icon.hot.0 * size.0 / own.0, icon.hot.1 * size.1 / own.1),
+        is_icon: icon.is_icon,
+    });
+    if flags & DELETE_ORIGINAL != 0 {
+        DestroyIcon(image);
+    }
+    copy
 }
 
 #[unsafe(no_mangle)]

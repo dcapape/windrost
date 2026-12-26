@@ -94,7 +94,7 @@ pub unsafe extern "system" fn UrlCreateFromPathW(
 }
 
 /// Deshace los `%XX`.
-fn decode(text: &[u16]) -> Option<Vec<u16>> {
+pub fn decode(text: &[u16]) -> Option<Vec<u16>> {
     let text = String::from_utf16_lossy(text).into_bytes();
     let mut bytes = Vec::new();
     let mut rest = &text[..];

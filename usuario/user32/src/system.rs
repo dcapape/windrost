@@ -140,6 +140,66 @@ pub unsafe extern "system" fn SystemParametersInfoW(
     }
 }
 
+/// `LOGFONTA` a partir de `LOGFONTW`: 28 bytes de números y 32 del nombre.
+unsafe fn narrow_font(source: *const u8, target: *mut u8) {
+    const NAME: usize = 28;
+    unsafe {
+        target.copy_from_nonoverlapping(source, NAME);
+        let name = source.add(NAME).cast::<[u16; 32]>().read_unaligned();
+        let length = name.iter().position(|&unit| unit == 0).unwrap_or(32);
+        target.add(NAME).write_bytes(0, 32);
+        give_narrow(&name[..length], target.add(NAME), 32);
+    }
+}
+
+/// Solo cambia lo que lleva textos: las letras.
+#[unsafe(no_mangle)]
+pub unsafe extern "system" fn SystemParametersInfoA(
+    action: u32,
+    parameter: u32,
+    target: *mut u8,
+    flags: u32,
+) -> Bool {
+    const ICON_FONT: u32 = 0x1F;
+    const METRICS: u32 = 0x29;
+    const WIDE_FONT: usize = 92;
+    const NARROW_FONT: usize = 60;
+    const LEAST: u32 = 340;
+    match action {
+        ICON_FONT => unsafe {
+            let mut font = [0u8; WIDE_FONT];
+            let done = SystemParametersInfoW(action, 0, font.as_mut_ptr(), flags);
+            narrow_font(font.as_ptr(), target);
+            done
+        },
+        METRICS if parameter < LEAST => FALSE,
+        METRICS => unsafe {
+            const SIZE: usize = 504;
+            let mut metrics = [0u8; SIZE];
+            let source = metrics.as_mut_ptr();
+            let done = SystemParametersInfoW(action, SIZE as u32, source, flags);
+            // Medidas que hay antes de cada letra, la primera de ellas el tamaño.
+            let (mut from, mut to) = (4, 4);
+            for numbers in [5, 2, 2, 0, 0] {
+                let bytes = numbers * 4;
+                target.add(to).copy_from(source.add(from), bytes);
+                (from, to) = (from + bytes, to + bytes);
+                narrow_font(source.add(from), target.add(to));
+                (from, to) = (from + WIDE_FONT, to + NARROW_FONT);
+            }
+            if parameter > LEAST {
+                target.add(to).copy_from(source.add(from), 4);
+            }
+            done
+        },
+        _ => unsafe { SystemParametersInfoW(action, parameter, target, flags) },
+    }
+}
+
+/// Aquí nadie se apunta a estos avisos, que son para los lectores de pantalla.
+#[unsafe(no_mangle)]
+pub extern "system" fn NotifyWinEvent(_event: u32, _window: u64, _object: i32, _child: i32) {}
+
 #[unsafe(no_mangle)]
 pub unsafe extern "system" fn SystemParametersInfoForDpi(
     action: u32,

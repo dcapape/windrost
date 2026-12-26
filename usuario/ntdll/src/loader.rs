@@ -307,9 +307,25 @@ fn real_name(name: &[u16]) -> Option<&'static str> {
     }
 }
 
+/// La DLL que tiene las pocas funciones de otra que hay en mi-os. Solo vale para los
+/// programas que la piden al arrancar, porque dicen cuáles van a usar: a quien la busca
+/// por su cuenta para ver qué tiene le conviene más que no esté. Si el programa trae la
+/// suya, se usa esa.
+fn stand_in(name: &[u16]) -> Option<&'static str> {
+    let is = |other: &str| same_name(name, &other.encode_utf16().collect::<Vec<_>>());
+    let known = [
+        ("dbghelp.dll", "kernel32.dll"),
+        ("sensapi.dll", "iphlpapi.dll"),
+        ("wininet.dll", "shell32.dll"),
+        ("wintrust.dll", "crypt32.dll"),
+    ];
+    let found = known.into_iter().find(|(asked, _)| is(asked));
+    found.map(|(_, real)| real)
+}
+
 /// DLL de Windows que mi-os puede no tener. Un programa que las pide arranca igual, y
 /// solo termina si llega a usar una de sus funciones.
-const OPTIONAL: [&str; 28] = [
+const OPTIONAL: [&str; 29] = [
     "cfgmgr32",
     "comctl32",
     "comdlg32",
@@ -329,6 +345,7 @@ const OPTIONAL: [&str; 28] = [
     "propsys",
     "rpcrt4",
     "secur32",
+    "sensapi",
     "shell32",
     "shlwapi",
     "user32",
@@ -515,7 +532,13 @@ fn link_imports(module: &'static Module, pending: &mut Vec<&'static Module>) -> 
         while (*descriptor).library != 0 {
             let library = CStr::from_ptr(at::<c_char>(base, (*descriptor).library));
             let name: Vec<u16> = library.to_bytes().iter().map(|&b| b as u16).collect();
-            let module = match load(&name, pending) {
+            let loaded = load(&name, pending).or_else(|status| match stand_in(&name) {
+                Some(real) if status == Status::DLL_NOT_FOUND => {
+                    load(&real.encode_utf16().collect::<Vec<_>>(), pending)
+                }
+                _ => Err(status),
+            });
+            let module = match loaded {
                 Ok(module) => Some(module),
                 Err(Status::DLL_NOT_FOUND) if is_optional(&name) => None,
                 Err(status) => {

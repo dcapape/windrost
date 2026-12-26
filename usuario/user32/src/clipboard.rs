@@ -1,6 +1,7 @@
 //! Portapapeles. El núcleo guarda los datos, para que los vean todos los programas.
 
 use crate::class::registered;
+use crate::message::{SendNotifyMessageW, send};
 use crate::native::*;
 use crate::text::{units, wide};
 use crate::{Bool, FALSE, TRUE};
@@ -24,6 +25,8 @@ const UNICODE_TEXT: u32 = 13;
 struct Clipboard {
     open: bool,
     owner: u64,
+    /// Si algo ha cambiado desde que se abrió.
+    changed: bool,
     /// Bloques entregados al programa, que son del portapapeles.
     lent: Vec<u64>,
 }
@@ -31,6 +34,7 @@ struct Clipboard {
 static CLIPBOARD: Lock<Clipboard> = Lock::new(Clipboard {
     open: false,
     owner: 0,
+    changed: false,
     lent: Vec::new(),
 });
 
@@ -50,7 +54,15 @@ pub extern "system" fn OpenClipboard(window: u64) -> Bool {
 
 #[unsafe(no_mangle)]
 pub extern "system" fn CloseClipboard() -> Bool {
-    core::mem::replace(&mut CLIPBOARD.lock().open, false) as Bool
+    let (open, changed) = {
+        let mut clipboard = CLIPBOARD.lock();
+        let open = core::mem::take(&mut clipboard.open);
+        (open, core::mem::take(&mut clipboard.changed))
+    };
+    if changed {
+        SendNotifyMessageW(viewer(None), wm::DRAW_CLIPBOARD, 0, 0);
+    }
+    open as Bool
 }
 
 fn is_open() -> bool {
@@ -63,7 +75,11 @@ fn is_open() -> bool {
 
 #[unsafe(no_mangle)]
 pub extern "system" fn EmptyClipboard() -> Bool {
-    (is_open() && request(operation::SET_CLIPBOARD, 0, [0; 4]).is_ok()) as Bool
+    if !is_open() || request(operation::SET_CLIPBOARD, 0, [0; 4]).is_err() {
+        return FALSE;
+    }
+    CLIPBOARD.lock().changed = true;
+    TRUE
 }
 
 #[unsafe(no_mangle)]
@@ -82,7 +98,9 @@ pub unsafe extern "system" fn SetClipboardData(format: u32, block: u64) -> u64 {
         }
     }
     // Ahora el bloque es del portapapeles.
-    CLIPBOARD.lock().lent.push(block);
+    let mut clipboard = CLIPBOARD.lock();
+    clipboard.changed = true;
+    clipboard.lent.push(block);
     block
 }
 
@@ -215,7 +233,46 @@ pub unsafe extern "system" fn RegisterClipboardFormatA(name: *const u8) -> u32 {
     registered(name.strip_suffix(&[0]).unwrap_or(&name))
 }
 
-/// Nadie avisa de los cambios.
+/// La ventana que se entera de los cambios, tras poner otra si se da. Las anteriores
+/// se enteran por la que se puso después: cada una guarda cuál le sigue.
+fn viewer(new: Option<u64>) -> u64 {
+    let mut old = 0u64;
+    let change = new.is_some() as u64;
+    let _ = request(
+        operation::CLIPBOARD_VIEWER,
+        new.unwrap_or(0),
+        [address(&mut old), change, 0, 0],
+    );
+    old
+}
+
+#[unsafe(no_mangle)]
+pub extern "system" fn SetClipboardViewer(window: u64) -> u64 {
+    if info(window).is_none() {
+        return 0;
+    }
+    let old = viewer(Some(window));
+    // Así se entera de lo que ya había.
+    SendNotifyMessageW(window, wm::DRAW_CLIPBOARD, 0, 0);
+    old
+}
+
+/// Quita una ventana de la cadena. Si no es la primera, se lo cuenta a esta, y de
+/// una a otra hasta la que tenga a `window` detrás.
+#[unsafe(no_mangle)]
+pub extern "system" fn ChangeClipboardChain(window: u64, next: u64) -> Bool {
+    let first = viewer(None);
+    if first == window {
+        viewer(Some(next));
+        return TRUE;
+    }
+    if first != 0 {
+        send(first, wm::CHANGE_CLIPBOARD_CHAIN, window, next);
+    }
+    FALSE
+}
+
+/// Esta otra manera de enterarse no está.
 #[unsafe(no_mangle)]
 pub extern "system" fn AddClipboardFormatListener(_: u64) -> Bool {
     FALSE

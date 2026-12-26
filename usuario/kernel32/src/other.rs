@@ -242,3 +242,20 @@ pub unsafe extern "system" fn GetDiskFreeSpaceExA(
 ) -> Bool {
     unsafe { crate::volume::GetDiskFreeSpaceExW(ptr::null(), available, total, free) }
 }
+
+/// `number * numerator / denominator` sin desbordarse por el camino, redondeado.
+#[unsafe(no_mangle)]
+pub extern "system" fn MulDiv(number: i32, numerator: i32, denominator: i32) -> i32 {
+    const FAILED: i32 = -1;
+    if denominator == 0 {
+        return FAILED;
+    }
+    let product = number as i64 * numerator as i64;
+    let divisor = denominator.unsigned_abs() as u64;
+    let size = (product.unsigned_abs() + divisor / 2) / divisor;
+    match i32::try_from(size) {
+        Ok(size) if (product < 0) != (denominator < 0) => -size,
+        Ok(size) => size,
+        Err(_) => FAILED,
+    }
+}

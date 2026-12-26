@@ -476,6 +476,8 @@ pub unsafe extern "system" fn GetTextExtentExPointW(
     size: *mut Point,
 ) -> Bool {
     let all = unsafe { text(units, count) };
+    // Con un máximo negativo caben todos.
+    let maximum = if maximum < 0 { i32::MAX } else { maximum };
     let done = with_font(context, |font, extra| {
         let (mut width, mut at, mut fit) = (0, 0, 0);
         for c in characters(all) {
@@ -649,4 +651,163 @@ pub extern "system" fn AddFontResourceExW(_: u64, _: u32, _: u64) -> i32 {
 #[unsafe(no_mangle)]
 pub extern "system" fn RemoveFontResourceExW(_: u64, _: u32, _: u64) -> Bool {
     FALSE
+}
+
+/// Las posiciones y los que caben van en bytes, como el texto.
+#[unsafe(no_mangle)]
+pub unsafe extern "system" fn GetTextExtentExPointA(
+    context: u64,
+    bytes: *const u8,
+    count: i32,
+    maximum: i32,
+    fitting: *mut i32,
+    widths: *mut i32,
+    size: *mut Point,
+) -> Bool {
+    let bytes = match bytes.is_null() || count <= 0 {
+        true => &[][..],
+        false => unsafe { core::slice::from_raw_parts(bytes, count as usize) },
+    };
+    let units = unsafe { wide(bytes.as_ptr(), bytes.len()) };
+    // El ancho hasta el final de cada byte.
+    let ends = with_font(context, |font, extra| {
+        let (mut width, mut ends) = (0, Vec::with_capacity(bytes.len()));
+        for chunk in bytes.utf8_chunks() {
+            for c in chunk.valid().chars() {
+                width += font.advance(c) + extra;
+                ends.resize(ends.len() + c.len_utf8(), width);
+            }
+            if !chunk.invalid().is_empty() {
+                width += font.advance(char::REPLACEMENT_CHARACTER) + extra;
+                ends.resize(ends.len() + chunk.invalid().len(), width);
+            }
+        }
+        ends
+    });
+    let Some(ends) = ends else {
+        return fail(INVALID_HANDLE);
+    };
+    let mut fit = ends.len();
+    // Con un máximo negativo caben todos.
+    if maximum >= 0 {
+        fit = ends.iter().take_while(|&&end| end <= maximum).count();
+    }
+    unsafe {
+        if !fitting.is_null() {
+            *fitting = fit as i32;
+        } else {
+            fit = ends.len();
+        }
+        if !widths.is_null() {
+            widths.copy_from_nonoverlapping(ends.as_ptr(), fit);
+        }
+        GetTextExtentPoint32W(context, units.as_ptr(), units.len() as i32, size)
+    }
+}
+
+/// `ENUMLOGFONTEXW`.
+#[repr(C)]
+pub struct Listed {
+    font: LogFont,
+    full_name: [u16; 64],
+    style: [u16; 32],
+    script: [u16; 32],
+}
+
+/// `NEWTEXTMETRICEXW`.
+#[repr(C)]
+pub struct ListedMetrics {
+    metrics: Metrics<u16>,
+    flags: u32,
+    units: u32,
+    cell_height: u32,
+    average_width: u32,
+    signature: [u32; 6],
+}
+
+const _: () = assert!(size_of::<Listed>() == 348 && size_of::<ListedMetrics>() == 100);
+
+type Lister = unsafe extern "system" fn(*const Listed, *const ListedMetrics, u32, i64) -> i32;
+
+/// Las familias que hay: las dos de verdad y las de Windows cuyas medidas tienen. Con
+/// cualquier otro nombre se dibuja también con una de ellas, pero no se dice que esté.
+const FAMILIES: [&str; 4] = ["Courier New", "Cousine", "Segoe UI", "Selawik"];
+
+fn named<const N: usize>(text: &str) -> [u16; N] {
+    let mut name = [0; N];
+    name.iter_mut()
+        .zip(text.encode_utf16())
+        .for_each(|(target, unit)| *target = unit);
+    name
+}
+
+/// Cuenta a `lister` las letras de una familia, o una de cada familia si no se pide
+/// ninguna. Devuelve lo último que haya dicho, que si es cero la detiene.
+#[unsafe(no_mangle)]
+pub unsafe extern "system" fn EnumFontFamiliesExW(
+    context: u64,
+    wanted: *const LogFont,
+    lister: Lister,
+    parameter: i64,
+    _flags: u32,
+) -> i32 {
+    const DEFAULT_CHARSET: u8 = 1;
+    const TRUE_TYPE: u32 = 4;
+    const REGULAR: u32 = 0x40;
+    const BOLD: u32 = 0x20;
+    /// El tamaño con el que se miden.
+    const SIZE: i32 = -32;
+    if table().context(context).is_none() {
+        return fail(INVALID_HANDLE);
+    }
+    let wanted = unsafe { wanted.read_unaligned() };
+    let name = wanted.face.iter().take_while(|&&unit| unit != 0);
+    let name = char::decode_utf16(name.copied()).map(|c| c.unwrap_or(char::REPLACEMENT_CHARACTER));
+    let name: alloc::string::String = name.collect();
+    let mut result = 1;
+    if !matches!(wanted.charset, 0 | DEFAULT_CHARSET) {
+        return result;
+    }
+    for family in FAMILIES {
+        if !name.is_empty() && !name.eq_ignore_ascii_case(family) {
+            continue;
+        }
+        let styles = [(400, "Regular", REGULAR), (700, "Bold", BOLD)];
+        let count = if name.is_empty() { 1 } else { styles.len() };
+        for &(weight, style, flags) in &styles[..count] {
+            let mut log = LogFont::stock(SIZE, family);
+            log.weight = weight;
+            let font = Font::new(log);
+            let metrics = metrics(&font, [' ' as u16, 0xFFFC, 0x1F, ' ' as u16]);
+            log.height = metrics.height;
+            log.width = metrics.average_width;
+            log.pitch = if font.letters.is_fixed() { 0x31 } else { 0x22 };
+            (log.out_precision, log.clip_precision, log.quality) = (3, 2, 1);
+            let full_name = match weight {
+                700 => alloc::format!("{family} {style}"),
+                _ => family.into(),
+            };
+            let listed = Listed {
+                font: log,
+                full_name: named(&full_name),
+                style: named(style),
+                script: named("Western"),
+            };
+            let face = font.letters.face();
+            let metrics = ListedMetrics {
+                metrics,
+                flags,
+                units: UNITS as u32,
+                cell_height: (face.ascent + face.descent) as u32,
+                average_width: face.average as u32,
+                signature: [0, 0, 0, 0, 1, 0],
+            };
+            // SAFETY: la función es del programa. No se tiene ningún cerrojo.
+            result = unsafe { lister(&listed, &metrics, TRUE_TYPE, parameter) };
+            if result == 0 {
+                return 0;
+            }
+        }
+    }
+    result
 }

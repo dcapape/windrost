@@ -4,6 +4,7 @@ extern crate alloc;
 
 mod apps;
 mod components;
+mod folder;
 mod iso;
 #[path = "../../usuario/gestor/src/shortcut.rs"]
 #[allow(dead_code)]
@@ -48,9 +49,10 @@ const PACKAGES: [&str; 21] = [
     "gestor",
     "shutdown",
 ];
-/// Programas corrientes de Rust, enlazados como en cualquier Windows.
+/// Programas corrientes de Rust, enlazados como en cualquier Windows. Alguno necesita
+/// `dlltool`, por las DLL de las que Rust no trae la biblioteca de importación.
 const EXAMPLES: &str = "ejemplos";
-/// También es corriente, pero una de sus bibliotecas necesita `dlltool`.
+/// También es corriente, y necesita lo mismo.
 const SCP: &str = "scp";
 /// Corriente también: las órdenes de Windows, como `dir` o `tasklist`.
 const ORDERS: &str = "ordenes";
@@ -59,7 +61,7 @@ const SYSTEM: &str = r"C:\Windows\System32";
 const TESTS: &str = r"C:\Pruebas";
 const MANAGER: &str = r"C:\Windows\System32\gestor.exe";
 /// Nombre y carpeta de destino.
-const PROGRAMS: [(&str, &str); 50] = [
+const PROGRAMS: [(&str, &str); 51] = [
     ("ntdll.dll", SYSTEM),
     ("kernel32.dll", SYSTEM),
     ("msvcrt.dll", SYSTEM),
@@ -110,6 +112,7 @@ const PROGRAMS: [(&str, &str); 50] = [
     ("registro.exe", TESTS),
     ("permisos.exe", TESTS),
     ("nombres.exe", TESTS),
+    ("sueltas.exe", TESTS),
 ];
 /// Otros nombres de `shutdown.exe`, que mira con cuál lo han llamado.
 const POWER: &str = "shutdown.exe";
@@ -141,7 +144,7 @@ const CUTS: u64 = 5;
 /// En lugar de una línea de órdenes: ejecuta `COMPARED`.
 const COMPARE: &str = "comparar";
 /// Programas que deben dar el mismo resultado en Windows y en mi-os.
-const COMPARED: [&str; 29] = [
+const COMPARED: [&str; 30] = [
     "hola-nt.exe",
     "hola.exe",
     "pruebas.exe uno  \"dos tres\"",
@@ -171,6 +174,7 @@ const COMPARED: [&str; 29] = [
     "registro.exe",
     "permisos.exe",
     "nombres.exe",
+    "sueltas.exe comparar",
 ];
 /// En `COMPARED`, la dirección de un `LocalServer`, que no es la misma en los dos.
 const SERVER: &str = "<servidor>";
@@ -228,6 +232,9 @@ Uso: cargo xtask <orden>
   componentes [orden]
                 inventario de lo ajeno: listarlo, ver novedades y actualizarlo
   apps [nombre] prueba dentro de mi-os las apps que instala el gestor
+  probar <carpeta> <orden> [teclas]…
+                ejecuta un programa de este Windows en una máquina temporal, con
+                una captura tras cada tanda de teclas
   test [nombre] ejecuta las pruebas en máquinas virtuales temporales";
 
 fn main() -> ExitCode {
@@ -238,6 +245,7 @@ fn main() -> ExitCode {
         ["run", "--efi", ref program @ ..] => run(Firmware::Efi, program),
         ["run", ref program @ ..] => run(Firmware::Bios, program),
         ["test", ref names @ ..] => test(names),
+        ["probar", carpeta, orden, ref pasos @ ..] => folder::run(carpeta, orden, pasos),
         ["apps", ref names @ ..] => apps::run(names),
         ["componentes", ref arguments @ ..] => components::run(arguments),
         ["gestor", ref arguments @ ..] => run_installed(MANAGER, arguments),
@@ -357,9 +365,9 @@ fn build_programs() -> Result<Vec<Installed>> {
     for package in PACKAGES {
         build(package, &flags, "abort")?;
     }
-    build(EXAMPLES, &[], "unwind")?;
-    let dlltool = format!("-Cdlltool={}", std::env::current_exe()?.display());
-    build(SCP, &[dlltool], "unwind")?;
+    let dlltool = [format!("-Cdlltool={}", std::env::current_exe()?.display())];
+    build(EXAMPLES, &dlltool, "unwind")?;
+    build(SCP, &dlltool, "unwind")?;
     build(ORDERS, &[], "unwind")?;
     let install = |(name, folder): &(&str, &str)| {
         Ok(Installed {
@@ -616,7 +624,7 @@ struct Scenario<'a> {
     expected: &'static [&'static str],
 }
 
-const SCENARIOS: [Scenario<'static>; 27] = [
+const SCENARIOS: [Scenario<'static>; 28] = [
     Scenario {
         name: WITH_COREUTILS,
         firmware: Firmware::Bios,
@@ -710,6 +718,24 @@ const SCENARIOS: [Scenario<'static>; 27] = [
             r#"1, 0: Ok("")"#,
             "cortado: 1, 252, 0xcc",
             r#"1, 9: Ok("Pequeña\0")"#,
+            "[código de salida: 0x0]",
+            PROGRAMS_DONE,
+        ],
+    },
+    Scenario {
+        name: "sueltas",
+        firmware: Firmware::Bios,
+        command_line: r"ejecutar=C:\Pruebas\sueltas.exe",
+        disk: true,
+        network: true,
+        keys: &[],
+        expected: &[
+            "cadena del portapapeles: bien",
+            "ratón fingido y última ventana activa: bien",
+            "dibujos de los menús: bien",
+            r#"letras: 104 ["Courier New", "Cousine", "Segoe UI", "Selawik"]"#,
+            r#"[("Segoe UI", "Regular", 400, 4), ("Segoe UI", "Bold", 700, 4)]"#,
+            "hay red: 1 1",
             "[código de salida: 0x0]",
             PROGRAMS_DONE,
         ],
@@ -1453,7 +1479,10 @@ fn compare_with_windows(
 
 fn wait_output(vm: &Vm, scenario: &Scenario) -> Result {
     let expected = scenario.expected;
-    let timeout = if scenario.network {
+    let timeout = if scenario.command_line == COMPARE {
+        // Son muchos programas seguidos, y a la vez que otras máquinas.
+        2 * NETWORK_TIMEOUT
+    } else if scenario.network {
         NETWORK_TIMEOUT
     } else if SHUTDOWN.contains(&scenario.name) {
         // Arranca tres veces.

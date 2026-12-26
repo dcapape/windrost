@@ -206,3 +206,23 @@ pub unsafe extern "system" fn GetModuleFileNameA(module: u64, buffer: *mut u8, s
         unsafe { copy_cut(name.as_bytes(), buffer, size) }
     })
 }
+
+/// La cabecera de un programa o de una DLL que está en la memoria (de `dbghelp.dll`).
+#[unsafe(no_mangle)]
+pub unsafe extern "system" fn ImageNtHeader(base: *const u8) -> *const u8 {
+    /// Donde dice dónde está la cabecera de verdad.
+    const OFFSET: usize = 0x3C;
+    const FARTHEST: u32 = 1 << 28;
+    // SAFETY: quien llama da la dirección de una imagen.
+    unsafe {
+        if !base.is_null() && base.cast::<[u8; 2]>().read_unaligned() == *b"MZ" {
+            let offset = base.add(OFFSET).cast::<u32>().read_unaligned();
+            let header = base.wrapping_add(offset as usize);
+            if offset < FARTHEST && header.cast::<[u8; 4]>().read_unaligned() == *b"PE\0\0" {
+                return header;
+            }
+        }
+    }
+    fail(error::BAD_EXE_FORMAT);
+    core::ptr::null()
+}
