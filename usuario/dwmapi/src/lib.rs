@@ -19,6 +19,7 @@ const COMPOSITION_DISABLED: i32 = 0x8026_3001_u32 as i32;
 
 #[link(name = "user32")]
 unsafe extern "system" {
+    fn GetWindowLongW(window: u64, index: i32) -> i32;
     fn GetWindowRect(window: u64, area: *mut [i32; 4]) -> i32;
     fn IsWindow(window: u64) -> i32;
 }
@@ -69,6 +70,12 @@ pub unsafe extern "system" fn DwmGetWindowAttribute(
         match attribute {
             BUTTONS => return COMPOSITION_DISABLED,
             FRAME => {
+                const STYLE: i32 = -16;
+                const CHILD: i32 = 0x4000_0000;
+                // El compositor solo conoce las ventanas de fuera.
+                if GetWindowLongW(window, STYLE) & CHILD != 0 {
+                    return E_HANDLE;
+                }
                 let mut area = [0; 4];
                 if GetWindowRect(window, &mut area) == 0 {
                     return E_HANDLE;

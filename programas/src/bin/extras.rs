@@ -514,6 +514,8 @@ unsafe fn drawing() {
             let result = DwmGetWindowAttribute(NO_WINDOW, which, &mut area, size);
             say!("dato {which} de ninguna, en {size}: {result:#x}");
         }
+        let result = DwmGetWindowAttribute(child, 9, &mut area, 16);
+        say!("límites de la de dentro: {result:#x}");
         let result = DwmGetWindowAttribute(parent, 9, ptr::null_mut(), 16);
         say!("sin destino: {result:#x}");
         let result = DwmGetWindowAttribute(parent, 14, &mut area, 4);
@@ -545,6 +547,18 @@ unsafe fn drawing() {
         let mut duration = 0;
         let result = GetThemeTransitionDuration(0, 1, 1, 2, 6000, &mut duration);
         say!("transición: {result:#x}");
+
+        let class = w("NoExisteEsto");
+        for (window, class) in [
+            (parent, class.ptr()),
+            (0, class.ptr()),
+            (NO_WINDOW, class.ptr()),
+            (parent, ptr::null()),
+            (0, ptr::null()),
+        ] {
+            let theme = OpenThemeData(window, class);
+            say!("sin esa clase: {theme}, error {:#x}", GetLastError());
+        }
 
         let none = w("");
         for window in [parent, NO_WINDOW] {

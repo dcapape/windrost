@@ -15,6 +15,7 @@ comun::runtime!();
 const S_OK: i32 = 0;
 const E_HANDLE: i32 = 0x8007_0006_u32 as i32;
 const E_INVALIDARG: i32 = 0x8007_0057_u32 as i32;
+const E_POINTER: u32 = 0x8000_4003;
 /// `ERROR_INVALID_WINDOW_HANDLE`.
 const INVALID_WINDOW: i32 = 0x8007_0578_u32 as i32;
 /// `ERROR_NOT_FOUND`.
@@ -65,11 +66,17 @@ pub extern "system" fn IsAppThemed() -> i32 {
     0
 }
 
-/// El tema de una clase de controles: ninguno.
+/// El tema de una clase de controles: ninguno. Se puede pedir sin ventana.
 #[unsafe(no_mangle)]
-pub extern "system" fn OpenThemeData(_window: u64, _classes: *const u16) -> u64 {
-    // SAFETY: no tiene requisitos.
-    unsafe { SetLastError(NOT_FOUND) };
+pub extern "system" fn OpenThemeData(window: u64, classes: *const u16) -> u64 {
+    // SAFETY: no tienen requisitos.
+    unsafe {
+        SetLastError(match () {
+            _ if classes.is_null() => E_POINTER,
+            _ if window != 0 && IsWindow(window) == 0 => E_HANDLE as u32,
+            _ => NOT_FOUND,
+        });
+    }
     0
 }
 
