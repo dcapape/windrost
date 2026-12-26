@@ -798,3 +798,7 @@ const _: () = {
     assert!(size_of::<FileDirectoryInformation>() == 64);
     assert!(size_of::<ObjectAttributes>() == 48);
 };
+
+/// Versión de Windows que se declara: la 10, como Windows a los programas que no
+/// dicen conocer otra más nueva.
+pub const WINDOWS_VERSION: [u32; 3] = [10, 0, 19045];

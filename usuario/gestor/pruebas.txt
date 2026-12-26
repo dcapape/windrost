@@ -20,7 +20,7 @@ hexyl | -n 64 C:\hola.exe | 4d 5a
 viu | --help | Usage
 dust | C:\Windows | System32
 dfdu | --help | Usage
-ouch | compress C:\hola.exe C:\h.zip ;; list C:\h.zip | hola.exe
+ouch | --yes compress C:\hola.exe C:\h.zip ;; list C:\h.zip | hola.exe
 jaq | -n 40+2 | 42
 xan | headers C:\Apps\xan\gestor.txt | 0
 choose | 0 -i C:\Apps\choose\gestor.txt | licencia=GPL

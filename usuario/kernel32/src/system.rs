@@ -4,6 +4,7 @@ use crate::text::{copy_text, wide};
 use crate::{Bool, FALSE, SetLastError, TRUE, error, fail};
 use alloc::string::String;
 use alloc::vec::Vec;
+use comun::nt::WINDOWS_VERSION as VERSION;
 use core::arch::x86_64::__cpuid;
 
 /// `SYSTEM_INFO`.
@@ -47,10 +48,6 @@ pub unsafe extern "system" fn GetNativeSystemInfo(target: *mut SystemInfo) {
 pub extern "system" fn GetActiveProcessorCount(_group: u16) -> u32 {
     1
 }
-
-/// Versión de Windows que se declara: la 10, como Windows a los programas que no
-/// dicen conocer otra más nueva.
-const VERSION: [u32; 3] = [10, 0, 19045];
 
 #[unsafe(no_mangle)]
 pub extern "system" fn GetVersion() -> u32 {
@@ -418,7 +415,7 @@ unsupported! {
 /// bits por parte.
 #[unsafe(no_mangle)]
 pub extern "system" fn VerSetConditionMask(mask: u64, parts: u32, condition: u8) -> u64 {
-    let first = parts & parts.wrapping_neg();
+    let first = parts.isolate_lowest_one();
     if first == 0 || first > 0x80 {
         return mask;
     }

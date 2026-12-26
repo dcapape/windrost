@@ -501,3 +501,36 @@ pub unsafe extern "system" fn SetFileSecurityW(
     }
     fail(error::NOT_SUPPORTED)
 }
+
+// Un programa puede preparar permisos para lo que crea, aunque no se vayan a usar.
+
+#[unsafe(no_mangle)]
+pub unsafe extern "system" fn InitializeSecurityDescriptor(
+    descriptor: *mut u8,
+    revision: u32,
+) -> Bool {
+    /// Sin nuestro añadido.
+    const SIZE: usize = 40;
+    unsafe {
+        descriptor.write_bytes(0, SIZE);
+        *descriptor = revision as u8;
+    }
+    TRUE
+}
+
+#[unsafe(no_mangle)]
+pub unsafe extern "system" fn SetSecurityDescriptorDacl(
+    descriptor: *mut u8,
+    present: Bool,
+    list: u64,
+    _by_default: Bool,
+) -> Bool {
+    let descriptor: *mut Descriptor = descriptor.cast();
+    unsafe {
+        (&raw mut (*descriptor).list).write(if present != 0 { list } else { 0 });
+        let control = &raw mut (*descriptor).control;
+        let others = control.read() & !LIST_PRESENT;
+        control.write(others | if present != 0 { LIST_PRESENT } else { 0 });
+    }
+    TRUE
+}

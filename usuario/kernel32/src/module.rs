@@ -206,3 +206,26 @@ pub unsafe extern "system" fn GetModuleFileNameA(module: u64, buffer: *mut u8, s
         unsafe { copy_cut(name.as_bytes(), buffer, size) }
     })
 }
+
+/// Solo se sabe la del propio programa.
+#[unsafe(no_mangle)]
+pub unsafe extern "system" fn QueryFullProcessImageNameW(
+    process: u64,
+    _flags: u32,
+    buffer: *mut u16,
+    size: *mut u32,
+) -> Bool {
+    if process != crate::process::GetCurrentProcess() {
+        return fail(error::NOT_SUPPORTED);
+    }
+    let Some(name) = name_of(0) else {
+        return FALSE;
+    };
+    unsafe {
+        if name.len() >= *size as usize {
+            return fail(error::INSUFFICIENT_BUFFER);
+        }
+        *size = copy_text(name, buffer, *size);
+    }
+    TRUE
+}

@@ -87,3 +87,17 @@ pub extern "system" fn RtlNtStatusToDosError(status: Status) -> u32 {
         _ => 317, // ERROR_MR_MID_NOT_FOUND, el de Windows para lo desconocido
     }
 }
+
+/// `RTL_OSVERSIONINFOW`: la misma versión que declara `kernel32`.
+#[unsafe(no_mangle)]
+pub unsafe extern "system" fn RtlGetVersion(target: *mut u32) -> Status {
+    unsafe {
+        let size = *target as usize;
+        target.cast::<u8>().add(4).write_bytes(0, size.max(20) - 4);
+        let [major, minor, build] = comun::nt::WINDOWS_VERSION;
+        target
+            .add(1)
+            .copy_from_nonoverlapping([major, minor, build, 2].as_ptr(), 4);
+    }
+    Status::SUCCESS
+}

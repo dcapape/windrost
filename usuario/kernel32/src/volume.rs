@@ -793,3 +793,10 @@ pub unsafe extern "system" fn GetVolumeInformationByHandleW(
         )
     }
 }
+
+/// Lista de las unidades, acabada en un texto vacío.
+#[unsafe(no_mangle)]
+pub unsafe extern "system" fn GetLogicalDriveStringsW(size: u32, target: *mut u16) -> u32 {
+    let list: Vec<u16> = ROOT.encode_utf16().chain([0]).collect();
+    unsafe { copy_text(&list, target, size) }
+}

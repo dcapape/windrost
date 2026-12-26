@@ -52,7 +52,6 @@ unsafe fn throw(value: *const i32, info: *const [u32; 4]) -> ! {
 /// Lo lanzado sigue en la pila de quien lo lanza, aunque ya no vaya a volver.
 unsafe fn throw_value(value: i32) -> ! {
     say!("  lanzo {value}");
-    let value = value;
     unsafe { throw(&value, &raw const throw_info) }
 }
 
