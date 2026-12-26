@@ -80,6 +80,7 @@ unsafe extern "system" {
     fn ShowWindow(window: Handle, how: i32) -> i32;
     fn UpdateWindow(window: Handle) -> i32;
     fn RegisterClassW(class: *const Class) -> u16;
+    fn UnregisterClassW(name: *const u16, instance: Handle) -> i32;
     fn CreateWindowExW(
         ex_style: u32,
         class: *const u16,
@@ -125,6 +126,7 @@ unsafe extern "system" {
     fn SetFocus(window: Handle) -> Handle;
     fn SendMessageA(window: Handle, message: u32, wparam: u64, lparam: u64) -> u64;
     fn GetListBoxInfo(list: Handle) -> u32;
+    fn FillRect(context: Handle, area: *const Rect, brush: Handle) -> i32;
     fn GetComboBoxInfo(combo: Handle, info: *mut ComboInfo) -> i32;
     fn MoveWindow(window: Handle, x: i32, y: i32, w: i32, h: i32, redraw: i32) -> i32;
     fn GetDialogBaseUnits() -> i32;
@@ -176,6 +178,11 @@ unsafe extern "system" {
 
 #[link(name = "gdi32")]
 unsafe extern "system" {
+    fn CreateSolidBrush(color: u32) -> Handle;
+    fn DeleteObject(object: Handle) -> i32;
+    fn SetTextColor(context: Handle, color: u32) -> u32;
+    fn SetBkMode(context: Handle, mode: i32) -> i32;
+    fn TextOutW(context: Handle, x: i32, y: i32, text: *const u16, count: i32) -> i32;
     fn CreateFontW(
         height: i32,
         width: i32,
@@ -323,6 +330,7 @@ fn main() {
             lists();
             combos();
             edits();
+            own_classes();
         } else {
             interactive();
         }
@@ -2140,6 +2148,248 @@ unsafe fn edits() {
     }
 }
 
+// Clases del programa con el nombre de un control.
+
+unsafe extern "system" fn own_procedure(window: Handle, message: u32, w: u64, l: u64) -> u64 {
+    match message {
+        0x87 => 1234, // WM_GETDLGCODE
+        // SAFETY: son los datos que manda Windows.
+        _ => unsafe { DefWindowProcW(window, message, w, l) },
+    }
+}
+
+unsafe fn own_classes() {
+    println!("clases propias");
+    unsafe {
+        let parent = create("madre", "", POPUP, [-4000, -3000, 400, 300], 0, 0);
+        let instance = GetModuleHandleW(null());
+        let name = wide("edit");
+        let class = Class {
+            style: 0,
+            procedure: Some(own_procedure),
+            class_extra: 0,
+            window_extra: 0,
+            instance,
+            icon: 0,
+            cursor: 0,
+            background: 0,
+            menu: null(),
+            name: name.as_ptr(),
+        };
+        let code = |step: &str| {
+            let edit = create("Edit", "", CHILD, [0, 0, 50, 20], parent, 1);
+            println!("  {step}: {}", send(edit, 0x87, 0, 0));
+            DestroyWindow(edit);
+        };
+        code("antes");
+        let inside = |step: &str| {
+            let style = CHILD | 2 | 0x40;
+            let combo = create("ComboBox", "", style, [0, 0, 90, 90], parent, 2);
+            send_text(combo, 0x0C, 0, "hola");
+            send(combo, 0x142, 0, 2 << 16 | 1);
+            let chosen = send(combo, 0x140, 0, 0);
+            println!("  desplegable {step}: {chosen:#x}");
+            DestroyWindow(combo);
+        };
+        inside("antes");
+        println!("  registrar: {}", RegisterClassW(&class) != 0);
+        SetLastError(0);
+        println!("  otra vez: {} {}", RegisterClassW(&class), error());
+        code("después");
+        inside("después");
+        println!("  quitar: {}", UnregisterClassW(name.as_ptr(), instance));
+        code("al final");
+        DestroyWindow(parent);
+    }
+}
+
+// Un diálogo con todos los controles, para verlos juntos.
+
+const EDIT: u16 = 0x81;
+const LIST: u16 = 0x83;
+const BAR: u16 = 0x84;
+const COMBO: u16 = 0x85;
+
+const COLORS: [(&str, u32); 6] = [
+    ("Rojo", 0x23_11E8),
+    ("Verde", 0x10_7C10),
+    ("Azul", 0xD7_7800),
+    ("Amarillo", 0x00_B9FF),
+    ("Morado", 0x98_1774),
+    ("Gris", 0x76_7676),
+];
+
+fn full_dialog() -> Template {
+    const OWN: u32 = BORDER | TAB;
+    // Con marco de diálogo, menú del sistema y en medio de la pantalla.
+    let style = 0x8000_0000 | CAPTION | 0x8_0000 | 0x880;
+    let place = [0, 0, 300, 196];
+    let mut new = Template::new(true, style, place, "Todos los controles", 26);
+    let mut add =
+        |class, title: &str, style, place, id| new.control(class, title, style, place, id);
+    add(STATIC, "&Nombre:", 0, [7, 9, 38, 8], 100);
+    add(EDIT, "", OWN | AUTO_HORIZONTAL, [48, 7, 94, 14], 200);
+    add(STATIC, "Clav&e:", 0, [7, 27, 38, 8], 101);
+    add(
+        EDIT,
+        "",
+        OWN | AUTO_HORIZONTAL | 0x20,
+        [48, 25, 94, 14],
+        201,
+    );
+    add(STATIC, "&Ciudad:", 0, [7, 45, 38, 8], 102);
+    let list = VERTICAL_SCROLL | TAB;
+    add(COMBO, "", list | DROP_LIST, [48, 43, 94, 80], 202);
+    add(STATIC, "&Letra:", 0, [7, 63, 38, 8], 103);
+    add(COMBO, "", list | 2 | 0x40, [48, 61, 94, 80], 203);
+    add(STATIC, "&Frutas:", 0, [154, 7, 60, 8], 104);
+    let fruits = OWN | VERTICAL_SCROLL | NOTIFY | EXTENDED;
+    add(LIST, "", fruits, [154, 17, 65, 58], 204);
+    add(STATIC, "C&olor:", 0, [228, 7, 60, 8], 105);
+    let colors = OWN | VERTICAL_SCROLL | NOTIFY | FIXED | STRINGS;
+    add(LIST, "", colors, [228, 17, 65, 58], 205);
+    add(STATIC, "No&tas:", 0, [7, 82, 60, 8], 106);
+    let notes = OWN | MULTILINE | AUTO_VERTICAL | VERTICAL_SCROLL | 0x1000;
+    add(EDIT, "", notes, [7, 92, 135, 44], 206);
+    add(STATIC, "&Hora:", 0, [154, 82, 60, 8], 107);
+    add(COMBO, "", list | 1 | 0x40, [154, 92, 65, 44], 207);
+    add(BUTTON, "Opciones", 7, [228, 80, 65, 56], 108);
+    add(BUTTON, "&Uno", 9 | TAB | GROUP, [234, 91, 54, 10], 209);
+    add(BUTTON, "&Dos", 9, [234, 104, 54, 10], 210);
+    add(BUTTON, "Ca&silla", 3 | TAB | GROUP, [234, 119, 54, 10], 211);
+    add(BAR, "", 0, [7, 145, 286, 10], 208);
+    add(BUTTON, "&Apagado", TAB | 0x0800_0000, [7, 175, 50, 14], 212);
+    add(BUTTON, "Aceptar", 1 | TAB, [187, 175, 50, 14], 1);
+    add(BUTTON, "Cancelar", TAB, [243, 175, 50, 14], 2);
+    add(
+        EDIT,
+        "Desactivado",
+        BORDER | 0x0800_0000,
+        [64, 175, 60, 14],
+        213,
+    );
+    add(EDIT, "Solo leer", OWN | 0x800, [7, 159, 135, 12], 214);
+    new
+}
+
+/// `DRAWITEMSTRUCT`.
+#[repr(C)]
+struct DrawItem {
+    kind: u32,
+    control: u32,
+    item: u32,
+    action: u32,
+    state: u32,
+    window: Handle,
+    context: Handle,
+    area: Rect,
+    data: u64,
+}
+
+/// Un color y su nombre.
+unsafe fn draw_color(draw: &DrawItem) {
+    let Some(&(name, color)) = COLORS.get(draw.item as usize) else {
+        return;
+    };
+    let selected = draw.state & 1 != 0;
+    let (back, front) = match selected {
+        true => (0xD7_7800, 0xFF_FFFF),
+        false => (0xFF_FFFF, 0),
+    };
+    let area = draw.area;
+    let mark = Rect {
+        left: area.left + 3,
+        top: area.top + 3,
+        right: area.left + 17,
+        bottom: area.bottom - 3,
+    };
+    let name: Vec<u16> = name.encode_utf16().collect();
+    unsafe {
+        for (area, color) in [(area, back), (mark, color)] {
+            let brush = CreateSolidBrush(color);
+            FillRect(draw.context, &area, brush);
+            DeleteObject(brush);
+        }
+        SetTextColor(draw.context, front);
+        SetBkMode(draw.context, 1);
+        let (x, y) = (area.left + 22, area.top + 2);
+        TextOutW(draw.context, x, y, name.as_ptr(), name.len() as i32);
+    }
+}
+
+unsafe extern "system" fn full_procedure(window: Handle, message: u32, w: u64, l: u64) -> u64 {
+    unsafe {
+        let item = |id: i32| GetDlgItem(window, id);
+        match message {
+            0x110 => {
+                let letters = ["Arial", "Consolas", "Selawik", "Segoe UI"];
+                let cities = ["Madrid", "Málaga", "Murcia", "Vigo"];
+                let fruits = [
+                    "Manzana", "Pera", "Naranja", "Limón", "Uva", "Melón", "Kiwi", "Higo",
+                ];
+                let hours = ["9:00", "10:00", "11:00", "12:00"];
+                let combos = [(202, cities), (203, letters), (207, hours)];
+                for (id, texts) in combos {
+                    for text in texts {
+                        send_text(item(id), 0x143, 0, text);
+                    }
+                }
+                for text in fruits {
+                    send_text(item(204), 0x180, 0, text);
+                }
+                for (name, _) in COLORS {
+                    send_text(item(205), 0x180, 0, name);
+                }
+                send(item(202), 0x14E, 0, 0);
+                send(item(203), 0x14E, 3, 0);
+                send(item(205), 0x186, 2, 0);
+                send(item(207), 0x14E, 1, 0);
+                send(item(209), 0xF1, 1, 0);
+                send(item(211), 0xF1, 1, 0);
+                SetScrollInfo(item(208), 2, &scroll_info(7, [0, 100, 25, 30]), 1);
+                println!("diálogo listo");
+                return 1;
+            }
+            0x2C => {
+                #[repr(C)]
+                struct Measure {
+                    ids: [u32; 4],
+                    height: u32,
+                }
+                (*(l as *mut Measure)).height = 19;
+                return 1;
+            }
+            0x2B => {
+                draw_color(&*(l as *const DrawItem));
+                return 1;
+            }
+            COMMAND if w >> 16 & 0xFFFF == 1 && w & 0xFFFF >= 200 => {
+                println!("cambia {}", w & 0xFFFF);
+            }
+            COMMAND if w & 0xFFFF == 1 || w & 0xFFFF == 2 => {
+                for id in [200, 201, 202, 203, 206, 207] {
+                    let mut text = [0u16; 100];
+                    let count = GetDlgItemTextW(window, id, text.as_mut_ptr(), 100);
+                    let text = String::from_utf16_lossy(&text[..count as usize]);
+                    println!("  {id}: {text:?}");
+                }
+                println!("  frutas {}", send(item(204), 0x190, 0, 0));
+                println!("  color {}", send(item(205), 0x188, 0, 0));
+                println!("  dos {}", send(item(210), 0xF0, 0, 0));
+                EndDialog(window, (w & 0xFFFF) as i64);
+            }
+            _ => {}
+        }
+        0
+    }
+}
+
+unsafe fn everything() -> i64 {
+    let template = full_dialog().data();
+    let template = template.as_ptr().cast();
+    unsafe { DialogBoxIndirectParamW(0, template, 0, Some(full_procedure), 0) }
+}
+
 // Lo que se ve.
 
 /// Mueve una barra según lo que pide y cuenta dónde queda.
@@ -2295,6 +2545,6 @@ unsafe fn interactive() {
             TranslateMessage(&message);
             DispatchMessageW(&message);
         }
-        println!("fin: {}", message.wparam);
+        println!("fin: {}", everything());
     }
 }

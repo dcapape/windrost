@@ -122,11 +122,13 @@ pub unsafe fn find(name: u64) -> Option<Arc<Class>> {
 pub fn add(class: &ClassEx, name: Vec<u16>, narrow: bool) -> u16 {
     let mut classes = CLASSES.lock();
     let lowered = lower(&name);
-    if classes
-        .list
-        .iter()
-        .any(|class| lower(&class.name) == lowered)
-    {
+    // Un programa puede tener una clase con el nombre de un control: vale la suya.
+    let same = |old: &Arc<Class>| {
+        let replaces =
+            old.instance != class.instance && crate::narrow::is_ours(old.procedure.load(Relaxed));
+        lower(&old.name) == lowered && !replaces
+    };
+    if classes.list.iter().any(same) {
         // SAFETY: solo guarda un número.
         unsafe { SetLastError(error::CLASS_EXISTS) };
         return 0;
@@ -134,7 +136,7 @@ pub fn add(class: &ClassEx, name: Vec<u16>, narrow: bool) -> u16 {
     let atom = classes.next;
     classes.next += 1;
     let extra = (class.class_extra.max(0) as usize).div_ceil(8);
-    classes.list.push(Arc::new(Class {
+    let new = Arc::new(Class {
         atom,
         name,
         style: class.style,
@@ -148,7 +150,9 @@ pub fn add(class: &ClassEx, name: Vec<u16>, narrow: bool) -> u16 {
         background: AtomicU64::new(class.background),
         narrow,
         menu: class.menu,
-    }));
+    });
+    // Delante, para que se encuentre antes que la nuestra.
+    classes.list.insert(0, new);
     atom
 }
 

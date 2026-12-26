@@ -1105,7 +1105,8 @@ fn draw(window: u64, context: u64, whole: &Rect) {
             }
             return;
         }
-        let shown = focused || edit.has(es::KEEP_SELECTION);
+        // En un `ComboBox` solo se ve con el teclado, aunque tenga ese estilo.
+        let shown = focused || edit.combo == 0 && edit.has(es::KEEP_SELECTION);
         let (first, last) = if shown { edit.selection() } else { (0, 0) };
         let bottom = (edit.top + edit.rows() + 1).min(edit.lines.len());
         for line in edit.top..bottom {

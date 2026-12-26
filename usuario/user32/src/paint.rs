@@ -348,6 +348,7 @@ pub unsafe extern "system" fn ScrollWindowEx(
     let limit = unsafe { clip.as_ref() }.map_or(client, |clip| clip.intersect(&client));
     let target = whole.offset(dx, dy).intersect(&limit);
     if !target.is_empty() {
+        crate::system::cover_caret(window, true);
         let context = GetDC(window);
         let (width, height) = (target.width(), target.height());
         let (x, y) = (target.left - dx, target.top - dy);
@@ -365,6 +366,7 @@ pub unsafe extern "system" fn ScrollWindowEx(
             )
         };
         ReleaseDC(window, context);
+        crate::system::cover_caret(window, false);
     }
     if flags & SCROLL_CHILDREN != 0 {
         let inside: Vec<u64> = children(window);

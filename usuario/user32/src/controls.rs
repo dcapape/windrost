@@ -19,8 +19,9 @@ pub const CLICK: u32 = 0xF5;
 
 /// Las clases que siempre existen.
 pub fn register() {
+    let module: alloc::vec::Vec<u16> = "user32.dll\0".encode_utf16().collect();
     // SAFETY: `inicio_user32` se ejecuta con el módulo ya cargado.
-    let instance = unsafe { GetModuleHandleW(core::ptr::null()) };
+    let instance = unsafe { GetModuleHandleW(module.as_ptr()) };
     let add_with = |name: &str, procedure: Procedure, style: u32, extra: i32, shape: u32| {
         narrow::add_ours(procedure as usize as u64);
         let class = ClassEx {
@@ -277,6 +278,18 @@ pub fn is_button(window: u64) -> bool {
     })
 }
 
+/// Color que no se ve en los marcos de grupo.
+const SEE_THROUGH: u32 = 0xFE_01FE;
+
+/// Un marco de grupo deja ver lo que tiene dentro, que suele ir detrás.
+fn set_see_through(window: u64) {
+    let is_group = info(window).is_some_and(|info| info.style & 0xF == button_kind::GROUP);
+    // El color es igual al derecho y al revés.
+    let layer = if is_group { operation::LAYER_KEY } else { 0 };
+    let asked = [255, SEE_THROUGH as u64, layer as u64, 0];
+    let _ = request(operation::SET_LAYER, window, asked);
+}
+
 fn draw_button(window: u64, context: u64, area: &Rect) {
     use button_kind::*;
     let style = info(window).map_or(0, |info| info.style);
@@ -291,7 +304,11 @@ fn draw_button(window: u64, context: u64, area: &Rect) {
             _ => wm::CONTROL_COLOR_STATIC,
         },
     );
-    unsafe { graphics::FillRect(context, area, brush) };
+    if style & 0xF == GROUP {
+        graphics::fill(context, area, SEE_THROUGH);
+    } else {
+        unsafe { graphics::FillRect(context, area, brush) };
+    }
     if !enabled {
         unsafe { SetTextColor(context, graphics::GetSysColor(graphics::GRAY_TEXT)) };
     }
@@ -343,6 +360,12 @@ unsafe extern "system" fn button(window: u64, message: u32, wparam: u64, lparam:
         invalidate(window, None, true);
     };
     match message {
+        wm::CREATE => {
+            if info(window).is_some_and(|info| info.style & 0xF == button_kind::GROUP) {
+                set_see_through(window);
+            }
+            0
+        }
         wm::PAINT => {
             paint(window, wparam, |context, area| {
                 draw_button(window, context, area);
@@ -434,6 +457,7 @@ unsafe extern "system" fn button(window: u64, message: u32, wparam: u64, lparam:
             if let Some(info) = info(window) {
                 let style = info.style & !0xFFFF | wparam as u32 & 0xFFFF;
                 window::SetWindowLongW(window, -16, style as i32);
+                set_see_through(window);
             }
             invalidate(window, None, true);
             0
