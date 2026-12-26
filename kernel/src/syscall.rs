@@ -746,10 +746,12 @@ impl Call<'_> {
         let (base_at, size_at) = (self.arg(1)?, self.arg(3)?);
         let (mut base, mut size): (u64, u64) = (self.read(base_at)?, self.read(size_at)?);
         let (kind, protection) = (self.arg(4)? as u32, self.arg(5)? as u32);
-        if kind & !(memory::COMMIT | memory::RESERVE) != 0 || kind == 0 {
+        if kind == memory::RESERVE | memory::STACK && base == 0 {
+            let (start, top) = self.process.space.lock().reserve_stack(size)?;
+            (base, size) = (start, top - start);
+        } else if kind & !(memory::COMMIT | memory::RESERVE) != 0 || kind == 0 {
             return Err(Status::INVALID_PARAMETER);
-        }
-        {
+        } else {
             let mut space = self.process.space.lock();
             let reserve = kind & memory::RESERVE != 0 || base == 0;
             if reserve {

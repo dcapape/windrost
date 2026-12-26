@@ -2,7 +2,8 @@
 #
 # identificador | órdenes, separadas por « ;; » | texto que debe dar la última
 #
-# Las órdenes son los argumentos de la app, o del gestor si empiezan por «gestor».
+# Las órdenes son los argumentos de la app, o del gestor si empiezan por «gestor». Tras
+# «orden» va una línea completa, con su programa.
 # Con «pantalla» en vez de texto, la app se deja abierta y se guarda una captura, que
 # hay que mirar.
 
@@ -51,3 +52,4 @@ miniserve | --help | Usage
 trippy | --help | Usage
 resvg | --help | USAGE
 puressh | -V | puressh_0.
+swiftshader | gestor instalar swiftshader ;; gestor info swiftshader ;; orden C:\vulkan.exe comparar | triángulo dibujado

@@ -13,8 +13,10 @@
 extern crate alloc;
 
 mod console;
+mod dates;
 mod environment;
 mod exception;
+mod fiber;
 mod file;
 mod mapping;
 mod memory;
@@ -72,6 +74,8 @@ mod error {
     pub const FILE_INVALID: u32 = 1006;
     pub const NO_UNICODE_TRANSLATION: u32 = 1113;
     pub const TIMEOUT: u32 = 1460;
+    pub const ALREADY_FIBER: u32 = 1280;
+    pub const ALREADY_THREAD: u32 = 1281;
 }
 
 comun::runtime!();

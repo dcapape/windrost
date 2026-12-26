@@ -31,10 +31,13 @@ const FONTS: [(&str, &[&str]); 2] = [
         &["Cousine-Regular.ttf", "Cousine-Bold.ttf", "OFL.txt"],
     ),
 ];
-/// Al lado de cada fuente, la versión que se bajó.
+/// Al lado de cada fuente y de SwiftShader, la versión que se bajó.
 const FONT_VERSION: &str = "version.txt";
 const SELAWIK: &str = "https://github.com/microsoft/Selawik";
 const GOOGLE_FONTS: &str = "https://github.com/google/fonts";
+/// De aquí sale SwiftShader ya compilado: Google solo publica el código.
+const ELECTRON: &str = "https://github.com/electron/electron";
+const SWIFTSHADER_FILES: [&str; 2] = ["vk_swiftshader.dll", "LICENSE.txt"];
 /// Donde GitHub sirve los archivos sueltos de un repositorio.
 const RAW: &str = "https://raw.githubusercontent.com";
 
@@ -43,7 +46,7 @@ Uso: cargo xtask componentes [orden]
 
   (sin orden)   regenera COMPONENTES.md con todo lo que se usa
   comprobar     falla si COMPONENTES.md no está al día
-  preparar      baja Limine y las fuentes del inventario, si no están ya
+  preparar      baja Limine, las fuentes y SwiftShader, si no están ya
   novedades     muestra qué componentes tienen una versión nueva
   actualizar [nombre [versión]]
                 cambia ese componente, pasa todas las pruebas y, si alguna falla,
@@ -149,6 +152,11 @@ fn libraries() -> Result<Vec<Library>> {
     Ok(libraries)
 }
 
+/// Algunas versiones llevan detrás, tras un «+», un dato que no cuenta al compararlas.
+fn without_metadata(version: &str) -> &str {
+    version.split('+').next().unwrap_or(version)
+}
+
 fn output(command: &mut Command) -> Result<String> {
     let name = command.get_program().to_string_lossy().into_owned();
     let output = command
@@ -227,11 +235,14 @@ fn report() -> Result<String> {
         report,
         "\n## Bibliotecas elegidas\n\n\
          `fontdue` dibuja las letras: al compilar, las de la consola, y dentro de `gdi32.dll`, \
-         las de las ventanas. `puressh` trae `scp.exe`. Las demás solo las usa `gestor.exe`.\n\n\
+         las de las ventanas. `puressh` trae `scp.exe`, `ash` solo la usa `vulkan.exe`, y las \
+         demás, `gestor.exe`.\n\n\
          | Nombre | Versión | Licencia | Para qué |\n|---|---|---|---|\n"
     )?;
     let find = |library: &Library| {
-        let same = |found: &&[String; 4]| found[0] == library.name && found[1] == library.version;
+        let same = |found: &&[String; 4]| {
+            found[0] == library.name && without_metadata(&found[1]) == library.version
+        };
         compiled.iter().find(same)
     };
     for library in &direct {
@@ -291,7 +302,7 @@ pub fn check() -> Result {
         )
         .into());
     }
-    for (name, _) in FONTS {
+    for (name, _) in pinned_files() {
         let version = tool(name)?.version;
         if !font_is(&font_folder(name), name, &version) {
             return Err(format!(
@@ -325,13 +336,24 @@ fn limine_is(folder: &Path, version: &str) -> Result<bool> {
         .any(|part| part == wanted.as_bytes()))
 }
 
+/// Lo que se baja y lleva al lado su versión: las fuentes y SwiftShader.
+fn pinned_files() -> impl Iterator<Item = (&'static str, &'static [&'static str])> {
+    let swiftshader: (_, &'static [_]) = ("swiftshader", &SWIFTSHADER_FILES);
+    FONTS.into_iter().chain([swiftshader])
+}
+
+/// La DLL de SwiftShader, para las pruebas.
+pub fn swiftshader() -> PathBuf {
+    font_folder("swiftshader").join(SWIFTSHADER_FILES[0])
+}
+
 fn font_folder(name: &str) -> PathBuf {
     root().join("third_party").join(name)
 }
 
 /// Una fuente está si tiene todos sus archivos y son de esa versión.
 fn font_is(folder: &Path, name: &str, version: &str) -> bool {
-    let files = FONTS.iter().find(|font| font.0 == name);
+    let files = pinned_files().find(|font| font.0 == name);
     let installed = fs::read_to_string(folder.join(FONT_VERSION)).unwrap_or_default();
     installed.trim() == version
         && files.is_some_and(|font| font.1.iter().all(|file| folder.join(file).exists()))
@@ -415,7 +437,8 @@ fn published(name: &str) -> Result<Vec<String>> {
     let version = |line: &str| {
         let (_, rest) = line.split_once("\"vers\":\"")?;
         let yanked = line.contains("\"yanked\":true");
-        (!yanked).then(|| rest.split('"').next().unwrap_or_default().to_owned())
+        let version = rest.split('"').next().unwrap_or_default();
+        (!yanked).then(|| without_metadata(version).to_owned())
     };
     Ok(index.lines().filter_map(version).collect())
 }
@@ -462,6 +485,7 @@ fn latest(name: &str) -> Result<String> {
     match name {
         "limine" => Ok(latest_release(LIMINE)?.trim_start_matches('v').into()),
         "selawik" => latest_release(SELAWIK),
+        "swiftshader" => Ok(latest_release(ELECTRON)?.trim_start_matches('v').into()),
         "cousine" => {
             // Esta lista no gasta las consultas por hora de la API de GitHub.
             let changes = fetch(&format!("{GOOGLE_FONTS}/commits/main/ofl/cousine.atom"))?;
@@ -479,7 +503,9 @@ fn news() -> Result {
     let libraries = libraries()?;
     let (limine, fonts, rust, found) = thread::scope(|s| {
         let limine = s.spawn(|| latest("limine").map_err(|e| e.to_string()));
-        let fonts = FONTS.map(|(name, _)| s.spawn(move || latest(name).map_err(|e| e.to_string())));
+        let fonts: Vec<_> = pinned_files()
+            .map(|(name, _)| s.spawn(move || latest(name).map_err(|e| e.to_string())))
+            .collect();
         let rust = s.spawn(|| {
             let mut command = Command::new("rustup");
             command.arg("check");
@@ -492,7 +518,7 @@ fn news() -> Result {
             .map(|library| s.spawn(|| published(&library.name).map_err(|e| e.to_string())))
             .collect();
         let found: Vec<_> = queries.into_iter().map(|q| q.join().unwrap()).collect();
-        let fonts = fonts.map(|query| query.join().unwrap());
+        let fonts: Vec<_> = fonts.into_iter().map(|q| q.join().unwrap()).collect();
         (limine.join().unwrap(), fonts, rust.join().unwrap(), found)
     });
 
@@ -509,7 +535,7 @@ fn news() -> Result {
         Ok(_) => println!("limine: {current}, al día"),
         Err(error) => println!("limine: {error}"),
     }
-    for ((name, _), last) in FONTS.iter().zip(fonts) {
+    for ((name, _), last) in pinned_files().zip(fonts) {
         let current = tool(name)?.version;
         match last {
             Ok(last) if last != current => println!("{name}: {current} -> {last}"),
@@ -627,7 +653,7 @@ fn cargo_update(args: &[&str]) -> Result {
 }
 
 fn update(name: &str, version: Option<&str>) -> Result {
-    if name == "limine" || FONTS.iter().any(|font| font.0 == name) {
+    if name == "limine" || pinned_files().any(|font| font.0 == name) {
         let version = match version {
             Some(version) => version.to_owned(),
             None => latest(name)?,
@@ -681,10 +707,13 @@ fn update_compatible() -> Result {
     })
 }
 
-/// Pone en `third_party` las versiones del inventario de Limine y de las fuentes,
-/// si no están ya.
+/// Pone en `third_party` las versiones del inventario de Limine, de las fuentes y de
+/// SwiftShader, si no están ya.
 fn prepare() -> Result {
-    for name in ["limine"].into_iter().chain(FONTS.map(|font| font.0)) {
+    for name in ["limine"]
+        .into_iter()
+        .chain(pinned_files().map(|font| font.0))
+    {
         let version = tool(name)?.version;
         let folder = root().join("third_party").join(name);
         let ready = match name {
@@ -705,7 +734,7 @@ fn prepare() -> Result {
 fn install(name: &str, from: &Path) -> Result {
     let folder = root().join("third_party").join(name);
     fs::create_dir_all(&folder)?;
-    let font = FONTS.iter().find(|font| font.0 == name);
+    let font = pinned_files().find(|font| font.0 == name);
     let files = font.map_or(&LIMINE_FILES[..], |font| font.1);
     // La versión, lo último: si algo falla antes, se vuelve a bajar.
     for file in files.iter().chain(font.map(|_| &FONT_VERSION)) {
@@ -763,6 +792,22 @@ fn download(name: &str, version: &str) -> Result<PathBuf> {
             let url = format!("{RAW}/microsoft/Selawik/{version}/LICENSE.txt");
             save(&url, &folder.join("LICENSE.txt"))?;
         }
+        "swiftshader" => {
+            let file = format!("electron-v{version}-win32-x64.zip");
+            let release = format!("{ELECTRON}/releases/download/v{version}");
+            let archive = folder.join(&file);
+            save(&format!("{release}/{file}"), &archive)?;
+            check_hash(
+                &archive,
+                &fetch(&format!("{release}/SHASUMS256.txt"))?,
+                &file,
+            )?;
+            // Son 160 MB, y solo hace falta la DLL.
+            extract_only(&archive, &folder, &SWIFTSHADER_FILES[..1])?;
+            let url = format!("{RAW}/google/swiftshader/master/LICENSE.txt");
+            save(&url, &folder.join("LICENSE.txt"))?;
+            fs::remove_file(&archive)?;
+        }
         "cousine" => {
             for (_, files) in FONTS.iter().filter(|font| font.0 == name) {
                 for file in *files {
@@ -783,11 +828,40 @@ fn save(url: &str, path: &Path) -> Result {
     output(command.arg(path).arg(url)).map(drop)
 }
 
+/// Comprueba un archivo con una lista de SHA-256, con el formato de `sha256sum`.
+fn check_hash(path: &Path, list: &str, name: &str) -> Result {
+    let expected = list
+        .lines()
+        .filter_map(|line| line.split_once(' '))
+        .find(|(_, file)| file.trim_start_matches([' ', '*']) == name)
+        .map(|(hash, _)| hash)
+        .ok_or_else(|| format!("no está publicado el SHA-256 de {name}"))?;
+    let mut command = Command::new("certutil");
+    let text = output(command.arg("-hashfile").arg(path).arg("SHA256"))?;
+    if !text
+        .lines()
+        .any(|line| line.trim().eq_ignore_ascii_case(expected))
+    {
+        return Err(format!("{name} no coincide con su SHA-256").into());
+    }
+    Ok(())
+}
+
 fn extract(archive: &Path, folder: &Path) -> Result {
+    extract_only(archive, folder, &[])
+}
+
+/// Saca de un archivo solo lo que se pide, o todo si no se pide nada.
+fn extract_only(archive: &Path, folder: &Path, files: &[&str]) -> Result {
     // El `tar` de Windows también abre ZIP; el de Git, no.
     let system = std::env::var_os("SystemRoot").unwrap_or_else(|| r"C:\Windows".into());
     let mut command = Command::new(Path::new(&system).join(r"System32\tar.exe"));
-    command.arg("-xf").arg(archive).arg("-C").arg(folder);
+    command
+        .arg("-xf")
+        .arg(archive)
+        .arg("-C")
+        .arg(folder)
+        .args(files);
     output(&mut command).map(drop)
 }
 
@@ -886,6 +960,18 @@ mod tests {
             "zellij-x86_64-pc-windows-msvc.zip",
         ];
         assert_eq!(chosen("zellij", &zellij).as_deref(), Some(zellij[2]));
+        let electron = [
+            "chromedriver-v45.8.2-win32-x64.zip",
+            "electron-v45.8.2-win32-arm64.zip",
+            "electron-v45.8.2-win32-x64-symbols.zip",
+            "electron-v45.8.2-win32-x64-toolchain-profile.zip",
+            "electron-v45.8.2-win32-x64.zip",
+            "ffmpeg-v45.8.2-win32-x64.zip",
+        ];
+        assert_eq!(
+            chosen("swiftshader", &electron).as_deref(),
+            Some(electron[4])
+        );
         let argus = ["Argus_0.9.2_x64-setup.exe", "Argus_0.9.2_x64.exe"];
         assert_eq!(chosen("argus", &argus).as_deref(), Some(argus[1]));
     }

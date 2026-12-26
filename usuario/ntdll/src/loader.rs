@@ -480,7 +480,13 @@ fn load(name: &[u16], pending: &mut Vec<&'static Module>) -> Result<&'static Mod
             candidates.push([folder, &name].concat());
         }
         let system: Vec<u16> = r"C:\Windows\System32\".encode_utf16().collect();
-        candidates.push([system, name].concat());
+        candidates.push([&system[..], &name].concat());
+        // Al final, las carpetas del `PATH`, como en Windows.
+        let folders = path::search_path();
+        let folders = folders.split(|&c| c == b';' as u16);
+        for folder in folders.filter(|folder| !folder.is_empty()) {
+            candidates.push([folder, &[b'\\' as u16], &name].concat());
+        }
     }
 
     for candidate in candidates {

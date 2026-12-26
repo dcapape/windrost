@@ -11,6 +11,7 @@ Todo lo ajeno que usa mi-os. Este archivo lo genera `cargo xtask componentes`: n
 |---|---|---|---|
 | [rust](https://github.com/rust-lang/rust) | 1.101.0 | MIT OR Apache-2.0 | compilador y bibliotecas `core` y `alloc` |
 | [limine](https://github.com/limine-bootloader/limine) | 12.12.0 | BSD-2-Clause | cargador de arranque, dentro de la ISO |
+| [swiftshader](https://github.com/electron/electron) | 45.8.2 | Apache-2.0 | Vulkan dibujado por la CPU, para las pruebas: es el que lleva dentro esa versión de Electron, y en mi-os lo instala el gestor |
 
 ## Fuentes
 
@@ -21,10 +22,11 @@ Todo lo ajeno que usa mi-os. Este archivo lo genera `cargo xtask componentes`: n
 
 ## Bibliotecas elegidas
 
-`fontdue` dibuja las letras: al compilar, las de la consola, y dentro de `gdi32.dll`, las de las ventanas. `puressh` trae `scp.exe`. Las demás solo las usa `gestor.exe`.
+`fontdue` dibuja las letras: al compilar, las de la consola, y dentro de `gdi32.dll`, las de las ventanas. `puressh` trae `scp.exe`, `ash` solo la usa `vulkan.exe`, y las demás, `gestor.exe`.
 
 | Nombre | Versión | Licencia | Para qué |
 |---|---|---|---|
+| [ash](https://github.com/ash-rs/ash) | 0.38.0+1.3.281 | MIT OR Apache-2.0 | llamar a Vulkan desde `vulkan.exe`, el programa de prueba |
 | [fontdue](https://github.com/mooman219/fontdue) | 0.9.5 | MIT OR Apache-2.0 OR Zlib | dibujar las letras de las fuentes |
 | [getrandom](https://github.com/rust-random/getrandom) | 0.4.4 | MIT OR Apache-2.0 | punto de entrada de los números aleatorios, que da la CPU |
 | [miniz_oxide](https://github.com/Frommi/miniz_oxide/tree/master/miniz_oxide) | 0.9.1 | MIT OR Zlib OR Apache-2.0 | descomprimir los ZIP |
@@ -179,4 +181,5 @@ No van dentro de mi-os. `gestor instalar` baja la última versión del repositor
 | [argus](https://github.com/Ray-lea/Argus) | AGPL-3.0-or-later | administrador de tareas |
 | [taskman](https://github.com/aufkrawall/taskman) | MIT | administrador de tareas; dibuja por CPU con TASKMAN_RENDERER=cpu |
 | [lapce](https://github.com/lapce/lapce) | Apache-2.0 | editor de código |
+| [swiftshader](https://github.com/electron/electron) | Apache-2.0 | Vulkan dibujado por la CPU, de Google; viene dentro de Electron |
 | [servo](https://github.com/servo/servo) | MPL-2.0 | motor web |

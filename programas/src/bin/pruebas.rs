@@ -53,6 +53,23 @@ unsafe extern "system" {
     fn GetFileInformationByHandle(handle: u64, information: *mut [u32; 13]) -> i32;
     fn GetFileSize(handle: u64, high: *mut u32) -> u32;
     fn GetFileSizeEx(handle: u64, size: *mut i64) -> i32;
+    fn GetDateFormatW(
+        l: u32,
+        f: u32,
+        t: *const [u16; 8],
+        p: *const u16,
+        b: *mut u16,
+        n: i32,
+    ) -> i32;
+    fn GetTimeFormatW(
+        l: u32,
+        f: u32,
+        t: *const [u16; 8],
+        p: *const u16,
+        b: *mut u16,
+        n: i32,
+    ) -> i32;
+    fn HeapQueryInformation(h: u64, c: u32, b: *mut u32, n: usize, r: *mut usize) -> i32;
     fn GetFileTime(handle: u64, created: *mut i64, accessed: *mut i64, written: *mut i64) -> i32;
     fn GetFinalPathNameByHandleW(handle: u64, buffer: *mut u16, size: u32, flags: u32) -> u32;
     fn GetFileType(handle: u64) -> u32;
@@ -737,6 +754,77 @@ unsafe fn modules() {
     }
 }
 
+const ENGLISH: u32 = 0x409;
+
+fn say_wide(text: &[u16]) {
+    use core::fmt::Write;
+    let end = text.iter().position(|&unit| unit == 0).unwrap_or(0);
+    for c in char::decode_utf16(text[..end].iter().copied()) {
+        let _ = write!(programas::Output, "{}", c.unwrap_or('?'));
+    }
+    say!("");
+}
+
+unsafe fn formats() {
+    unsafe {
+        say!("-- Fechas y horas escritas");
+        let none = ptr::null();
+        let mut text = [0u16; 80];
+        let to = text.as_mut_ptr();
+        // El día de la semana está mal a propósito.
+        let date = [2024, 2, 1, 29, 0, 5, 9, 0];
+        let night = [2024, 2, 1, 29, 23, 45, 6, 0];
+        let long = w("dddd d 'de' MMMM, ddd dd MMM MM y yy yyyy 'l''a'");
+        let clock = w("h hh H HH m mm s ss t tt 'h'");
+        for (flags, picture) in [(1, none), (2, none), (0, long.ptr())] {
+            show!(
+                "fecha",
+                GetDateFormatW(ENGLISH, flags, &date, picture, to, 80)
+            );
+            say_wide(&text);
+        }
+        for (flags, picture) in [
+            (0, none),
+            (1, none),
+            (2, none),
+            (4, none),
+            (8, none),
+            (0, clock.ptr()),
+        ] {
+            for time in [&date, &night] {
+                show!(
+                    "hora",
+                    GetTimeFormatW(ENGLISH, flags, time, picture, to, 80)
+                );
+                say_wide(&text);
+            }
+        }
+        show!("medir", GetDateFormatW(ENGLISH, 0, &date, none, to, 0));
+        show!("no cabe", GetDateFormatW(ENGLISH, 0, &date, none, to, 5));
+        let wrong = [2023, 2, 0, 29, 24, 0, 0, 0];
+        show!(
+            "no existe",
+            GetDateFormatW(ENGLISH, 0, &wrong, none, to, 80)
+        );
+        show!(
+            "no existe",
+            GetTimeFormatW(ENGLISH, 0, &wrong, none, to, 80)
+        );
+
+        let (mut kind, mut needed) = (0, 0);
+        let heap = GetProcessHeap();
+        show!(
+            "montón",
+            HeapQueryInformation(heap, 0, &mut kind, 4, &mut needed)
+        );
+        say!("{kind} {needed}");
+        show!(
+            "no cabe",
+            HeapQueryInformation(heap, 0, &mut kind, 2, &mut needed)
+        );
+    }
+}
+
 unsafe fn times() {
     unsafe {
         say!("-- Tiempo");
@@ -828,6 +916,7 @@ extern "system" fn inicio() -> u32 {
                 heap_and_memory();
                 modules();
                 times();
+                formats();
                 let mut data = [0; 4];
                 say!(
                     "entrada vacía: {:?}",

@@ -43,7 +43,7 @@ const EXAMPLES: &str = "ejemplos";
 /// También es corriente, pero una de sus bibliotecas necesita `dlltool`.
 const SCP: &str = "scp";
 /// Nombre y carpeta de destino, dentro de `C:\\`.
-const PROGRAMS: [(&str, &str); 32] = [
+const PROGRAMS: [(&str, &str); 33] = [
     ("ntdll.dll", "Windows\\System32\\"),
     ("kernel32.dll", "Windows\\System32\\"),
     ("msvcrt.dll", "Windows\\System32\\"),
@@ -76,6 +76,7 @@ const PROGRAMS: [(&str, &str); 32] = [
     ("letras.exe", ""),
     ("puertos.exe", ""),
     ("sockets.exe", ""),
+    ("vulkan.exe", ""),
 ];
 
 /// Lo que abre el núcleo al encender si está instalado y no se le pide otra cosa.
@@ -114,6 +115,10 @@ const COMPARED: [&str; 21] = [
 const SERVER: &str = "<servidor>";
 /// Con la que VirtualBox lleva a este Windows.
 const HOST_FROM_VM: &str = "10.0.2.2";
+
+/// La única prueba con SwiftShader, que ocupa 5 MB y no va dentro de mi-os.
+const VULKAN: &str = "vulkan";
+const VULKAN_COMPARED: [&str; 1] = ["vulkan.exe comparar"];
 
 /// Nombre de la máquina virtual. Cada copia de trabajo de git (`git worktree`) usa
 /// las suyas, para no apagar las de otra.
@@ -475,7 +480,7 @@ struct Scenario<'a> {
     expected: &'static [&'static str],
 }
 
-const SCENARIOS: [Scenario<'static>; 17] = [
+const SCENARIOS: [Scenario<'static>; 18] = [
     Scenario {
         name: "normal",
         firmware: Firmware::Bios,
@@ -610,6 +615,21 @@ const SCENARIOS: [Scenario<'static>; 17] = [
             "[código de salida: 0x0]",
             PROGRAMS_DONE,
         ],
+    },
+    Scenario {
+        name: VULKAN,
+        firmware: Firmware::Bios,
+        command_line: r"ejecutar=C:\vulkan.exe comparar <nul;C:\vulkan.exe",
+        disk: true,
+        network: false,
+        keys: &[
+            (
+                "en pantalla: 400x300",
+                "<foto vulkan-ventana><ir 300,65><doble>",
+            ),
+            ("en pantalla: 1024x", "<foto vulkan-maximizada><alt+f4>"),
+        ],
+        expected: &["triángulo dibujado", "ventana cerrada", PROGRAMS_DONE],
     },
     Scenario {
         name: "bios-nucleo",
@@ -816,6 +836,13 @@ fn test_scenario(scenario: &Scenario, build: &Build, folder: &Path) -> Result {
         return test_compared(scenario, build, folder);
     }
     let mut build = build.clone();
+    if scenario.name == VULKAN {
+        build.files.push(Installed {
+            // Donde la deja el gestor.
+            destination: r"C:\Apps\bin\vulkan-1.dll".into(),
+            data: read(&components::swiftshader())?,
+        });
+    }
     if scenario.name == STARTUP {
         build.files.push(Installed {
             destination: SHELL.into(),
@@ -829,7 +856,16 @@ fn test_scenario(scenario: &Scenario, build: &Build, folder: &Path) -> Result {
         TEST_MEMORY_MEGABYTES,
         None,
         |vm| wait_output(vm, scenario),
-    )
+    )?;
+    if scenario.name == VULKAN {
+        // Windows puede tener su propio Vulkan, pero prefiere el que esté junto al programa.
+        fs::copy(
+            components::swiftshader(),
+            programs_dir().join("vulkan-1.dll"),
+        )?;
+        compare_with_windows(scenario, folder, &VULKAN_COMPARED, None)?;
+    }
+    Ok(())
 }
 
 /// Ejecuta `COMPARED` en mi-os y después aquí.
@@ -844,9 +880,7 @@ fn test_compared(scenario: &Scenario, build: &Build, folder: &Path) -> Result {
     run_temporary(scenario, build, folder, TEST_MEMORY_MEGABYTES, None, |vm| {
         wait_output(vm, scenario)
     })?;
-    let bytes = read(&folder.join(format!("{}.log", scenario.name)))?;
-    let log = String::from_utf8_lossy(&bytes);
-    compare_with_windows(&log, &folder.join("windows"), &server)
+    compare_with_windows(scenario, folder, &COMPARED, Some(&server))
 }
 
 /// Arranca en una máquina temporal, que se borra al acabar. `watch` espera el
@@ -923,21 +957,32 @@ fn run_temporary(
 
 /// Ejecuta en este Windows los mismos programas y compara lo que escriben y el
 /// código con el que terminan.
-fn compare_with_windows(log: &str, folder: &Path, server: &LocalServer) -> Result {
+fn compare_with_windows(
+    scenario: &Scenario,
+    folder: &Path,
+    lines: &[&str],
+    server: Option<&LocalServer>,
+) -> Result {
+    let bytes = read(&folder.join(format!("{}.log", scenario.name)))?;
+    let log = String::from_utf8_lossy(&bytes).replace('\r', "");
+    let folder = &folder.join("windows");
+    let fill = |line: &str, address| match server {
+        Some(server) => server.fill(line, address),
+        None => line.to_owned(),
+    };
     fs::create_dir_all(folder)?;
     let mut differences = String::new();
-    for line in COMPARED {
+    for line in lines {
         let (name, arguments) = line.split_once(' ').unwrap_or((line, ""));
         let output = Command::new(programs_dir().join(name))
-            .raw_arg(server.fill(arguments, "127.0.0.1"))
+            .raw_arg(fill(arguments, "127.0.0.1"))
             .current_dir(folder)
             .stdin(Stdio::null())
             .output()?;
         let expected = String::from_utf8_lossy(&output.stdout).replace('\r', "");
         let code = output.status.code().unwrap_or_default() as u32;
 
-        let log = log.replace('\r', "");
-        let start = format!("> C:\\{} <nul\n", server.fill(line, HOST_FROM_VM));
+        let start = format!("> C:\\{} <nul\n", fill(line, HOST_FROM_VM));
         let result = log
             .split_once(&start)
             .and_then(|(_, rest)| rest.split_once("[código de salida: "))
