@@ -3,6 +3,7 @@
 extern crate alloc;
 
 mod apps;
+mod benchmark;
 mod components;
 mod iso;
 mod vbox;
@@ -208,7 +209,8 @@ Uso: cargo xtask <orden>
   componentes [orden]
                 inventario de lo ajeno: listarlo, ver novedades y actualizarlo
   apps [nombre] prueba dentro de mi-os las apps que instala el gestor
-  test [nombre] ejecuta las pruebas en máquinas virtuales temporales";
+  test [nombre] ejecuta las pruebas en máquinas virtuales temporales
+  medir [veces] mide lo rápido que va mi-os en una máquina temporal";
 
 fn main() -> ExitCode {
     let args: Vec<String> = std::env::args().skip(1).collect();
@@ -219,6 +221,7 @@ fn main() -> ExitCode {
         ["run", ref program @ ..] => run(Firmware::Bios, program),
         ["test", ref names @ ..] => test(names),
         ["apps", ref names @ ..] => apps::run(names),
+        ["medir", ref arguments @ ..] => benchmark::run(arguments),
         ["componentes", ref arguments @ ..] => components::run(arguments),
         ["gestor", ref arguments @ ..] => run_installed(MANAGER, arguments),
         // Así llama rustc a `dlltool` (ver `build_programs`).
@@ -543,7 +546,7 @@ struct Scenario<'a> {
     expected: &'static [&'static str],
 }
 
-const SCENARIOS: [Scenario<'static>; 26] = [
+const SCENARIOS: [Scenario<'static>; 27] = [
     Scenario {
         name: "normal",
         firmware: Firmware::Bios,
@@ -919,7 +922,7 @@ const SCENARIOS: [Scenario<'static>; 26] = [
         disk: true,
         network: false,
         keys: &[],
-        expected: &["[ok] pruebas completadas"],
+        expected: &["Disco: con DMA", "[ok] pruebas completadas"],
     },
     Scenario {
         name: "efi-nucleo",
@@ -946,7 +949,16 @@ const SCENARIOS: [Scenario<'static>; 26] = [
         disk: true,
         network: false,
         keys: &[],
-        expected: &["[ok] pruebas completadas"],
+        expected: &["Disco: con DMA", "[ok] pruebas completadas"],
+    },
+    Scenario {
+        name: "sin-dma",
+        firmware: Firmware::Bios,
+        command_line: "prueba=disco-sin-dma",
+        disk: true,
+        network: false,
+        keys: &[],
+        expected: &["Disco: sin DMA", "[ok] pruebas completadas"],
     },
     Scenario {
         name: POWER_CUTS[0],
@@ -1361,6 +1373,9 @@ fn wait_output(vm: &Vm, scenario: &Scenario) -> Result {
     let expected = scenario.expected;
     let timeout = if scenario.network {
         NETWORK_TIMEOUT
+    } else if scenario.name == benchmark::NAME {
+        // Aquí lo lento no es un fallo.
+        5 * BOOT_TIMEOUT
     } else if SHUTDOWN.contains(&scenario.name) {
         // Arranca tres veces.
         3 * BOOT_TIMEOUT

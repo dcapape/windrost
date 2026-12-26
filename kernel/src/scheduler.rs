@@ -8,6 +8,7 @@ use crate::arch::cpu::FpuState;
 use crate::arch::interrupts::{self, TrapFrame};
 use crate::arch::{self, cpu, gdt};
 use crate::console;
+use crate::fs;
 use crate::memory::{OutOfMemory, paging};
 use crate::process::{self, Process, UserThread};
 use crate::stack::KernelStack;
@@ -221,12 +222,24 @@ pub fn init() -> Result<(), OutOfMemory> {
         Box::new(|| {
             loop {
                 reap();
+                wait_for_disk();
                 // SAFETY: este hilo no tiene ningún cerrojo.
                 unsafe { cpu::wait_for_interrupt() };
             }
         }),
     )?;
     Ok(())
+}
+
+/// Una petición pequeña al disco dura menos de lo que tarda en despertar una CPU dormida,
+/// sobre todo si es virtual. Cuando hay una en marcha, y nada más que hacer, se le da un
+/// momento antes de dormir. La interrupción quita la CPU a este hilo.
+fn wait_for_disk() {
+    const PATIENCE: i64 = 1000; // 100 µs
+    let start = time::uptime();
+    while fs::is_busy() && time::uptime() - start < PATIENCE {
+        core::hint::spin_loop();
+    }
 }
 
 /// Crea un hilo. Si tiene más prioridad que el actual, empieza de inmediato.

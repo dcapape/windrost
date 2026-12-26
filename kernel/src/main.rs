@@ -4,6 +4,7 @@
 extern crate alloc;
 
 mod arch;
+mod benchmark;
 mod console;
 mod desktop;
 mod exception;

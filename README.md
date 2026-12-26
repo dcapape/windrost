@@ -11,6 +11,7 @@ cargo xtask run --efi                    # lo mismo con firmware UEFI
 cargo xtask run C:\ruta\programa.exe a b  # copia ese programa a C:\Pruebas y lo ejecuta
 cargo xtask test                         # todas las pruebas, en máquinas temporales
 cargo xtask test comparar bios-disco     # solo algunas
+cargo xtask medir                        # mide el disco, el cálculo y la apertura de programas
 cargo xtask build                        # solo genera target/mi-os.iso
 cargo xtask gestor instalar ripgrep      # arranca mi-os y ejecuta en ella el gestor
 cargo xtask componentes                  # inventario de lo ajeno (ver más abajo)
@@ -324,7 +325,9 @@ Sin las herramientas de C++ de Visual Studio, Rust necesita el entorno GNU:
 - Las pruebas `red` y `gestor` necesitan Internet.
 - `\Device\Afd` solo admite esperar por un socket en cada petición, que es como lo usa
   `mio`.
-- El disco se usa sin DMA ni interrupciones, aunque mueve muchos sectores por espera.
+- El disco atiende una sola petición cada vez. Usa DMA e interrupciones; si el controlador
+  no lo admite o falla, pasa a mover los datos con la CPU, que mientras tanto no hace nada
+  más.
 - No hay zonas horarias ni permisos de usuario.
 - Ventanas:
   - Solo hay dos tipos de letra, cada uno con su negrita: los nombres de ancho fijo dan

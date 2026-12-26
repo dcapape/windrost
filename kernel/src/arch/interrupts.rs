@@ -6,7 +6,7 @@
 
 use super::{apic, cpu, gdt, pic};
 use crate::memory::user::{AddressSpace, Touch};
-use crate::{console, exception, input, println, scheduler, stack};
+use crate::{console, exception, fs, input, println, scheduler, stack};
 use comun::nt::{ExceptionRecord, Status};
 use core::arch::{asm, naked_asm};
 use core::mem::size_of;
@@ -213,7 +213,10 @@ extern "C" fn dispatch(frame: *mut TrapFrame) -> *mut TrapFrame {
         }
         YIELD => scheduler::switch(frame),
         vector @ pic::FIRST..=pic::LAST => {
-            input::poll();
+            match vector {
+                pic::DISK => fs::interrupt(),
+                _ => input::poll(),
+            }
             pic::end_of_interrupt(vector);
             scheduler::switch(frame)
         }
