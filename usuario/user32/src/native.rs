@@ -78,6 +78,7 @@ unsafe extern "system" {
     pub fn SetBkColor(context: u64, color: u32) -> u32;
     pub fn SetBkMode(context: u64, mode: i32) -> i32;
     pub fn SetTextAlign(context: u64, align: u32) -> u32;
+    pub fn TextOutW(context: u64, x: i32, y: i32, text: *const u16, count: i32) -> i32;
     pub fn ExtTextOutW(
         context: u64,
         x: i32,
@@ -254,6 +255,8 @@ pub mod key {
     pub const CONTROL: u64 = 0x11;
     pub const ESCAPE: u64 = 0x1B;
     pub const SPACE: u64 = 0x20;
+    pub const INSERT: u64 = 0x2D;
+    pub const DELETE: u64 = 0x2E;
     pub const PAGE_UP: u64 = 0x21;
     pub const PAGE_DOWN: u64 = 0x22;
     pub const END: u64 = 0x23;

@@ -432,6 +432,17 @@ fn change_caret(change: impl FnOnce(&mut Caret)) -> Bool {
     TRUE
 }
 
+/// Quita el cursor de una ventana mientras se dibuja, y lo vuelve a poner.
+pub fn cover_caret(window: u64, covered: bool) {
+    let is_here = CARET
+        .lock()
+        .as_ref()
+        .is_some_and(|caret| caret.window == window);
+    if is_here {
+        change_caret(|caret| caret.hidden += if covered { 1 } else { -1 });
+    }
+}
+
 #[unsafe(no_mangle)]
 pub extern "system" fn DestroyCaret() -> Bool {
     let done = change_caret(|caret| caret.hidden = 1);

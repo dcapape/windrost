@@ -225,3 +225,43 @@ pub extern "system" fn AddClipboardFormatListener(_: u64) -> Bool {
 pub extern "system" fn RemoveClipboardFormatListener(_: u64) -> Bool {
     FALSE
 }
+
+/// Texto que hay, para un control.
+pub fn text(window: u64) -> Option<Vec<u16>> {
+    if OpenClipboard(window) == FALSE {
+        return None;
+    }
+    let block = GetClipboardData(UNICODE_TEXT);
+    let text = (block != 0).then(|| unsafe {
+        // SAFETY: el bloque es de este programa y no cambia mientras está abierto.
+        let data = GlobalLock(block) as *const u16;
+        let all = core::slice::from_raw_parts(data, GlobalSize(block) / 2);
+        let text = all.split(|&unit| unit == 0).next().unwrap_or(&[]).to_vec();
+        GlobalUnlock(block);
+        text
+    });
+    CloseClipboard();
+    text
+}
+
+/// Cambia lo que hay por un texto.
+pub fn put_text(window: u64, text: &[u16]) -> bool {
+    const MOVABLE: u32 = 2;
+    if OpenClipboard(window) == FALSE {
+        return false;
+    }
+    EmptyClipboard();
+    // SAFETY: el bloque tiene sitio para el texto y su nulo.
+    let done = unsafe {
+        let block = GlobalAlloc(MOVABLE, (text.len() + 1) * 2);
+        let target = GlobalLock(block) as *mut u16;
+        if !target.is_null() {
+            target.copy_from_nonoverlapping(text.as_ptr(), text.len());
+            *target.add(text.len()) = 0;
+            GlobalUnlock(block);
+        }
+        SetClipboardData(UNICODE_TEXT, block) != 0
+    };
+    CloseClipboard();
+    done
+}

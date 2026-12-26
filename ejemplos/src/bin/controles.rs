@@ -322,6 +322,7 @@ fn main() {
             dialogs();
             lists();
             combos();
+            edits();
         } else {
             interactive();
         }
@@ -1720,6 +1721,425 @@ unsafe fn combos() {
     }
 }
 
+// Cuadros de texto.
+
+const MULTILINE: u32 = 0x4;
+const AUTO_VERTICAL: u32 = 0x40;
+const AUTO_HORIZONTAL: u32 = 0x80;
+
+/// Texto y selección de un cuadro.
+unsafe fn edit_state(edit: Handle) {
+    unsafe {
+        let mut text = [0u16; 200];
+        let count = GetWindowTextW(edit, text.as_mut_ptr(), 200);
+        let (mut start, mut end) = (0u32, 0u32);
+        send(edit, 0xB0, &raw mut start as i64, &raw mut end as i64);
+        println!(
+            "  {:?} {start}..{end} cambiado {} deshacer {}",
+            String::from_utf16_lossy(&text[..count as usize]),
+            send(edit, 0xB8, 0, 0),
+            send(edit, 0xC6, 0, 0)
+        );
+    }
+}
+
+/// Hace algo con un cuadro y dice cómo queda.
+unsafe fn edit_do(edit: Handle, what: &str, message: u32, w: i64, l: i64) {
+    unsafe {
+        println!("{what}: {}", send(edit, message, w, l));
+        edit_state(edit);
+    }
+}
+
+unsafe fn type_text(edit: Handle, text: &str) {
+    for unit in text.encode_utf16() {
+        unsafe { send(edit, 0x102, unit as i64, 0) };
+    }
+    println!("escribir {text:?}");
+    unsafe { edit_state(edit) };
+}
+
+unsafe fn combos_with_text(parent: Handle) {
+    unsafe {
+        for kind in [2, 1] {
+            println!("desplegable con texto {kind}");
+            let style = kind | VERTICAL_SCROLL | 0x40;
+            let combo = create_in(parent, "ComboBox", style, [10, 10, 120, 100], 14);
+            for at in 0..9 {
+                send_text(combo, 0x143, 0, &format!("elemento {at}"));
+            }
+            let mut info = ComboInfo {
+                size: size_of::<ComboInfo>() as u32,
+                ..ComboInfo::default()
+            };
+            GetComboBoxInfo(combo, &mut info);
+            let edit = info.text;
+            println!("{:?} {:?} {:#x}", info.item, info.button, info.state);
+            println!("{:?} {:?}", place_in(combo, parent), place_in(edit, combo));
+            println!(
+                "{:#x} {}",
+                send(combo, 0x87, 0, 0),
+                GetWindowLongPtrW(edit, -12)
+            );
+            // Lo elegido, el texto, si está abierta y la selección del texto.
+            let show = |what: &str| {
+                let mut text = [0u16; 40];
+                let count = GetWindowTextW(combo, text.as_mut_ptr(), 40);
+                println!(
+                    "{what}: {} {:?} {} {:#x}",
+                    send(combo, 0x147, 0, 0),
+                    String::from_utf16_lossy(&text[..count as usize]),
+                    send(combo, 0x157, 0, 0),
+                    send(combo, 0x140, 0, 0)
+                );
+            };
+            for (message, w, l) in [
+                (0x14E, 2, 0),
+                (0x142, 0, point(1, 3)),
+                (0x142, 0, point(0, -1)),
+                (0x141, 20, 0),
+                (0x14E, -1, 0),
+            ] {
+                println!("{message:#x} {w}: {}", send(combo, message, w, l));
+                show("queda");
+            }
+            SetFocus(combo);
+            println!("{}", GetFocus() == edit);
+            for letter in "el".chars() {
+                send(edit, 0x102, letter as i64, 0);
+            }
+            show("escrito");
+            for key in [0x28, 0x28, 0x26, 0x23] {
+                send(edit, KEY_DOWN, key, 0);
+                show(&format!("{key:#x}"));
+            }
+            println!("{}", send_text(combo, 0x0C, 0, "elemento 5"));
+            show("texto");
+            println!("{}", send_text(combo, 0x14D, -1, "elemento 7"));
+            show("buscado");
+            println!("{}", send(combo, 0x144, 7, 0));
+            show("borrado");
+            println!("{}", send(combo, 0x14B, 0, 0));
+            show("vacío");
+            SetFocus(0);
+            DestroyWindow(combo);
+        }
+    }
+}
+
+unsafe fn edits() {
+    unsafe {
+        println!("cuadros de texto");
+        let parent = create("madre", "", POPUP, [-4000, -3000, 400, 300], 0, 0);
+        LOGGING.set(true);
+        let edit = create_in(
+            parent,
+            "Edit",
+            BORDER | AUTO_HORIZONTAL,
+            [10, 10, 120, 23],
+            8,
+        );
+        println!(
+            "{:#x} {:#x}",
+            send(edit, 0x87, 0, 0),
+            send(edit, 0xD5, 0, 0)
+        );
+        edit_state(edit);
+        SetFocus(edit);
+        type_text(edit, "hola qué tal");
+        for (what, message, w, l) in [
+            ("deshacer", 0xC7, 0, 0),
+            ("deshacer", 0xC7, 0, 0),
+            ("elegir", 0xB1, 5, 8),
+            ("todo", 0xB1, 0, -1),
+            ("nada", 0xB1, -1, 0),
+            ("al revés", 0xB1, 8, 5),
+            ("de más", 0xB1, 9, 500),
+            ("sin cambios", 0xB9, 0, 0),
+            ("olvidar", 0xCD, 0, 0),
+            ("deshacer", 0xC7, 0, 0),
+            ("límite", 0xD5, 0, 0),
+            ("elegir", 0xB1, 5, 8),
+            ("borrar", 0x303, 0, 0),
+            ("deshacer", 0x304, 0, 0),
+        ] {
+            edit_do(edit, what, message, w, l);
+        }
+        for (undo, text) in [(1, "nuevo"), (0, ""), (0, "x\r\ny"), (1, "z")] {
+            println!("cambiar {}", send_text(edit, 0xC2, undo, text));
+            edit_state(edit);
+        }
+        println!(
+            "texto {}",
+            send_text(edit, 0x0C, 0, "uno dos  tres, cuatro")
+        );
+        edit_state(edit);
+        println!("teclas de un cuadro");
+        send(edit, 0xB1, 6, 6);
+        for key in [
+            0x25, 0x27, 0x26, 0x28, 0x24, 0x23, 0x25, 0x2E, 0x2E, 0x24, 0x2E, 0x21, 0x22,
+        ] {
+            edit_do(edit, &format!("{key:#x}"), KEY_DOWN, key, 0);
+        }
+        send(edit, 0xB1, 4, 7);
+        edit_do(edit, "izquierda", KEY_DOWN, 0x25, 0);
+        send(edit, 0xB1, 4, 7);
+        edit_do(edit, "derecha", KEY_DOWN, 0x27, 0);
+        send(edit, 0xB1, 4, 7);
+        type_text(edit, "D");
+        type_text(edit, "\u{8}\u{8}");
+        type_text(edit, "\r\t\u{1b}");
+        println!("límites");
+        edit_do(edit, "límite", 0xC5, 6, 0);
+        println!("{}", send(edit, 0xD5, 0, 0));
+        send_text(edit, 0x0C, 0, "12345");
+        send(edit, 0xB1, 5, 5);
+        type_text(edit, "678");
+        println!("{}", send_text(edit, 0xC2, 1, "abc"));
+        send_text(edit, 0x0C, 0, "1234");
+        send(edit, 0xB1, 4, 4);
+        println!("{}", send_text(edit, 0xC2, 1, "abc"));
+        edit_state(edit);
+        edit_do(edit, "sin límite", 0xC5, 0, 0);
+        println!("{}", send(edit, 0xD5, 0, 0));
+        println!("de una línea");
+        for (message, w, l) in [
+            (0xBA, 0, 0),
+            (0xBB, 0, 0),
+            (0xBB, 1, 0),
+            (0xBB, -1, 0),
+            (0xC1, 0, 0),
+            (0xC1, -1, 0),
+            (0xC9, 2, 0),
+            (0xCE, 0, 0),
+            (0xB6, 0, 1),
+            (0xB5, 0, 0),
+            (0xB7, 0, 0),
+            (0xD2, 0, 0),
+            (0xC8, 1, 0),
+        ] {
+            println!("  {message:#x} {w} {l}: {:#x}", send(edit, message, w, l));
+        }
+        edit_do(edit, "solo leer", 0xCF, 1, 0);
+        println!("{:#x}", GetWindowLongPtrW(edit, -16) as u32 & 0xFFFF);
+        type_text(edit, "no");
+        println!("{}", send_text(edit, 0xC2, 1, "sí"));
+        edit_state(edit);
+        edit_do(edit, "suprimir", KEY_DOWN, 0x2E, 0);
+        SetFocus(0);
+        DestroyWindow(edit);
+
+        println!("tipos de cuadro");
+        for (style, text) in [
+            (0x2000, "a1-2,3"),
+            (0x8, "MaYúñ"),
+            (0x10, "MaYúñ"),
+            (0x20, "clave"),
+            (0x800, "leer"),
+        ] {
+            let edit = create_in(
+                parent,
+                "Edit",
+                style | AUTO_HORIZONTAL,
+                [10, 10, 120, 20],
+                9,
+            );
+            println!("{style:#x} con marcas {}", send(edit, 0xD2, 0, 0) != 0);
+            println!("{}", send_text(edit, 0x0C, 0, text));
+            edit_state(edit);
+            send(edit, 0xB1, 0, 0);
+            type_text(edit, text);
+            println!("{}", send_text(edit, 0xC2, 0, text));
+            edit_state(edit);
+            DestroyWindow(edit);
+        }
+
+        println!("varias líneas");
+        let style = MULTILINE | AUTO_VERTICAL | VERTICAL_SCROLL | BORDER;
+        let edit = create_in(
+            parent,
+            "Edit",
+            style | AUTO_HORIZONTAL,
+            [10, 10, 120, 80],
+            10,
+        );
+        println!(
+            "{:#x} {:#x}",
+            send(edit, 0x87, 0, 0),
+            send(edit, 0xD5, 0, 0)
+        );
+        send_text(
+            edit,
+            0x0C,
+            0,
+            "primera\r\nsegunda línea\r\n\r\ncuarta\r\n5\r\n6\r\n7\r\n8",
+        );
+        edit_state(edit);
+        let lines = |edit: Handle| {
+            let count = send(edit, 0xBA, 0, 0) as i64;
+            println!("  {count} primera {}", send(edit, 0xCE, 0, 0));
+            for line in 0..count {
+                let start = send(edit, 0xBB, line, 0) as i64;
+                let mut text = [0u16; 60];
+                text[0] = 60;
+                let read = send(edit, 0xC4, line, text.as_mut_ptr() as i64);
+                println!(
+                    "  {line}: {start} {} {read} {:?}",
+                    send(edit, 0xC1, start, 0),
+                    String::from_utf16_lossy(&text[..read as usize])
+                );
+            }
+        };
+        lines(edit);
+        for (message, w, l) in [
+            (0xBB, 90, 0),
+            (0xBB, -1, 0),
+            (0xC1, 900, 0),
+            (0xC1, -1, 0),
+            (0xC9, 0, 0),
+            (0xC9, 8, 0),
+            (0xC9, 9, 0),
+            (0xC9, 900, 0),
+            (0xC9, -1, 0),
+        ] {
+            println!("  {message:#x} {w}: {}", send(edit, message, w, l));
+        }
+        SetFocus(edit);
+        send(edit, 0xB1, 12, 12);
+        for key in [
+            0x26, 0x28, 0x28, 0x28, 0x23, 0x26, 0x24, 0x27, 0x25, 0x25, 0x22, 0x21,
+        ] {
+            edit_do(edit, &format!("{key:#x}"), KEY_DOWN, key, 0);
+        }
+        for (message, w, l) in [
+            (0xB6, 0, 2),
+            (0xCE, 0, 0),
+            (0xB6, 0, -9),
+            (0xCE, 0, 0),
+            (0xB6, 0, 90),
+            (0xCE, 0, 0),
+            (0xB5, 0, 0),
+            (0xB5, 1, 0),
+            (0xB5, 2, 0),
+            (0xB5, 3, 0),
+            (0xCE, 0, 0),
+            (0xB6, 0, -9),
+        ] {
+            println!("  {message:#x} {w} {l}: {:#x}", send(edit, message, w, l));
+        }
+        send(edit, 0xB1, 9, 9);
+        type_text(edit, "\r");
+        type_text(edit, "\u{8}");
+        type_text(edit, "\n");
+        send(edit, 0xB1, 8, 8);
+        edit_do(edit, "suprimir", KEY_DOWN, 0x2E, 0);
+        edit_do(edit, "suprimir", KEY_DOWN, 0x2E, 0);
+        edit_do(edit, "deshacer", 0xC7, 0, 0);
+        println!("{}", send_text(edit, 0xC2, 1, "a\r\nb"));
+        lines(edit);
+        send(edit, 0xB1, 3, 12);
+        println!("{}", send(edit, 0xC1, -1, 0));
+        println!("{}", send(edit, 0xBB, -1, 0));
+        SetFocus(0);
+        DestroyWindow(edit);
+
+        println!("con ajuste");
+        let edit = create_in(parent, "Edit", style, [10, 10, 120, 80], 11);
+        send_text(edit, 0x0C, 0, "aaaa bbbb cccc dddd eeee ffff gggg\r\nxx");
+        println!("{}", send(edit, 0xBA, 0, 0) > 2);
+        println!("{}", send(edit, 0xC1, 36, 0) == send(edit, 0xBA, 0, 0) - 1);
+        println!("{}", send(edit, 0xC8, 1, 0));
+        let count = send(edit, 0x0E, 0, 0);
+        println!("{}", count > 38);
+        println!("{}", send(edit, 0xC8, 0, 0));
+        println!("{}", send(edit, 0x0E, 0, 0));
+        DestroyWindow(edit);
+
+        println!("márgenes");
+        for (style, height) in [(0, 23), (0, 18), (MULTILINE, 80)] {
+            let class = wide("Edit");
+            let text = wide("a");
+            let style = 0x5000_0000 | style;
+            let (edge, none) = (0x200, null());
+            let edit = CreateWindowExW(
+                edge,
+                class.as_ptr(),
+                text.as_ptr(),
+                style,
+                0,
+                0,
+                120,
+                height,
+                parent,
+                12,
+                0,
+                none,
+            );
+            send(edit, 0x30, font() as i64, 0);
+            let area = || {
+                let mut area = Rect::default();
+                send(edit, 0xB2, 0, &raw mut area as i64);
+                println!("  {area:?} {:#x}", send(edit, 0xD4, 0, 0));
+            };
+            area();
+            send(edit, 0xD3, 3, 5 | 7 << 16);
+            area();
+            let new = Rect {
+                left: 10,
+                top: 5,
+                right: 90,
+                bottom: 60,
+            };
+            send(edit, 0xB3, 0, &raw const new as i64);
+            area();
+            send(edit, 0xB3, 0, 0);
+            area();
+            DestroyWindow(edit);
+        }
+
+        println!("deshacer por partes");
+        let edit = create_in(parent, "Edit", AUTO_HORIZONTAL, [10, 10, 200, 23], 13);
+        LOGGING.set(false);
+        for (first, last, text) in [
+            // En medio, Windows vuelve al principio y aquí se queda en su sitio.
+            (0, 0, "123"),
+            (3, 3, "12\u{8}"),
+            (3, 3, "12\u{8}\u{8}\u{8}"),
+            (2, 4, "1"),
+            (0, 6, "\u{8}"),
+        ] {
+            send_text(edit, 0x0C, 0, "abcdef");
+            send(edit, 0xB1, first, last);
+            type_text(edit, text);
+            edit_do(edit, "deshacer", 0xC7, 0, 0);
+            edit_do(edit, "deshacer", 0xC7, 0, 0);
+        }
+        println!("ratón");
+        send_text(edit, 0x0C, 0, "uno dos  tres, cuatro");
+        SetFocus(edit);
+        let x = send(edit, 0xD6, 5, 0) & 0xFFFF;
+        for (message, x) in [
+            (0x201, x),
+            (0x200, 2),
+            (0x202, 2),
+            (0x203, x),
+            (0x202, x),
+            (0x201, x),
+            (0x202, x),
+        ] {
+            edit_do(edit, "ratón", message, 1, point(x, 8));
+        }
+        println!("{:#x}", send(edit, 0xD7, 0, point(500, 8)));
+        println!("{:#x}", send(edit, 0xD6, 500, 0));
+        SetFocus(0);
+        DestroyWindow(edit);
+        LOGGING.set(true);
+        combos_with_text(parent);
+        LOGGING.set(false);
+        DestroyWindow(parent);
+    }
+}
+
 // Lo que se ve.
 
 /// Mueve una barra según lo que pide y cuenta dónde queda.
@@ -1752,6 +2172,18 @@ unsafe extern "system" fn visible(window: Handle, message: u32, w: u64, l: u64) 
         match message {
             0x114 | 0x115 if l != 0 => scroll(l, 2, w),
             0x114 | 0x115 => scroll(window, message as i32 & 1, w),
+            COMMAND if [5, 0x300].contains(&(w >> 16 & 0xFFFF)) && w & 0xFFFF >= 10 => {
+                let mut text = [0u16; 200];
+                let count = GetWindowTextW(l as Handle, text.as_mut_ptr(), 200) as usize;
+                let text = String::from_utf16_lossy(&text[..count]);
+                println!("texto {}: {text:?}", w & 0xFFFF);
+            }
+            COMMAND if [5, 0x300].contains(&(w >> 16 & 0xFFFF)) && w & 0xFFFF >= 10 => {
+                let mut text = [0u16; 200];
+                let count = GetWindowTextW(l as Handle, text.as_mut_ptr(), 200) as usize;
+                let text = String::from_utf16_lossy(&text[..count]);
+                println!("texto {}: {text:?}", w & 0xFFFF);
+            }
             COMMAND if w >> 16 & 0xFFFF == 1 && w & 0xFFFF >= 6 => {
                 println!("desplegable {}: {}", w & 0xFFFF, send(l, 0x147, 0, 0));
             }
@@ -1821,6 +2253,39 @@ unsafe fn interactive() {
                 send_text(combo, 0x143, 0, &format!("Opción {number}"));
             }
             send(combo, 0x14E, at as i64, 0);
+        }
+        let edits = [
+            ("Una línea", AUTO_HORIZONTAL, [20, 265, 150, 23]),
+            ("secreto", AUTO_HORIZONTAL | 0x20, [190, 265, 150, 23]),
+            ("Solo leer", AUTO_HORIZONTAL | 0x800, [360, 265, 150, 23]),
+            (
+                "Varias líneas\r\nque se ajustan solas al ancho del cuadro\r\n\tcon tabulador\r\n4\r\n5\r\n6",
+                0x1000 | MULTILINE | VERTICAL_SCROLL,
+                [20, 300, 230, 80],
+            ),
+            (
+                "Desactivado",
+                AUTO_HORIZONTAL | 0x0800_0000,
+                [360, 300, 150, 23],
+            ),
+        ];
+        for (at, (text, style, area)) in edits.into_iter().enumerate() {
+            let edit = create_in(window, "Edit", style | BORDER, area, 10 + at as u64);
+            send_text(edit, 0x0C, 0, text);
+        }
+        for (at, y) in [335, 365].into_iter().enumerate() {
+            let style = 2 | VERTICAL_SCROLL | 0x40 | if at == 1 { 0x0800_0000 } else { 0 };
+            let combo = create_in(
+                window,
+                "ComboBox",
+                style,
+                [360, y, 150, 130],
+                20 + at as u64,
+            );
+            for text in ["Madrid", "Málaga", "Murcia", "Vigo"] {
+                send_text(combo, 0x143, 0, text);
+            }
+            send_text(combo, 0x0C, 0, "Escribible");
         }
         ShowWindow(window, 5);
         UpdateWindow(window);

@@ -6,6 +6,7 @@
 use crate::controls::{
     client, common, control_brush, is_enabled, measuring, notified, notify, paint, to_screen,
 };
+use crate::edit::{self, em, en};
 use crate::graphics::{self, Direction, chevron, draw_text, fill, measure, theme};
 use crate::input::watch_leave;
 use crate::listbox::{self, lb};
@@ -14,8 +15,10 @@ use crate::native::*;
 use crate::notice::{ReleaseCapture, SetCapture, SetFocus};
 use crate::owner::{self, Drawn};
 use crate::paint::invalidate;
+use crate::text::units;
 use crate::window::{
-    self, CreateStruct, CreateWindowExW, DestroyWindow, Position, SetWindowPos, swp, with,
+    self, CreateStruct, CreateWindowExW, DestroyWindow, EnableWindow, Position, SetWindowPos, swp,
+    with,
 };
 use crate::{Bool, FALSE, TRUE, scroll};
 use alloc::collections::BTreeMap;
@@ -45,12 +48,19 @@ mod cb {
 
 /// Estilos.
 mod cbs {
+    /// Los tres tipos: con la lista siempre a la vista, con texto o de solo elegir.
+    pub const SIMPLE: u32 = 1;
+    pub const KIND: u32 = 3;
+    pub const LIST_ONLY: u32 = 3;
     pub const OWNER_FIXED: u32 = 0x10;
     pub const OWNER_VARIABLE: u32 = 0x20;
+    pub const AUTO_HORIZONTAL: u32 = 0x40;
     pub const SORT: u32 = 0x100;
     pub const STRINGS: u32 = 0x200;
     pub const NO_INTEGRAL: u32 = 0x400;
     pub const ALWAYS_BARS: u32 = 0x800;
+    pub const UPPER: u32 = 0x2000;
+    pub const LOWER: u32 = 0x4000;
 }
 
 /// Avisos.
@@ -58,6 +68,8 @@ mod cbn {
     pub const CHANGED: u64 = 1;
     pub const FOCUS: u64 = 3;
     pub const NO_FOCUS: u64 = 4;
+    pub const TEXT_CHANGED: u64 = 5;
+    pub const TEXT_UPDATED: u64 = 6;
     pub const OPENED: u64 = 7;
     pub const CLOSED: u64 = 8;
     pub const ACCEPTED: u64 = 9;
@@ -78,6 +90,10 @@ const MOST_ROWS: usize = 30;
 struct Combo {
     style: u32,
     list: u64,
+    /// Cuadro de texto del campo, o cero si solo se puede elegir.
+    edit: u64,
+    /// El texto lo cambia el control, y no hay que avisar.
+    quiet: bool,
     /// Alto del campo.
     field: i32,
     /// Alto de la lista abierta y ancho mínimo, según el programa.
@@ -109,8 +125,36 @@ impl Combo {
         self.style & (cbs::OWNER_FIXED | cbs::OWNER_VARIABLE) != 0
     }
 
+    /// La lista está siempre debajo.
+    fn is_simple(&self) -> bool {
+        self.style & cbs::KIND == cbs::SIMPLE
+    }
+
+    fn has_edit(&self) -> bool {
+        self.style & cbs::KIND != cbs::LIST_ONLY
+    }
+
+    fn has_strings(&self) -> bool {
+        !self.is_drawn() || self.style & cbs::STRINGS != 0
+    }
+
+    /// Alto con la lista cerrada.
     fn height(&self) -> i32 {
         self.field + 2 * MARGIN
+    }
+
+    /// Dónde van el campo y el botón, que `CBS_SIMPLE` no tiene.
+    fn places(&self, width: i32) -> (Rect, Rect) {
+        let bottom = MARGIN + self.field;
+        if self.is_simple() {
+            let right = (width - MARGIN).max(MARGIN);
+            return (Rect::new(MARGIN, MARGIN, right, bottom), Rect::default());
+        }
+        let left = (width - 2 - BUTTON).max(0);
+        (
+            Rect::new(MARGIN, MARGIN, (left - 1).max(MARGIN), bottom),
+            Rect::new(left, 2, width - 2, self.height() - 2),
+        )
     }
 
     fn chosen(&self) -> i32 {
@@ -118,14 +162,9 @@ impl Combo {
     }
 }
 
-/// Dónde van el campo y el botón.
-fn places(area: &Rect) -> (Rect, Rect) {
-    let left = (area.right - 2 - BUTTON).max(0);
-    let bottom = area.bottom - MARGIN;
-    (
-        Rect::new(MARGIN, MARGIN, (left - 1).max(MARGIN), bottom),
-        Rect::new(left, 2, area.right - 2, area.bottom - 2),
-    )
+/// El `ComboBox` que crea una lista o un cuadro de texto, por el dato que les da.
+pub fn owner(parameter: u64) -> u64 {
+    get(parameter).map_or(0, |_| parameter)
 }
 
 /// Quien dibuja los elementos.
@@ -150,6 +189,98 @@ pub fn changed(window: u64) {
         notify(window, cbn::ACCEPTED);
     }
     notify(window, cbn::CHANGED);
+    show_chosen(window, true);
+}
+
+// El cuadro de texto.
+
+/// Cambia el texto sin avisar al programa.
+fn set_text(window: u64, text: &[u16], select: bool) {
+    let Some(combo) = get(window).filter(|combo| combo.edit != 0) else {
+        return;
+    };
+    let text: Vec<u16> = text.iter().copied().chain([0]).collect();
+    with_combo(window, |combo| combo.quiet = true);
+    send(combo.edit, wm::SET_TEXT, 0, text.as_ptr() as u64);
+    with_combo(window, |combo| combo.quiet = false);
+    if select {
+        send(combo.edit, em::SET_SELECTION, 0, ERROR);
+    }
+}
+
+/// Pone en el cuadro el elemento elegido.
+fn show_chosen(window: u64, select: bool) {
+    if let Some(combo) = get(window).filter(|combo| combo.edit != 0 && combo.has_strings()) {
+        set_text(window, &chosen_text(&combo), select);
+    }
+}
+
+fn edit_text(combo: &Combo) -> Vec<u16> {
+    let length = send(combo.edit, wm::GET_TEXT_LENGTH, 0, 0) as usize;
+    let mut text = alloc::vec![0u16; length + 1];
+    let target = text.as_mut_ptr() as u64;
+    send(combo.edit, wm::GET_TEXT, length as u64 + 1, target);
+    text.truncate(length);
+    text
+}
+
+/// Busca lo que empieza como el texto. Con nulo al final.
+fn find_text(combo: &Combo) -> i32 {
+    let mut text = edit_text(combo);
+    text.push(0);
+    send(combo.list, lb::FIND, ERROR, text.as_ptr() as u64) as i32
+}
+
+/// Aviso del cuadro de texto.
+pub fn edit_told(window: u64, code: u64) {
+    let Some(combo) = get(window) else {
+        return;
+    };
+    match code {
+        en::FOCUS => {
+            invalidate(window, None, true);
+            notify(window, cbn::FOCUS);
+        }
+        en::NO_FOCUS => lose_focus(window),
+        _ if combo.quiet => {}
+        en::UPDATED => notify(window, cbn::TEXT_UPDATED),
+        en::CHANGED => {
+            // Lo escrito ya no es lo elegido; con la lista abierta, señala lo parecido.
+            let found = if combo.dropped { find_text(&combo) } else { -1 };
+            send(combo.list, lb::SET_CURRENT, found as u32 as u64, 0);
+            if found < 0 {
+                listbox::forget(combo.list);
+            }
+            with_combo(window, |combo| combo.before = found);
+            notify(window, cbn::TEXT_CHANGED);
+        }
+        _ => {}
+    }
+}
+
+/// Tecla del cuadro de texto. Devuelve si es cosa de la lista.
+pub fn edit_key(window: u64, key: u64, with_alt: bool) -> bool {
+    match key {
+        key::UP | key::DOWN | key::PAGE_UP | key::PAGE_DOWN | F4 => {
+            press_key(window, key, with_alt)
+        }
+        key::RETURN | key::ESCAPE => is_dropped(window) && press_key(window, key, with_alt),
+        _ => false,
+    }
+}
+
+pub fn is_dropped(window: u64) -> bool {
+    get(window).is_some_and(|combo| combo.dropped)
+}
+
+fn lose_focus(window: u64) {
+    invalidate(window, None, true);
+    match get(window) {
+        Some(combo) if combo.dropped => close(window, false),
+        Some(combo) if !combo.is_simple() => notify(window, cbn::CANCELLED),
+        _ => {}
+    }
+    notify(window, cbn::NO_FOCUS);
 }
 
 // La lista.
@@ -195,16 +326,43 @@ fn arrange(window: u64) {
     let Some(combo) = get(window).filter(|combo| combo.list != 0 && !combo.dropped) else {
         return;
     };
-    let width = client(window).width().max(combo.list_width);
+    let width = client(window).width();
+    if combo.edit != 0 {
+        let (field, _) = combo.places(width);
+        const FLAGS: u32 = swp::NO_ORDER | swp::NO_ACTIVATE;
+        let (x, y) = (field.left, field.top);
+        SetWindowPos(combo.edit, 0, x, y, field.width(), field.height(), FLAGS);
+    }
     let height = list_height(&combo, false);
-    SetWindowPos(combo.list, 0, 0, 0, width, height, QUIET);
+    if combo.is_simple() {
+        const FLAGS: u32 = swp::NO_ORDER | swp::NO_ACTIVATE;
+        SetWindowPos(combo.list, 0, 0, combo.height(), width, height, FLAGS);
+        return;
+    }
+    SetWindowPos(
+        combo.list,
+        0,
+        0,
+        0,
+        width.max(combo.list_width),
+        height,
+        QUIET,
+    );
 }
 
 fn open(window: u64) {
-    let Some(combo) = get(window).filter(|combo| !combo.dropped) else {
+    let Some(combo) = get(window).filter(|combo| !combo.dropped && !combo.is_simple()) else {
         return;
     };
     notify(window, cbn::OPENED);
+    if combo.edit != 0 && combo.has_strings() {
+        // Se abre por lo que hay escrito.
+        let found = find_text(&combo);
+        if found >= 0 {
+            send(combo.list, lb::SET_CURRENT, found as u64, 0);
+            show_chosen(window, true);
+        }
+    }
     let Some(frame) = info(window).map(|info| info.frame) else {
         return;
     };
@@ -306,6 +464,7 @@ pub fn list_mouse(window: u64, list: u64, message: u32, lparam: u64) {
             close(window, true);
             with_combo(window, |combo| combo.before = chosen);
             notify(window, cbn::CHANGED);
+            show_chosen(window, true);
         }
         _ => {}
     }
@@ -316,9 +475,8 @@ pub fn list_mouse(window: u64, list: u64, message: u32, lparam: u64) {
 /// Texto del elemento elegido.
 fn chosen_text(combo: &Combo) -> Vec<u16> {
     let chosen = combo.chosen();
-    let has_strings = !combo.is_drawn() || combo.style & cbs::STRINGS != 0;
     let length = send(combo.list, lb::GET_TEXT_LENGTH, chosen as u32 as u64, 0) as i32;
-    if chosen < 0 || length < 0 || !has_strings {
+    if chosen < 0 || length < 0 || !combo.has_strings() {
         return Vec::new();
     }
     let mut text = alloc::vec![0u16; length as usize + 1];
@@ -332,6 +490,37 @@ fn chosen_text(combo: &Combo) -> Vec<u16> {
     text
 }
 
+/// Alrededor del cuadro de texto: el borde de siempre y la flecha.
+fn draw_edit_frame(context: u64, area: &Rect, combo: &Combo, button: &Rect, enabled: bool) {
+    let whole = Rect::new(0, 0, area.right, combo.height());
+    let focused = state().focus == combo.edit;
+    let back = match enabled {
+        true => graphics::GetSysColor(graphics::WINDOW),
+        false => graphics::GetSysColor(graphics::BUTTON_FACE),
+    };
+    fill(context, area, graphics::GetSysColor(graphics::BUTTON_FACE));
+    fill(context, &whole, back);
+    let line = theme::border(enabled, focused || combo.dropped, combo.hot);
+    graphics::frame(context, &whole, line);
+    if button.is_empty() {
+        return;
+    }
+    let pressed = combo.pressed || combo.dropped;
+    if enabled && (combo.hot || pressed) {
+        let around = Rect::new(button.left, 0, whole.right, whole.bottom);
+        graphics::push_button(context, &around, pressed, true);
+        if !pressed {
+            let inside = Rect::new(around.left + 1, 1, around.right - 1, around.bottom - 1);
+            fill(context, &inside, theme::BUTTON_HOT);
+        }
+    }
+    let arrow = match enabled {
+        true => theme::ARROW,
+        false => theme::ARROW_DISABLED,
+    };
+    chevron(context, button, Direction::Down, arrow);
+}
+
 fn draw(window: u64, context: u64, area: &Rect) {
     const COLOR_EDIT: u32 = 0x0133;
     let Some(combo) = get(window) else {
@@ -340,7 +529,11 @@ fn draw(window: u64, context: u64, area: &Rect) {
     let enabled = is_enabled(window);
     let focused = state().focus == window;
     let pressed = combo.pressed || combo.dropped;
-    let (field, button) = places(area);
+    let (field, button) = combo.places(area.width());
+    if combo.has_edit() {
+        draw_edit_frame(context, area, &combo, &button, enabled);
+        return;
+    }
     if enabled {
         let inside = Rect::new(1, 1, area.right - 1, area.bottom - 1);
         graphics::push_button(context, area, pressed, combo.hot);
@@ -415,7 +608,12 @@ fn create(window: u64) -> bool {
     });
 
     // Los estilos de la lista que corresponden a los del desplegable.
-    let mut style = ws::POPUP | ws::BORDER | 0x1; // LBS_NOTIFY
+    let simple = combo.is_simple();
+    let mut style = ws::BORDER | 0x1; // LBS_NOTIFY
+    style |= match simple {
+        true => style::CHILD | style::VISIBLE,
+        false => ws::POPUP,
+    };
     style |= combo.style & (ws::VERTICAL_SCROLL | ws::HORIZONTAL_SCROLL);
     style |= combo.style & (cbs::OWNER_FIXED | cbs::OWNER_VARIABLE);
     style |= 0x100; // LBS_NOINTEGRALHEIGHT: el alto lo pone el desplegable
@@ -430,24 +628,54 @@ fn create(window: u64) -> bool {
     }
     let class: Vec<u16> = "ComboLBox".encode_utf16().chain([0]).collect();
     let width = client(window).width();
-    // SAFETY: el nombre de la clase es válido durante la llamada.
-    let list = unsafe {
-        CreateWindowExW(
-            style::EX_TOPMOST | style::EX_TOOL | style::EX_NO_ACTIVATE,
-            class.as_ptr() as u64,
-            core::ptr::null(),
-            style,
-            0,
-            0,
-            width,
-            list_height.unwrap_or(0),
-            0,
-            0,
-            0,
-            window,
-        )
+    const LIST_ID: u64 = 1000;
+    const EDIT_ID: u64 = 1001;
+    let ex_style = style::EX_TOPMOST | style::EX_TOOL | style::EX_NO_ACTIVATE;
+    let (ex_style, parent, id) = match simple {
+        true => (0, window, LIST_ID),
+        false => (ex_style, 0, 0),
     };
+    let make =
+        |class: &[u16], style: u32, ex_style: u32, size: (i32, i32), parent: u64, id: u64| {
+            // SAFETY: el nombre de la clase es válido durante la llamada.
+            unsafe {
+                CreateWindowExW(
+                    ex_style,
+                    class.as_ptr() as u64,
+                    core::ptr::null(),
+                    style,
+                    0,
+                    0,
+                    size.0,
+                    size.1,
+                    parent,
+                    id,
+                    0,
+                    window,
+                )
+            }
+        };
+    let size = (width, list_height.unwrap_or(0));
+    let list = make(&class, style, ex_style, size, parent, id);
     with_combo(window, |combo| combo.list = list);
+    if combo.has_edit() {
+        let class: Vec<u16> = "Edit".encode_utf16().chain([0]).collect();
+        let mut style = style::CHILD | style::VISIBLE | 0x100; // ES_NOHIDESEL
+        for (own, other) in [
+            (cbs::AUTO_HORIZONTAL, 0x80),
+            (cbs::UPPER, 0x8),
+            (cbs::LOWER, 0x10),
+        ] {
+            if combo.style & own != 0 {
+                style |= other;
+            }
+        }
+        if !is_enabled(window) {
+            style |= style::DISABLED;
+        }
+        let edit = make(&class, style, 0, (width, field), window, EDIT_ID);
+        with_combo(window, |combo| combo.edit = edit);
+    }
     resize(window);
     list != 0
 }
@@ -458,7 +686,7 @@ fn resize(window: u64) {
     let (Some(combo), Some(info)) = (get(window), info(window)) else {
         return;
     };
-    if info.frame.height() != combo.height() {
+    if !combo.is_simple() && info.frame.height() != combo.height() {
         // Con el alto justo no cambia el de la lista.
         SetWindowPos(window, 0, 0, 0, info.frame.width(), combo.height(), QUIET);
     }
@@ -466,12 +694,14 @@ fn resize(window: u64) {
     invalidate(window, None, true);
 }
 
+const F4: u64 = 0x73;
+
 fn press_key(window: u64, key: u64, with_alt: bool) -> bool {
-    const F4: u64 = 0x73;
     let Some(combo) = get(window) else {
         return false;
     };
     let toggles = match key {
+        _ if combo.is_simple() => false,
         key::UP | key::DOWN if with_alt => true,
         F4 => !with_alt && !combo.extended,
         key::DOWN if combo.extended && !combo.dropped => true,
@@ -526,17 +756,41 @@ fn list_message(message: u32) -> Option<u32> {
 
 fn message(window: u64, combo: &Combo, message: u32, wparam: u64, lparam: u64) -> u64 {
     if let Some(inner) = list_message(message) {
+        let deletes_chosen = combo.chosen() == wparam as i32;
         let answer = send(combo.list, inner, wparam, lparam);
         const DELETE: u32 = 0x144;
         if let cb::SET_CURRENT | cb::SELECT_STRING | cb::RESET | DELETE = message {
             let chosen = combo.chosen();
             with_combo(window, |combo| combo.before = chosen);
             invalidate(window, None, true);
+            let changes_text = match message {
+                DELETE => deletes_chosen,
+                cb::SELECT_STRING => answer as i32 >= 0,
+                _ => chosen >= 0 || wparam as i32 == -1 || message == cb::RESET,
+            };
+            if changes_text {
+                show_chosen(window, message == cb::SELECT_STRING);
+            }
+            if message == cb::SET_CURRENT && chosen >= 0 {
+                send(combo.list, lb::SET_TOP, chosen as u64, 0);
+            }
         }
         return if message == cb::RESET { 1 } else { answer };
     }
     match message {
-        cb::GET_EDIT_SELECTION | cb::LIMIT_TEXT | cb::SET_EDIT_SELECTION => ERROR,
+        cb::GET_EDIT_SELECTION | cb::LIMIT_TEXT | cb::SET_EDIT_SELECTION if combo.edit == 0 => {
+            ERROR
+        }
+        cb::GET_EDIT_SELECTION => send(combo.edit, em::GET_SELECTION, wparam, lparam),
+        cb::SET_EDIT_SELECTION => {
+            let (first, last) = (low(lparam) as i64 as u64, high(lparam) as i64 as u64);
+            send(combo.edit, em::SET_SELECTION, first, last);
+            1
+        }
+        cb::LIMIT_TEXT => {
+            send(combo.edit, em::SET_LIMIT, wparam, 0);
+            1
+        }
         cb::DIRECTORY => ERROR,
         cb::SHOW => {
             match wparam {
@@ -545,7 +799,7 @@ fn message(window: u64, combo: &Combo, message: u32, wparam: u64, lparam: u64) -
             }
             1
         }
-        cb::IS_DROPPED => combo.dropped as u64,
+        cb::IS_DROPPED => (combo.dropped || combo.is_simple()) as u64,
         cb::GET_DROPPED_RECT => {
             let Some(info) = info(window) else {
                 return 0;
@@ -610,6 +864,8 @@ pub unsafe extern "system" fn procedure(
         let combo = Combo {
             style,
             list: 0,
+            edit: 0,
+            quiet: false,
             field: 0,
             list_height: 0,
             list_width: 0,
@@ -657,7 +913,12 @@ pub unsafe extern "system" fn procedure(
         wm::POS_CHANGING => {
             // SAFETY: es la `WINDOWPOS` de `SetWindowPos`.
             let position = unsafe { &mut *(lparam as *mut Position) };
-            if position.flags & swp::NO_SIZE == 0 && combo.field != 0 && position.height != 0 {
+            if position.flags & swp::NO_SIZE != 0 || combo.field == 0 || position.height == 0 {
+                // No cambia de tamaño.
+            } else if combo.is_simple() {
+                let height = (position.height - combo.height()).max(0);
+                with_combo(window, |combo| combo.list_height = height);
+            } else {
                 if position.height > combo.height() {
                     let height = position.height - combo.height();
                     with_combo(window, |combo| combo.list_height = height);
@@ -674,6 +935,9 @@ pub unsafe extern "system" fn procedure(
         wm::SET_FONT => {
             common(window, message, wparam, 0);
             send(combo.list, wm::SET_FONT, wparam, 0);
+            if combo.edit != 0 {
+                send(combo.edit, wm::SET_FONT, wparam, 0);
+            }
             if !combo.is_drawn() {
                 let field = text_height(window) + 2;
                 with_combo(window, |combo| combo.field = field);
@@ -685,6 +949,19 @@ pub unsafe extern "system" fn procedure(
             send(combo.list, message, wparam, lparam);
             invalidate(window, None, true);
             0
+        }
+        wm::GET_TEXT | wm::GET_TEXT_LENGTH | edit::CUT..=edit::UNDO if combo.edit != 0 => {
+            send(combo.edit, message, wparam, lparam)
+        }
+        wm::SET_TEXT if combo.edit != 0 => {
+            // SAFETY: quien manda el mensaje responde del texto.
+            let text = unsafe { units(lparam as *const u16) }.to_vec();
+            set_text(window, &text, false);
+            1
+        }
+        // Los del cuadro y los de la lista son para el programa.
+        wm::CONTROL_COLOR_FIRST..=wm::CONTROL_COLOR_STATIC => {
+            send(notified(window), message, wparam, lparam)
         }
         wm::GET_TEXT => {
             let text = chosen_text(&combo);
@@ -698,27 +975,36 @@ pub unsafe extern "system" fn procedure(
             let closes = [key::RETURN, key::ESCAPE].contains(&wparam) && lparam != 0;
             0x81 | if combo.dropped && closes { ALL_KEYS } else { 0 }
         }
+        wm::SET_FOCUS if combo.edit != 0 => {
+            SetFocus(combo.edit);
+            send(combo.edit, em::SET_SELECTION, 0, ERROR);
+            0
+        }
+        wm::KILL_FOCUS if combo.edit != 0 => 0,
         wm::SET_FOCUS => {
             invalidate(window, None, true);
             notify(window, cbn::FOCUS);
             0
         }
         wm::KILL_FOCUS => {
-            invalidate(window, None, true);
-            match combo.dropped {
-                true => close(window, false),
-                false => notify(window, cbn::CANCELLED),
-            }
-            notify(window, cbn::NO_FOCUS);
+            lose_focus(window);
             0
         }
         wm::ENABLE => {
             close(window, false);
+            if combo.edit != 0 {
+                EnableWindow(combo.edit, wparam as Bool);
+            }
             invalidate(window, None, true);
             0
         }
         wm::LEFT_DOWN | wm::LEFT_DOUBLE => {
-            SetFocus(window);
+            if combo.edit == 0 || state().focus != combo.edit {
+                SetFocus(window);
+            }
+            if combo.is_simple() {
+                return 0;
+            }
             if combo.dropped {
                 close(window, false);
                 return 0;
@@ -816,6 +1102,7 @@ pub struct ComboInfo {
 
 fn fill_info(window: u64, target: u64) -> Bool {
     const PRESSED: u32 = 0x8;
+    const NO_BUTTON: u32 = 0x8000;
     let target = target as *mut ComboInfo;
     let Some(combo) = get(window) else {
         return FALSE;
@@ -825,16 +1112,20 @@ fn fill_info(window: u64, target: u64) -> Bool {
         set_error(error::INVALID_PARAMETER);
         return FALSE;
     }
-    let (item, button) = places(&client(window));
+    let (item, button) = combo.places(client(window).width());
     // SAFETY: como arriba.
     unsafe {
         *target = ComboInfo {
             size: size_of::<ComboInfo>() as u32,
             item,
             button,
-            state: if combo.pressed { PRESSED } else { 0 },
+            state: match combo.pressed {
+                _ if combo.is_simple() => NO_BUTTON,
+                true => PRESSED,
+                false => 0,
+            },
             combo: window,
-            text: window,
+            text: if combo.edit != 0 { combo.edit } else { window },
             list: combo.list,
         }
     };

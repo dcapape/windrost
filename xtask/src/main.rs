@@ -684,8 +684,29 @@ const SCENARIOS: [Scenario<'static>; 21] = [
             ("desplegable 6: 2", "<foto desplegable-elegido><f4><abajo>"),
             (
                 "desplegable 6: 3",
-                "<intro><foto desplegable-cerrado><alt+f4>",
+                "<intro><foto desplegable-cerrado><ir 120,357><foto texto-encima><clic><fin> m´as",
             ),
+            (
+                "texto 10: \"Una línea más\"",
+                "<mayús+inicio><foto texto-elegido><ctrl+c><fin><ctrl+v>",
+            ),
+            (
+                "texto 10: \"Una línea másUna línea más\"",
+                "<ctrl+z><ir 300,357><clic><fin>ab",
+            ),
+            (
+                "texto 11: \"secretoab\"",
+                "<foto clave><ir 120,395><clic><fin><intro>nueva",
+            ),
+            (
+                r#"texto 13: "Varias líneas\r\nnueva\r\nque"#,
+                "<arriba><mayús+abajo><mayús+abajo><foto varias-lineas><ir 480,427><clic><ctrl+a>M",
+            ),
+            (
+                "texto 20: \"M",
+                "<foto texto-desplegable>u<f4><foto texto-desplegable-abierto><abajo>",
+            ),
+            ("desplegable 20: 3", "<intro><foto controles-fin><alt+f4>"),
         ],
         expected: &["fin: 0", PROGRAMS_DONE],
     },

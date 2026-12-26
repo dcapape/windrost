@@ -9,7 +9,7 @@ use crate::native::*;
 use crate::notice::{ReleaseCapture, SetCapture, SetFocus};
 use crate::paint::{BeginPaint, EndPaint, GetDC, ReleaseDC, invalidate};
 use crate::window::{self, GetClientRect, with};
-use crate::{Procedure, combo, dialog, listbox, narrow, scroll};
+use crate::{Procedure, combo, dialog, edit, listbox, narrow, scroll};
 
 /// Mensajes de los botones.
 pub const GET_CHECK: u32 = 0xF0;
@@ -21,7 +21,7 @@ pub const CLICK: u32 = 0xF5;
 pub fn register() {
     // SAFETY: `inicio_user32` se ejecuta con el módulo ya cargado.
     let instance = unsafe { GetModuleHandleW(core::ptr::null()) };
-    let add = |name: &str, procedure: Procedure, style: u32, extra: i32| {
+    let add_with = |name: &str, procedure: Procedure, style: u32, extra: i32, shape: u32| {
         narrow::add_ours(procedure as usize as u64);
         let class = ClassEx {
             size: size_of::<ClassEx>() as u32,
@@ -31,13 +31,16 @@ pub fn register() {
             window_extra: extra,
             instance,
             icon: 0,
-            cursor: icon::cursor(cursor::ARROW),
+            cursor: icon::cursor(shape),
             background: 0,
             menu: 0,
             name: 0,
             small_icon: 0,
         };
         class::add(&class, name.encode_utf16().collect(), false);
+    };
+    let add = |name: &str, procedure: Procedure, style: u32, extra: i32| {
+        add_with(name, procedure, style, extra, cursor::ARROW);
     };
     const REDRAW: u32 = class::style::HORIZONTAL_REDRAW | class::style::VERTICAL_REDRAW;
     /// Los dos números que guardan los botones.
@@ -57,6 +60,7 @@ pub fn register() {
     add("ListBox", listbox::procedure, style, 0);
     add("ComboLBox", listbox::procedure, style, 0);
     add("ComboBox", combo::procedure, style, 0);
+    add_with("Edit", edit::procedure, style, 0, cursor::TEXT);
     crate::menu::register(instance);
 }
 

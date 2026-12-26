@@ -148,6 +148,7 @@ pub unsafe extern "system" fn BeginPaint(window: u64, paint: *mut Paint) -> u64 
         return 0;
     };
     let update = info.update;
+    crate::system::cover_caret(window, true);
     let _ = request(operation::VALIDATE, window, [0; 4]);
     let context = context(window, false, Some(&update));
     let mut erase = info.erase != 0;
@@ -186,6 +187,7 @@ pub fn erase(window: u64) {
 #[unsafe(no_mangle)]
 pub unsafe extern "system" fn EndPaint(window: u64, paint: *const Paint) -> Bool {
     ReleaseDC(window, unsafe { (*paint).context });
+    crate::system::cover_caret(window, false);
     TRUE
 }
 

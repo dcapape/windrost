@@ -116,6 +116,8 @@ struct List {
     style: u32,
     /// `ComboBox` del que cuelga, o cero.
     combo: u64,
+    /// Se abre y se cierra, y tiene el ratón mientras está abierta.
+    popup: bool,
     items: Vec<Item>,
     /// Primer elemento que se ve.
     top: i32,
@@ -715,7 +717,13 @@ fn draw_line(context: u64, text: &[u16], area: &Rect, tabs: Option<(&[i32], i32)
 }
 
 fn draw(window: u64, context: u64, area: &Rect) {
-    let brush = back_brush(window, context, wm::CONTROL_COLOR_LIST);
+    let brush = match with_list(window, |list| list.combo).unwrap_or(0) {
+        0 => back_brush(window, context, wm::CONTROL_COLOR_LIST),
+        combo => match send(combo, wm::CONTROL_COLOR_LIST, context, window) {
+            0 => graphics::control_color(wm::CONTROL_COLOR_LIST, context),
+            brush => brush,
+        },
+    };
     unsafe { graphics::FillRect(context, area, brush) };
     let focused = state().focus == window;
     let enabled = info(window).is_some_and(|info| info.style & style::DISABLED == 0);
@@ -1082,10 +1090,10 @@ fn scroll_by(window: u64, wparam: u64, vertical: bool) {
 fn create(window: u64, lparam: u64) {
     // SAFETY: es la `CREATESTRUCT` de `WM_NCCREATE`.
     let create = unsafe { &*(lparam as *const CreateStruct) };
-    let is_popup = create.style & style::CHILD == 0;
     let list = List {
         style: create.style,
-        combo: if is_popup { create.parameter } else { 0 },
+        combo: combo::owner(create.parameter),
+        popup: create.style & style::CHILD == 0,
         items: Vec::new(),
         top: 0,
         chosen: -1,
@@ -1368,8 +1376,11 @@ pub unsafe extern "system" fn procedure(
     if (lb::ADD..=lb::GET_INFO).contains(&message) {
         return self::message(window, message, wparam, lparam).unwrap_or(0) as u64;
     }
-    let (combo, multiple) =
-        with_list(window, |list| (list.combo, list.is_multiple())).unwrap_or_default();
+    let (combo, multiple, popup) = with_list(window, |list| {
+        let popup = list.popup && list.combo != 0;
+        (list.combo, list.is_multiple(), popup)
+    })
+    .unwrap_or_default();
     match message {
         wm::CREATE => {
             set_font(window);
@@ -1455,12 +1466,12 @@ pub unsafe extern "system" fn procedure(
             update(window);
             0
         }
-        wm::LEFT_DOWN if combo == 0 => {
-            SetFocus(window);
+        wm::LEFT_DOWN if !popup => {
+            SetFocus(if combo == 0 { window } else { combo });
             press(window, low(lparam), high(lparam));
             0
         }
-        wm::LEFT_DOUBLE if combo == 0 => {
+        wm::LEFT_DOUBLE if !popup => {
             let (_, outside) = with_list(window, |list| list.at_point(low(lparam), high(lparam)))
                 .unwrap_or((0, true));
             if !outside {
@@ -1468,7 +1479,7 @@ pub unsafe extern "system" fn procedure(
             }
             0
         }
-        wm::MOUSE_MOVE if combo == 0 => {
+        wm::MOUSE_MOVE if !popup => {
             if state().capture == window {
                 drag_to(window, low(lparam), high(lparam));
             }
@@ -1480,13 +1491,13 @@ pub unsafe extern "system" fn procedure(
             drag_to(window, state.x - origin.0, state.y - origin.1);
             0
         }
-        wm::LEFT_UP if combo == 0 => {
+        wm::LEFT_UP if !popup => {
             if release(window) {
                 tell(window, lbn::CHANGED);
             }
             0
         }
-        wm::CAPTURE_CHANGED if combo == 0 => {
+        wm::CAPTURE_CHANGED if !popup => {
             KillTimer(window, SCROLL_TIMER);
             with_list(window, |list| list.drag = None);
             0
@@ -1517,7 +1528,7 @@ pub unsafe extern "system" fn procedure(
             }
             0
         }
-        message::MOUSE_FIRST..=message::MOUSE_LAST if combo != 0 => {
+        message::MOUSE_FIRST..=message::MOUSE_LAST if popup => {
             combo::list_mouse(combo, window, message, lparam);
             0
         }

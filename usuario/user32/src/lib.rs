@@ -15,6 +15,7 @@ mod combo;
 mod controls;
 mod default;
 mod dialog;
+mod edit;
 mod frame;
 mod graphics;
 mod icon;
