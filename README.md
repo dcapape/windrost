@@ -40,7 +40,7 @@ La consola queda al fondo y las ventanas se abren encima. Para ver una de prueba
 
 ```powershell
 cargo xtask build
-cargo xtask run target\x86_64-pc-windows-gnu\debug\ventanas.exe
+cargo xtask run target\x86_64-pc-windows-gnu\usuario\ventanas.exe
 ```
 
 Haz clic dentro de la máquina virtual para que capture el ratón; la tecla Ctrl derecha
