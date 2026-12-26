@@ -227,7 +227,7 @@ fn report() -> Result<String> {
         report,
         "\n## Bibliotecas elegidas\n\n\
          `fontdue` dibuja las letras: al compilar, las de la consola, y dentro de `gdi32.dll`, \
-         las de las ventanas. Las demás solo las usa `gestor.exe`.\n\n\
+         las de las ventanas. Las demás las usa `gestor.exe`, y las que comprueban certificados también `crypt32.dll`.\n\n\
          | Nombre | Versión | Licencia | Para qué |\n|---|---|---|---|\n"
     )?;
     let find = |library: &Library| {

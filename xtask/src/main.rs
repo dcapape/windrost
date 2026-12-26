@@ -22,7 +22,7 @@ type Result<T = ()> = std::result::Result<T, Box<dyn Error + Send + Sync>>;
 
 const WINDOWS: &str = "x86_64-pc-windows-gnu";
 /// Paquetes que se compilan, en orden: cada uno usa los anteriores.
-const PACKAGES: [&str; 14] = [
+const PACKAGES: [&str; 15] = [
     "ntdll",
     "kernel32",
     "msvcrt",
@@ -33,6 +33,7 @@ const PACKAGES: [&str; 14] = [
     "combase",
     "oleaut32",
     "iphlpapi",
+    "crypt32",
     "secur32",
     "shell32",
     "programas",
@@ -41,7 +42,7 @@ const PACKAGES: [&str; 14] = [
 /// Programas corrientes de Rust, enlazados como en cualquier Windows.
 const EXAMPLES: &str = "ejemplos";
 /// Nombre y carpeta de destino, dentro de `C:\\`.
-const PROGRAMS: [(&str, &str); 31] = [
+const PROGRAMS: [(&str, &str); 33] = [
     ("ntdll.dll", "Windows\\System32\\"),
     ("kernel32.dll", "Windows\\System32\\"),
     ("msvcrt.dll", "Windows\\System32\\"),
@@ -52,6 +53,7 @@ const PROGRAMS: [(&str, &str); 31] = [
     ("combase.dll", "Windows\\System32\\"),
     ("oleaut32.dll", "Windows\\System32\\"),
     ("iphlpapi.dll", "Windows\\System32\\"),
+    ("crypt32.dll", "Windows\\System32\\"),
     ("secur32.dll", "Windows\\System32\\"),
     ("shell32.dll", "Windows\\System32\\"),
     ("minimo.exe", ""),
@@ -73,6 +75,7 @@ const PROGRAMS: [(&str, &str); 31] = [
     ("letras.exe", ""),
     ("puertos.exe", ""),
     ("sockets.exe", ""),
+    ("certificados.exe", ""),
 ];
 
 /// Línea del núcleo que indica que los programas han terminado.
@@ -80,7 +83,7 @@ const PROGRAMS_DONE: &str = "[ok] programas completados";
 /// En lugar de una línea de órdenes: ejecuta `COMPARED`.
 const COMPARE: &str = "comparar";
 /// Programas que deben dar el mismo resultado en Windows y en mi-os.
-const COMPARED: [&str; 21] = [
+const COMPARED: [&str; 22] = [
     "hola-nt.exe",
     "hola.exe",
     "pruebas.exe uno  \"dos tres\"",
@@ -102,6 +105,7 @@ const COMPARED: [&str; 21] = [
     "letras.exe medir",
     "puertos.exe",
     "sockets.exe <servidor>",
+    "certificados.exe",
 ];
 /// En `COMPARED`, la dirección de un `LocalServer`, que no es la misma en los dos.
 const SERVER: &str = "<servidor>";

@@ -1,0 +1,17 @@
+[package]
+name = "crypt32"
+version.workspace = true
+edition.workspace = true
+
+[dependencies]
+comun = { path = "../../comun" }
+getrandom.workspace = true
+rustls.workspace = true
+rustls-rustcrypto.workspace = true
+rustls-webpki.workspace = true
+webpki-roots.workspace = true
+
+[lib]
+crate-type = ["cdylib"]
+test = false
+doctest = false

@@ -175,6 +175,18 @@ dependencies = [
 ]
 
 [[package]]
+name = "crypt32"
+version = "0.1.0"
+dependencies = [
+ "comun",
+ "getrandom 0.4.4",
+ "rustls",
+ "rustls-rustcrypto",
+ "rustls-webpki",
+ "webpki-roots",
+]
+
+[[package]]
 name = "crypto-bigint"
 version = "0.7.12"
 source = "registry+https://github.com/rust-lang/crates.io-index"
