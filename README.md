@@ -126,6 +126,21 @@ De las 44 probadas, a 26 de diciembre de 2026:
 También funciona en Windows, con la variable `GESTOR_CARPETA` para elegir dónde
 instala.
 
+## Copiar archivos por SSH
+
+`scp` viene con mi-os y copia archivos con otro equipo. Necesita una clave privada sin
+frase en `C:\.ssh\id_ed25519`, creada en otro sitio: no admite contraseñas. `ssh` se
+instala aparte, con `gestor instalar puressh`.
+
+```
+ssh usuario@equipo                              la primera vez, para aceptar el servidor
+scp C:\archivo.txt usuario@equipo:/ruta/        envía
+scp usuario@equipo:/ruta/archivo.txt C:\copia   trae
+```
+
+Comprueba la huella antes de aceptar un servidor. Si `scp` no lo conoce, o si su clave ha
+cambiado, se niega a conectar.
+
 ## Componentes ajenos
 
 [COMPONENTES.md](COMPONENTES.md) lista todo lo que no es de mi-os: versión, licencia,
@@ -174,7 +189,8 @@ Sin las herramientas de C++ de Visual Studio, Rust necesita el entorno GNU:
   `kernel32.dll`, `msvcrt.dll`, `combase.dll` y `oleaut32.dll` (COM), `shell32.dll`
   (carpetas del usuario), `secur32.dll`, `ws2_32.dll` (sockets y DNS), `iphlpapi.dll`
   (tarjetas de red), `user32.dll` (ventanas), `gdi32.dll` y `msimg32.dll` (dibujo) y
-  `gestor.exe`, con el `lanzador.exe` que usa para las órdenes.
+  `gestor.exe`, con el `lanzador.exe` que usa para las órdenes. `scp/` compila el de
+  `puressh`.
 - `programas/` y `ejemplos/`: programas de prueba; los segundos, enlazados como
   cualquier programa de Rust. `cargo xtask test comparar` los ejecuta en Windows y en
   mi-os, y exige la misma salida y el mismo código. Para el dibujo compara cada píxel.

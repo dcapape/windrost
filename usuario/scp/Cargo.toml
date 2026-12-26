@@ -1,0 +1,12 @@
+[package]
+name = "scp"
+version.workspace = true
+edition.workspace = true
+
+[[bin]]
+name = "scp"
+path = "src/main.rs"
+test = false
+
+[dependencies]
+puressh.workspace = true

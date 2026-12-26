@@ -40,8 +40,10 @@ const PACKAGES: [&str; 14] = [
 ];
 /// Programas corrientes de Rust, enlazados como en cualquier Windows.
 const EXAMPLES: &str = "ejemplos";
+/// También es corriente, pero una de sus bibliotecas necesita `dlltool`.
+const SCP: &str = "scp";
 /// Nombre y carpeta de destino, dentro de `C:\\`.
-const PROGRAMS: [(&str, &str); 31] = [
+const PROGRAMS: [(&str, &str); 32] = [
     ("ntdll.dll", "Windows\\System32\\"),
     ("kernel32.dll", "Windows\\System32\\"),
     ("msvcrt.dll", "Windows\\System32\\"),
@@ -66,6 +68,7 @@ const PROGRAMS: [(&str, &str); 31] = [
     ("red.exe", ""),
     ("gestor.exe", ""),
     ("lanzador.exe", "Windows\\System32\\"),
+    ("scp.exe", "Windows\\System32\\"),
     ("procesos.exe", ""),
     ("teclado.exe", ""),
     ("dibujo.exe", ""),
@@ -159,6 +162,10 @@ fn main() -> ExitCode {
         ["apps", ref names @ ..] => apps::run(names),
         ["componentes", ref arguments @ ..] => components::run(arguments),
         ["gestor", ref arguments @ ..] => run_installed("C:\\gestor.exe", arguments),
+        // Así llama rustc a `dlltool` (ver `build_programs`).
+        ["-d", definition, "-D", dll, "-l", library, ..] => {
+            import_library(Path::new(definition), dll, library)
+        }
         _ => Err(USAGE.into()),
     };
     match result {
@@ -211,14 +218,37 @@ struct Build {
     files: Vec<Installed>,
 }
 
-/// Compila los programas de Windows. Se enlazan con `ld.lld`, sin el arranque de
-/// la biblioteca de C que añade el enlazador por defecto.
-fn build_programs() -> Result<Vec<Installed>> {
+/// Carpeta de Rust con lo necesario para enlazar programas de Windows.
+fn windows_tools() -> Result<String> {
     let sysroot = Command::new("rustc")
         .args(["--print", "sysroot"])
         .output()?;
     let sysroot = String::from_utf8(sysroot.stdout)?.trim().replace('\\', "/");
-    let tools = format!("{sysroot}/lib/rustlib/{WINDOWS}");
+    Ok(format!("{sysroot}/lib/rustlib/{WINDOWS}"))
+}
+
+/// Hace de `dlltool`: crea la biblioteca de importación de una DLL. El que trae Rust
+/// necesita un ensamblador que Rust no incluye; su enlazador no.
+fn import_library(definition: &Path, dll: &str, library: &str) -> Result {
+    let functions = String::from_utf8(read(definition)?)?;
+    let named = definition.with_extension("con-nombre.def");
+    fs::write(&named, format!("LIBRARY \"{dll}\"\n{functions}"))?;
+    let output = Command::new(format!("{}/bin/gcc-ld/lld-link.exe", windows_tools()?))
+        .args(["/lib", "/machine:x64"])
+        .arg(format!("/def:{}", named.display()))
+        .arg(format!("/out:{library}"))
+        .output()?;
+    if !output.status.success() {
+        let error = String::from_utf8_lossy(&output.stderr);
+        return Err(format!("no se pudo crear {library}: {error}").into());
+    }
+    Ok(())
+}
+
+/// Compila los programas de Windows. Se enlazan con `ld.lld`, sin el arranque de
+/// la biblioteca de C que añade el enlazador por defecto.
+fn build_programs() -> Result<Vec<Installed>> {
+    let tools = windows_tools()?;
     // Las DLL propias tienen funciones que no están en las bibliotecas de
     // importación de Rust: cada una se compila antes que las que la usan, y se
     // enlaza con la biblioteca que deja al lado.
@@ -249,6 +279,8 @@ fn build_programs() -> Result<Vec<Installed>> {
         build(package, &flags, "abort")?;
     }
     build(EXAMPLES, &[], "unwind")?;
+    let dlltool = format!("-Cdlltool={}", std::env::current_exe()?.display());
+    build(SCP, &[dlltool], "unwind")?;
     let install = |(name, folder): &(&str, &str)| {
         Ok(Installed {
             destination: format!("C:\\{folder}{name}"),
