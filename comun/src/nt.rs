@@ -102,6 +102,7 @@ impl Status {
     pub const NO_MEMORY: Self = Self(0xC000_0017);
     pub const CONFLICTING_ADDRESSES: Self = Self(0xC000_0018);
     pub const INVALID_SYSTEM_SERVICE: Self = Self(0xC000_001C);
+    pub const INVALID_DEVICE_REQUEST: Self = Self(0xC000_0010);
     pub const ILLEGAL_INSTRUCTION: Self = Self(0xC000_001D);
     pub const ACCESS_DENIED: Self = Self(0xC000_0022);
     pub const OBJECT_TYPE_MISMATCH: Self = Self(0xC000_0024);

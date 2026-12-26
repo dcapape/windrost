@@ -504,6 +504,13 @@ dependencies = [
 ]
 
 [[package]]
+name = "iphlpapi"
+version = "0.1.0"
+dependencies = [
+ "comun",
+]
+
+[[package]]
 name = "kernel"
 version = "0.1.0"
 dependencies = [

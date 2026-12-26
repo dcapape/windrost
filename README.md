@@ -31,10 +31,17 @@ VirtualBox (Archivo > Herramientas > Medios).
 ## Qué programas funcionan
 
 Los `.exe` de 64 bits cuyas funciones estén en las DLL de mi-os: `ntdll.dll`,
-`kernel32.dll`, `msvcrt.dll`, `ws2_32.dll`, `user32.dll`, `gdi32.dll`, `msimg32.dll` y
-las que estas sustituyen.
-Entre ellos están los programas corrientes de Rust y, de las apps del gestor, ripgrep
-y otras diez (ver más abajo). Si falta una DLL o una función, la pantalla dice cuál es.
+`kernel32.dll`, `msvcrt.dll`, `combase.dll`, `oleaut32.dll`, `shell32.dll`,
+`secur32.dll`, `ws2_32.dll`, `iphlpapi.dll`, `user32.dll`, `gdi32.dll`, `msimg32.dll` y
+las que estas sustituyen, como `ole32.dll`, `shlwapi.dll`, `advapi32.dll`,
+`ucrtbase.dll` o `VCRUNTIME140.dll`.
+Entre ellos están los programas corrientes de Rust, los de C++ con excepciones y 41 de
+las 44 apps del gestor (ver más abajo). Si falta una función, la pantalla dice cuál es
+cuando el programa intenta usarla.
+
+Las DLL solo tienen lo que piden las apps, y algunas partes contestan que no hay:
+`combase.dll` no tiene clases COM registradas, `secur32.dll` no tiene protocolos de
+seguridad, y `shell32.dll` no abre documentos ni programas.
 
 ## Ventanas
 
@@ -73,8 +80,9 @@ gestor quitar <app>...      las borra
 gestor revisar <app>        qué le falta a mi-os para ejecutarla
 ```
 
-Mientras mi-os no tenga intérprete de comandos, se usa con
-`cargo xtask gestor <orden>`.
+Desde Windows se usa con `cargo xtask gestor <orden>`. Dentro de mi-os, `brush` y
+`nushell` sirven de intérprete de comandos, pero `PATH` solo tiene `C:\Windows\System32`
+y `C:\`: las demás apps se llaman con su ruta o con `gestor ejecutar`.
 
 - Solo instala lo que está en `usuario/gestor/catalogo.txt`. Para añadir una app basta
   con una línea.
@@ -93,12 +101,15 @@ programas interactivos guarda una captura en `target/apps`, que hay que mirar.
 
 De las 44 probadas, a 26 de diciembre de 2026:
 
-- Hacen su trabajo: ripgrep, grep, findutils, sed, sd, diffutils, difftastic, hexyl, xan,
-  choose y turso.
-- Arrancan y muestran su ayuda o su versión, sin más pruebas: viu, skim, wasmi, trippy y
-  resvg.
-- Las demás aún no arrancan. Sobre todo les faltan `combase.dll`, `shell32.dll`, las
-  excepciones de C++ de `VCRUNTIME140.dll` y los puertos de E/S (`CreateIoCompletionPort`).
+- Hacen su trabajo (26): coreutils, ripgrep, grep, fd, findutils, sd, sed, diffutils, bat,
+  eza, lsd, hexyl, dust, ouch, jaq, xan, choose, fend, hyperfine, difftastic, typst,
+  nushell, brush, zoxide, starship y turso.
+- Dibujan su pantalla (4): edit, kibi, helix y yazi, aunque a este le faltan los iconos.
+- Arrancan y muestran su ayuda o su versión, sin más pruebas (11): viu, dfdu, just, rage,
+  skim, zellij, boa, wasmi, miniserve, trippy y resvg.
+- No funcionan (3): a xh le falta `\Device\Afd`, la forma en que los programas hechos con
+  `tokio` esperan a la red, y las otras que la usen así tampoco se conectarán. A procs y
+  bottom les falta poder ver los demás procesos (`psapi.dll`, `pdh.dll`).
 
 También funciona en Windows, con la variable `GESTOR_CARPETA` para elegir dónde
 instala.
@@ -147,8 +158,10 @@ Sin las herramientas de C++ de Visual Studio, Rust necesita el entorno GNU:
   - `tests.rs`: pruebas que se ejecutan dentro del núcleo.
 - `comun/`: constantes y estructuras de NT que comparten todos.
 - `usuario/`: `ntdll.dll` (llamadas al sistema, cargador de DLL, montón),
-  `kernel32.dll`, `msvcrt.dll`, `ws2_32.dll` (sockets y DNS), `user32.dll` (ventanas),
-  `gdi32.dll` y `msimg32.dll` (dibujo) y `gestor.exe`.
+  `kernel32.dll`, `msvcrt.dll`, `combase.dll` y `oleaut32.dll` (COM), `shell32.dll`
+  (carpetas del usuario), `secur32.dll`, `ws2_32.dll` (sockets y DNS), `iphlpapi.dll`
+  (tarjetas de red), `user32.dll` (ventanas), `gdi32.dll` y `msimg32.dll` (dibujo) y
+  `gestor.exe`.
 - `programas/` y `ejemplos/`: programas de prueba; los segundos, enlazados como
   cualquier programa de Rust. `cargo xtask test comparar` los ejecuta en Windows y en
   mi-os, y exige la misma salida y el mismo código. Para el dibujo compara cada píxel.

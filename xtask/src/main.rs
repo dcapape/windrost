@@ -21,7 +21,7 @@ type Result<T = ()> = std::result::Result<T, Box<dyn Error + Send + Sync>>;
 
 const WINDOWS: &str = "x86_64-pc-windows-gnu";
 /// Paquetes que se compilan, en orden: cada uno usa los anteriores.
-const PACKAGES: [&str; 13] = [
+const PACKAGES: [&str; 14] = [
     "ntdll",
     "kernel32",
     "msvcrt",
@@ -31,6 +31,7 @@ const PACKAGES: [&str; 13] = [
     "ws2_32",
     "combase",
     "oleaut32",
+    "iphlpapi",
     "secur32",
     "shell32",
     "programas",
@@ -39,7 +40,7 @@ const PACKAGES: [&str; 13] = [
 /// Programas corrientes de Rust, enlazados como en cualquier Windows.
 const EXAMPLES: &str = "ejemplos";
 /// Nombre y carpeta de destino, dentro de `C:\\`.
-const PROGRAMS: [(&str, &str); 28] = [
+const PROGRAMS: [(&str, &str); 29] = [
     ("ntdll.dll", "Windows\\System32\\"),
     ("kernel32.dll", "Windows\\System32\\"),
     ("msvcrt.dll", "Windows\\System32\\"),
@@ -49,6 +50,7 @@ const PROGRAMS: [(&str, &str); 28] = [
     ("user32.dll", "Windows\\System32\\"),
     ("combase.dll", "Windows\\System32\\"),
     ("oleaut32.dll", "Windows\\System32\\"),
+    ("iphlpapi.dll", "Windows\\System32\\"),
     ("secur32.dll", "Windows\\System32\\"),
     ("shell32.dll", "Windows\\System32\\"),
     ("minimo.exe", ""),

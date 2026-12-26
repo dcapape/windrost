@@ -218,3 +218,21 @@ pub unsafe extern "system" fn NtOpenFile(
         )
     }
 }
+
+/// Órdenes propias de cada controlador. Ninguno de mi-os tiene; en Windows, la red se
+/// maneja así, y quien la use de esa forma recibe el error de que no se admite.
+#[unsafe(no_mangle)]
+pub unsafe extern "system" fn NtDeviceIoControlFile(
+    _file: u64,
+    _event: u64,
+    _routine: u64,
+    _context: u64,
+    _io: *mut IoStatus,
+    _code: u32,
+    _input: *const u8,
+    _input_size: u32,
+    _output: *mut u8,
+    _output_size: u32,
+) -> Status {
+    Status::INVALID_DEVICE_REQUEST
+}
