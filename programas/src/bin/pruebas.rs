@@ -4,6 +4,7 @@
 #![no_std]
 #![no_main]
 
+use comun::nt::{IoStatus, ObjectAttributes, Status, UnicodeString};
 use core::arch::asm;
 use core::ptr;
 use programas::{Text, say, show, show_valid, w};
@@ -28,6 +29,17 @@ struct FindData {
     reserved: [u32; 2],
     name: [u16; 260],
     short_name: [u16; 14],
+}
+
+#[link(name = "ntdll")]
+unsafe extern "system" {
+    fn NtQueryInformationByName(
+        attributes: *const ObjectAttributes,
+        io: *mut IoStatus,
+        buffer: *mut [u64; 9],
+        length: u32,
+        class: u32,
+    ) -> Status;
 }
 
 #[link(name = "kernel32")]
@@ -547,6 +559,51 @@ unsafe fn moving() {
     }
 }
 
+/// Datos de un archivo sin abrirlo, por su nombre en una carpeta abierta.
+unsafe fn by_name() {
+    const STAT: u32 = 68;
+    unsafe {
+        say!("-- Por su nombre");
+        create("datos.txt", b"0123456789");
+        let folder = open(".", GENERIC_READ, 7, OPEN_EXISTING, BACKUP_SEMANTICS);
+        for (path, length, class) in [
+            ("datos.txt", 72, STAT),
+            ("no-está.txt", 72, STAT),
+            ("datos.txt", 71, STAT),
+            ("datos.txt", 72, 1),
+        ] {
+            let path_wide = w(path);
+            let bytes = path.encode_utf16().count() as u16 * 2;
+            let name = UnicodeString {
+                length: bytes,
+                maximum_length: bytes,
+                buffer: path_wide.ptr().cast_mut(),
+            };
+            let attributes = ObjectAttributes {
+                length: size_of::<ObjectAttributes>() as u32,
+                root_directory: folder,
+                object_name: &name,
+                attributes: 0,
+                security_descriptor: 0,
+                security_quality_of_service: 0,
+            };
+            let mut io = IoStatus::default();
+            let mut data = [0; 9];
+            let status = NtQueryInformationByName(&attributes, &mut io, &mut data, length, class);
+            // El tamaño, los atributos, los nombres que tiene y si hay número y fechas.
+            let known = data[..5].iter().all(|&value| value != 0);
+            let (attributes, links) = (data[7] as u32, data[8] as u32);
+            say!(
+                "{path}: {:#x} {} {attributes:#x} {links} {known}",
+                status.0,
+                data[6]
+            );
+        }
+        CloseHandle(folder);
+        DeleteFileW(w("datos.txt").ptr());
+    }
+}
+
 unsafe fn paths() {
     unsafe {
         say!("-- Rutas");
@@ -561,6 +618,17 @@ unsafe fn paths() {
             r"C:\a. .\b",
             r"C:\a\..",
             r"C:\a\...",
+            // Los dispositivos.
+            "CONOUT$",
+            "conin$ ",
+            "NUL:",
+            "com1",
+            r"C:\no\nul.",
+            r"C:\no\con",
+            r"C:\no\nul.txt",
+            r"\\.\CONOUT$",
+            "//./pipe/uno",
+            r"\\?\C:\a\..\b",
         ] {
             let mut buffer = [0; 300];
             let mut part = ptr::null_mut();
@@ -912,6 +980,7 @@ extern "system" fn inicio() -> u32 {
             }
             _ if is("api") => {
                 paths();
+                by_name();
                 text();
                 heap_and_memory();
                 modules();

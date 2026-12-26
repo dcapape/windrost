@@ -3,9 +3,18 @@
 # identificador | órdenes, separadas por « ;; » | texto que debe dar la última
 #
 # Las órdenes son los argumentos de la app, o del gestor si empiezan por «gestor». Tras
-# «orden» va una línea completa, con su programa.
+# «orden» va una línea completa, con su programa. Las que no son la última pueden llevar
+# detrás « => texto», y entonces también se comprueban.
+# El texto del final pueden ser varios separados por « ;; », que deben salir en ese orden.
+# «\e» es el carácter de escape, para comprobar los colores.
 # Con «pantalla» en vez de texto, la app se deja abierta y se guarda una captura, que
 # hay que mirar.
+#
+# Las líneas «tras texto | teclas» son lo que se teclea en la app de encima, cuando salga
+# ese texto después de lo tecleado antes. Las teclas se escriben como en las pruebas de
+# `xtask`: <intro>, <ctrl+c>, <foto nombre>…
+#
+# En C:\Pruebas\apps están los archivos de la carpeta `pruebas`.
 
 coreutils | ls C:\Windows | System32
 ripgrep | -n licencia C:\Apps\ripgrep | licencia=Unlicense OR MIT
@@ -19,18 +28,23 @@ bat | C:\Apps\bat\gestor.txt | licencia=MIT
 eza | C:\Windows | System32
 lsd | C:\Windows | System32
 hexyl | -n 64 C:\Pruebas\hola.exe | 4d 5a
-viu | --help | Usage
+viu | gestor instalar coreutils brush viu ;; orden C:\Apps\brush\brush.exe | \e[38;5;196m ;; \e[48;5;21m ;; \e[38;5;34m ;; \e[38;5;51m
+  tras # | viu -w 16 C:/Pruebas/apps/dibujo.png<intro>
+  tras # | <foto viu-imagen>exit<intro>
 dust | C:\Windows | System32
-dfdu | --help | Usage
+dfdu | scan C:\Pruebas\apps => receta.txt ;; C:\Windows | pantalla
 ouch | --yes compress C:\Pruebas\hola.exe C:\h.zip ;; list C:\h.zip | hola.exe
 jaq | -n 40+2 | 42
 xan | headers C:\Apps\xan\gestor.txt | 0
 choose | 0 -i C:\Apps\choose\gestor.txt | licencia=GPL
 fend | 6 feet to cm | 182.88 cm
 hyperfine | -N -r 3 C:/Pruebas/hola.exe | Wall Time
-just | --version | just 1.
+just | gestor instalar coreutils brush ;; --justfile C:\Pruebas\apps\justfile --list => Saluda ;; --justfile C:\Pruebas\apps\justfile falla => exit code 7 ;; --justfile C:\Pruebas\apps\justfile hola Ana | HOLA, ANA ;; hecho en windows x86_64
 difftastic | C:\Apps\difftastic\gestor.txt C:\Apps\difftastic\gestor.txt | No changes
-rage | --version | rage 0.
+rage | -p -o C:\Temp\frase.age C:\Pruebas\apps\receta.txt ;; -d C:\Temp\frase.age => levadura: 5 g ;; orden C:\Apps\bin\rage-keygen.exe -o C:\Temp\clave.txt ;; -e -i C:\Temp\clave.txt -a -o C:\Temp\receta.age C:\Pruebas\apps\receta.txt ;; -d -i C:\Temp\clave.txt C:\Temp\receta.age | levadura: 5 g
+  tras passphrase | abre la caja<intro>
+  tras onfirm | abre la caja<intro>
+  tras passphrase | abre la caja<intro>
 typst | fonts | New Computer Modern
 # No se enseña a sí misma ni a quien la abre: hace falta otro programa en marcha.
 procs | gestor instalar procs coreutils brush ;; orden C:\Apps\brush\brush.exe -c "sleep 20 & procs" | coreutils.exe
@@ -41,16 +55,17 @@ brush | gestor instalar coreutils ripgrep ;; -c "ls C:/Windows | rg System | tr 
 yazi | C:\ | pantalla
 bottom | | pantalla
 helix | C:\Apps\helix\gestor.txt | pantalla
-skim | --version | sk
+skim | gestor instalar coreutils brush skim ;; orden C:\Apps\brush\brush.exe -c "ls C:/Windows/System32 | sk" | kernel32.dll
+  tras kernel32.dll | krn<foto skim-filtrado><intro>
 zoxide | add C:\Windows ;; query Win | C:\Windows
 starship | module directory --path C:\Users\usuario | ~
-zellij | --version | zellij 0.
-boa | --help | Usage
-wasmi | --help | Usage
+zellij | gestor revisar zellij ;; setup --check ;; list-sessions ;; attach --create-background prueba ;; list-sessions | xxx
+boa | C:\Pruebas\apps\guion.js | total: 860 ;; harina 58.1 %, agua 40.7 %, sal 1.2 % ;; 26/12/2026 ;; ÑANDÚ ;; error: true ;; promesa: 42
+wasmi | --invoke fibonacci C:\Pruebas\apps\programa.wat 20 => 6765 ;; --dir C:\Pruebas\apps C:\Pruebas\apps\programa.wat | levadura: 5 g
 turso | :memory: "select 40 + 2" | 42
 xh | --ignore-stdin --follow https://www.rust-lang.org | Rust
-miniserve | --help | Usage
-trippy | --help | Usage
-resvg | --help | USAGE
+miniserve | -i 127.0.0.1 C:\Windows | pantalla
+trippy | -m pretty -C 3 1.1.1.1 | 1.1.1.1
+resvg | C:\Pruebas\apps\dibujo.svg C:\Temp\dibujo.png ;; gestor instalar viu ;; orden C:\Apps\bin\viu.exe -b -w 16 C:\Temp\dibujo.png | \e[38;5;196m ;; \e[48;5;21m ;; \e[38;5;34m ;; \e[38;5;51m
 puressh | -V | puressh_0.
 swiftshader | gestor instalar swiftshader ;; gestor info swiftshader ;; orden C:\Pruebas\vulkan.exe comparar | triángulo dibujado

@@ -1,0 +1,19 @@
+# Lo que prueba just: recetas con variables, argumentos y dependencias.
+set shell := ["brush", "-c"]
+
+nombre := "mundo"
+sistema := os() + " " + arch()
+
+# Saluda
+hola quien=nombre: preparar
+    @echo "hola, {{quien}}" | tr a-z A-Z
+    @cat C:/Temp/just.txt
+
+[private]
+preparar:
+    echo "hecho en {{sistema}}" > C:/Temp/just.txt
+
+# La segunda línea no llega a ejecutarse
+falla:
+    exit 7
+    echo "no debería verse"

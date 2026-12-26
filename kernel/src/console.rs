@@ -130,8 +130,10 @@ enum EscapeState {
     Start,
     /// `ESC [`: números y una letra.
     Control,
-    /// `ESC ]`: un texto, que se descarta.
+    /// `ESC ]`: un texto, que se descarta. Acaba con `ESC \` o con un pitido.
     Text,
+    /// Los demás textos, como los de `ESC P` y `ESC _`, que solo acaban con `ESC \`.
+    LongText,
     /// Falta un solo carácter, que no importa.
     Skip,
 }
@@ -433,6 +435,7 @@ impl Screen {
                         }
                     }
                     ']' => self.escape.state = EscapeState::Text,
+                    'P' | 'X' | '^' | '_' => self.escape.state = EscapeState::LongText,
                     '(' | ')' | '#' => self.escape.state = EscapeState::Skip,
                     '7' => self.saved = (self.col, self.row),
                     '8' => (self.col, self.row) = self.saved,
@@ -452,11 +455,12 @@ impl Screen {
                 }
             }
             EscapeState::Skip => self.escape.state = EscapeState::None,
-            EscapeState::Text => match c {
-                '\x07' => self.escape.state = EscapeState::None,
-                '\x1B' => self.escape.state = EscapeState::Skip,
-                _ => {}
-            },
+            EscapeState::Text if c == '\x07' => self.escape.state = EscapeState::None,
+            EscapeState::Text | EscapeState::LongText => {
+                if c == '\x1B' {
+                    self.escape.state = EscapeState::Skip;
+                }
+            }
             EscapeState::Control => {
                 let last = self.escape.count.min(15);
                 match c {
