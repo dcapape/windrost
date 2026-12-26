@@ -609,7 +609,7 @@ pub fn read_file(path: &str) -> Result<Vec<u8>> {
 const FOLDERS: [&str; 2] = [r"C:\Temp", r"C:\Users\usuario"];
 const TESTS_FOLDER: &str = r"C:\Pruebas";
 /// Lo que las primeras versiones de mi-os ponían en la raíz del disco.
-const ONCE_IN_ROOT: [&str; 19] = [
+const ONCE_IN_ROOT: [&str; 20] = [
     "minimo.exe",
     "hola-nt.exe",
     "hola.exe",
@@ -629,6 +629,7 @@ const ONCE_IN_ROOT: [&str; 19] = [
     "puertos.exe",
     "vulkan.exe",
     "sockets.exe",
+    "certificados.exe",
 ];
 
 /// Abre una carpeta, y la crea si no existe y se pide con `disposition`.

@@ -49,16 +49,20 @@ vez que arranca con un disco de entonces.
 
 Los `.exe` de 64 bits cuyas funciones estén en las DLL de mi-os: `ntdll.dll`,
 `kernel32.dll`, `msvcrt.dll`, `combase.dll`, `oleaut32.dll`, `shell32.dll`,
-`secur32.dll`, `ws2_32.dll`, `iphlpapi.dll`, `user32.dll`, `gdi32.dll`, `msimg32.dll` y
-las que estas sustituyen, como `ole32.dll`, `shlwapi.dll`, `advapi32.dll`,
+`secur32.dll`, `crypt32.dll`, `ws2_32.dll`, `iphlpapi.dll`, `user32.dll`, `gdi32.dll`,
+`msimg32.dll` y las que estas sustituyen, como `ole32.dll`, `shlwapi.dll`, `advapi32.dll`,
 `ucrtbase.dll` o `VCRUNTIME140.dll`.
-Entre ellos están los programas corrientes de Rust, los de C++ con excepciones y 41 de
+Entre ellos están los programas corrientes de Rust, los de C++ con excepciones y 42 de
 las 44 apps del gestor (ver más abajo). Si falta una función, la pantalla dice cuál es
 cuando el programa intenta usarla.
 
 Las DLL solo tienen lo que piden las apps, y algunas partes contestan que no hay:
 `combase.dll` no tiene clases COM registradas, `secur32.dll` no tiene protocolos de
 seguridad, y `shell32.dll` no abre documentos ni programas.
+
+`crypt32.dll` comprueba los certificados de los servidores con las raíces de Mozilla:
+firmas, fechas, uso y nombre. No sabe si se han revocado, y lo dice a quien lo pregunta.
+Tampoco puede enseñar la lista de raíces: el almacén `ROOT` no se abre.
 
 ## Ventanas
 
@@ -142,16 +146,14 @@ programas interactivos guarda una captura en `target/apps`, que hay que mirar.
 
 De las 44 probadas, a 26 de diciembre de 2026:
 
-- Hacen su trabajo (26): coreutils, ripgrep, grep, fd, findutils, sd, sed, diffutils, bat,
+- Hacen su trabajo (27): coreutils, ripgrep, grep, fd, findutils, sd, sed, diffutils, bat,
   eza, lsd, hexyl, dust, ouch, jaq, xan, choose, fend, hyperfine, difftastic, typst,
-  nushell, brush, zoxide, starship y turso.
+  nushell, brush, zoxide, starship, turso y xh.
 - Dibujan su pantalla (4): edit, kibi, helix y yazi, aunque a este le faltan los iconos.
 - Arrancan y muestran su ayuda o su versión, sin más pruebas (11): viu, dfdu, just, rage,
   skim, zellij, boa, wasmi, miniserve, trippy y resvg.
-- No funcionan (3): a xh le falta `crypt32.dll`, con la que comprueba los certificados:
-  solo se conecta por HTTPS con `--verify no`. Los programas hechos con `tokio` ya pueden
-  usar la red. A procs y
-  bottom les falta poder ver los demás procesos (`psapi.dll`, `pdh.dll`).
+- No funcionan (2): a procs y bottom les falta poder ver los demás procesos (`psapi.dll`,
+  `pdh.dll`).
 
 También funciona en Windows, con la variable `GESTOR_CARPETA` para elegir dónde
 instala.
@@ -217,10 +219,10 @@ Sin las herramientas de C++ de Visual Studio, Rust necesita el entorno GNU:
 - `comun/`: constantes y estructuras de NT que comparten todos.
 - `usuario/`: `ntdll.dll` (llamadas al sistema, cargador de DLL, montón),
   `kernel32.dll`, `msvcrt.dll`, `combase.dll` y `oleaut32.dll` (COM), `shell32.dll`
-  (carpetas del usuario), `secur32.dll`, `ws2_32.dll` (sockets y DNS), `iphlpapi.dll`
-  (tarjetas de red), `user32.dll` (ventanas), `gdi32.dll` y `msimg32.dll` (dibujo) y
-  `gestor.exe`, con el `lanzador.exe` que usa para las órdenes. `scp/` compila el de
-  `puressh`.
+  (carpetas del usuario), `secur32.dll`, `crypt32.dll` (certificados), `ws2_32.dll`
+  (sockets y DNS), `iphlpapi.dll` (tarjetas de red), `user32.dll` (ventanas),
+  `gdi32.dll` y `msimg32.dll` (dibujo) y `gestor.exe`, con el `lanzador.exe` que usa para
+  las órdenes. `scp/` compila el de `puressh`.
 - `programas/` y `ejemplos/`: programas de prueba; los segundos, enlazados como
   cualquier programa de Rust. `cargo xtask test comparar` los ejecuta en Windows y en
   mi-os, y exige la misma salida y el mismo código. Para el dibujo compara cada píxel.

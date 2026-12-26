@@ -22,7 +22,7 @@ type Result<T = ()> = std::result::Result<T, Box<dyn Error + Send + Sync>>;
 
 const WINDOWS: &str = "x86_64-pc-windows-gnu";
 /// Paquetes que se compilan, en orden: cada uno usa los anteriores.
-const PACKAGES: [&str; 14] = [
+const PACKAGES: [&str; 15] = [
     "ntdll",
     "kernel32",
     "msvcrt",
@@ -33,6 +33,7 @@ const PACKAGES: [&str; 14] = [
     "combase",
     "oleaut32",
     "iphlpapi",
+    "crypt32",
     "secur32",
     "shell32",
     "programas",
@@ -47,7 +48,7 @@ const SYSTEM: &str = r"C:\Windows\System32";
 const TESTS: &str = r"C:\Pruebas";
 const MANAGER: &str = r"C:\Windows\System32\gestor.exe";
 /// Nombre y carpeta de destino.
-const PROGRAMS: [(&str, &str); 33] = [
+const PROGRAMS: [(&str, &str); 35] = [
     ("ntdll.dll", SYSTEM),
     ("kernel32.dll", SYSTEM),
     ("msvcrt.dll", SYSTEM),
@@ -58,6 +59,7 @@ const PROGRAMS: [(&str, &str); 33] = [
     ("combase.dll", SYSTEM),
     ("oleaut32.dll", SYSTEM),
     ("iphlpapi.dll", SYSTEM),
+    ("crypt32.dll", SYSTEM),
     ("secur32.dll", SYSTEM),
     ("shell32.dll", SYSTEM),
     ("minimo.exe", TESTS),
@@ -80,6 +82,7 @@ const PROGRAMS: [(&str, &str); 33] = [
     ("letras.exe", TESTS),
     ("puertos.exe", TESTS),
     ("sockets.exe", TESTS),
+    ("certificados.exe", TESTS),
     ("vulkan.exe", TESTS),
 ];
 
@@ -92,7 +95,7 @@ const PROGRAMS_DONE: &str = "[ok] programas completados";
 /// En lugar de una línea de órdenes: ejecuta `COMPARED`.
 const COMPARE: &str = "comparar";
 /// Programas que deben dar el mismo resultado en Windows y en mi-os.
-const COMPARED: [&str; 21] = [
+const COMPARED: [&str; 22] = [
     "hola-nt.exe",
     "hola.exe",
     "pruebas.exe uno  \"dos tres\"",
@@ -114,6 +117,7 @@ const COMPARED: [&str; 21] = [
     "letras.exe medir",
     "puertos.exe",
     "sockets.exe <servidor>",
+    "certificados.exe",
 ];
 /// En `COMPARED`, la dirección de un `LocalServer`, que no es la misma en los dos.
 const SERVER: &str = "<servidor>";

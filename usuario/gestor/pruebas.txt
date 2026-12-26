@@ -47,7 +47,7 @@ zellij | --version | zellij 0.
 boa | --help | Usage
 wasmi | --help | Usage
 turso | :memory: "select 40 + 2" | 42
-xh | --ignore-stdin https://www.rust-lang.org | Rust
+xh | --ignore-stdin --follow https://www.rust-lang.org | Rust
 miniserve | --help | Usage
 trippy | --help | Usage
 resvg | --help | USAGE

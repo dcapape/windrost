@@ -236,7 +236,7 @@ fn report() -> Result<String> {
         "\n## Bibliotecas elegidas\n\n\
          `fontdue` dibuja las letras: al compilar, las de la consola, y dentro de `gdi32.dll`, \
          las de las ventanas. `puressh` trae `scp.exe`, `ash` solo la usa `vulkan.exe`, y las \
-         demás, `gestor.exe`.\n\n\
+         demás, `gestor.exe` y, para comprobar certificados, `crypt32.dll`.\n\n\
          | Nombre | Versión | Licencia | Para qué |\n|---|---|---|---|\n"
     )?;
     let find = |library: &Library| {

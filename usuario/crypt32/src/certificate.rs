@@ -1,0 +1,298 @@
+//! Los certificados: `CERT_CONTEXT` y lo que señala.
+
+use crate::der::{self, Reader};
+use crate::store::Store;
+use crate::{Blob, Bool, Result, duplicate, error, finish, release};
+use alloc::boxed::Box;
+use alloc::string::String;
+use alloc::sync::Arc;
+use alloc::vec::Vec;
+use core::ptr;
+use core::slice;
+use rustls::pki_types::CertificateDer;
+
+/// El único tipo de certificado que hay.
+pub const X509: u32 = 1;
+
+/// `CRYPT_ALGORITHM_IDENTIFIER`.
+#[repr(C)]
+struct Algorithm {
+    id: *const u8,
+    parameters: Blob,
+}
+
+/// `CRYPT_BIT_BLOB`.
+#[repr(C)]
+struct Bits {
+    data: Blob,
+    unused: u32,
+}
+
+/// `CERT_EXTENSION`.
+#[repr(C)]
+struct Extension {
+    id: *const u8,
+    critical: Bool,
+    value: Blob,
+}
+
+/// `CERT_INFO`. Las fechas son `FILETIME`, que solo pide alineación de 4.
+#[repr(C)]
+struct Info {
+    version: u32,
+    serial: Blob,
+    signature: Algorithm,
+    issuer: Blob,
+    not_before: [u32; 2],
+    not_after: [u32; 2],
+    subject: Blob,
+    key_algorithm: Algorithm,
+    key: Bits,
+    issuer_id: Bits,
+    subject_id: Bits,
+    extension_count: u32,
+    extensions: *const Extension,
+}
+
+const _: () = assert!(size_of::<Info>() == 208 && size_of::<Extension>() == 32);
+
+/// Un certificado ya troceado, que pueden compartir varios contextos. `info` señala a
+/// los demás campos, que no se mueven ni cambian.
+pub struct Data {
+    der: Box<[u8]>,
+    info: Info,
+    _serial: Vec<u8>,
+    _texts: Vec<String>,
+    _extensions: Vec<Extension>,
+}
+
+// SAFETY: los punteros señalan a memoria suya, que nadie cambia.
+unsafe impl Send for Data {}
+unsafe impl Sync for Data {}
+
+fn algorithm(content: &[u8], texts: &mut Vec<String>) -> Option<Algorithm> {
+    let mut reader = Reader(content);
+    let id = keep(texts, reader.expect(der::OID)?.content)?;
+    Some(Algorithm {
+        id,
+        parameters: Blob::new(reader.0),
+    })
+}
+
+/// Guarda el texto de un identificador y dice dónde queda.
+fn keep(texts: &mut Vec<String>, oid: &[u8]) -> Option<*const u8> {
+    texts.push(der::oid_to_text(oid)?);
+    texts.last().map(|text| text.as_ptr())
+}
+
+fn bits(content: &[u8]) -> Option<Bits> {
+    let (&unused, data) = content.split_first()?;
+    Some(Bits {
+        data: Blob::new(data),
+        unused: unused as u32,
+    })
+}
+
+fn file_time(units: i64) -> [u32; 2] {
+    [units as u32, (units >> 32) as u32]
+}
+
+impl Data {
+    pub fn parse(der: &[u8]) -> Option<Arc<Self>> {
+        // Puede haber algo detrás, que no forma parte del certificado.
+        let der: Box<[u8]> = Reader(der).expect(der::SEQUENCE)?.whole.into();
+        let mut texts = Vec::new();
+        let mut outer = Reader(Reader(&der).next()?.content);
+        let mut body = Reader(outer.expect(der::SEQUENCE)?.content);
+        let signature = outer.expect(der::SEQUENCE)?.content;
+        outer.expect(der::BIT_STRING)?;
+
+        let version = match body.optional(der::VERSION) {
+            Some(version) => *Reader(version.content)
+                .expect(der::INTEGER)?
+                .content
+                .last()?,
+            None => 0,
+        };
+        // En Windows los números van del byte menos importante al más importante.
+        let mut serial = body.expect(der::INTEGER)?.content.to_vec();
+        serial.reverse();
+        body.expect(der::SEQUENCE)?;
+        let issuer = body.expect(der::SEQUENCE)?.whole;
+        let mut validity = Reader(body.expect(der::SEQUENCE)?.content);
+        let not_before = der::time(validity.next()?)?;
+        let not_after = der::time(validity.next()?)?;
+        let subject = body.expect(der::SEQUENCE)?.whole;
+        let mut key = Reader(body.expect(der::SEQUENCE)?.content);
+        let key_algorithm = key.expect(der::SEQUENCE)?.content;
+        let key = key.expect(der::BIT_STRING)?.content;
+        let mut unique_id = |tag| match body.optional(tag) {
+            Some(id) => bits(id.content),
+            None => bits(&[0]),
+        };
+        let issuer_id = unique_id(der::ISSUER_ID)?;
+        let subject_id = unique_id(der::SUBJECT_ID)?;
+
+        let mut extensions = Vec::new();
+        if let Some(list) = body.optional(der::EXTENSIONS) {
+            let mut list = Reader(Reader(list.content).expect(der::SEQUENCE)?.content);
+            while !list.0.is_empty() {
+                let mut fields = Reader(list.expect(der::SEQUENCE)?.content);
+                let id = keep(&mut texts, fields.expect(der::OID)?.content)?;
+                let critical = fields.optional(der::BOOLEAN);
+                extensions.push(Extension {
+                    id,
+                    critical: critical.is_some_and(|flag| flag.content != [0]) as Bool,
+                    value: Blob::new(fields.expect(der::OCTET_STRING)?.content),
+                });
+            }
+        }
+        let info = Info {
+            version: version as u32,
+            serial: Blob::new(&serial),
+            signature: algorithm(signature, &mut texts)?,
+            issuer: Blob::new(issuer),
+            not_before: file_time(not_before),
+            not_after: file_time(not_after),
+            subject: Blob::new(subject),
+            key_algorithm: algorithm(key_algorithm, &mut texts)?,
+            key: bits(key)?,
+            issuer_id,
+            subject_id,
+            extension_count: extensions.len() as u32,
+            extensions: extensions.as_ptr(),
+        };
+        Some(Arc::new(Self {
+            der,
+            info,
+            _serial: serial,
+            _texts: texts,
+            _extensions: extensions,
+        }))
+    }
+
+    pub fn der(&self) -> CertificateDer<'_> {
+        CertificateDer::from(&*self.der)
+    }
+
+    fn field(&self, blob: Blob) -> &[u8] {
+        // SAFETY: los de `info` señalan a otros campos de `self`.
+        unsafe { slice::from_raw_parts(blob.data, blob.size as usize) }
+    }
+
+    pub fn not_before(&self) -> i64 {
+        let [low, high] = self.info.not_before;
+        (high as i64) << 32 | low as i64
+    }
+
+    /// El emisor es él mismo, o eso dice: falta comprobar la firma.
+    pub fn is_self_issued(&self) -> bool {
+        self.field(self.info.issuer) == self.field(self.info.subject)
+    }
+
+    /// Un emisor no repite números de serie.
+    pub fn is_same(&self, other: &Self) -> bool {
+        let key = |data: &Self| (data.info.issuer, data.info.serial);
+        let ((issuer, serial), (other_issuer, other_serial)) = (key(self), key(other));
+        self.field(issuer) == other.field(other_issuer)
+            && self.field(serial) == other.field(other_serial)
+    }
+}
+
+/// `CERT_CONTEXT`, y detrás lo que es solo de esta DLL.
+#[repr(C)]
+pub struct Certificate {
+    encoding: u32,
+    der: *const u8,
+    size: u32,
+    info: *const Info,
+    store_handle: *const Store,
+    pub data: Arc<Data>,
+    /// El almacén en el que está, que no desaparece mientras quede uno de estos.
+    _store: Option<Arc<Store>>,
+    /// Su posición en él.
+    pub index: usize,
+}
+
+// SAFETY: como en `Data`.
+unsafe impl Send for Certificate {}
+unsafe impl Sync for Certificate {}
+
+impl Certificate {
+    pub fn new(data: Arc<Data>, place: Option<(Arc<Store>, usize)>) -> Arc<Self> {
+        let (store, index) = match place {
+            Some((store, index)) => (Some(store), index),
+            None => (None, 0),
+        };
+        Arc::new(Self {
+            encoding: X509,
+            der: data.der.as_ptr(),
+            size: data.der.len() as u32,
+            info: &data.info,
+            store_handle: store.as_ref().map_or(ptr::null(), Arc::as_ptr),
+            data,
+            _store: store,
+            index,
+        })
+    }
+}
+
+/// Lee el certificado que da el programa.
+pub unsafe fn parse(encoding: u32, der: *const u8, size: u32) -> Result<Arc<Data>> {
+    // En los 16 bits altos va el formato de los mensajes, que aquí no importa.
+    if encoding & 0xFFFF != X509 {
+        return Err(error::FILE_NOT_FOUND);
+    }
+    if der.is_null() {
+        return Err(error::BAD_TAG);
+    }
+    // SAFETY: lo garantiza quien llama.
+    let der = unsafe { slice::from_raw_parts(der, size as usize) };
+    Data::parse(der).ok_or(error::BAD_TAG)
+}
+
+#[unsafe(no_mangle)]
+pub unsafe extern "system" fn CertCreateCertificateContext(
+    encoding: u32,
+    der: *const u8,
+    size: u32,
+) -> *const Certificate {
+    // SAFETY: lo garantiza quien llama.
+    match unsafe { parse(encoding, der, size) } {
+        Ok(data) => Arc::into_raw(Certificate::new(data, None)),
+        Err(error) => {
+            finish(Err(error));
+            ptr::null()
+        }
+    }
+}
+
+#[unsafe(no_mangle)]
+pub unsafe extern "system" fn CertDuplicateCertificateContext(
+    certificate: *const Certificate,
+) -> *const Certificate {
+    // SAFETY: lo garantiza quien llama.
+    unsafe { duplicate(certificate) }
+}
+
+#[unsafe(no_mangle)]
+pub unsafe extern "system" fn CertFreeCertificateContext(certificate: *const Certificate) -> Bool {
+    // SAFETY: lo garantiza quien llama.
+    unsafe { release(certificate) };
+    1
+}
+
+/// Las propiedades son notas sobre el certificado, como la respuesta OCSP que manda el
+/// servidor. Ninguna función de esta DLL las lee todavía, así que no se guardan.
+#[unsafe(no_mangle)]
+pub extern "system" fn CertSetCertificateContextProperty(
+    certificate: *const Certificate,
+    _property: u32,
+    _flags: u32,
+    _value: u64,
+) -> Bool {
+    finish(match certificate.is_null() {
+        true => Err(error::INVALID_ARGUMENT),
+        false => Ok(()),
+    })
+}

@@ -6,6 +6,7 @@ members = [
     "kernel",
     "programas",
     "usuario/combase",
+    "usuario/crypt32",
     "usuario/gdi32",
     "usuario/gestor",
     "usuario/iphlpapi",
@@ -28,8 +29,8 @@ version = "0.1.0"
 edition = "2024"
 
 # Bibliotecas externas: `fontdue` dibuja las letras, `puressh` trae `scp.exe`, `ash` es de
-# `vulkan.exe` y las demás son de `gestor.exe`. La versión es exacta: se cambia con
-# `cargo xtask componentes actualizar`, que pasa las pruebas antes de aceptarla.
+# `vulkan.exe` y las demás son de `gestor.exe` y `crypt32.dll`. La versión es exacta: se
+# cambia con `cargo xtask componentes actualizar`, que pasa las pruebas antes de aceptarla.
 [workspace.dependencies]
 ash = { version = "=0.38.0", default-features = false, features = ["std"] }
 fontdue = { version = "=0.9.5", default-features = false }
@@ -38,6 +39,7 @@ miniz_oxide = { version = "=0.9.1", default-features = false, features = ["with-
 puressh = { version = "=0.2.10", default-features = false, features = ["client", "compress"] }
 rustls = { version = "=0.23.49", default-features = false }
 rustls-rustcrypto = { version = "=0.1.0-pre.0", default-features = false, features = ["alloc"] }
+rustls-webpki = { version = "=0.103.17", default-features = false, features = ["alloc"] }
 sha2 = { version = "=0.11.3", default-features = false }
 webpki-roots = { version = "=1.0.12" }
 
