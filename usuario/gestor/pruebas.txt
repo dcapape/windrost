@@ -12,7 +12,7 @@ ripgrep | -n licencia C:\Apps\ripgrep | licencia=Unlicense OR MIT
 grep | licencia C:\Apps\grep\gestor.txt | licencia=MIT
 fd | -e txt . C:\Apps | gestor.txt
 findutils | C:\Apps -name g*.txt | gestor.txt
-sd | -p licencia LIC C:\Apps\sd\gestor.txt | LIC=MIT
+sd | orden C:\Windows\System32\winget.exe install --id sd -e ;; -p licencia LIC C:\Apps\sd\gestor.txt | LIC=MIT
 sed | s/licencia/LIC/ C:\Apps\sed\gestor.txt | LIC=MIT
 diffutils | cmp C:\Pruebas\hola.exe C:\Pruebas\hola-nt.exe | differ
 bat | C:\Apps\bat\gestor.txt | licencia=MIT
@@ -37,7 +37,8 @@ procs | gestor instalar procs coreutils brush ;; orden C:\Apps\brush\brush.exe -
 edit | C:\Apps\edit\gestor.txt | pantalla
 kibi | C:\Apps\kibi\gestor.txt | pantalla
 nushell | -n -c "40 + 2" | 42
-brush | gestor instalar coreutils ripgrep ;; -c "ls C:/Windows | rg System | tr a-z A-Z" | SYSTEM32
+# Desde una carpeta cualquiera, para que las encuentre por el PATH.
+brush | gestor instalar coreutils ripgrep ;; -c "cd C:/Users && ls C:/Windows | rg System && ver && tasklist /nh && dir /b C:/Windows | rg System | tr a-z A-Z" | SYSTEM32
 yazi | C:\ | pantalla
 bottom | | pantalla
 helix | C:\Apps\helix\gestor.txt | pantalla

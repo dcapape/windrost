@@ -18,6 +18,7 @@ mod shortcut;
 mod store;
 mod system;
 mod tls;
+mod winget;
 mod zip;
 
 use alloc::string::{String, ToString};
@@ -53,7 +54,9 @@ Uso: gestor <orden>\r
   novedades                qué apps instaladas tienen una versión nueva\r
   actualizar [app]...      pone al día esas apps, o todas las instaladas\r
   quitar <app>...          la borra del disco\r
-  revisar <app>            qué le falta a este sistema para ejecutarla";
+  revisar <app>            qué le falta a este sistema para ejecutarla\r
+\r
+También se llama winget, con sus órdenes: install, uninstall, upgrade, list, search y show";
 
 /// Reserva memoria sin detener el programa si no hay bastante.
 fn reserve(size: usize) -> Result<Vec<u8>> {
@@ -82,7 +85,8 @@ extern "system" fn inicio() -> ! {
 fn run(order: &str, rest: &str) -> Result<u32> {
     let names: Vec<&str> = rest.split_whitespace().collect();
     match (order, &names[..]) {
-        ("lista", _) => list(rest.trim()),
+        ("winget", _) => return winget::run(rest),
+        ("lista", _) => list(rest.trim(), false),
         ("info", [name]) => information(name)?,
         ("instalar", [_, ..]) => {
             let client = Client::new()?;
@@ -154,13 +158,19 @@ fn find(name: &str) -> Result<App> {
     catalog::find(name).ok_or_else(missing)
 }
 
-fn list(text: &str) {
+/// Las apps que contienen ese texto: todas o solo las instaladas.
+fn list(text: &str, only_installed: bool) {
     let text = text.to_lowercase();
     let mut group = "";
     let mut count = 0;
+    let mut absent = false;
     for app in catalog::apps() {
         let everything = alloc::format!("{} {} {}", app.id, app.group, app.purpose);
         if !everything.to_lowercase().contains(&text) {
+            continue;
+        }
+        let installed = store::installed(&app);
+        if only_installed && installed.is_none() {
             continue;
         }
         if group != app.group {
@@ -168,15 +178,21 @@ fn list(text: &str) {
             say!("\r\n{group}");
         }
         count += 1;
-        let state = match (store::installed(&app), app.program) {
+        let state = match (installed, app.program) {
             (Some(installed), _) => alloc::format!(" [instalada {}]", installed.version),
             (None, Err(reason)) => alloc::format!(" [no instalable: {reason}]"),
-            (None, Ok(_)) => String::new(),
+            (None, Ok(_)) => {
+                absent = true;
+                " [sin instalar]".to_string()
+            }
         };
         say!("  {:<15} {}{state}", app.id, app.purpose);
     }
     if count == 0 {
         say!("No hay ninguna app con «{text}».");
+    }
+    if absent {
+        say!("\r\nLas que están sin instalar no se pueden abrir todavía: gestor instalar <app>");
     }
 }
 

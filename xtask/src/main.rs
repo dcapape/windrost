@@ -5,6 +5,9 @@ extern crate alloc;
 mod apps;
 mod components;
 mod iso;
+#[path = "../../usuario/gestor/src/shortcut.rs"]
+#[allow(dead_code)]
+mod shortcut;
 mod vbox;
 
 use std::error::Error;
@@ -49,12 +52,14 @@ const PACKAGES: [&str; 21] = [
 const EXAMPLES: &str = "ejemplos";
 /// También es corriente, pero una de sus bibliotecas necesita `dlltool`.
 const SCP: &str = "scp";
+/// Corriente también: las órdenes de Windows, como `dir` o `tasklist`.
+const ORDERS: &str = "ordenes";
 const SYSTEM: &str = r"C:\Windows\System32";
 /// Los programas de prueba, y el que se le da a `run`.
 const TESTS: &str = r"C:\Pruebas";
 const MANAGER: &str = r"C:\Windows\System32\gestor.exe";
 /// Nombre y carpeta de destino.
-const PROGRAMS: [(&str, &str); 48] = [
+const PROGRAMS: [(&str, &str); 50] = [
     ("ntdll.dll", SYSTEM),
     ("kernel32.dll", SYSTEM),
     ("msvcrt.dll", SYSTEM),
@@ -87,6 +92,7 @@ const PROGRAMS: [(&str, &str); 48] = [
     ("lanzador.exe", SYSTEM),
     ("scp.exe", SYSTEM),
     ("shutdown.exe", SYSTEM),
+    ("ordenes.exe", SYSTEM),
     ("procesos.exe", TESTS),
     ("monitor.exe", TESTS),
     ("teclado.exe", TESTS),
@@ -103,10 +109,17 @@ const PROGRAMS: [(&str, &str); 48] = [
     ("extras.exe", TESTS),
     ("registro.exe", TESTS),
     ("permisos.exe", TESTS),
+    ("nombres.exe", TESTS),
 ];
 /// Otros nombres de `shutdown.exe`, que mira con cuál lo han llamado.
 const POWER: &str = "shutdown.exe";
 const POWER_NAMES: [&str; 3] = ["halt.exe", "poweroff.exe", "reboot.exe"];
+/// Las órdenes de `ordenes.exe`. Se llaman como en Windows, menos `clear` y `limpiar`.
+/// No están las que en Unix son otra cosa y ya vienen con coreutils, como `sort` o `mkdir`.
+const ORDER_NAMES: [&str; 20] = [
+    "clear", "cls", "copy", "del", "dir", "erase", "limpiar", "md", "move", "notepad", "rd", "ren",
+    "rename", "taskkill", "tasklist", "taskmgr", "type", "ver", "where", "winget",
+];
 
 /// Lo que abre el núcleo al encender si está instalado y no se le pide otra cosa.
 const SHELL: &str = r"C:\Apps\brush\brush.exe";
@@ -122,7 +135,7 @@ const CUTS: u64 = 5;
 /// En lugar de una línea de órdenes: ejecuta `COMPARED`.
 const COMPARE: &str = "comparar";
 /// Programas que deben dar el mismo resultado en Windows y en mi-os.
-const COMPARED: [&str; 28] = [
+const COMPARED: [&str; 29] = [
     "hola-nt.exe",
     "hola.exe",
     "pruebas.exe uno  \"dos tres\"",
@@ -151,6 +164,7 @@ const COMPARED: [&str; 28] = [
     "explorador.exe",
     "registro.exe",
     "permisos.exe",
+    "nombres.exe",
 ];
 /// En `COMPARED`, la dirección de un `LocalServer`, que no es la misma en los dos.
 const SERVER: &str = "<servidor>";
@@ -340,6 +354,7 @@ fn build_programs() -> Result<Vec<Installed>> {
     build(EXAMPLES, &[], "unwind")?;
     let dlltool = format!("-Cdlltool={}", std::env::current_exe()?.display());
     build(SCP, &[dlltool], "unwind")?;
+    build(ORDERS, &[], "unwind")?;
     let install = |(name, folder): &(&str, &str)| {
         Ok(Installed {
             destination: format!("{folder}\\{name}"),
@@ -359,8 +374,20 @@ fn build_programs() -> Result<Vec<Installed>> {
             data: read(&programs_dir().join(POWER))?,
         })
     });
+    let launcher = read(&programs_dir().join("lanzador.exe"))?;
+    let orders = ORDER_NAMES.map(|name| {
+        let program = match name {
+            "winget" => MANAGER.into(),
+            _ => format!("{SYSTEM}\\{ORDERS}.exe"),
+        };
+        let argument = Some(name.into());
+        Ok(Installed {
+            destination: format!("{SYSTEM}\\{name}.exe"),
+            data: shortcut::create(&launcher, &shortcut::Target { program, argument }),
+        })
+    });
     let programs = PROGRAMS.iter().map(install);
-    programs.chain(power).chain(fonts).collect()
+    programs.chain(power).chain(orders).chain(fonts).collect()
 }
 
 fn programs_dir() -> PathBuf {
