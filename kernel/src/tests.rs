@@ -266,7 +266,8 @@ fn sleep() {
 }
 
 /// Hilos que nunca ceden la CPU: solo avanzan todos si el temporizador los quita,
-/// y solo aciertan el cálculo si se conservan sus registros.
+/// y solo aciertan el cálculo si se conservan sus registros. Otro de más prioridad los
+/// interrumpe en cada tic, y aun así les toca a todos.
 fn preemption() {
     fn work(seed: u64) -> u64 {
         let mut state = seed;
@@ -275,6 +276,11 @@ fn preemption() {
     static STOP: AtomicBool = AtomicBool::new(false);
     static ROUNDS: [AtomicU64; 3] = [const { AtomicU64::new(0) }; 3];
 
+    let interrupting = spawn("interrumpe", NORMAL + 1, || {
+        while !STOP.load(Ordering::Relaxed) {
+            scheduler::sleep_ms(0);
+        }
+    });
     let threads = [0, 1, 2].map(|i| {
         let expected = work(i as u64 + 1);
         spawn("calculo", NORMAL, move || {
@@ -288,6 +294,7 @@ fn preemption() {
     scheduler::sleep_ms(500);
     STOP.store(true, Ordering::Relaxed);
     threads.into_iter().for_each(scheduler::join);
+    scheduler::join(interrupting.unwrap());
     let rounds = ROUNDS.each_ref().map(|r| r.load(Ordering::Relaxed));
     assert!(
         rounds.iter().all(|&r| r > 0),

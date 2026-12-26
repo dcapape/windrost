@@ -279,8 +279,13 @@ impl Call<'_> {
                 }
                 _ => return Err(Status::OBJECT_TYPE_MISMATCH),
             };
-            let separator = if path.is_empty() { "" } else { "\\" };
-            path = alloc::format!(r"\??\C:{}{separator}{path}", folder.path()?);
+            let folder = folder.path()?;
+            // La raíz ya acaba en barra.
+            let separator = match path.is_empty() || folder.ends_with('\\') {
+                true => "",
+                false => "\\",
+            };
+            path = alloc::format!(r"\??\C:{folder}{separator}{path}");
         }
         let device = path.strip_prefix(r"\??\").unwrap_or("");
         let is = |name: &str| name.eq_ignore_ascii_case(device);

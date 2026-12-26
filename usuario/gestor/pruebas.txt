@@ -32,7 +32,9 @@ viu | gestor instalar coreutils brush viu ;; orden C:\Apps\brush\brush.exe | \e[
   tras # | viu -w 16 C:/Pruebas/apps/dibujo.png<intro>
   tras # | <foto viu-imagen>exit<intro>
 dust | C:\Windows | System32
-dfdu | scan C:\Pruebas\apps => receta.txt ;; C:\Windows | pantalla
+dfdu | scan C:\Pruebas\apps => receta.txt ;; C:\Windows | kernel32.dll
+  tras System32 | <foto dfdu-carpeta><intro>
+  tras kernel32.dll | <foto dfdu-dentro>q
 ouch | --yes compress C:\Pruebas\hola.exe C:\h.zip ;; list C:\h.zip | hola.exe
 jaq | -n 40+2 | 42
 xan | headers C:\Apps\xan\gestor.txt | 0
@@ -59,13 +61,18 @@ skim | gestor instalar coreutils brush skim ;; orden C:\Apps\brush\brush.exe -c 
   tras kernel32.dll | krn<foto skim-filtrado><intro>
 zoxide | add C:\Windows ;; query Win | C:\Windows
 starship | module directory --path C:\Users\usuario | ~
-zellij | gestor revisar zellij ;; setup --check ;; list-sessions ;; attach --create-background prueba ;; list-sessions | xxx
-boa | C:\Pruebas\apps\guion.js | total: 860 ;; harina 58.1 %, agua 40.7 %, sal 1.2 % ;; 26/12/2026 ;; ÑANDÚ ;; error: true ;; promesa: 42
+# Las sesiones de zellij no se abren todavía: piden consolas virtuales y tuberías con nombre.
+zellij | setup --check => 0.46 ;; list-sessions | No active zellij sessions
+boa |  => 14 ;; C:\Pruebas\apps\guion.js | total: 860 ;; harina 58.1 %, agua 40.7 %, sal 1.2 % ;; 26/12/2026 ;; ÑANDÚ ;; error: true ;; promesa: 42
+  tras >> | [1, 2, 3].map(n => n * n).reduce((a, b) => a + b)<intro>
+  tras 14 | <foto boa-consola><ctrl+d>
 wasmi | --invoke fibonacci C:\Pruebas\apps\programa.wat 20 => 6765 ;; --dir C:\Pruebas\apps C:\Pruebas\apps\programa.wat | levadura: 5 g
 turso | :memory: "select 40 + 2" | 42
 xh | --ignore-stdin --follow https://www.rust-lang.org | Rust
-miniserve | -i 127.0.0.1 C:\Windows | pantalla
-trippy | -m pretty -C 3 1.1.1.1 | 1.1.1.1
+# Falla mientras la red no admita conexiones entrantes.
+miniserve | -i 127.0.0.1 C:\Pruebas\apps | Available at
+# Falla mientras no haya sockets RAW, con los que envía y recibe ICMP.
+trippy | --print-config-template => strategy ;; -m pretty -C 3 1.1.1.1 | 1.1.1.1
 resvg | C:\Pruebas\apps\dibujo.svg C:\Temp\dibujo.png ;; gestor instalar viu ;; orden C:\Apps\bin\viu.exe -b -w 16 C:\Temp\dibujo.png | \e[38;5;196m ;; \e[48;5;21m ;; \e[38;5;34m ;; \e[38;5;51m
 puressh | -V | puressh_0.
 swiftshader | gestor instalar swiftshader ;; gestor info swiftshader ;; orden C:\Pruebas\vulkan.exe comparar | triángulo dibujado
