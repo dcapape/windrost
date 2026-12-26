@@ -1,0 +1,650 @@
+//! Mapas de bits, propios o en la memoria del programa.
+
+use crate::objects::{Object, table};
+use crate::{Bool, INVALID_PARAMETER, fail};
+use alloc::vec::Vec;
+use comun::window::Rect;
+use core::ops::Deref;
+
+const BI_RGB: u32 = 0;
+const BI_BITFIELDS: u32 = 3;
+
+/// Dónde y cómo están unos píxeles.
+#[derive(Clone)]
+pub struct Surface {
+    pub width: i32,
+    pub height: i32,
+    pub depth: u32,
+    pub stride: usize,
+    /// La primera fila en memoria es la de arriba.
+    pub top_down: bool,
+    data: *mut u8,
+    /// Colores de los formatos de hasta 8 bits. Vacía en los de un bit que usan
+    /// los del contexto.
+    palette: Vec<u32>,
+    /// Bits de cada color, si no son los de costumbre.
+    masks: Option<[u32; 3]>,
+}
+
+pub struct Bitmap {
+    surface: Surface,
+    /// Los píxeles, salvo que sean del programa.
+    _storage: Vec<u64>,
+    /// Lo ha creado `CreateDIBSection`, así que el programa ve los píxeles.
+    shared: bool,
+}
+
+impl Deref for Bitmap {
+    type Target = Surface;
+    fn deref(&self) -> &Surface {
+        &self.surface
+    }
+}
+
+const fn dib_stride(width: i32, depth: u32) -> usize {
+    (width as usize * depth as usize).div_ceil(32) * 4
+}
+
+/// Lleva un color de los bits de una máscara a 8, o al revés.
+fn unpack(value: u32, mask: u32) -> u32 {
+    if mask == 0 {
+        return 0;
+    }
+    let shift = mask.trailing_zeros();
+    let bits = (mask >> shift).trailing_ones();
+    let level = (value & mask) >> shift;
+    if bits >= 8 {
+        return level >> (bits - 8);
+    }
+    // Repite los bits hasta llenar los ocho.
+    (0..8u32.div_ceil(bits) as i32).fold(0, |all, at| {
+        let place = 8 - bits as i32 * (at + 1);
+        all | if place >= 0 {
+            level << place
+        } else {
+            level >> -place
+        }
+    })
+}
+
+fn pack(level: u32, mask: u32) -> u32 {
+    if mask == 0 {
+        return 0;
+    }
+    let bits = (mask >> mask.trailing_zeros()).trailing_ones().min(8);
+    (level >> (8 - bits)) << mask.trailing_zeros()
+}
+
+impl Surface {
+    pub fn bounds(&self) -> Rect {
+        Rect::new(0, 0, self.width, self.height)
+    }
+
+    pub fn pixels(&self) -> *mut u8 {
+        self.data
+    }
+
+    pub fn is_mono(&self) -> bool {
+        self.depth == 1 && self.palette.is_empty()
+    }
+
+    fn row(&self, y: i32) -> *mut u8 {
+        let row = if self.top_down {
+            y
+        } else {
+            self.height - 1 - y
+        };
+        // SAFETY: quien llama pide una fila que existe.
+        unsafe { self.data.add(row as usize * self.stride) }
+    }
+
+    /// Una fila de un formato de 32 bits sin máscaras raras.
+    pub fn direct(&self, y: i32) -> Option<*mut u32> {
+        (self.depth == 32 && self.masks.is_none()).then(|| self.row(y).cast())
+    }
+
+    fn masks(&self) -> [u32; 3] {
+        self.masks.unwrap_or(match self.depth {
+            16 => [0x7C00, 0x3E0, 0x1F],
+            _ => [0xFF_0000, 0xFF00, 0xFF],
+        })
+    }
+
+    /// Un píxel, que debe existir. De los de un bit sin colores da 0 o 1.
+    pub fn read(&self, x: i32, y: i32) -> u32 {
+        let (row, x) = (self.row(y), x as usize);
+        // SAFETY: el píxel está dentro.
+        unsafe {
+            let raw = match self.depth {
+                32 => row.cast::<u32>().add(x).read_unaligned(),
+                24 => {
+                    let [b, g, r] = row.add(x * 3).cast::<[u8; 3]>().read();
+                    return u32::from_le_bytes([b, g, r, 0]);
+                }
+                16 => row.cast::<u16>().add(x).read_unaligned() as u32,
+                depth => {
+                    let per_byte = 8 / depth as usize;
+                    let shift = (per_byte - 1 - x % per_byte) * depth as usize;
+                    let index = *row.add(x / per_byte) >> shift & (0xFF >> (8 - depth)) as u8;
+                    if self.palette.is_empty() {
+                        return index as u32;
+                    }
+                    return self.palette.get(index as usize).copied().unwrap_or(0);
+                }
+            };
+            if self.depth == 32 && self.masks.is_none() {
+                return raw;
+            }
+            let [red, green, blue] = self.masks();
+            unpack(raw, red) << 16 | unpack(raw, green) << 8 | unpack(raw, blue)
+        }
+    }
+
+    pub fn write(&self, x: i32, y: i32, color: u32) {
+        let (row, x) = (self.row(y), x as usize);
+        let [red, green, blue] = self.masks();
+        let packed = || {
+            pack(color >> 16 & 0xFF, red)
+                | pack(color >> 8 & 0xFF, green)
+                | pack(color & 0xFF, blue)
+        };
+        // SAFETY: el píxel está dentro.
+        unsafe {
+            match self.depth {
+                32 if self.masks.is_none() => row.cast::<u32>().add(x).write_unaligned(color),
+                32 => row.cast::<u32>().add(x).write_unaligned(packed()),
+                24 => {
+                    let [b, g, r, _] = color.to_le_bytes();
+                    row.add(x * 3).cast::<[u8; 3]>().write([b, g, r]);
+                }
+                16 => row.cast::<u16>().add(x).write_unaligned(packed() as u16),
+                depth => {
+                    let index = match self.palette.is_empty() {
+                        true => color & 1,
+                        false => self.nearest(color),
+                    };
+                    let per_byte = 8 / depth as usize;
+                    let shift = (per_byte - 1 - x % per_byte) * depth as usize;
+                    let mask = ((0xFF >> (8 - depth)) as u8) << shift;
+                    let byte = &mut *row.add(x / per_byte);
+                    *byte = *byte & !mask | (index as u8) << shift & mask;
+                }
+            }
+        }
+    }
+
+    fn nearest(&self, color: u32) -> u32 {
+        let distance = |&other: &u32| -> i32 {
+            let part = |shift: u32| (color >> shift & 0xFF) as i32 - (other >> shift & 0xFF) as i32;
+            [16, 8, 0].map(|shift| part(shift).pow(2)).iter().sum()
+        };
+        let best = self
+            .palette
+            .iter()
+            .enumerate()
+            .min_by_key(|(_, c)| distance(c));
+        best.map_or(0, |(index, _)| index as u32)
+    }
+
+    pub fn read_all(&self) -> Vec<u32> {
+        let rows = 0..self.height;
+        rows.flat_map(|y| (0..self.width).map(move |x| self.read(x, y)))
+            .collect()
+    }
+}
+
+#[repr(C)]
+#[derive(Clone, Copy, Default)]
+pub struct InfoHeader {
+    size: u32,
+    width: i32,
+    height: i32,
+    planes: u16,
+    depth: u16,
+    compression: u32,
+    image_size: u32,
+    x_per_meter: i32,
+    y_per_meter: i32,
+    used: u32,
+    important: u32,
+}
+
+impl Bitmap {
+    /// Uno propio, que no se comparte con el programa.
+    pub fn new(width: i32, height: i32, depth: u32) -> Option<Self> {
+        // Las filas de estos acaban en 16 bits, no en 32.
+        let stride = (width as usize * depth as usize).div_ceil(16) * 2;
+        Self::allocate(Surface {
+            width,
+            height,
+            depth,
+            stride,
+            top_down: true,
+            data: core::ptr::null_mut(),
+            palette: Vec::new(),
+            masks: None,
+        })
+    }
+
+    fn allocate(mut surface: Surface) -> Option<Self> {
+        const MAXIMUM: usize = 1 << 30;
+        let size = surface.stride.checked_mul(surface.height as usize)?;
+        if size == 0 || size > MAXIMUM {
+            return None;
+        }
+        let mut storage = Vec::new();
+        storage.try_reserve_exact(size.div_ceil(8)).ok()?;
+        storage.resize(size.div_ceil(8), 0u64);
+        surface.data = storage.as_mut_ptr().cast();
+        Some(Self {
+            surface,
+            _storage: storage,
+            shared: false,
+        })
+    }
+
+    /// `BITMAP`, o `DIBSECTION` si cabe y lo es.
+    pub unsafe fn describe(&self, target: *mut u8, size: i32) -> i32 {
+        #[repr(C)]
+        #[derive(Clone, Copy)]
+        struct Description {
+            kind: i32,
+            width: i32,
+            height: i32,
+            stride: i32,
+            planes: u16,
+            depth: u16,
+            bits: *mut u8,
+        }
+        #[repr(C)]
+        struct Section {
+            bitmap: Description,
+            header: InfoHeader,
+            masks: [u32; 3],
+            section: u64,
+            offset: u32,
+        }
+        const SHORT: i32 = size_of::<Description>() as i32;
+        let bitmap = Description {
+            kind: 0,
+            width: self.width,
+            height: self.height,
+            stride: self.stride as i32,
+            planes: 1,
+            depth: self.depth as u16,
+            bits: match self.shared {
+                true => self.data,
+                false => core::ptr::null_mut(),
+            },
+        };
+        if target.is_null() {
+            return SHORT;
+        }
+        if self.shared && size >= size_of::<Section>() as i32 {
+            let section = Section {
+                bitmap,
+                header: self.header(),
+                masks: self.masks.unwrap_or_default(),
+                section: 0,
+                offset: 0,
+            };
+            unsafe { target.cast::<Section>().write_unaligned(section) };
+            return size_of::<Section>() as i32;
+        }
+        if size < SHORT {
+            return 0;
+        }
+        unsafe { target.cast::<Description>().write_unaligned(bitmap) };
+        SHORT
+    }
+
+    fn header(&self) -> InfoHeader {
+        InfoHeader {
+            size: size_of::<InfoHeader>() as u32,
+            width: self.width,
+            height: self.height,
+            planes: 1,
+            depth: self.depth as u16,
+            compression: match self.masks {
+                Some(_) => BI_BITFIELDS,
+                None => BI_RGB,
+            },
+            image_size: (dib_stride(self.width, self.depth) * self.height as usize) as u32,
+            ..InfoHeader::default()
+        }
+    }
+}
+
+/// Interpreta un `BITMAPINFO` y los píxeles que describe.
+pub unsafe fn dib(info: *const InfoHeader, bits: *const u8) -> Option<Surface> {
+    const HEADER: u32 = size_of::<InfoHeader>() as u32;
+    let header = unsafe { info.read_unaligned() };
+    let depth = header.depth as u32;
+    if header.size < HEADER
+        || header.width <= 0
+        || header.height == 0
+        || header.height == i32::MIN
+        || !matches!(depth, 1 | 4 | 8 | 16 | 24 | 32)
+        || !matches!(header.compression, BI_RGB | BI_BITFIELDS)
+    {
+        return None;
+    }
+    let after = unsafe { info.cast::<u8>().add(header.size as usize).cast::<u32>() };
+    let masks = (header.compression == BI_BITFIELDS && matches!(depth, 16 | 32)).then(|| {
+        // Las cabeceras largas las llevan dentro, justo detrás de la corta.
+        let masks = unsafe { info.cast::<u8>().add(HEADER as usize).cast::<[u32; 3]>() };
+        unsafe { masks.read_unaligned() }
+    });
+    let usual = depth == 32 && masks == Some([0xFF_0000, 0xFF00, 0xFF]);
+    let palette = match depth {
+        1..=8 => {
+            let count = match header.used {
+                0 => 1 << depth,
+                used => used.min(1 << depth),
+            };
+            let entry = |index| unsafe { after.add(index).read_unaligned() } & 0xFF_FFFF;
+            (0..count as usize).map(entry).collect()
+        }
+        _ => Vec::new(),
+    };
+    Some(Surface {
+        width: header.width,
+        height: header.height.abs(),
+        depth,
+        stride: dib_stride(header.width, depth),
+        top_down: header.height < 0,
+        data: bits.cast_mut(),
+        palette,
+        masks: if usual { None } else { masks },
+    })
+}
+
+#[unsafe(no_mangle)]
+pub unsafe extern "system" fn CreateDIBSection(
+    _: u64,
+    info: *const InfoHeader,
+    _: u32,
+    bits: *mut *mut u8,
+    section: u64,
+    _: u32,
+) -> u64 {
+    let surface = unsafe { dib(info, core::ptr::null()) };
+    // Con una sección de por medio haría falta compartir memoria entre procesos.
+    let bitmap = surface
+        .filter(|_| section == 0)
+        .and_then(Bitmap::allocate)
+        .map(|bitmap| Bitmap {
+            shared: true,
+            ..bitmap
+        });
+    let Some(bitmap) = bitmap else {
+        if !bits.is_null() {
+            unsafe { *bits = core::ptr::null_mut() };
+        }
+        return fail(INVALID_PARAMETER) as u64;
+    };
+    if !bits.is_null() {
+        unsafe { *bits = bitmap.data };
+    }
+    table().add(Object::Bitmap(bitmap))
+}
+
+#[unsafe(no_mangle)]
+pub extern "system" fn CreateCompatibleBitmap(context: u64, width: i32, height: i32) -> u64 {
+    if width < 0 || height < 0 {
+        return fail(INVALID_PARAMETER) as u64;
+    }
+    if width == 0 || height == 0 {
+        return crate::objects::DEFAULT_BITMAP;
+    }
+    let mut table = table();
+    let Some(context) = table.context(context) else {
+        return fail(crate::INVALID_HANDLE) as u64;
+    };
+    let (is_memory, bitmap) = (context.is_memory(), context.bitmap);
+    let depth = match table.bitmap(bitmap) {
+        Some(bitmap) if is_memory => bitmap.depth,
+        _ => 32,
+    };
+    match Bitmap::new(width, height, depth) {
+        Some(bitmap) => table.add(Object::Bitmap(bitmap)),
+        None => 0,
+    }
+}
+
+#[unsafe(no_mangle)]
+pub unsafe extern "system" fn CreateBitmap(
+    width: i32,
+    height: i32,
+    planes: u32,
+    depth: u32,
+    bits: *const u8,
+) -> u64 {
+    let depth = planes * depth;
+    if width <= 0 || height <= 0 || !matches!(depth, 1 | 4 | 8 | 16 | 24 | 32) {
+        return fail(INVALID_PARAMETER) as u64;
+    }
+    let Some(bitmap) = Bitmap::new(width, height, depth) else {
+        return 0;
+    };
+    if !bits.is_null() {
+        let size = bitmap.stride * height as usize;
+        unsafe { core::ptr::copy_nonoverlapping(bits, bitmap.data, size) };
+    }
+    table().add(Object::Bitmap(bitmap))
+}
+
+#[unsafe(no_mangle)]
+pub unsafe extern "system" fn CreateBitmapIndirect(bitmap: *const u8) -> u64 {
+    unsafe {
+        let words = bitmap.cast::<i32>();
+        let shorts = words.add(4).cast::<u16>();
+        let bits = words.add(6).cast::<*const u8>().read_unaligned();
+        CreateBitmap(
+            words.add(1).read_unaligned(),
+            words.add(2).read_unaligned(),
+            shorts.read_unaligned() as u32,
+            shorts.add(1).read_unaligned() as u32,
+            bits,
+        )
+    }
+}
+
+#[unsafe(no_mangle)]
+pub unsafe extern "system" fn CreateDIBitmap(
+    context: u64,
+    header: *const InfoHeader,
+    flags: u32,
+    bits: *const u8,
+    info: *const InfoHeader,
+    usage: u32,
+) -> u64 {
+    const INITIALIZE: u32 = 4;
+    let size = unsafe { header.read_unaligned() };
+    let bitmap = CreateCompatibleBitmap(context, size.width, size.height.abs());
+    if bitmap != 0 && flags & INITIALIZE != 0 {
+        unsafe { SetDIBits(context, bitmap, 0, u32::MAX, bits, info, usage) };
+    }
+    bitmap
+}
+
+/// Filas de una imagen entera que corresponden a las líneas pedidas, que se cuentan
+/// desde abajo.
+fn lines(height: i32, start: u32, count: u32) -> core::ops::Range<i32> {
+    let start = start.min(height as u32) as i32;
+    let end = (start as u32).saturating_add(count).min(height as u32) as i32;
+    height - end..height - start
+}
+
+#[unsafe(no_mangle)]
+pub unsafe extern "system" fn SetDIBits(
+    _: u64,
+    bitmap: u64,
+    start: u32,
+    count: u32,
+    bits: *const u8,
+    info: *const InfoHeader,
+    _: u32,
+) -> i32 {
+    let Some(mut source) = (unsafe { dib(info, bits) }) else {
+        return 0;
+    };
+    let table = table();
+    let Some(target) = table.bitmap(bitmap) else {
+        return fail(crate::INVALID_HANDLE);
+    };
+    let rows = lines(source.height, start, count);
+    let copied = rows.len() as i32;
+    let first = rows.start;
+    // Solo hay en memoria las líneas pedidas.
+    source.height = copied;
+    let offset = target.height - (first + copied) - start as i32;
+    for y in 0..copied {
+        let to = first + y + offset;
+        if !(0..target.height).contains(&to) {
+            continue;
+        }
+        for x in 0..source.width.min(target.width) {
+            target.write(x, to, source.read(x, y));
+        }
+    }
+    copied
+}
+
+#[unsafe(no_mangle)]
+pub unsafe extern "system" fn GetDIBits(
+    _: u64,
+    bitmap: u64,
+    start: u32,
+    count: u32,
+    bits: *mut u8,
+    info: *mut InfoHeader,
+    _: u32,
+) -> i32 {
+    let table = table();
+    let Some(source) = table.bitmap(bitmap) else {
+        return fail(crate::INVALID_HANDLE);
+    };
+    let mut header = unsafe { info.read_unaligned() };
+    if header.depth == 0 {
+        // Solo pregunta cómo es.
+        header = source.header();
+        unsafe { info.write_unaligned(header) };
+        return 1;
+    }
+    header.image_size = (dib_stride(header.width, header.depth as u32)
+        * header.height.unsigned_abs() as usize) as u32;
+    unsafe { info.write_unaligned(header) };
+    if header.depth <= 8 {
+        // Grises, o los colores del origen si tiene los mismos.
+        let count = 1usize << header.depth;
+        let colors = unsafe { info.cast::<u8>().add(header.size as usize).cast::<u32>() };
+        for index in 0..count {
+            let gray = (index * 255 / (count - 1)) as u32 * 0x01_0101;
+            let color = match source.depth == header.depth as u32 {
+                true => source.palette.get(index).copied().unwrap_or(gray),
+                false => gray,
+            };
+            unsafe { colors.add(index).write_unaligned(color) };
+        }
+    }
+    let Some(mut target) = (unsafe { dib(info, bits) }) else {
+        return 0;
+    };
+    let rows = lines(target.height, start, count);
+    let copied = rows.len() as i32;
+    if bits.is_null() {
+        return 1;
+    }
+    let from = source.height - target.height + rows.start;
+    target.height = copied;
+    for y in 0..copied {
+        if !(0..source.height).contains(&(from + y)) {
+            continue;
+        }
+        for x in 0..target.width.min(source.width) {
+            let color = source.read(x, from + y);
+            let is_mask = source.is_mono() && target.depth > 8;
+            let color = if is_mask { color * 0xFF_FFFF } else { color };
+            target.write(x, y, color);
+        }
+    }
+    copied
+}
+
+#[unsafe(no_mangle)]
+pub unsafe extern "system" fn GetBitmapBits(bitmap: u64, count: i32, bits: *mut u8) -> i32 {
+    let table = table();
+    let Some(bitmap) = table.bitmap(bitmap) else {
+        return 0;
+    };
+    let count = (count.max(0) as usize).min(bitmap.stride * bitmap.height as usize);
+    unsafe { core::ptr::copy_nonoverlapping(bitmap.data, bits, count) };
+    count as i32
+}
+
+#[unsafe(no_mangle)]
+pub unsafe extern "system" fn SetBitmapBits(bitmap: u64, count: u32, bits: *const u8) -> i32 {
+    let table = table();
+    let Some(bitmap) = table.bitmap(bitmap) else {
+        return 0;
+    };
+    let count = (count as usize).min(bitmap.stride * bitmap.height as usize);
+    unsafe { core::ptr::copy_nonoverlapping(bits, bitmap.data, count) };
+    count as i32
+}
+
+#[unsafe(no_mangle)]
+pub unsafe extern "system" fn GetDIBColorTable(
+    context: u64,
+    start: u32,
+    count: u32,
+    colors: *mut u32,
+) -> u32 {
+    let mut table = table();
+    let Some(bitmap) = table.context(context).map(|context| context.bitmap) else {
+        return 0;
+    };
+    let palette = table.bitmap(bitmap).map_or(&[][..], |b| &b.palette);
+    let wanted = palette.iter().skip(start as usize).take(count as usize);
+    let mut given = 0;
+    for &color in wanted {
+        unsafe { *colors.add(given as usize) = color };
+        given += 1;
+    }
+    given
+}
+
+#[unsafe(no_mangle)]
+pub unsafe extern "system" fn SetDIBColorTable(
+    context: u64,
+    start: u32,
+    count: u32,
+    colors: *const u32,
+) -> u32 {
+    let mut table = table();
+    let Some(bitmap) = table.context(context).map(|context| context.bitmap) else {
+        return 0;
+    };
+    let Some(Object::Bitmap(bitmap)) = table.get_mut(bitmap) else {
+        return 0;
+    };
+    let entries = bitmap.surface.palette.iter_mut();
+    let mut taken = 0;
+    for entry in entries.skip(start as usize).take(count as usize) {
+        *entry = unsafe { *colors.add(taken as usize) } & 0xFF_FFFF;
+        taken += 1;
+    }
+    taken
+}
+
+/// No hay paletas del sistema: con 32 bits por píxel no hacen falta.
+#[unsafe(no_mangle)]
+pub extern "system" fn RealizePalette(_: u64) -> u32 {
+    0
+}
+
+#[unsafe(no_mangle)]
+pub extern "system" fn SelectPalette(_: u64, _: u64, _: Bool) -> u64 {
+    0
+}

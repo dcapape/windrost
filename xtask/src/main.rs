@@ -20,10 +20,13 @@ type Result<T = ()> = std::result::Result<T, Box<dyn Error + Send + Sync>>;
 
 const WINDOWS: &str = "x86_64-pc-windows-gnu";
 /// Paquetes que se compilan, en orden: cada uno usa los anteriores.
-const PACKAGES: [&str; 6] = [
+const PACKAGES: [&str; 9] = [
     "ntdll",
     "kernel32",
     "msvcrt",
+    "gdi32",
+    "msimg32",
+    "user32",
     "ws2_32",
     "programas",
     "gestor",
@@ -31,11 +34,14 @@ const PACKAGES: [&str; 6] = [
 /// Programas corrientes de Rust, enlazados como en cualquier Windows.
 const EXAMPLES: &str = "ejemplos";
 /// Nombre y carpeta de destino, dentro de `C:\\`.
-const PROGRAMS: [(&str, &str); 15] = [
+const PROGRAMS: [(&str, &str); 20] = [
     ("ntdll.dll", "Windows\\System32\\"),
     ("kernel32.dll", "Windows\\System32\\"),
     ("msvcrt.dll", "Windows\\System32\\"),
     ("ws2_32.dll", "Windows\\System32\\"),
+    ("gdi32.dll", "Windows\\System32\\"),
+    ("msimg32.dll", "Windows\\System32\\"),
+    ("user32.dll", "Windows\\System32\\"),
     ("minimo.exe", ""),
     ("hola-nt.exe", ""),
     ("hola.exe", ""),
@@ -47,6 +53,8 @@ const PROGRAMS: [(&str, &str); 15] = [
     ("gestor.exe", ""),
     ("procesos.exe", ""),
     ("teclado.exe", ""),
+    ("dibujo.exe", ""),
+    ("ventanas.exe", ""),
 ];
 
 /// Línea del núcleo que indica que los programas han terminado.
@@ -54,7 +62,7 @@ const PROGRAMS_DONE: &str = "[ok] programas completados";
 /// En lugar de una línea de órdenes: ejecuta `COMPARED`.
 const COMPARE: &str = "comparar";
 /// Programas que deben dar el mismo resultado en Windows y en mi-os.
-const COMPARED: [&str; 14] = [
+const COMPARED: [&str; 16] = [
     "hola-nt.exe",
     "hola.exe",
     "pruebas.exe uno  \"dos tres\"",
@@ -69,6 +77,8 @@ const COMPARED: [&str; 14] = [
     "biblioteca.exe uno \"dos \\\"tres\" c\\d \\\\ \"\"",
     "rust.exe uno \"dos tres\"",
     "procesos.exe",
+    "dibujo.exe",
+    "ventanas.exe comparar",
 ];
 
 /// Nombre de la máquina virtual. Cada copia de trabajo de git (`git worktree`) usa
@@ -357,7 +367,7 @@ struct Scenario {
     expected: &'static [&'static str],
 }
 
-const SCENARIOS: [Scenario; 14] = [
+const SCENARIOS: [Scenario; 15] = [
     Scenario {
         name: "normal",
         firmware: Firmware::Bios,
@@ -408,6 +418,52 @@ const SCENARIOS: [Scenario; 14] = [
             "_getch: [107, 0, 59]",
             "aviso de la consola: 0",
             "[código de salida: 0xc000013a]",
+            PROGRAMS_DONE,
+        ],
+    },
+    Scenario {
+        name: "ventanas",
+        firmware: Firmware::Bios,
+        command_line: r"ejecutar=C:\ventanas.exe",
+        disk: true,
+        network: false,
+        // La zona de dibujo empieza en (58, 101), tras el marco, el título y el menú.
+        keys: &[
+            ("ventana lista", "ñ<ir 268,301><clic>"),
+            ("suelto: 210 200", "<rueda 1>"),
+            // Casilla, botón y respuesta con el teclado.
+            ("rueda: 120", "<ir 90,171><clic>"),
+            ("casilla: 1", "<ir 128,136><clic>"),
+            ("orden: 0x1\n", "<foto mensaje><tab><intro>"),
+            // El menú, con el ratón, con el teclado y con un atajo.
+            (
+                "respuesta: 7",
+                "<ir 75,91><clic><ir 110,115><foto menu><clic>",
+            ),
+            ("orden: 0x64", "<alt><abajo><abajo><esc><f5>"),
+            ("orden: 0x10064", "<ir 298,301><derecho>"),
+            ("menú suelto", "<ir 320,336><clic>"),
+            // Mover, cambiar de tamaño, maximizar y cerrar.
+            ("elegido: 32", "<ir 200,65><arrastrar 100,40>"),
+            (
+                "colocada: Rect { left: 150,",
+                "<ir 545,385><arrastrar 50,-30>",
+            ),
+            ("right: 600,", "<ir 300,105><doble>"),
+            ("tamaño: 2", "<foto maximizada><alt+f4>"),
+        ],
+        expected: &[
+            "naranja: 80ff Rect { left: 0, top: 0, right: 384, bottom: 241 }",
+            "con el foco: true",
+            "carácter: Some('ñ')",
+            "botón izquierdo: 210 200",
+            "colocada: Rect { left: 150, top: 90, right: 550, bottom: 390 } 384 241",
+            "colocada: Rect { left: 150, top: 90, right: 600, bottom: 360 } 434 211",
+            "fondo del texto: f0f0f0",
+            "tamaño: 2 1024 de [1024, 768]",
+            "destruida",
+            "fin: 0",
+            "[código de salida: 0x0]",
             PROGRAMS_DONE,
         ],
     },

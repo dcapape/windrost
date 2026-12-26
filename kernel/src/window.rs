@@ -84,6 +84,7 @@ struct Window {
     pixels: Vec<u32>,
     size: (i32, i32),
     layer: Layer,
+    margin: i32,
     /// Respecto a la zona de dibujo.
     update: Rect,
     erase: bool,
@@ -424,7 +425,13 @@ impl Desktop {
         let (width, height) = window.size;
         let shown = frame
             .intersect(area)
-            .intersect(&Rect::sized(frame.left, frame.top, width, height));
+            .intersect(&Rect::sized(frame.left, frame.top, width, height))
+            .intersect(&Rect {
+                left: frame.left + window.margin,
+                right: frame.right - window.margin,
+                bottom: frame.bottom - window.margin,
+                ..frame
+            });
         if shown.is_empty() {
             return;
         }
@@ -505,6 +512,9 @@ impl Desktop {
             desktop::damage(self.canvas.bounds());
         }
         if old != handle && self.find(old).is_some_and(|window| window.thread != by) {
+            if let Some(queue) = self.queue_of(old) {
+                queue.active = 0;
+            }
             self.notify(old, DEACTIVATED, handle);
         }
         old
@@ -1140,7 +1150,7 @@ pub fn create(thread: &UserThread, new: Creation) -> Result<u32> {
             desktop.slots.len() - 1
         }
     };
-    let handle = (desktop.slots[slot].0 as u32) << 16 | slot as u32 * 2;
+    let handle = (desktop.slots[slot].0 as u32) << 16 | (slot as u32 * 2);
     desktop.queue(thread.id);
     desktop.slots[slot].1 = Some(Box::new(Window {
         handle,
@@ -1162,6 +1172,7 @@ pub fn create(thread: &UserThread, new: Creation) -> Result<u32> {
             alpha: 255,
             key: 0,
         },
+        margin: 0,
         update: Rect::default(),
         erase: true,
     }));
@@ -1680,6 +1691,13 @@ pub fn set_layer(thread: &UserThread, handle: u32, alpha: u32, key: u32, flags: 
     Ok(())
 }
 
+pub fn set_margin(thread: &UserThread, handle: u32, margin: i32) -> Result {
+    let mut desktop = DESKTOP.lock();
+    desktop.owned(thread, handle)?.margin = margin.clamp(0, 64);
+    desktop.redraw(handle);
+    Ok(())
+}
+
 pub fn set_parent(thread: &UserThread, handle: u32, parent: u32) -> Result {
     let mut desktop = DESKTOP.lock();
     if parent != 0 {
@@ -1737,7 +1755,7 @@ pub fn queue_status(thread: &UserThread) -> u32 {
     for (message, _) in &queue.input {
         status |= match message.message {
             message::MOUSE_MOVE => MOUSE_MOVE,
-            message::MOUSE_FIRST..=message::MOUSE_LAST => MOUSE_BUTTON,
+            other if (message::MOUSE_FIRST..=message::MOUSE_LAST).contains(&other) => MOUSE_BUTTON,
             _ => KEY,
         };
     }

@@ -126,6 +126,7 @@ impl Call<'_> {
                 self.write(c, formats.len() as u32)?;
                 self.write(d, changes)?;
             }
+            SET_MARGIN => window::set_margin(thread, window, a as i32)?,
             QUEUE_STATUS => self.write(a, window::queue_status(thread))?,
             _ => return Err(Status::INVALID_PARAMETER),
         }

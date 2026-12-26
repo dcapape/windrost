@@ -1,0 +1,470 @@
+//! Medidas del sistema, monitores y otras preguntas.
+
+use crate::graphics;
+use crate::native::*;
+use crate::text::{give, give_narrow};
+use crate::window::screen;
+use crate::{Bool, FALSE, TRUE, frame};
+
+const DPI: u32 = 96;
+
+#[unsafe(no_mangle)]
+pub extern "system" fn GetSystemMetrics(index: i32) -> i32 {
+    let screen = screen();
+    match index {
+        0 | 16 | 78 => screen.right, // CXSCREEN, CXFULLSCREEN, CXVIRTUALSCREEN
+        1 | 79 => screen.bottom,     // CYSCREEN, CYVIRTUALSCREEN
+        17 => screen.bottom - frame::CAPTION, // CYFULLSCREEN
+        2 | 3 | 20 | 21 => 17,       // barras de desplazamiento
+        4 | 51 => frame::CAPTION,    // CYCAPTION, CYSMCAPTION
+        5 | 6 => 1,                  // CXBORDER, CYBORDER
+        7 | 8 => 3,                  // CXFIXEDFRAME, CYFIXEDFRAME
+        9 | 10 => 17,                // CYVTHUMB, CXHTHUMB
+        11..=14 => 32,               // iconos y punteros
+        15 | 55 => frame::MENU - (index == 55) as i32, // CYMENU, CYMENUSIZE
+        19 | 75 => 1,                // MOUSEPRESENT, MOUSEWHEELPRESENT
+        28 | 34 => 136,              // CXMIN, CXMINTRACK
+        29 | 35 => 39,               // CYMIN, CYMINTRACK
+        30 | 31 | 54 => 36 - (index == 31) as i32 * 14 - (index == 54) as i32 * 17,
+        32 | 33 => frame::THICK,                // CXFRAME, CYFRAME
+        36 | 37 => 4,                           // CXDOUBLECLK, CYDOUBLECLK
+        38 | 39 => 75,                          // CXICONSPACING, CYICONSPACING
+        43 => 3,                                // CMOUSEBUTTONS
+        45 | 46 => 2,                           // CXEDGE, CYEDGE
+        47 | 48 => 160,                         // CXMINSPACING
+        49 | 50 => 16,                          // CXSMICON, CYSMICON
+        52 | 53 => 22,                          // CXSMSIZE
+        57 => 160,                              // CXMINIMIZED
+        58 => 31,                               // CYMINIMIZED
+        59 => screen.right + 20,                // CXMAXTRACK
+        60 => screen.bottom + 20,               // CYMAXTRACK
+        61 => screen.right + 2 * frame::THICK,  // CXMAXIMIZED
+        62 => screen.bottom + 2 * frame::THICK, // CYMAXIMIZED
+        68 | 69 => 4,                           // CXDRAG, CYDRAG
+        71 | 72 => 15,                          // CXMENUCHECK, CYMENUCHECK
+        80 | 81 => 1,                           // CMONITORS, SAMEDISPLAYFORMAT
+        _ => 0,
+    }
+}
+
+#[unsafe(no_mangle)]
+pub extern "system" fn GetSystemMetricsForDpi(index: i32, _: u32) -> i32 {
+    GetSystemMetrics(index)
+}
+
+/// `LOGFONTW` de los textos del sistema.
+fn system_font() -> [u16; 46] {
+    let mut font = [0u16; 46];
+    font[0] = -12i16 as u16;
+    font[1] = u16::MAX;
+    font[8] = 400;
+    let name = "Segoe UI".encode_utf16();
+    font[14..]
+        .iter_mut()
+        .zip(name)
+        .for_each(|(target, unit)| *target = unit);
+    font
+}
+
+#[unsafe(no_mangle)]
+pub unsafe extern "system" fn SystemParametersInfoW(
+    action: u32,
+    parameter: u32,
+    target: *mut u8,
+    _: u32,
+) -> Bool {
+    let write = |value: i32| {
+        if !target.is_null() {
+            unsafe { target.cast::<i32>().write_unaligned(value) };
+        }
+        TRUE
+    };
+    match action {
+        0x30 => {
+            // SPI_GETWORKAREA
+            unsafe { target.cast::<Rect>().write_unaligned(screen()) };
+            TRUE
+        }
+        0x1F => {
+            // SPI_GETICONTITLELOGFONT
+            unsafe { target.cast::<[u16; 46]>().write_unaligned(system_font()) };
+            TRUE
+        }
+        0x29 => {
+            // SPI_GETNONCLIENTMETRICS: nueve medidas y cinco fuentes entre ellas.
+            const FONT: usize = 92;
+            const LEAST: u32 = 500;
+            if parameter < LEAST {
+                return FALSE;
+            }
+            unsafe {
+                let numbers = |at: usize, values: &[i32]| {
+                    for (index, value) in values.iter().enumerate() {
+                        target
+                            .add(at + index * 4)
+                            .cast::<i32>()
+                            .write_unaligned(*value);
+                    }
+                };
+                let font = |at: usize| {
+                    target
+                        .add(at)
+                        .cast::<[u16; 46]>()
+                        .write_unaligned(system_font())
+                };
+                numbers(4, &[1, 17, 17, 36, 22]);
+                font(24);
+                numbers(24 + FONT, &[22, 22]);
+                font(32 + FONT);
+                numbers(32 + 2 * FONT, &[19, 19]);
+                font(40 + 2 * FONT);
+                font(40 + 3 * FONT);
+                font(40 + 4 * FONT);
+                if parameter > LEAST {
+                    numbers(40 + 5 * FONT, &[4]);
+                }
+            }
+            TRUE
+        }
+        0x68 => write(3),            // SPI_GETWHEELSCROLLLINES
+        0x6C => write(3),            // SPI_GETWHEELSCROLLCHARS
+        0x16 => write(1),            // SPI_GETKEYBOARDDELAY
+        0x0A => write(31),           // SPI_GETKEYBOARDSPEED
+        0x26 => write(1),            // SPI_GETDRAGFULLWINDOWS
+        0x4A => write(1),            // SPI_GETFONTSMOOTHING
+        0x42 => FALSE,               // SPI_GETHIGHCONTRAST
+        0x1002..=0x2000 => write(0), // efectos: ninguno
+        _ => FALSE,
+    }
+}
+
+#[unsafe(no_mangle)]
+pub unsafe extern "system" fn SystemParametersInfoForDpi(
+    action: u32,
+    parameter: u32,
+    target: *mut u8,
+    flags: u32,
+    _: u32,
+) -> Bool {
+    unsafe { SystemParametersInfoW(action, parameter, target, flags) }
+}
+
+// Solo hay un monitor.
+
+const MONITOR: u64 = 0x3_0001;
+const NAME: &str = "\\\\.\\DISPLAY1";
+
+fn monitor_for(inside: bool, flags: u32) -> u64 {
+    if inside || flags != 0 { MONITOR } else { 0 }
+}
+
+#[unsafe(no_mangle)]
+pub extern "system" fn MonitorFromWindow(window: u64, flags: u32) -> u64 {
+    let inside = info(window).is_some_and(|info| !info.frame.intersect(&screen()).is_empty());
+    monitor_for(inside, flags)
+}
+
+#[unsafe(no_mangle)]
+pub extern "system" fn MonitorFromPoint(point: Point, flags: u32) -> u64 {
+    monitor_for(screen().contains(point.x, point.y), flags)
+}
+
+#[unsafe(no_mangle)]
+pub unsafe extern "system" fn MonitorFromRect(area: *const Rect, flags: u32) -> u64 {
+    let inside = !unsafe { &*area }.intersect(&screen()).is_empty();
+    monitor_for(inside, flags)
+}
+
+/// `MONITORINFO`, al que puede seguir el nombre.
+#[repr(C)]
+pub struct MonitorInfo {
+    size: u32,
+    monitor: Rect,
+    work: Rect,
+    flags: u32,
+}
+
+unsafe fn monitor_info(monitor: u64, target: *mut MonitorInfo) -> bool {
+    const PRIMARY: u32 = 1;
+    if monitor != MONITOR {
+        set_error(1461); // ERROR_INVALID_MONITOR_HANDLE
+        return false;
+    }
+    let target = unsafe { &mut *target };
+    (target.monitor, target.work, target.flags) = (screen(), screen(), PRIMARY);
+    true
+}
+
+#[unsafe(no_mangle)]
+pub unsafe extern "system" fn GetMonitorInfoW(monitor: u64, target: *mut MonitorInfo) -> Bool {
+    if !unsafe { monitor_info(monitor, target) } {
+        return FALSE;
+    }
+    unsafe {
+        if (*target).size as usize > size_of::<MonitorInfo>() {
+            let name: alloc::vec::Vec<u16> = NAME.encode_utf16().collect();
+            give(&name, target.add(1).cast(), 32);
+        }
+    }
+    TRUE
+}
+
+#[unsafe(no_mangle)]
+pub unsafe extern "system" fn GetMonitorInfoA(monitor: u64, target: *mut MonitorInfo) -> Bool {
+    if !unsafe { monitor_info(monitor, target) } {
+        return FALSE;
+    }
+    unsafe {
+        if (*target).size as usize > size_of::<MonitorInfo>() {
+            let name: alloc::vec::Vec<u16> = NAME.encode_utf16().collect();
+            give_narrow(&name, target.add(1).cast(), 32);
+        }
+    }
+    TRUE
+}
+
+type MonitorEnumerator = unsafe extern "system" fn(u64, u64, *const Rect, u64) -> Bool;
+
+#[unsafe(no_mangle)]
+pub unsafe extern "system" fn EnumDisplayMonitors(
+    context: u64,
+    clip: *const Rect,
+    function: MonitorEnumerator,
+    parameter: u64,
+) -> Bool {
+    let mut area = screen();
+    if let Some(clip) = unsafe { clip.as_ref() } {
+        area = area.intersect(clip);
+    }
+    if area.is_empty() {
+        return TRUE;
+    }
+    unsafe { function(MONITOR, context, &area, parameter) }
+}
+
+/// Los números van sueltos: `DEVMODEW` mide 220 bytes y casi todo es de impresoras.
+#[unsafe(no_mangle)]
+pub unsafe extern "system" fn EnumDisplaySettingsW(_: u64, mode: u32, target: *mut u8) -> Bool {
+    const CURRENT: u32 = u32::MAX;
+    const REGISTRY: u32 = u32::MAX - 1;
+    const FIELDS: u32 = 0x005C_0000;
+    if !matches!(mode, 0 | CURRENT | REGISTRY) {
+        return FALSE;
+    }
+    let screen = screen();
+    unsafe {
+        let set = |at: usize, value: u32| target.add(at).cast::<u32>().write_unaligned(value);
+        set(72, FIELDS);
+        set(76, 0);
+        set(80, 0);
+        set(168, 32);
+        set(172, screen.right as u32);
+        set(176, screen.bottom as u32);
+        set(180, 0);
+        set(184, 60);
+    }
+    TRUE
+}
+
+#[unsafe(no_mangle)]
+pub unsafe extern "system" fn EnumDisplaySettingsExW(
+    device: u64,
+    mode: u32,
+    target: *mut u8,
+    _: u32,
+) -> Bool {
+    unsafe { EnumDisplaySettingsW(device, mode, target) }
+}
+
+#[unsafe(no_mangle)]
+pub extern "system" fn ChangeDisplaySettingsExW(_: u64, mode: u64, _: u64, _: u32, _: u64) -> i32 {
+    const BAD_MODE: i32 = -2;
+    if mode == 0 { 0 } else { BAD_MODE }
+}
+
+#[unsafe(no_mangle)]
+pub extern "system" fn ChangeDisplaySettingsW(mode: u64, _: u32) -> i32 {
+    ChangeDisplaySettingsExW(0, mode, 0, 0, 0)
+}
+
+// Todo se ve a 96 puntos por pulgada, así que da igual lo que sepa el programa.
+
+#[unsafe(no_mangle)]
+pub extern "system" fn SetProcessDPIAware() -> Bool {
+    TRUE
+}
+
+#[unsafe(no_mangle)]
+pub extern "system" fn IsProcessDPIAware() -> Bool {
+    TRUE
+}
+
+#[unsafe(no_mangle)]
+pub extern "system" fn SetProcessDpiAwarenessContext(_: i64) -> Bool {
+    TRUE
+}
+
+#[unsafe(no_mangle)]
+pub extern "system" fn SetThreadDpiAwarenessContext(_: i64) -> i64 {
+    -4 // DPI_AWARENESS_CONTEXT_PER_MONITOR_AWARE_V2
+}
+
+#[unsafe(no_mangle)]
+pub extern "system" fn GetThreadDpiAwarenessContext() -> i64 {
+    -4
+}
+
+#[unsafe(no_mangle)]
+pub extern "system" fn GetWindowDpiAwarenessContext(_: u64) -> i64 {
+    -4
+}
+
+#[unsafe(no_mangle)]
+pub extern "system" fn GetAwarenessFromDpiAwarenessContext(_: i64) -> i32 {
+    2
+}
+
+#[unsafe(no_mangle)]
+pub extern "system" fn AreDpiAwarenessContextsEqual(first: i64, second: i64) -> Bool {
+    (first == second) as Bool
+}
+
+#[unsafe(no_mangle)]
+pub extern "system" fn EnableNonClientDpiScaling(_: u64) -> Bool {
+    TRUE
+}
+
+#[unsafe(no_mangle)]
+pub extern "system" fn GetDpiForSystem() -> u32 {
+    DPI
+}
+
+#[unsafe(no_mangle)]
+pub extern "system" fn GetDpiForWindow(_: u64) -> u32 {
+    DPI
+}
+
+#[unsafe(no_mangle)]
+pub extern "system" fn MessageBeep(_: u32) -> Bool {
+    TRUE
+}
+
+#[unsafe(no_mangle)]
+pub extern "system" fn GetWindowContextHelpId(_: u64) -> u32 {
+    0
+}
+
+#[unsafe(no_mangle)]
+pub extern "system" fn SetWindowDisplayAffinity(_: u64, _: u32) -> Bool {
+    TRUE
+}
+
+#[unsafe(no_mangle)]
+pub extern "system" fn RegisterTouchWindow(_: u64, _: u32) -> Bool {
+    FALSE
+}
+
+#[unsafe(no_mangle)]
+pub extern "system" fn GetProcessWindowStation() -> u64 {
+    0x4_0001
+}
+
+#[unsafe(no_mangle)]
+pub extern "system" fn GetThreadDesktop(_: u32) -> u64 {
+    0x4_0005
+}
+
+#[unsafe(no_mangle)]
+pub extern "system" fn GetUserObjectInformationW(_: u64, _: i32, _: u64, _: u32, _: u64) -> Bool {
+    set_error(error::INVALID_PARAMETER);
+    FALSE
+}
+
+#[unsafe(no_mangle)]
+pub extern "system" fn GetGuiResources(_: u64, _: u32) -> u32 {
+    0
+}
+
+// El cursor de escribir: un rectángulo invertido, sin parpadeo.
+
+struct Caret {
+    window: u64,
+    size: (i32, i32),
+    at: (i32, i32),
+    /// Veces que se ha escondido menos las que se ha enseñado.
+    hidden: i32,
+}
+
+static CARET: comun::user::Lock<Option<Caret>> = comun::user::Lock::new(None);
+
+fn draw_caret(caret: &Caret) {
+    if caret.hidden <= 0 {
+        let context = crate::paint::GetDC(caret.window);
+        let area = Rect::sized(caret.at.0, caret.at.1, caret.size.0, caret.size.1);
+        unsafe { graphics::InvertRect(context, &area) };
+        crate::paint::ReleaseDC(caret.window, context);
+    }
+}
+
+#[unsafe(no_mangle)]
+pub extern "system" fn CreateCaret(window: u64, _: u64, width: i32, height: i32) -> Bool {
+    DestroyCaret();
+    *CARET.lock() = Some(Caret {
+        window,
+        size: (width.max(1), height.max(1)),
+        at: (0, 0),
+        hidden: 1,
+    });
+    TRUE
+}
+
+/// Borra el cursor, cambia algo y lo vuelve a dibujar.
+fn change_caret(change: impl FnOnce(&mut Caret)) -> Bool {
+    let Some(mut caret) = CARET.lock().take() else {
+        return FALSE;
+    };
+    draw_caret(&caret);
+    change(&mut caret);
+    draw_caret(&caret);
+    *CARET.lock() = Some(caret);
+    TRUE
+}
+
+#[unsafe(no_mangle)]
+pub extern "system" fn DestroyCaret() -> Bool {
+    let done = change_caret(|caret| caret.hidden = 1);
+    *CARET.lock() = None;
+    done
+}
+
+#[unsafe(no_mangle)]
+pub extern "system" fn SetCaretPos(x: i32, y: i32) -> Bool {
+    change_caret(|caret| caret.at = (x, y))
+}
+
+#[unsafe(no_mangle)]
+pub unsafe extern "system" fn GetCaretPos(point: *mut Point) -> Bool {
+    let at = CARET.lock().as_ref().map_or((0, 0), |caret| caret.at);
+    unsafe { *point = Point { x: at.0, y: at.1 } };
+    TRUE
+}
+
+#[unsafe(no_mangle)]
+pub extern "system" fn ShowCaret(_: u64) -> Bool {
+    change_caret(|caret| caret.hidden -= 1)
+}
+
+#[unsafe(no_mangle)]
+pub extern "system" fn HideCaret(_: u64) -> Bool {
+    change_caret(|caret| caret.hidden += 1)
+}
+
+#[unsafe(no_mangle)]
+pub extern "system" fn GetCaretBlinkTime() -> u32 {
+    u32::MAX // INFINITE: no parpadea
+}
+
+#[unsafe(no_mangle)]
+pub extern "system" fn SetCaretBlinkTime(_: u32) -> Bool {
+    TRUE
+}
