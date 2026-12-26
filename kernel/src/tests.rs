@@ -588,19 +588,20 @@ fn run_patched(from: &str, to: &str) -> Status {
     let at = data.windows(from.len()).position(|w| w == from.as_bytes());
     data[at.unwrap()..][..to.len()].copy_from_slice(to.as_bytes());
     create("roto.exe").write(Some(0), &data).unwrap();
-    let status = crate::process::run(r"C:\roto.exe", "");
+    let status = crate::process::run(r"C:\roto.exe", "", false);
     delete("roto.exe").unwrap();
     status.unwrap()
 }
 
 fn programs() {
-    let run = |path, arguments| crate::process::run(path, arguments);
+    let run = |path, arguments| crate::process::run(path, arguments, false);
     let round = || {
         assert_eq!(run("C:\\hola-nt.exe", ""), Ok(Status(5)));
         assert_eq!(run("C:\\minimo.exe", ""), Ok(Status(42)));
         assert_eq!(run("C:\\hola.exe", ""), Ok(Status(0)));
         assert_eq!(run("C:\\pruebas.exe", "abc"), Ok(Status(103)));
         assert_eq!(run("C:\\hilos.exe", ""), Ok(Status(0xE123_4567)));
+        assert_eq!(run("C:\\procesos.exe", ""), Ok(Status(0)));
         assert_eq!(run("C:\\nada.exe", ""), Err(Status::OBJECT_NAME_NOT_FOUND));
         for (from, to, expected) in [
             ("ExitProcess", "ExitProcesx", Status::ENTRYPOINT_NOT_FOUND),

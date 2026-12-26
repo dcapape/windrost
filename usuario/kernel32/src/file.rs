@@ -35,25 +35,6 @@ const INVALID_SIZE: u32 = u32::MAX;
 const SHARE_ALL: u32 = file::SHARE_READ | file::SHARE_WRITE | file::SHARE_DELETE;
 const CASE_INSENSITIVE: u32 = 0x40;
 
-#[repr(C)]
-pub struct Overlapped {
-    internal: u64,
-    transferred: u64,
-    offset: i64,
-    event: u64,
-}
-
-impl Overlapped {
-    pub fn at(offset: i64) -> Self {
-        Self {
-            internal: 0,
-            transferred: 0,
-            offset,
-            event: 0,
-        }
-    }
-}
-
 /// Parámetros de `NtCreateFile` que cambian de una función a otra.
 pub struct Request {
     pub access: u32,
@@ -81,10 +62,22 @@ pub unsafe fn open(path: *const u16, request: &Request) -> Result<(Handle, u64),
         buffer: ptr::null_mut(),
     };
     let text = unsafe { wide(path) };
-    // Los nombres de la consola valen en cualquier carpeta.
-    let device = ["CONIN$", "CONOUT$"].into_iter().find(|device| {
-        let upper = |&c: &u16| char::from_u32(c as u32).map(|c| c.to_ascii_uppercase());
-        text.iter().map(upper).eq(device.chars().map(Some))
+    // Los nombres de los dispositivos valen en cualquier carpeta.
+    let name_of = match text {
+        [92, 92, 46 | 63, 92, rest @ ..] => rest,
+        _ => text,
+    };
+    let device = ["CONIN$", "CONOUT$", "CON", "NUL", "NUL:"]
+        .into_iter()
+        .find(|device| {
+            let upper = |&c: &u16| char::from_u32(c as u32).map(|c| c.to_ascii_uppercase());
+            name_of.iter().map(upper).eq(device.chars().map(Some))
+        });
+    let device = device.map(|device| match device {
+        "CON" if request.access & file::GENERIC_WRITE != 0 => "CONOUT$",
+        "CON" => "CONIN$",
+        "NUL:" => "NUL",
+        device => device,
     });
     let mut console: Vec<u16>;
     if let Some(device) = device {
@@ -242,73 +235,6 @@ pub extern "system" fn CloseHandle(handle: u64) -> Bool {
     crate::mapping::closed(handle);
     // SAFETY: si no es válido, el núcleo lo rechaza.
     check(unsafe { NtClose(handle) })
-}
-
-/// Posición de una operación, si se pide una concreta.
-unsafe fn offset_of(overlapped: *mut Overlapped) -> *const i64 {
-    if overlapped.is_null() {
-        ptr::null()
-    } else {
-        unsafe { &raw const (*overlapped).offset }
-    }
-}
-
-unsafe fn store_transferred(count: u64, output: *mut u32, overlapped: *mut Overlapped) {
-    unsafe {
-        if !output.is_null() {
-            *output = count as u32;
-        }
-        if !overlapped.is_null() {
-            (*overlapped).internal = 0;
-            (*overlapped).transferred = count;
-        }
-    }
-}
-
-#[unsafe(no_mangle)]
-pub unsafe extern "system" fn WriteFile(
-    handle: u64,
-    buffer: *const u8,
-    length: u32,
-    written: *mut u32,
-    overlapped: *mut Overlapped,
-) -> Bool {
-    let mut io = IoStatus::default();
-    unsafe {
-        store_transferred(0, written, ptr::null_mut());
-        let offset = offset_of(overlapped);
-        let key = ptr::null();
-        let status = NtWriteFile(handle, 0, 0, 0, &mut io, buffer, length, offset, key);
-        if status.is_success() {
-            store_transferred(io.information, written, overlapped);
-        }
-        check(status)
-    }
-}
-
-#[unsafe(no_mangle)]
-pub unsafe extern "system" fn ReadFile(
-    handle: u64,
-    buffer: *mut u8,
-    length: u32,
-    read: *mut u32,
-    overlapped: *mut Overlapped,
-) -> Bool {
-    let mut io = IoStatus::default();
-    unsafe {
-        store_transferred(0, read, ptr::null_mut());
-        let offset = offset_of(overlapped);
-        let key = ptr::null();
-        let status = NtReadFile(handle, 0, 0, 0, &mut io, buffer, length, offset, key);
-        // El final del archivo no es un error: se leen cero bytes.
-        if status == Status::END_OF_FILE && overlapped.is_null() {
-            return TRUE;
-        }
-        if status.is_success() {
-            store_transferred(io.information, read, overlapped);
-        }
-        check(status)
-    }
 }
 
 /// Lo escrito ya está en el disco cuando vuelve `WriteFile`.

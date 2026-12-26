@@ -192,6 +192,18 @@ unsafe extern "system" {
     ) -> Status;
     pub fn NtSetHandleInherit(handle: u64, inherit: u32, now: *mut u32) -> Status;
     pub fn NtCreateProcessFromRequest(request: *mut NewProcess) -> Status;
+    pub fn NtCreateAnonymousPipe(reader: *mut u64, writer: *mut u64, inherit: u32) -> Status;
+    pub fn NtPeekPipe(
+        pipe: u64,
+        target: *mut u8,
+        size: u32,
+        copied: *mut u32,
+        available: *mut u32,
+    ) -> Status;
+    pub fn NtCancelIoFileEx(file: u64, operation: *const IoStatus, io: *mut IoStatus) -> Status;
+    pub fn NtQueueApcThread(thread: u64, routine: u64, a: u64, b: u64, c: u64) -> Status;
+    pub fn NtConsoleControl(operation: u32, console: u64, a: u64, b: u64, c: u64, d: u64)
+    -> Status;
 
     // Los objetos de estas funciones solo los mira `ntdll`: aquí basta su dirección.
     pub fn RtlInitializeCriticalSection(section: u64) -> Status;

@@ -1,6 +1,7 @@
 //! Objetos a los que un proceso accede por un identificador (`HANDLE`).
 
 use crate::fs::OpenFile;
+use crate::pipe::PipeEnd;
 use crate::process::{Process, UserThread};
 use crate::sync::Mutex;
 use crate::wait::{Event, Mutant, Semaphore, Waitable};
@@ -15,7 +16,14 @@ pub const STANDARD: [u64; 3] = [4, 8, 12];
 
 #[derive(Clone)]
 pub enum Object {
-    Console,
+    ConsoleInput,
+    ConsoleOutput,
+    /// Lo que se escribe se pierde, y no hay nada que leer.
+    Null,
+    Pipe(Arc<PipeEnd>),
+    /// La carpeta de las canalizaciones, desde la que se crean las que no tienen
+    /// nombre.
+    PipeFolder,
     File(Arc<OpenFile>),
     /// Contenido de un ejecutable ya validado, listo para mapearlo.
     Image(Arc<Vec<u8>>),
@@ -29,9 +37,9 @@ pub enum Object {
 impl Object {
     pub fn waitable(&self) -> Result<Waitable, Status> {
         Ok(match self {
-            Self::Console => Waitable::ConsoleInput,
-            Self::File(_) => Waitable::Always,
-            Self::Image(_) => return Err(Status::OBJECT_TYPE_MISMATCH),
+            Self::ConsoleInput => Waitable::ConsoleInput,
+            Self::File(_) | Self::ConsoleOutput | Self::Null | Self::Pipe(_) => Waitable::Always,
+            Self::Image(_) | Self::PipeFolder => return Err(Status::OBJECT_TYPE_MISMATCH),
             Self::Event(event) => Waitable::Event(event.clone()),
             Self::Mutant(mutant) => Waitable::Mutant(mutant.clone()),
             Self::Semaphore(semaphore) => Waitable::Semaphore(semaphore.clone()),
@@ -103,15 +111,20 @@ pub struct HandleTable {
 
 impl HandleTable {
     /// Tabla con la entrada, la salida y los errores en la consola.
-    pub fn with_console() -> Self {
-        let entry = || {
+    pub fn with_console(interactive: bool) -> Self {
+        let input = match interactive {
+            true => Object::ConsoleInput,
+            false => Object::Null,
+        };
+        let objects = [input, Object::ConsoleOutput, Object::ConsoleOutput];
+        let entry = |object| {
             Some(Entry {
-                object: Object::Console,
+                object,
                 inherit: true,
             })
         };
         Self {
-            entries: [entry(), entry(), entry()].into(),
+            entries: objects.map(entry).into(),
             closed: false,
         }
     }

@@ -21,7 +21,7 @@ const PACKAGES: [&str; 4] = ["ntdll", "kernel32", "msvcrt", "programas"];
 /// Programas corrientes de Rust, enlazados como en cualquier Windows.
 const EXAMPLES: &str = "ejemplos";
 /// Nombre y carpeta de destino, dentro de `C:\\`.
-const PROGRAMS: [(&str, &str); 10] = [
+const PROGRAMS: [(&str, &str); 12] = [
     ("ntdll.dll", "Windows\\System32\\"),
     ("kernel32.dll", "Windows\\System32\\"),
     ("msvcrt.dll", "Windows\\System32\\"),
@@ -32,6 +32,8 @@ const PROGRAMS: [(&str, &str); 10] = [
     ("hilos.exe", ""),
     ("biblioteca.exe", ""),
     ("rust.exe", ""),
+    ("procesos.exe", ""),
+    ("teclado.exe", ""),
 ];
 
 /// Línea del núcleo que indica que los programas han terminado.
@@ -39,7 +41,7 @@ const PROGRAMS_DONE: &str = "[ok] programas completados";
 /// En lugar de una línea de órdenes: ejecuta `COMPARED`.
 const COMPARE: &str = "comparar";
 /// Programas que deben dar el mismo resultado en Windows y en mi-os.
-const COMPARED: [&str; 13] = [
+const COMPARED: [&str; 14] = [
     "hola-nt.exe",
     "hola.exe",
     "pruebas.exe uno  \"dos tres\"",
@@ -53,6 +55,7 @@ const COMPARED: [&str; 13] = [
     "hilos.exe",
     "biblioteca.exe uno \"dos \\\"tres\" c\\d \\\\ \"\"",
     "rust.exe uno \"dos tres\"",
+    "procesos.exe",
 ];
 
 const VM_NAME: &str = "mi-os";
@@ -293,16 +296,19 @@ struct Scenario {
     firmware: Firmware,
     command_line: &'static str,
     disk: bool,
+    /// Lo que se teclea, y tras qué texto del puerto serie.
+    keys: &'static [(&'static str, &'static str)],
     /// Textos que deben aparecer en el puerto serie. El último cierra la prueba.
     expected: &'static [&'static str],
 }
 
-const SCENARIOS: [Scenario; 11] = [
+const SCENARIOS: [Scenario; 12] = [
     Scenario {
         name: "normal",
         firmware: Firmware::Bios,
         command_line: "",
         disk: true,
+        keys: &[],
         expected: &["¡Hola, mundo, desde kernel32.dll!", PROGRAMS_DONE],
     },
     Scenario {
@@ -310,13 +316,49 @@ const SCENARIOS: [Scenario; 11] = [
         firmware: Firmware::Bios,
         command_line: COMPARE,
         disk: true,
+        keys: &[],
         expected: &[PROGRAMS_DONE],
+    },
+    Scenario {
+        name: "teclado",
+        firmware: Firmware::Bios,
+        command_line: r"ejecutar=C:\teclado.exe",
+        disk: true,
+        keys: &[
+            // Acento, borrado, flechas y mayúsculas al editar una línea.
+            (
+                "nombre: ",
+                "jos´exx<atrás><atrás> pèrez<inicio><supr>J<fin> ñ@<intro>",
+            ),
+            // La línea anterior, del historial.
+            ("otra vez: ", "<arriba>!<intro>"),
+            ("pulsa teclas", "a<arriba>€<f1><intro>"),
+            ("modo terminal", "x<izquierda>ñ<supr>."),
+            ("sin eco", "k<f1>"),
+            ("pulsa Ctrl+C", "<ctrl+c>"),
+            ("ahora sin atenderlo", "<ctrl+c>"),
+        ],
+        expected: &[
+            r#"leído: "José pèrez ñ@\r\n""#,
+            r#"leído: "José pèrez ñ@!\r\n""#,
+            "tecla 0x41 Some('a') 0x20",
+            r"tecla 0x26 Some('\0') 0x120",
+            "tecla 0x45 Some('€') 0x29",
+            r"tecla 0x70 Some('\0') 0x20",
+            r#"bytes: "x\u{1b}[Dñ\u{1b}[3~""#,
+            r#"posición: "\u{1b}[5;9R" [8, 4]"#,
+            "_getch: [107, 0, 59]",
+            "aviso de la consola: 0",
+            "[código de salida: 0xc000013a]",
+            PROGRAMS_DONE,
+        ],
     },
     Scenario {
         name: "bios-nucleo",
         firmware: Firmware::Bios,
         command_line: "prueba=nucleo",
         disk: true,
+        keys: &[],
         expected: &["[ok] pruebas completadas"],
     },
     Scenario {
@@ -324,6 +366,7 @@ const SCENARIOS: [Scenario; 11] = [
         firmware: Firmware::Bios,
         command_line: "prueba=usuario",
         disk: true,
+        keys: &[],
         expected: &["[ok] pruebas completadas"],
     },
     Scenario {
@@ -331,6 +374,7 @@ const SCENARIOS: [Scenario; 11] = [
         firmware: Firmware::Bios,
         command_line: "prueba=disco",
         disk: true,
+        keys: &[],
         expected: &["[ok] pruebas completadas"],
     },
     Scenario {
@@ -338,6 +382,7 @@ const SCENARIOS: [Scenario; 11] = [
         firmware: Firmware::Efi,
         command_line: "prueba=nucleo",
         disk: true,
+        keys: &[],
         expected: &["[ok] pruebas completadas"],
     },
     Scenario {
@@ -345,6 +390,7 @@ const SCENARIOS: [Scenario; 11] = [
         firmware: Firmware::Efi,
         command_line: "prueba=usuario",
         disk: true,
+        keys: &[],
         expected: &["[ok] pruebas completadas"],
     },
     Scenario {
@@ -352,6 +398,7 @@ const SCENARIOS: [Scenario; 11] = [
         firmware: Firmware::Efi,
         command_line: "prueba=disco",
         disk: true,
+        keys: &[],
         expected: &["[ok] pruebas completadas"],
     },
     Scenario {
@@ -359,6 +406,7 @@ const SCENARIOS: [Scenario; 11] = [
         firmware: Firmware::Bios,
         command_line: "prueba=fallo-pagina",
         disk: false,
+        keys: &[],
         expected: &[
             "#PF fallo de página",
             "Hilo: inicio",
@@ -371,6 +419,7 @@ const SCENARIOS: [Scenario; 11] = [
         firmware: Firmware::Bios,
         command_line: "prueba=desbordamiento",
         disk: false,
+        keys: &[],
         expected: &[
             "#DF doble fallo",
             "Hilo: recursivo",
@@ -383,6 +432,7 @@ const SCENARIOS: [Scenario; 11] = [
         firmware: Firmware::Bios,
         command_line: "prueba=interbloqueo",
         disk: false,
+        keys: &[],
         expected: &[
             "PÁNICO",
             "tests.rs",
@@ -455,7 +505,7 @@ fn test_scenario(scenario: &Scenario, build: &Build, folder: &Path) -> Result {
 
     let compare = scenario.command_line == COMPARE;
     let command_line = if compare {
-        let lines = COMPARED.map(|line| format!("C:\\{line}"));
+        let lines = COMPARED.map(|line| format!("C:\\{line} <nul"));
         format!("ejecutar={}", lines.join(";"))
     } else {
         scenario.command_line.to_owned()
@@ -469,7 +519,7 @@ fn test_scenario(scenario: &Scenario, build: &Build, folder: &Path) -> Result {
         let disk = scenario.disk.then_some(disk.as_path());
         vm.configure(&iso, disk, scenario.firmware)?;
         vm.start("headless")?;
-        let output = wait_output(&vm, scenario.expected);
+        let output = wait_output(&vm, scenario);
         let shot = vm.screenshot(&png);
         vm.power_off()?;
         wait_off(&vm)?;
@@ -500,7 +550,7 @@ fn compare_with_windows(log: &str, folder: &Path) -> Result {
         let code = output.status.code().unwrap_or_default() as u32;
 
         let log = log.replace('\r', "");
-        let start = format!("> C:\\{line}\n");
+        let start = format!("> C:\\{line} <nul\n");
         let result = log
             .split_once(&start)
             .and_then(|(_, rest)| rest.split_once("[código de salida: "))
@@ -533,12 +583,18 @@ fn compare_with_windows(log: &str, folder: &Path) -> Result {
     }
 }
 
-fn wait_output(vm: &Vm, expected: &[&str]) -> Result {
+fn wait_output(vm: &Vm, scenario: &Scenario) -> Result {
+    let expected = scenario.expected;
+    let mut keys = scenario.keys.iter().peekable();
     let start = Instant::now();
     let mut failed_at = None;
     loop {
         let bytes = fs::read(vm.serial_log).unwrap_or_default();
         let output = String::from_utf8_lossy(&bytes);
+        if let Some((_, typed)) = keys.next_if(|(after, _)| output.contains(after)) {
+            vm.type_keys(typed)?;
+            continue;
+        }
         let missing = expected.iter().find(|text| !output.contains(**text));
         let Some(missing) = missing else {
             return Ok(());

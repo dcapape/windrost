@@ -8,22 +8,25 @@ mod console;
 mod exception;
 mod font;
 mod fs;
+mod input;
 mod keyboard;
 mod limine;
 mod memory;
 mod object;
 mod pe;
+mod pipe;
 mod process;
 mod scheduler;
 mod serial;
 mod stack;
 mod sync;
 mod syscall;
+mod terminal;
 mod tests;
 mod time;
 mod wait;
 
-use arch::{apic, cpu, gdt, interrupts};
+use arch::{apic, cpu, gdt, interrupts, pic};
 use comun::nt::Status;
 use core::panic::PanicInfo;
 use memory::{PAGE_SIZE, frames};
@@ -57,6 +60,7 @@ extern "C" fn kmain() -> ! {
     let mib = |frames: usize| (frames as u64 * PAGE_SIZE) >> 20;
     println!("Memoria: {} MiB libres de {} MiB", mib(free), mib(total));
 
+    pic::init();
     let hz = apic::init().expect("sin memoria para el APIC");
     println!(
         "Temporizador: {} kHz, {} tics por segundo",
@@ -68,6 +72,7 @@ extern "C" fn kmain() -> ! {
     unsafe { cpu::enable_interrupts() };
 
     time::init();
+    input::init().expect("sin memoria para la entrada");
     match fs::init() {
         Ok(size) => {
             println!("Disco: C:, {} MiB", size >> 20);
@@ -98,11 +103,19 @@ extern "C" fn kmain() -> ! {
 
 const DEFAULT_PROGRAMS: &str = r"C:\hola-nt.exe;C:\hola.exe";
 
-/// Ejecuta una línea de órdenes: la ruta de un programa y sus argumentos.
+/// Ejecuta una línea de órdenes: la ruta de un programa y sus argumentos. Con
+/// `<nul` al final, el programa no puede leer del teclado.
 fn run_program(line: &str) {
     println!("> {line}");
+    let (line, interactive) = match line.strip_suffix(" <nul") {
+        Some(line) => (line, false),
+        None => (line, true),
+    };
     let (path, arguments) = line.split_once(' ').unwrap_or((line, ""));
-    match process::run(path, arguments) {
+    let result = process::run(path, arguments, interactive);
+    console::reset();
+    terminal::reset();
+    match result {
         Ok(status) => println!("[código de salida: {:#x}]", status.0),
         Err(error) => println!("[no se puede ejecutar: error {:#x}]", error.0),
     }

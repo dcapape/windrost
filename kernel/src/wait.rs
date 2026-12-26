@@ -157,7 +157,7 @@ impl Waitable {
             Self::Semaphore(semaphore) => key_of(&**semaphore),
             Self::Thread(thread) => thread.exit_key(),
             Self::Process(process) => process.exit_key(),
-            Self::ConsoleInput => crate::keyboard::wait_key(),
+            Self::ConsoleInput => crate::terminal::wait_key(),
             Self::Always => 0,
         }
     }
@@ -172,7 +172,7 @@ impl Waitable {
             Self::Semaphore(semaphore) => semaphore.count.load(Relaxed) > 0,
             Self::Thread(thread) => thread.has_exited(),
             Self::Process(process) => process.has_ended(),
-            Self::ConsoleInput => crate::keyboard::has_input(),
+            Self::ConsoleInput => crate::terminal::has_input(),
             Self::Always => true,
         }
     }
@@ -195,15 +195,21 @@ impl Waitable {
     }
 }
 
-/// Espera a uno de los objetos o a todos. `until` es el tic en el que se rinde.
+/// Espera a uno de los objetos o a todos. `until` es el tic en el que se rinde. Si
+/// es avisable, también termina cuando el hilo tiene llamadas pendientes.
 pub fn wait(
     thread: &Arc<UserThread>,
     objects: &[Waitable],
     all: bool,
+    alertable: bool,
     until: Option<u64>,
 ) -> Status {
     const ABANDONED: u32 = 0x80;
-    let keys: Vec<usize> = objects.iter().map(Waitable::key).collect();
+    let mut keys: Vec<usize> = objects.iter().map(Waitable::key).collect();
+    if alertable {
+        keys.push(thread.apc_key());
+    }
+    let interrupted = || alertable && thread.has_apc();
     let ready = || {
         let mut signaled = objects.iter().map(|object| object.is_signaled(thread));
         if all {
@@ -230,11 +236,14 @@ pub fn wait(
         if thread.is_doomed() {
             return Status::THREAD_IS_TERMINATING;
         }
+        if interrupted() {
+            return Status::USER_APC;
+        }
         if until.is_some_and(|until| scheduler::ticks() >= until) {
             return Status::TIMEOUT;
         }
         scheduler::block(WaitFor::Any(&raw const *keys), until, || {
-            !ready() && !thread.is_doomed()
+            !ready() && !thread.is_doomed() && !interrupted()
         });
     }
 }

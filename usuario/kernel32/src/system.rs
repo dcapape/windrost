@@ -384,8 +384,5 @@ unsupported! {
     CreateHardLinkW(u64, u64, u64) -> Bool = FALSE;
     CreateSymbolicLinkW(u64, u64, u32) -> u8 = 0;
     DeviceIoControl(u64, u32, u64, u32, u64, u32, u64, u64) -> Bool = FALSE;
-    ReadFileEx(u64, u64, u32, u64, u64) -> Bool = FALSE;
-    WriteFileEx(u64, u64, u32, u64, u64) -> Bool = FALSE;
-    CancelIo(u64) -> Bool = FALSE;
     QueryDosDeviceW(u64, u64, u32) -> u32 = 0;
 }

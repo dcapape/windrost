@@ -9,7 +9,7 @@ use comun::nt::ExceptionRecord;
 use comun::user::Lock;
 use core::arch::global_asm;
 use core::ptr;
-use core::sync::atomic::{AtomicU64, Ordering};
+use core::sync::atomic::{AtomicBool, AtomicU64, Ordering};
 
 // Depende de quién la llama: la tabla de exportaciones remite a la de `ntdll`.
 global_asm!(
@@ -163,7 +163,28 @@ pub extern "C" fn signal(signal: i32, handler: u64) -> u64 {
         errno::set(EINVAL);
         return SIG_ERR;
     };
+    if matches!(signal, SIGINT | SIGBREAK) {
+        static WATCHING: AtomicBool = AtomicBool::new(false);
+        if !WATCHING.swap(true, Ordering::Relaxed) {
+            // SAFETY: la función sirve mientras dure el proceso.
+            unsafe { SetConsoleCtrlHandler(interrupted, 1) };
+        }
+    }
     core::mem::replace(&mut HANDLERS.lock()[index], handler)
+}
+
+#[link(name = "kernel32")]
+unsafe extern "system" {
+    fn SetConsoleCtrlHandler(handler: extern "system" fn(u32) -> i32, add: i32) -> i32;
+}
+
+/// Convierte los avisos de la consola en señales. Llega en un hilo propio.
+extern "system" fn interrupted(event: u32) -> i32 {
+    match event {
+        0 => deliver(SIGINT) as i32,
+        1 => deliver(SIGBREAK) as i32,
+        _ => 0,
+    }
 }
 
 /// Llama al programa si quiere enterarse. Devuelve si lo ha atendido.
