@@ -1,0 +1,348 @@
+//! Cómo se enseña un archivo: su nombre, su tipo, sus atributos y su icono.
+
+use crate::icons::{self, Picture};
+use crate::items::{Place, resolve};
+use crate::text::*;
+use crate::{E_FAIL, E_INVALIDARG, S_OK, paths};
+use alloc::vec::Vec;
+
+const DIRECTORY: u32 = 0x10;
+const NORMAL: u32 = 0x80;
+const INVALID_ATTRIBUTES: u32 = u32::MAX;
+
+#[link(name = "kernel32")]
+unsafe extern "system" {
+    fn CloseHandle(handle: u64) -> i32;
+    fn CreateFileW(
+        name: *const u16,
+        access: u32,
+        share: u32,
+        security: u64,
+        creation: u32,
+        flags: u32,
+        template: u64,
+    ) -> u64;
+    fn GetFileAttributesW(path: *const u16) -> u32;
+    fn GetVolumeInformationW(
+        root: *const u16,
+        name: *mut u16,
+        size: u32,
+        serial: *mut u32,
+        longest: *mut u32,
+        flags: *mut u32,
+        system: u64,
+        system_size: u32,
+    ) -> i32;
+    fn ReadFile(file: u64, data: *mut u8, size: u32, read: *mut u32, overlapped: u64) -> i32;
+    fn SetFilePointerEx(file: u64, distance: i64, new: *mut i64, from: u32) -> i32;
+}
+
+/// `SHFILEINFOW`.
+#[repr(C)]
+pub struct FileInfo {
+    icon: u64,
+    index: i32,
+    attributes: u32,
+    name: [u16; 260],
+    kind: [u16; 80],
+}
+
+fn copy_into(target: &mut [u16], text: &[u16]) {
+    let length = text.len().min(target.len() - 1);
+    target[..length].copy_from_slice(&text[..length]);
+    target[length] = 0;
+}
+
+fn is_drive(path: &[u16]) -> bool {
+    matches!(path, [_, COLON] | [_, COLON, BACKSLASH])
+}
+
+fn extension(path: &[u16]) -> &[u16] {
+    let path = &path[paths::extension_start(path)..];
+    path.get(1..).unwrap_or(&[])
+}
+
+fn is_program(path: &[u16]) -> bool {
+    same(extension(path), &wide("exe"))
+}
+
+fn place_attributes(path: &[u16]) -> u32 {
+    // SAFETY: el texto acaba en nulo.
+    unsafe { GetFileAttributesW(terminated(path).as_ptr()) }
+}
+
+/// Atributos del explorador (`SFGAO`) de algo del disco.
+fn attributes_of(path: &[u16], attributes: u32) -> u32 {
+    const COPY_LINK: u32 = 0x1 | 0x4;
+    const MOVE_RENAME_DELETE: u32 = 0x2 | 0x10 | 0x20;
+    const PROPERTIES: u32 = 0x40;
+    const STREAM: u32 = 0x40_0000;
+    const FOLDER: u32 = 0x8 | 0x100 | 0x80_0000 | 0x1000_0000 | 0x2000_0000;
+    /// Se puede decir aunque no sea seguro.
+    const HAS_SUBFOLDERS: u32 = 0x8000_0000;
+    const FILE_SYSTEM: u32 = 0x4000_0000;
+    let mut result = FILE_SYSTEM | COPY_LINK | PROPERTIES;
+    if !is_drive(path) {
+        result |= MOVE_RENAME_DELETE;
+    }
+    result |= match attributes & DIRECTORY {
+        0 => STREAM,
+        _ => FOLDER | HAS_SUBFOLDERS,
+    };
+    // Solo lectura, oculto y del sistema.
+    for (own, shell) in [(1, 0x4_0000), (2, 0x8_0000), (4, 0x1000)] {
+        if attributes & own != 0 {
+            result |= shell;
+        }
+    }
+    result
+}
+
+pub fn shell_attributes(place: &Place) -> u32 {
+    /// Carpeta, con carpetas del disco dentro.
+    const VIRTUAL: u32 = 0x2000_0000 | 0x1000_0000 | 0x8000_0000;
+    match place {
+        Place::Path(path) => attributes_of(path, place_attributes(path)),
+        Place::Desktop | Place::Computer => VIRTUAL,
+    }
+}
+
+fn shown_name(path: &[u16]) -> Vec<u16> {
+    if !is_drive(path) {
+        let name = path.strip_suffix(&[BACKSLASH]).unwrap_or(path);
+        return name[paths::name_start(name)..].to_vec();
+    }
+    let root = [path[0], COLON, BACKSLASH, 0];
+    let mut label = [0u16; 64];
+    // SAFETY: se dice cuánto cabe, y lo demás no se pide.
+    unsafe {
+        let (target, none) = (label.as_mut_ptr(), core::ptr::null_mut());
+        GetVolumeInformationW(root.as_ptr(), target, 64, none, none, none, 0, 0);
+    }
+    let end = label.iter().position(|&c| c == 0).unwrap_or(0);
+    let label = match end {
+        0 => wide("Disco local"),
+        _ => label[..end].to_vec(),
+    };
+    [&label[..], &wide(" ("), &root[..2], &wide(")")].concat()
+}
+
+/// No hay programas asociados a los tipos de archivo: se dice lo que Windows de uno que
+/// no conoce.
+fn kind_name(path: &[u16], attributes: u32) -> Vec<u16> {
+    if is_drive(path) {
+        return wide("Disco local");
+    }
+    if attributes & DIRECTORY != 0 {
+        return wide("Carpeta de archivos");
+    }
+    if is_program(path) {
+        return wide("Aplicación");
+    }
+    let extension = extension(path);
+    if extension.is_empty() {
+        return wide("Archivo");
+    }
+    let upper = char::decode_utf16(extension.iter().copied())
+        .map(|c| c.unwrap_or('\u{FFFD}'))
+        .flat_map(char::to_uppercase);
+    let mut units = [0; 2];
+    let mut text = wide("Archivo ");
+    for c in upper {
+        text.extend_from_slice(c.encode_utf16(&mut units));
+    }
+    text
+}
+
+fn picture(path: &[u16], attributes: u32) -> Picture {
+    if is_drive(path) {
+        Picture::Drive
+    } else if attributes & DIRECTORY != 0 {
+        Picture::Folder
+    } else if is_program(path) {
+        Picture::Program
+    } else {
+        Picture::Document
+    }
+}
+
+/// Tipo de un ejecutable: `PE` si es de consola, y con la versión de Windows que pide en
+/// la mitad alta si tiene ventanas. Cero si no es un programa.
+fn program_kind(path: &[u16]) -> u64 {
+    const READ: u32 = 0x8000_0000;
+    const SHARE_ALL: u32 = 7;
+    const OPEN_EXISTING: u32 = 3;
+    const WINDOWS: u16 = 2;
+    let path = terminated(path);
+    // SAFETY: el texto acaba en nulo, y cada lectura dice cuánto cabe.
+    unsafe {
+        let file = CreateFileW(path.as_ptr(), READ, SHARE_ALL, 0, OPEN_EXISTING, 0, 0);
+        if file == u64::MAX {
+            return 0;
+        }
+        let read = |at: u32, target: &mut [u8]| {
+            let (mut done, size) = (0, target.len() as u32);
+            SetFilePointerEx(file, at as i64, core::ptr::null_mut(), 0) != 0
+                && ReadFile(file, target.as_mut_ptr(), size, &mut done, 0) != 0
+                && done == size
+        };
+        let (mut dos, mut header) = ([0; 64], [0; 24 + 70]);
+        let kind = if !read(0, &mut dos) || !dos.starts_with(b"MZ") {
+            0
+        } else {
+            let start = u32::from_le_bytes([dos[60], dos[61], dos[62], dos[63]]);
+            if read(start, &mut header) && header.starts_with(b"PE\0\0") {
+                let half = |at: usize| u16::from_le_bytes([header[at], header[at + 1]]);
+                let (major, minor) = (half(24 + 48), half(24 + 50));
+                let version = match half(24 + 68) {
+                    WINDOWS => (major as u64) << 8 | minor as u64 & 0xFF,
+                    _ => 0,
+                };
+                version << 16 | u16::from_le_bytes(*b"PE") as u64
+            } else {
+                u16::from_le_bytes(*b"MZ") as u64
+            }
+        };
+        CloseHandle(file);
+        kind
+    }
+}
+
+#[unsafe(no_mangle)]
+pub unsafe extern "system" fn SHGetFileInfoW(
+    path: *const u16,
+    attributes: u32,
+    target: *mut FileInfo,
+    _size: u32,
+    flags: u32,
+) -> u64 {
+    const SMALL: u32 = 1;
+    const BY_LIST: u32 = 8;
+    const PRETEND: u32 = 0x10;
+    const ICON: u32 = 0x100;
+    const NAME: u32 = 0x200;
+    const TYPE: u32 = 0x400;
+    const ATTRIBUTES: u32 = 0x800;
+    const ICON_LOCATION: u32 = 0x1000;
+    const PROGRAM: u32 = 0x2000;
+    const SYSTEM_INDEX: u32 = 0x4000;
+    const ONLY_THOSE: u32 = 0x2_0000;
+    if path.is_null() {
+        return 0;
+    }
+    let place = if flags & BY_LIST != 0 {
+        unsafe { resolve(path.cast()) }
+    } else {
+        Some(Place::Path(unsafe { units(path) }.to_vec()))
+    };
+    let Some(place) = place else {
+        return 0;
+    };
+    let (path, name) = match &place {
+        Place::Path(path) => (path.clone(), None),
+        Place::Desktop => (Vec::new(), Some("Escritorio")),
+        Place::Computer => (Vec::new(), Some("Este equipo")),
+    };
+    if flags & PROGRAM != 0 {
+        return program_kind(&path);
+    }
+    if target.is_null() {
+        return 0;
+    }
+    let found = match name {
+        Some(_) => DIRECTORY,
+        // No hace falta que exista: basta con lo que dice el programa.
+        None if flags & PRETEND != 0 => match attributes {
+            0 => NORMAL,
+            attributes => attributes,
+        },
+        None => place_attributes(&path),
+    };
+    if found == INVALID_ATTRIBUTES {
+        return 0;
+    }
+    let target = unsafe { &mut *target };
+    if flags & NAME != 0 {
+        let name = name.map_or_else(|| shown_name(&path), wide);
+        copy_into(&mut target.name, &name);
+    }
+    if flags & TYPE != 0 {
+        let kind = match name {
+            Some(_) => wide("Carpeta del sistema"),
+            None => kind_name(&path, found),
+        };
+        copy_into(&mut target.kind, &kind);
+    }
+    if flags & ATTRIBUTES != 0 {
+        let mask = match flags & ONLY_THOSE {
+            0 => u32::MAX,
+            _ => target.attributes,
+        };
+        target.attributes = mask
+            & match name {
+                Some(_) => shell_attributes(&place),
+                None => attributes_of(&path, found),
+            };
+    }
+    if flags & ICON != 0 {
+        target.index = 0;
+        target.icon = icons::create(picture(&path, found), flags & SMALL != 0);
+        if target.icon == 0 {
+            return 0;
+        }
+    }
+    // No hay lista de iconos del sistema, ni archivos de los que sacarlos.
+    (flags & (SYSTEM_INDEX | ICON_LOCATION) == 0) as u64
+}
+
+/// `SHSTOCKICONINFO`.
+#[repr(C)]
+pub struct StockIcon {
+    size: u32,
+    icon: u64,
+    system_index: i32,
+    index: i32,
+    path: [u16; 260],
+}
+
+/// Los iconos del sistema que se saben dibujar. De los demás se dice que no se puede.
+#[unsafe(no_mangle)]
+pub unsafe extern "system" fn SHGetStockIconInfo(
+    id: u32,
+    flags: u32,
+    target: *mut StockIcon,
+) -> i32 {
+    const SMALL: u32 = 1;
+    const ICON: u32 = 0x100;
+    const SYSTEM_INDEX: u32 = 0x4000;
+    /// `SIID_MAX_ICONS`.
+    const COUNT: u32 = 181;
+    if target.is_null() || id >= COUNT {
+        return E_INVALIDARG;
+    }
+    let target = unsafe { &mut *target };
+    if target.size as usize != size_of::<StockIcon>() {
+        return E_INVALIDARG;
+    }
+    target.icon = 0;
+    target.system_index = -1;
+    target.index = 0;
+    target.path[0] = 0;
+    let picture = match id {
+        0 | 1 => Picture::Document,
+        2 => Picture::Program,
+        3 | 4 => Picture::Folder,
+        7 | 8 => Picture::Drive,
+        23 => Picture::Question,
+        78 => Picture::Warning,
+        79 => Picture::Information,
+        80 => Picture::Error,
+        _ => return E_FAIL,
+    };
+    // Tampoco están en ningún archivo, que es lo que se pide sin opciones.
+    if flags & ICON == 0 || flags & SYSTEM_INDEX != 0 {
+        return E_FAIL;
+    }
+    target.icon = icons::create(picture, flags & SMALL != 0);
+    if target.icon == 0 { E_FAIL } else { S_OK }
+}

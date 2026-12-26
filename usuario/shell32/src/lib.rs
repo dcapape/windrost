@@ -1,5 +1,6 @@
-//! `shell32.dll` de mi-os: dónde están las carpetas del usuario y cómo se reparte
-//! una línea de órdenes. También hace de `shlwapi.dll`.
+//! `shell32.dll` de mi-os: dónde están las carpetas del usuario, cómo se nombran, copian
+//! y enseñan los archivos y cómo se reparte una línea de órdenes. También hace de
+//! `shlwapi.dll`, con las cuentas de rutas y textos.
 
 #![no_std]
 #![allow(non_snake_case)]
@@ -8,13 +9,34 @@
 
 extern crate alloc;
 
+mod colors;
+mod desktop;
+mod dropped;
+mod icons;
+mod info;
+mod items;
+#[path = "../../combase/src/lazy.rs"]
+mod lazy;
+mod logical;
+#[allow(dead_code)] // tiene también lo que solo usa `combase`
+#[path = "../../combase/src/object.rs"]
+mod object;
+mod operation;
+mod paths;
+mod stream;
+mod text;
+mod urls;
+
 use alloc::vec::Vec;
 use core::{ptr, slice};
+use text::{BACKSLASH, wide};
 
 comun::runtime!();
 
 const S_OK: i32 = 0;
+const S_FALSE: i32 = 1;
 const E_NOTIMPL: i32 = 0x8000_4001_u32 as i32;
+const E_FAIL: i32 = 0x8000_4005_u32 as i32;
 const E_INVALIDARG: i32 = 0x8007_0057_u32 as i32;
 const E_OUTOFMEMORY: i32 = 0x8007_000E_u32 as i32;
 /// La carpeta pedida no existe.
@@ -186,10 +208,6 @@ const FOLDERS: [Folder; 20] = [
     ),
 ];
 
-fn wide(text: &str) -> Vec<u16> {
-    text.encode_utf16().collect()
-}
-
 /// Ruta de una carpeta, con su nulo. En Windows existen desde que se crea el
 /// usuario; aquí, desde que alguien las pide.
 fn place(folder: &Folder, create: bool) -> Vec<u16> {
@@ -227,17 +245,6 @@ fn place(folder: &Folder, create: bool) -> Vec<u16> {
     path
 }
 
-/// `GUID` como un solo número, con sus partes en el orden en que se escriben.
-unsafe fn guid(id: *const u8) -> u128 {
-    unsafe {
-        let first = id.cast::<u32>().read_unaligned() as u128;
-        let second = id.add(4).cast::<u16>().read_unaligned() as u128;
-        let third = id.add(6).cast::<u16>().read_unaligned() as u128;
-        let rest = u64::from_be(id.add(8).cast::<u64>().read_unaligned()) as u128;
-        first << 96 | second << 80 | third << 64 | rest
-    }
-}
-
 #[unsafe(no_mangle)]
 pub unsafe extern "system" fn SHGetKnownFolderPath(
     id: *const u8,
@@ -248,7 +255,7 @@ pub unsafe extern "system" fn SHGetKnownFolderPath(
     const DONT_VERIFY: u32 = 0x4000;
     unsafe {
         *target = ptr::null_mut();
-        let id = guid(id);
+        let id = object::guid(id);
         let Some(folder) = FOLDERS.iter().find(|folder| folder.id == id) else {
             return FILE_NOT_FOUND;
         };
@@ -294,7 +301,6 @@ pub unsafe extern "system" fn SHGetSpecialFolderPathW(
 // --- Línea de órdenes ---
 
 const QUOTE: u16 = b'"' as u16;
-const BACKSLASH: u16 = b'\\' as u16;
 
 fn is_blank(c: u16) -> bool {
     c == b' ' as u16 || c == b'\t' as u16
