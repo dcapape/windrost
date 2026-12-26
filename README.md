@@ -76,7 +76,15 @@ cuando el programa intenta usarla.
 
 Las DLL solo tienen lo que piden las apps, y algunas partes contestan que no hay:
 `combase.dll` no tiene clases COM registradas, `secur32.dll` no tiene protocolos de
-seguridad, y `shell32.dll` no abre documentos ni programas.
+seguridad, y `shell32.dll` no abre documentos ni programas ni conoce tipos de archivo.
+
+`shell32.dll` copia, mueve, renombra y borra con `SHFileOperationW`, y pregunta antes de
+reemplazar o borrar si el programa no pide lo contrario. **No hay papelera**: lo que un
+programa borra así se pierde aunque pida poder deshacerlo. Tampoco hay zona de avisos, y
+`Shell_NotifyIconW` falla.
+
+`ole32.dll` tiene el portapapeles y arrastrar y soltar, pero solo se arrastra entre
+ventanas de un mismo hilo; las de otros programas no aceptan nada.
 
 `crypt32.dll` comprueba los certificados de los servidores con las raíces de Mozilla:
 firmas, fechas, uso y nombre. No sabe si se han revocado, y lo dice a quien lo pregunta.
@@ -238,8 +246,9 @@ Sin las herramientas de C++ de Visual Studio, Rust necesita el entorno GNU:
 - `comun/`: constantes y estructuras de NT que comparten todos.
 - `usuario/`: `ntdll.dll` (llamadas al sistema, cargador de DLL, montón),
   `kernel32.dll`, `msvcrt.dll`, `combase.dll` y `oleaut32.dll` (COM), `shell32.dll`
-  (carpetas del usuario), `secur32.dll`, `crypt32.dll` (certificados), `ws2_32.dll`
-  (sockets y DNS), `iphlpapi.dll` (tarjetas de red), `user32.dll` (ventanas),
+  (carpetas, rutas y operaciones con archivos), `secur32.dll`, `crypt32.dll`
+  (certificados), `ws2_32.dll` (sockets y DNS), `iphlpapi.dll` (tarjetas de red),
+  `user32.dll` (ventanas),
   `gdi32.dll` y `msimg32.dll` (dibujo) y `gestor.exe`, con el `lanzador.exe` que usa para
   las órdenes. `scp/` compila el de `puressh`, y `shutdown/` es también `halt`, `poweroff` y
   `reboot`.
@@ -272,6 +281,7 @@ Sin las herramientas de C++ de Visual Studio, Rust necesita el entorno GNU:
     se ven.
   - Lo pendiente de dibujar se guarda como un solo rectángulo.
   - Si un programa se cuelga, su ventana no se puede mover.
+  - Los iconos de los archivos son dibujos propios: no se usa el que lleve cada `.exe`.
   - No hay ventanas con forma, ganchos (`SetWindowsHookEx`) ni atajos globales.
 - Se siguen usando las tablas de páginas de Limine y no se recupera su memoria.
 

@@ -49,7 +49,7 @@ const SYSTEM: &str = r"C:\Windows\System32";
 const TESTS: &str = r"C:\Pruebas";
 const MANAGER: &str = r"C:\Windows\System32\gestor.exe";
 /// Nombre y carpeta de destino.
-const PROGRAMS: [(&str, &str); 37] = [
+const PROGRAMS: [(&str, &str); 38] = [
     ("ntdll.dll", SYSTEM),
     ("kernel32.dll", SYSTEM),
     ("msvcrt.dll", SYSTEM),
@@ -85,6 +85,7 @@ const PROGRAMS: [(&str, &str); 37] = [
     ("puertos.exe", TESTS),
     ("sockets.exe", TESTS),
     ("certificados.exe", TESTS),
+    ("explorador.exe", TESTS),
     ("vulkan.exe", TESTS),
     ("apagado.exe", TESTS),
 ];
@@ -101,7 +102,7 @@ const PROGRAMS_DONE: &str = "[ok] programas completados";
 /// En lugar de una línea de órdenes: ejecuta `COMPARED`.
 const COMPARE: &str = "comparar";
 /// Programas que deben dar el mismo resultado en Windows y en mi-os.
-const COMPARED: [&str; 22] = [
+const COMPARED: [&str; 23] = [
     "hola-nt.exe",
     "hola.exe",
     "pruebas.exe uno  \"dos tres\"",
@@ -124,6 +125,7 @@ const COMPARED: [&str; 22] = [
     "puertos.exe",
     "sockets.exe <servidor>",
     "certificados.exe",
+    "explorador.exe",
 ];
 /// En `COMPARED`, la dirección de un `LocalServer`, que no es la misma en los dos.
 const SERVER: &str = "<servidor>";
@@ -516,7 +518,7 @@ struct Scenario<'a> {
     expected: &'static [&'static str],
 }
 
-const SCENARIOS: [Scenario<'static>; 20] = [
+const SCENARIOS: [Scenario<'static>; 21] = [
     Scenario {
         name: "normal",
         firmware: Firmware::Bios,
@@ -648,6 +650,46 @@ const SCENARIOS: [Scenario<'static>; 20] = [
             "tamaño: 2 1024 de [1024, 768]",
             "destruida",
             "fin: 0",
+            "[código de salida: 0x0]",
+            PROGRAMS_DONE,
+        ],
+    },
+    Scenario {
+        name: "arrastrar",
+        firmware: Firmware::Bios,
+        command_line: r"ejecutar=C:\Pruebas\explorador.exe arrastrar",
+        disk: true,
+        network: false,
+        // Hasta la zona que admite datos, hasta una que no, y uno que se cancela.
+        keys: &[
+            (
+                "ventana lista",
+                "<foto iconos><ir 120,250><arrastrar 200,0>",
+            ),
+            ("arrastre 1:", "<ir 120,250><arrastrar 60,40>"),
+            ("arrastre 2:", "<ir 120,250><clic>"),
+            ("arrastre 3:", "<alt+f4>"),
+            // Reemplazar: no y sí. Borrar: no y sí.
+            ("pregunta 0", "<foto pregunta><tab><intro>"),
+            ("pregunta 1", "<intro>"),
+            ("pregunta 2", "<foto borrar><tab><intro>"),
+            ("pregunta 3", "<intro>"),
+        ],
+        expected: &[
+            "puesto: 0x0, «texto arrastrado», «de un flujo», 0x80040064",
+            "suelto: 0x0, «texto arrastrado», «de un flujo», 0x80040064",
+            "vacío: 0x80040064",
+            "referencias: 0",
+            "entra: «texto arrastrado», se permite 3",
+            "suelta: «texto arrastrado» en [320, 250]",
+            "arrastre 1: 0x40100, efecto 1, quedan (0, 0)",
+            "arrastre 2: 0x40100, efecto 0, quedan (0, 0)",
+            "arrastre 3: 0x40101, efecto 0, quedan (0, 0)",
+            "quitar: 0x0, quedan 0",
+            "respuesta 0: 0, cancelado 1, «uno.txt» «dos.txt»",
+            "respuesta 1: 0, cancelado 0, «uno.txt» «uno.txt»",
+            "respuesta 2: 1223, cancelado 1, «uno.txt» «uno.txt»",
+            "respuesta 3: 0, cancelado 0, «» «uno.txt»",
             "[código de salida: 0x0]",
             PROGRAMS_DONE,
         ],
