@@ -21,8 +21,10 @@ antes de arrancar la versión nueva. La salida también queda en `vm/serie.log`.
 En una copia de trabajo de git (`git worktree`) la máquina se llama `mi-os-<carpeta>`,
 para no tocar la de la copia principal.
 
-El disco `C:` es `vm/disco.vhd` (FAT32, 64 MiB) y se conserva entre arranques. El
+El disco `C:` es `vm/disco.vhd` (FAT32, 1 GiB) y se conserva entre arranques. El
 núcleo le da formato si está en blanco y mantiene al día los archivos del sistema.
+Si el que tienes es de los antiguos, de 64 MiB, `run` lo guarda como `vm/disco-64.vhd`
+y empieza uno nuevo.
 Para empezar de cero, borra el archivo con la máquina apagada y quítalo antes de
 VirtualBox (Archivo > Herramientas > Medios).
 
@@ -61,6 +63,10 @@ Mientras mi-os no tenga intérprete de comandos, se usa con
   a usarlas.
 - GitHub admite 60 consultas por hora sin cuenta, y cada instalación gasta una.
   `novedades` no gasta ninguna.
+
+`cargo xtask apps [nombre]...` instala y usa cada app en una máquina temporal, según
+`usuario/gestor/pruebas.txt`, y dice cuáles funcionan. De los editores y demás
+programas interactivos guarda una captura en `target/apps`, que hay que mirar.
 
 También funciona en Windows, con la variable `GESTOR_CARPETA` para elegir dónde
 instala.

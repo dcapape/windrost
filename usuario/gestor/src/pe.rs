@@ -45,6 +45,17 @@ impl Image<'_> {
     }
 }
 
+/// Está comprimido con UPX, que esconde casi todo lo que pide.
+pub fn is_packed(data: &[u8]) -> bool {
+    let image = Image(data);
+    let name = || {
+        let header = image.header()?;
+        let sections = header + 24 + image.u16(header + 20)? as usize;
+        data.get(sections..)?.first_chunk::<4>()
+    };
+    name() == Some(b"UPX0")
+}
+
 /// Es un programa de Windows de 64 bits.
 pub fn is_program(data: &[u8]) -> bool {
     const AMD64: u16 = 0x8664;

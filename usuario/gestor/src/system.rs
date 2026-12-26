@@ -13,6 +13,7 @@ unsafe extern "system" {
     fn GetLastError() -> u32;
     fn GetStdHandle(which: u32) -> u64;
     fn SetConsoleOutputCP(page: u32) -> i32;
+    fn MoveFileExW(from: *const u16, to: *const u16, flags: u32) -> i32;
     fn WriteFile(file: u64, data: *const u8, size: u32, written: *mut u32, overlapped: u64) -> i32;
     fn ReadFile(file: u64, data: *mut u8, size: u32, read: *mut u32, overlapped: u64) -> i32;
     fn CreateFileW(
@@ -205,26 +206,57 @@ pub fn read(path: &str) -> Result<Vec<u8>> {
     }
 }
 
-pub fn write(path: &str, data: &[u8]) -> Result {
-    const WRITE: u32 = 0x4000_0000;
-    const CREATE_ALWAYS: u32 = 2;
-    let name = wide(path);
-    // SAFETY: los punteros son válidos durante cada llamada.
-    unsafe {
-        let file = CreateFileW(name.as_ptr(), WRITE, 0, 0, CREATE_ALWAYS, 0, 0);
-        if file == INVALID {
-            return Err(error("crear", path));
-        }
-        let file = Handle(file);
-        for chunk in data.chunks(1 << 20) {
-            let mut written = 0;
-            let size = chunk.len() as u32;
-            if WriteFile(file.0, chunk.as_ptr(), size, &mut written, 0) == 0 || written != size {
-                return Err(error("escribir", path));
-            }
+/// Un archivo que se está escribiendo.
+pub struct NewFile<'a> {
+    file: Handle,
+    path: &'a str,
+}
+
+impl<'a> NewFile<'a> {
+    pub fn create(path: &'a str) -> Result<Self> {
+        const WRITE: u32 = 0x4000_0000;
+        const CREATE_ALWAYS: u32 = 2;
+        let name = wide(path);
+        // SAFETY: el puntero es válido durante la llamada.
+        match unsafe { CreateFileW(name.as_ptr(), WRITE, 0, 0, CREATE_ALWAYS, 0, 0) } {
+            INVALID => Err(error("crear", path)),
+            file => Ok(Self {
+                file: Handle(file),
+                path,
+            }),
         }
     }
-    Ok(())
+
+    pub fn write(&mut self, data: &[u8]) -> Result {
+        for chunk in data.chunks(1 << 20) {
+            let (mut written, size) = (0, chunk.len() as u32);
+            // SAFETY: los punteros son válidos durante la llamada.
+            let done = unsafe { WriteFile(self.file.0, chunk.as_ptr(), size, &mut written, 0) };
+            if done == 0 || written != size {
+                return Err(error("escribir", self.path));
+            }
+        }
+        Ok(())
+    }
+}
+
+pub fn write(path: &str, data: &[u8]) -> Result {
+    NewFile::create(path)?.write(data)
+}
+
+pub fn rename(from: &str, to: &str) -> Result {
+    // SAFETY: los punteros son válidos durante la llamada.
+    match unsafe { MoveFileExW(wide(from).as_ptr(), wide(to).as_ptr(), 0) } {
+        0 => Err(error("cambiar de nombre", from)),
+        _ => Ok(()),
+    }
+}
+
+pub fn delete_folder_if_exists(path: &str) -> Result {
+    match exists(path) {
+        true => delete_folder(path),
+        false => Ok(()),
+    }
 }
 
 /// Crea una carpeta y las que falten por encima.

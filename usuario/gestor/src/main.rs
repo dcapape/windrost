@@ -304,9 +304,30 @@ fn put(client: &Client, app: &App, release: &Release) -> Result<Installed> {
         None => say!("  Aviso: GitHub no publica el SHA-256 de este archivo"),
     }
 
-    let name = app.program.unwrap_or_default();
+    // Se prepara aparte, para no perder la versión anterior si algo falla.
     let folder = store::folder(app);
-    let (program, content) = if asset.name.to_ascii_lowercase().ends_with(".zip") {
+    let new = alloc::format!("{folder}.nueva");
+    system::delete_folder_if_exists(&new)?;
+    let prepared = unpack(app, asset, data, &new).and_then(|program| {
+        store::record(app, &new, version, &asset.name, &hash, &program)?;
+        store::remove(app)?;
+        system::rename(&new, &folder)
+    });
+    if let Err(error) = prepared {
+        let _ = system::delete_folder_if_exists(&new);
+        return Err(error);
+    }
+    say!("  Instalada en {folder}");
+    let installed = store::installed(app).ok_or("la instalación no ha quedado bien")?;
+    review(app, &system::read(&installed.program)?);
+    Ok(installed)
+}
+
+/// Coloca lo bajado en `folder` y devuelve la ruta del programa dentro de ella.
+fn unpack(app: &App, asset: &Asset, data: Vec<u8>, folder: &str) -> Result<String> {
+    let name = app.program.unwrap_or_default();
+    system::create_folder(folder)?;
+    let program = if asset.name.to_ascii_lowercase().ends_with(".zip") {
         let entries = zip::entries(&data)?;
         let is_main = |entry: &&zip::Entry| {
             let file = entry.path.rsplit('\\').next().unwrap_or_default();
@@ -314,12 +335,8 @@ fn put(client: &Client, app: &App, release: &Release) -> Result<Installed> {
         };
         let main = entries.iter().find(is_main);
         let main = main.ok_or_else(|| alloc::format!("el ZIP no trae {name}"))?;
-        let content = main.extract(&data)?;
-        check_program(&content)?;
         let used = |entry: &zip::Entry| entry.size.next_multiple_of(4096);
-        check_space(&root, entries.iter().map(used).sum())?;
-
-        store::remove(app)?;
+        check_space(&store::root(), entries.iter().map(used).sum())?;
         for entry in &entries {
             let path = alloc::format!("{folder}\\{}", entry.path);
             if entry.is_folder {
@@ -329,20 +346,18 @@ fn put(client: &Client, app: &App, release: &Release) -> Result<Installed> {
             if let Some((parent, _)) = path.rsplit_once('\\') {
                 system::create_folder(parent)?;
             }
-            system::write(&path, &entry.extract(&data)?)?;
+            let mut file = system::NewFile::create(&path)?;
+            entry.extract(&data, |content| file.write(content))?;
         }
-        (main.path.clone(), content)
+        main.path.clone()
     } else {
-        check_program(&data)?;
-        store::remove(app)?;
-        system::create_folder(&folder)?;
         system::write(&alloc::format!("{folder}\\{name}"), &data)?;
-        (name.to_string(), data)
+        name.to_string()
     };
-    store::record(app, version, &asset.name, &hash, &program)?;
-    say!("  Instalada en {folder}");
-    review(app, &content);
-    store::installed(app).ok_or_else(|| "la instalación no ha quedado bien".into())
+    // Lo bajado ya no hace falta, y el programa puede ser igual de grande.
+    drop(data);
+    check_program(&system::read(&alloc::format!("{folder}\\{program}"))?)?;
+    Ok(program)
 }
 
 fn check_program(data: &[u8]) -> Result {
@@ -368,6 +383,10 @@ fn review(app: &App, program: &[u8]) {
         say!("  No se ha podido comprobar si este sistema puede ejecutarla");
         return;
     };
+    if missing.is_empty() && pe::is_packed(program) {
+        say!("  Está comprimida con UPX: no se sabe si tiene todo lo que pide para arrancar");
+        return;
+    }
     if missing.is_empty() {
         say!("  Este sistema tiene todo lo que pide para arrancar");
         return;

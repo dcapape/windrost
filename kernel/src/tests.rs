@@ -916,8 +916,22 @@ fn full_disk() {
     let free = fs::free_clusters().unwrap();
     let opened = create("enorme");
     opened.write(Some(0), b"principio").unwrap();
-    assert_eq!(opened.set_size(80 << 20), Err(Status::DISK_FULL));
+    let (clusters, sectors) = fs::geometry().unwrap();
+    let cluster = sectors as u64 * 512;
+    let too_big = (clusters as u64 + 1) * cluster;
+    assert_eq!(opened.set_size(too_big), Err(Status::DISK_FULL));
     assert_eq!(opened.set_size(5 << 30), Err(Status::DISK_FULL));
+    // En un disco grande, llenarlo de verdad tardaría demasiado.
+    if too_big < 100 << 20 {
+        let rest = create("resto");
+        rest.set_size((free as u64 - 101) * cluster).unwrap();
+        assert_eq!(fs::free_clusters().unwrap(), 100);
+        // Se descubre a mitad de la reserva, y hay que devolver lo reservado.
+        assert_eq!(opened.set_size(200 * cluster), Err(Status::DISK_FULL));
+        assert_eq!(fs::free_clusters().unwrap(), 100);
+        drop(rest);
+        delete("resto").unwrap();
+    }
     let mut text = [0; 20];
     assert_eq!(opened.read(0, &mut text), Ok(9));
     assert_eq!(&text[..9], b"principio");

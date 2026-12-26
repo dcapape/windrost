@@ -4,6 +4,7 @@
 use super::ata::{Disk, SECTOR};
 use crate::time::{self, Date};
 use alloc::string::String;
+use alloc::sync::Arc;
 use alloc::vec::Vec;
 use comun::nt::Status;
 
@@ -26,6 +27,8 @@ const LONG_CHARS: usize = 13;
 /// Dónde van esos caracteres dentro de la entrada.
 const LONG_OFFSETS: [usize; LONG_CHARS] = [1, 3, 5, 7, 9, 14, 16, 18, 20, 22, 24, 28, 30];
 const MAX_NAME: usize = 255;
+/// Grupos a partir de los que se cuenta el espacio libre antes de reservar.
+const COUNT_FIRST: usize = 2048;
 const MAX_DIRECTORY: usize = 65_536 * ENTRY;
 
 /// Dónde está la entrada de un archivo: el primer grupo de su carpeta y la
@@ -83,6 +86,9 @@ pub struct Volume {
     fat_cache: (u32, [u8; SECTOR]),
     /// La caché tiene cambios que aún no están en el disco.
     fat_dirty: bool,
+    /// Últimos grupos recorridos de un archivo grande, y el primero de ellos. Sin
+    /// esto, cada lectura pequeña recorrería la tabla desde el principio.
+    last_chain: Option<(u32, Arc<Vec<u32>>)>,
     /// Por dónde empezar a buscar grupos libres.
     next_free: u32,
 }
@@ -278,6 +284,7 @@ impl Volume {
             root,
             fat_cache: (0, [0; SECTOR]),
             fat_dirty: false,
+            last_chain: None,
             next_free: FIRST_CLUSTER,
         };
         volume.check_cluster(root)?;
@@ -369,6 +376,7 @@ impl Volume {
         let old = u32_at(&self.fat_cache.1, at) & 0xF000_0000;
         put32(&mut self.fat_cache.1, at, old | value);
         self.fat_dirty = true;
+        self.last_chain = None;
         Ok(())
     }
 
@@ -409,6 +417,26 @@ impl Volume {
             current = self.next(cluster)?;
         }
         Ok(clusters)
+    }
+
+    /// Lo mismo, sin volver a recorrerla si es la última que se usó.
+    fn known_chain(&mut self, first: u32) -> Result<Arc<Vec<u32>>> {
+        if let Some((known, chain)) = &self.last_chain
+            && *known == first
+        {
+            return Ok(chain.clone());
+        }
+        let chain = Arc::new(self.chain(first)?);
+        self.remember(first, &chain);
+        Ok(chain)
+    }
+
+    /// Las cadenas cortas, como las de las carpetas, no merecen ocupar el sitio.
+    fn remember(&mut self, first: u32, chain: &Arc<Vec<u32>>) {
+        const SHORT: usize = 64;
+        if chain.len() > SHORT {
+            self.last_chain = Some((first, chain.clone()));
+        }
     }
 
     /// Reserva un grupo y lo engancha detrás de `previous`.
@@ -548,7 +576,7 @@ impl Volume {
         let available = (entry.size as u64).saturating_sub(offset);
         let count = available.min(buffer.len() as u64) as usize;
         if count > 0 {
-            let chain = self.chain(entry.first)?;
+            let chain = self.known_chain(entry.first)?;
             self.read_range(&chain, offset as usize, &mut buffer[..count])?;
         }
         Ok(count)
@@ -565,7 +593,7 @@ impl Volume {
         if end > entry.size as u64 {
             self.set_size(entry, end, offset)?;
         }
-        let chain = self.chain(entry.first)?;
+        let chain = self.known_chain(entry.first)?;
         self.write_range(&chain, offset as usize, data)?;
         entry.modified = time::now();
         self.update(entry)
@@ -575,9 +603,14 @@ impl Volume {
     /// desde donde quien llama va a escribir.
     pub fn set_size(&mut self, entry: &mut Entry, size: u64, zero_until: u64) -> Result {
         let new_size = u32::try_from(size).map_err(|_| Status::DISK_FULL)?;
-        let mut chain = self.chain(entry.first)?;
+        let mut chain = Arc::unwrap_or_clone(self.known_chain(entry.first)?);
         let old_clusters = chain.len();
         let wanted = (new_size as usize).div_ceil(self.cluster_size());
+        // Para lo grande se mira antes si cabe: reservar cuesta mucho más que contar.
+        let growth = wanted.saturating_sub(old_clusters);
+        if growth > COUNT_FIRST && growth > self.free_clusters()? as usize {
+            return Err(Status::DISK_FULL);
+        }
         while chain.len() < wanted {
             match self.allocate(chain.last().copied()) {
                 Ok(cluster) => chain.push(cluster),
@@ -590,8 +623,11 @@ impl Volume {
         }
         if chain.len() > wanted {
             self.cut_chain(&chain, wanted)?;
+            chain.truncate(wanted);
         }
         entry.first = if wanted == 0 { 0 } else { chain[0] };
+        let chain = Arc::new(chain);
+        self.remember(entry.first, &chain);
 
         let mut at = entry.size as u64;
         let zero_end = zero_until.min(size);

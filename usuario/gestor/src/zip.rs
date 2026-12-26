@@ -1,13 +1,18 @@
 //! Lector de archivos ZIP, sin cifrado ni ZIP64.
 
 use crate::Result;
+use alloc::boxed::Box;
 use alloc::string::{String, ToString};
 use alloc::vec::Vec;
+use miniz_oxide::inflate::TINFLStatus;
+use miniz_oxide::inflate::core::{DecompressorOxide, decompress};
 
 const END: &[u8] = b"PK\x05\x06";
 const END_SIZE: usize = 22;
 const ENTRY: &[u8] = b"PK\x01\x02";
 const LOCAL: &[u8] = b"PK\x03\x04";
+/// Lo que se descomprime de cada vez. Debe ser una potencia de dos de 32 KiB o más.
+const WINDOW: usize = 1 << 20;
 
 pub struct Entry {
     /// Ruta relativa, ya comprobada, con `\`.
@@ -85,7 +90,9 @@ pub fn entries(data: &[u8]) -> Result<Vec<Entry>> {
 }
 
 impl Entry {
-    pub fn extract(&self, data: &[u8]) -> Result<Vec<u8>> {
+    /// Descomprime el archivo y lo va entregando a trozos: entero podría no caber en
+    /// la memoria.
+    pub fn extract(&self, data: &[u8], mut write: impl FnMut(&[u8]) -> Result) -> Result {
         const STORED: u16 = 0;
         const DEFLATED: u16 = 8;
         let header = part(data, self.offset, 30)?;
@@ -94,20 +101,48 @@ impl Entry {
         }
         let start = self.offset + 30 + u16_at(header, 26)? + u16_at(header, 28)?;
         let packed = part(data, start, self.compressed)?;
-        let content = match self.method {
-            STORED => packed.to_vec(),
-            DEFLATED => miniz_oxide::inflate::decompress_to_vec_with_limit(packed, self.size)
-                .map_err(|e| alloc::format!("no se puede descomprimir {}: {e}", self.path))?,
-            other => return Err(alloc::format!("compresión {other} no admitida").into()),
+        let damaged = || alloc::format!("{} está dañado dentro del ZIP", self.path);
+        let (mut size, mut checksum) = (0, !0);
+        let mut deliver = |content: &[u8]| {
+            size += content.len();
+            if size > self.size {
+                return Err(damaged().into());
+            }
+            checksum = crc32(checksum, content);
+            write(content)
         };
-        if content.len() != self.size || crc32(&content) != self.checksum {
-            return Err(alloc::format!("{} está dañado dentro del ZIP", self.path).into());
+        match self.method {
+            STORED => packed.chunks(WINDOW).try_for_each(&mut deliver)?,
+            DEFLATED => {
+                let mut state = Box::new(DecompressorOxide::new());
+                let mut window = crate::reserve(WINDOW)?;
+                window.resize(WINDOW, 0);
+                let (mut packed, mut at) = (packed, 0);
+                loop {
+                    let (status, read, written) =
+                        decompress(&mut state, packed, &mut window, at, 0);
+                    packed = &packed[read..];
+                    deliver(&window[at..at + written])?;
+                    // La ventana es circular: lo siguiente puede repetir lo ya escrito.
+                    at = (at + written) % WINDOW;
+                    match status {
+                        TINFLStatus::Done => break,
+                        TINFLStatus::HasMoreOutput => {}
+                        _ => return Err(damaged().into()),
+                    }
+                }
+            }
+            other => return Err(alloc::format!("compresión {other} no admitida").into()),
         }
-        Ok(content)
+        if size != self.size || !checksum != self.checksum {
+            return Err(damaged().into());
+        }
+        Ok(())
     }
 }
 
-fn crc32(data: &[u8]) -> u32 {
+/// Añade unos datos a la suma, que empieza en `!0` y al final se invierte.
+fn crc32(sum: u32, data: &[u8]) -> u32 {
     const TABLE: [u32; 256] = {
         let mut table = [0; 256];
         let mut index = 0;
@@ -123,7 +158,7 @@ fn crc32(data: &[u8]) -> u32 {
         }
         table
     };
-    !data.iter().fold(!0, |sum, &byte| {
+    data.iter().fold(sum, |sum, &byte| {
         TABLE[(sum as u8 ^ byte) as usize] ^ sum >> 8
     })
 }

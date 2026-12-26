@@ -1,0 +1,51 @@
+# Cómo se prueba cada app del catálogo dentro de mi-os, para `cargo xtask apps`.
+#
+# identificador | órdenes, separadas por « ;; » | texto que debe dar la última
+#
+# Las órdenes son los argumentos de la app. Con «pantalla» en vez de texto, la app
+# se deja abierta y se guarda una captura, que hay que mirar.
+
+coreutils | ls C:\Windows | System32
+ripgrep | -n licencia C:\Apps\ripgrep | licencia=Unlicense OR MIT
+grep | licencia C:\Apps\grep\gestor.txt | licencia=MIT
+fd | -e txt . C:\Apps | gestor.txt
+findutils | C:\Apps -name g*.txt | gestor.txt
+sd | -p licencia LIC C:\Apps\sd\gestor.txt | LIC=MIT
+sed | s/licencia/LIC/ C:\Apps\sed\gestor.txt | LIC=MIT
+diffutils | cmp C:\hola.exe C:\hola-nt.exe | differ
+bat | C:\Apps\bat\gestor.txt | licencia=MIT
+eza | C:\Windows | System32
+lsd | C:\Windows | System32
+hexyl | -n 64 C:\hola.exe | 4d 5a
+viu | --help | Usage
+dust | C:\Windows | System32
+dfdu | --help | Usage
+ouch | compress C:\hola.exe C:\h.zip ;; list C:\h.zip | hola.exe
+jaq | -n 40+2 | 42
+xan | headers C:\Apps\xan\gestor.txt | 0
+choose | 0 -i C:\Apps\choose\gestor.txt | licencia=GPL
+fend | 6 feet to cm | 182.88 cm
+hyperfine | -N -r 3 C:\hola.exe | Range
+just | --version | just 1.
+difftastic | C:\Apps\difftastic\gestor.txt C:\Apps\difftastic\gestor.txt | No changes
+rage | --version | rage
+typst | fonts | New Computer Modern
+procs | | gestor.exe
+edit | C:\Apps\edit\gestor.txt | pantalla
+kibi | C:\Apps\kibi\gestor.txt | pantalla
+nushell | -n -c "40 + 2" | 42
+brush | -c "echo $((40 + 2))" | 42
+yazi | C:\ | pantalla
+bottom | | pantalla
+helix | C:\Apps\helix\gestor.txt | pantalla
+skim | --version | sk
+zoxide | add C:\Windows ;; query Win | C:\Windows
+starship | module directory | C:
+zellij | --version | zellij
+boa | --help | Usage
+wasmi | --help | Usage
+turso | :memory: "select 40 + 2" | 42
+xh | --ignore-stdin https://example.com | Example Domain
+miniserve | --help | Usage
+trippy | --help | Usage
+resvg | --help | USAGE

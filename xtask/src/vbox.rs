@@ -24,6 +24,8 @@ pub struct Vm<'a> {
     /// Carpeta donde VirtualBox guarda la máquina.
     pub folder: &'a Path,
     pub serial_log: &'a Path,
+    /// Memoria.
+    pub megabytes: u32,
 }
 
 fn manage(args: &[&str]) -> Result<String> {
@@ -63,6 +65,11 @@ pub fn create_disk(path: &Path, megabytes: u32) -> Result {
         "Fixed",
     ])
     .map(drop)
+}
+
+/// Cambia de nombre un disco que no usa ninguna máquina encendida.
+pub fn move_disk(from: &Path, to: &Path) -> Result {
+    manage(&["modifymedium", "disk", text(from)?, "--move", text(to)?]).map(drop)
 }
 
 /// Códigos de una tecla al pulsarla y al soltarla.
@@ -159,8 +166,6 @@ impl Vm<'_> {
         manage(&[
             "modifyvm",
             self.name,
-            "--memory",
-            "256",
             "--vram",
             "16",
             "--cpus",
@@ -200,6 +205,8 @@ impl Vm<'_> {
         manage(&[
             "modifyvm",
             self.name,
+            "--memory",
+            &self.megabytes.to_string(),
             "--firmware",
             firmware.name(),
             "--rtc-use-utc",
@@ -219,6 +226,15 @@ impl Vm<'_> {
             self.attach("0", "hdd", text(disk)?)?;
         }
         Ok(())
+    }
+
+    /// Deja la máquina sin disco. El archivo se conserva.
+    pub fn remove_disk(&self) -> Result {
+        let current = self.info("\"IDE-0-0\"")?.unwrap_or_default();
+        if current.is_empty() || current == "none" {
+            return Ok(());
+        }
+        self.attach("0", "hdd", "none")
     }
 
     fn attach(&self, port: &str, kind: &str, medium: &str) -> Result {

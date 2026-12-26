@@ -45,18 +45,22 @@ pub fn installed(app: &App) -> Option<Installed> {
     })
 }
 
-/// Escribe la ficha. `program` es relativo a la carpeta de la app.
-pub fn record(app: &App, version: &str, asset: &str, hash: &str, program: &str) -> Result {
+/// Escribe la ficha en `folder`. `program` es relativo a ella.
+pub fn record(
+    app: &App,
+    folder: &str,
+    version: &str,
+    asset: &str,
+    hash: &str,
+    program: &str,
+) -> Result {
     let text = alloc::format!(
         "version={version}\r\narchivo={asset}\r\nsha256={hash}\r\nprograma={program}\r\n\
          origen=https://github.com/{}\r\nlicencia={}\r\n",
         app.repository,
         app.license
     );
-    system::write(
-        &alloc::format!("{}\\{RECORD}", folder(app)),
-        text.as_bytes(),
-    )
+    system::write(&alloc::format!("{folder}\\{RECORD}"), text.as_bytes())
 }
 
 /// Borra una app, o los restos de una instalación a medias.

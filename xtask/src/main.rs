@@ -2,6 +2,7 @@
 
 extern crate alloc;
 
+mod apps;
 mod components;
 mod iso;
 mod vbox;
@@ -81,7 +82,13 @@ fn vm_name() -> String {
     }
 }
 
-const DISK_MEGABYTES: u32 = 64;
+const DISK_MEGABYTES: u32 = 1024;
+/// El de una de las pruebas, con otro tamaño de grupo y que se puede llenar.
+const SMALL_DISK_MEGABYTES: u32 = 64;
+/// Hay apps de más de 100 MB, y se cargan enteras.
+const MEMORY_MEGABYTES: u32 = 512;
+/// En las pruebas, para que quepan varias máquinas a la vez.
+const TEST_MEMORY_MEGABYTES: u32 = 256;
 /// Máquinas de prueba encendidas a la vez.
 const PARALLEL_VMS: usize = 6;
 const BOOT_TIMEOUT: Duration = Duration::from_secs(30);
@@ -97,6 +104,7 @@ Uso: cargo xtask <orden>
                 arranca «mi-os» y ejecuta en ella el gestor de aplicaciones
   componentes [orden]
                 inventario de lo ajeno: listarlo, ver novedades y actualizarlo
+  apps [nombre] prueba dentro de mi-os las apps que instala el gestor
   test [nombre] ejecuta las pruebas en máquinas virtuales temporales";
 
 fn main() -> ExitCode {
@@ -107,6 +115,7 @@ fn main() -> ExitCode {
         ["run", "--efi", ref program @ ..] => run(Firmware::Efi, program),
         ["run", ref program @ ..] => run(Firmware::Bios, program),
         ["test", ref names @ ..] => test(names),
+        ["apps", ref names @ ..] => apps::run(names),
         ["componentes", ref arguments @ ..] => components::run(arguments),
         ["gestor", ref arguments @ ..] => run_installed("C:\\gestor.exe", arguments),
         _ => Err(USAGE.into()),
@@ -306,6 +315,7 @@ fn start(firmware: Firmware, build: impl FnOnce() -> Result<PathBuf>) -> Result 
         name: &name,
         folder: &folder,
         serial_log: &serial_log,
+        megabytes: MEMORY_MEGABYTES,
     };
 
     if !vm.exists()? {
@@ -319,12 +329,38 @@ fn start(firmware: Firmware, build: impl FnOnce() -> Result<PathBuf>) -> Result 
     let iso = build()?;
     // El disco se conserva de una vez para otra.
     let disk = folder.join("disco.vhd");
+    set_small_disk_aside(&vm, &disk)?;
     if !disk.exists() {
         vbox::create_disk(&disk, DISK_MEGABYTES)?;
     }
     vm.configure(&iso, Some(&disk), firmware, true)?;
     vm.start("gui")?;
     println!("Puerto serie: {}", serial_log.display());
+    Ok(())
+}
+
+/// Los discos de versiones anteriores eran más pequeños. Se guardan con otro nombre,
+/// y se empieza con uno nuevo.
+fn set_small_disk_aside(vm: &Vm, disk: &Path) -> Result {
+    // El archivo lleva 512 bytes además del contenido.
+    let megabytes = match fs::metadata(disk) {
+        Ok(data) => data.len() >> 20,
+        Err(_) => return Ok(()),
+    };
+    if megabytes >= DISK_MEGABYTES as u64 {
+        return Ok(());
+    }
+    let old = disk.with_file_name(format!("disco-{megabytes}.vhd"));
+    if old.exists() {
+        return Err(format!("{} ya existe: cámbiale el nombre", old.display()).into());
+    }
+    vm.remove_disk()?;
+    vbox::move_disk(disk, &old)?;
+    println!(
+        "El disco pasa de {megabytes} a {DISK_MEGABYTES} MB. El anterior queda en {}; \
+         las apps hay que volver a instalarlas",
+        old.display()
+    );
     Ok(())
 }
 
@@ -344,10 +380,10 @@ fn wait_off(vm: &Vm) -> Result {
     }
 }
 
-struct Scenario {
-    name: &'static str,
+struct Scenario<'a> {
+    name: &'a str,
     firmware: Firmware,
-    command_line: &'static str,
+    command_line: &'a str,
     disk: bool,
     /// Con tarjeta de red y salida a Internet.
     network: bool,
@@ -357,7 +393,7 @@ struct Scenario {
     expected: &'static [&'static str],
 }
 
-const SCENARIOS: [Scenario; 14] = [
+const SCENARIOS: [Scenario<'static>; 14] = [
     Scenario {
         name: "normal",
         firmware: Firmware::Bios,
@@ -572,8 +608,26 @@ fn test(names: &[&str]) -> Result {
     }
 }
 
-/// Arranca en una máquina temporal, que se borra al acabar.
 fn test_scenario(scenario: &Scenario, build: &Build, folder: &Path) -> Result {
+    run_temporary(scenario, build, folder, TEST_MEMORY_MEGABYTES, |vm| {
+        wait_output(vm, scenario)
+    })?;
+    if scenario.command_line == COMPARE {
+        let bytes = read(&folder.join(format!("{}.log", scenario.name)))?;
+        compare_with_windows(&String::from_utf8_lossy(&bytes), &folder.join("windows"))?;
+    }
+    Ok(())
+}
+
+/// Arranca en una máquina temporal, que se borra al acabar. `watch` espera el
+/// resultado con ella encendida, y después se guarda una captura.
+fn run_temporary(
+    scenario: &Scenario,
+    build: &Build,
+    folder: &Path,
+    megabytes: u32,
+    watch: impl FnOnce(&Vm) -> Result,
+) -> Result {
     let file = |extension: &str| folder.join(format!("{}.{extension}", scenario.name));
     let (iso, serial_log, png) = (file("iso"), file("log"), file("png"));
     let disk = file("vhd");
@@ -582,6 +636,7 @@ fn test_scenario(scenario: &Scenario, build: &Build, folder: &Path) -> Result {
         name: &name,
         folder,
         serial_log: &serial_log,
+        megabytes,
     };
 
     // Restos de una prueba interrumpida.
@@ -598,8 +653,7 @@ fn test_scenario(scenario: &Scenario, build: &Build, folder: &Path) -> Result {
         }
     }
 
-    let compare = scenario.command_line == COMPARE;
-    let command_line = if compare {
+    let command_line = if scenario.command_line == COMPARE {
         let lines = COMPARED.map(|line| format!("C:\\{line} <nul"));
         format!("ejecutar={}", lines.join(";"))
     } else {
@@ -609,24 +663,23 @@ fn test_scenario(scenario: &Scenario, build: &Build, folder: &Path) -> Result {
     vm.create()?;
     let result = (|| {
         if scenario.disk {
-            vbox::create_disk(&disk, DISK_MEGABYTES)?;
+            let megabytes = match scenario.name {
+                "bios-disco" => SMALL_DISK_MEGABYTES,
+                _ => DISK_MEGABYTES,
+            };
+            vbox::create_disk(&disk, megabytes)?;
         }
         let disk = scenario.disk.then_some(disk.as_path());
         vm.configure(&iso, disk, scenario.firmware, scenario.network)?;
         vm.start("headless")?;
-        let output = wait_output(&vm, scenario);
+        let output = watch(&vm);
         let shot = vm.screenshot(&png);
         vm.power_off()?;
         wait_off(&vm)?;
         output.and(shot)
     })();
     let deleted = vm.delete();
-    result.and(deleted)?;
-    if compare {
-        let bytes = read(&serial_log)?;
-        compare_with_windows(&String::from_utf8_lossy(&bytes), &folder.join("windows"))?;
-    }
-    Ok(())
+    result.and(deleted)
 }
 
 /// Ejecuta en este Windows los mismos programas y compara lo que escriben y el

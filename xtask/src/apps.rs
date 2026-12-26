@@ -1,0 +1,180 @@
+//! `cargo xtask apps`: instala cada app del gestor en una máquina temporal, la usa y
+//! dice cuáles funcionan.
+
+use crate::{
+    BOOT_TIMEOUT, Build, MEMORY_MEGABYTES, PROGRAMS_DONE, Result, Scenario, build_all, read, root,
+    run_temporary, vbox::Firmware, vbox::Vm,
+};
+use std::path::Path;
+use std::sync::Mutex;
+use std::sync::atomic::{AtomicUsize, Ordering};
+use std::time::{Duration, Instant};
+use std::{fs, thread};
+
+/// Máquinas a la vez: gastan más memoria que las de `test`.
+const PARALLEL: usize = 3;
+/// Las más grandes ocupan decenas de megabytes.
+const TIMEOUT: Duration = Duration::from_secs(150);
+/// Lo que se espera a que una app interactiva dibuje su pantalla.
+const DRAWING_TIME: Duration = Duration::from_secs(6);
+const SCREEN: &str = "pantalla";
+
+struct App {
+    id: String,
+    commands: Vec<String>,
+    expected: String,
+}
+
+fn apps() -> Result<Vec<App>> {
+    let list = fs::read_to_string(root().join("usuario/gestor/pruebas.txt"))?;
+    let lines = list.lines().map(str::trim);
+    lines
+        .filter(|line| !line.is_empty() && !line.starts_with('#'))
+        .map(|line| {
+            let (id, rest) = line.split_once('|').ok_or("faltan campos en pruebas.txt")?;
+            let (commands, expected) = rest.rsplit_once('|').ok_or("faltan campos")?;
+            let id = id.trim().to_owned();
+            let commands = commands.split(" ;; ").map(|arguments| {
+                format!(r"C:\gestor.exe ejecutar {id} {}", arguments.trim())
+                    .trim_end()
+                    .to_owned()
+            });
+            Ok(App {
+                commands: commands.collect(),
+                expected: expected.trim().to_owned(),
+                id,
+            })
+        })
+        .collect()
+}
+
+/// Quita los colores y demás órdenes para la terminal.
+fn plain(text: &str) -> String {
+    let mut plain = String::new();
+    let mut chars = text.chars().filter(|&c| c != '\r').peekable();
+    while let Some(c) = chars.next() {
+        if c != '\x1b' {
+            plain.push(c);
+        } else if chars.next_if_eq(&'[').is_some() {
+            while chars.next().is_some_and(|c| !('@'..='~').contains(&c)) {}
+        } else {
+            chars.next();
+        }
+    }
+    plain
+}
+
+/// Lo que escribe la app en la última orden, sin lo que dice el gestor al instalarla.
+fn last_output<'a>(log: &'a str, app: &App) -> Option<&'a str> {
+    let start = format!("> {}\n", app.commands.last()?);
+    let output = log.rsplit_once(start.as_str())?.1;
+    Some(
+        output
+            .rsplit_once("para arrancar\n")
+            .map_or(output, |(_, output)| output),
+    )
+}
+
+/// Con la máquina encendida, espera el resultado.
+fn watch(vm: &Vm, app: &App) -> Result {
+    let start = Instant::now();
+    let mut drawing_since = None;
+    loop {
+        thread::sleep(Duration::from_millis(300));
+        let log = read(vm.serial_log).unwrap_or_default();
+        let log = plain(&String::from_utf8_lossy(&log));
+        let done = log.contains(PROGRAMS_DONE);
+        if app.expected == SCREEN {
+            if !done && log.contains("para arrancar\n") {
+                let since = *drawing_since.get_or_insert_with(Instant::now);
+                if since.elapsed() > DRAWING_TIME {
+                    return Ok(());
+                }
+            }
+            if done {
+                return Err(reason(&log).into());
+            }
+        } else if done {
+            return match last_output(&log, app) {
+                Some(output) if output.contains(&app.expected) => Ok(()),
+                _ => Err(reason(&log).into()),
+            };
+        }
+        if log.contains("PÁNICO") || vm.has_crashed().unwrap_or(false) {
+            return Err("se cae mi-os".into());
+        }
+        if start.elapsed() > TIMEOUT || (log.is_empty() && start.elapsed() > BOOT_TIMEOUT) {
+            return Err(format!("no termina; lo último: {}", reason(&log)).into());
+        }
+    }
+}
+
+/// Las líneas que mejor explican un fallo.
+fn reason(log: &str) -> String {
+    let lines: Vec<&str> = log
+        .lines()
+        .map(str::trim)
+        .filter(|line| {
+            !line.is_empty()
+                && !line.starts_with(PROGRAMS_DONE)
+                && !line.starts_with("[código de salida: 0x0]")
+        })
+        .collect();
+    let first = lines.len().saturating_sub(3);
+    let text: String = lines[first..].join(" / ").chars().take(400).collect();
+    text
+}
+
+fn try_app(app: &App, build: &Build, folder: &Path) -> Result {
+    let scenario = Scenario {
+        name: &app.id,
+        firmware: Firmware::Bios,
+        command_line: &format!("ejecutar={}", app.commands.join(";")),
+        disk: true,
+        network: true,
+        keys: &[],
+        expected: &[],
+    };
+    run_temporary(&scenario, build, folder, MEMORY_MEGABYTES, |vm| {
+        watch(vm, app)
+    })
+}
+
+pub fn run(names: &[&str]) -> Result {
+    let mut apps = apps()?;
+    if let Some(unknown) = names
+        .iter()
+        .find(|name| apps.iter().all(|a| a.id != **name))
+    {
+        return Err(format!("{unknown} no está en usuario/gestor/pruebas.txt").into());
+    }
+    apps.retain(|app| names.is_empty() || names.contains(&app.id.as_str()));
+
+    let build = build_all()?;
+    let folder = root().join("target/apps");
+    fs::create_dir_all(&folder)?;
+    let next = AtomicUsize::new(0);
+    let failed = Mutex::new(Vec::new());
+    thread::scope(|s| {
+        for _ in 0..PARALLEL {
+            s.spawn(|| {
+                while let Some(app) = apps.get(next.fetch_add(1, Ordering::Relaxed)) {
+                    match try_app(app, &build, &folder) {
+                        Ok(()) if app.expected == SCREEN => {
+                            println!("[mirar] {}: {}.png", app.id, app.id)
+                        }
+                        Ok(()) => println!("[ok] {}", app.id),
+                        Err(e) => {
+                            println!("[no] {}: {e}", app.id);
+                            failed.lock().unwrap().push(app.id.clone());
+                        }
+                    }
+                }
+            });
+        }
+    });
+    let failed = failed.into_inner().unwrap();
+    println!("Salida y capturas: {}", folder.display());
+    println!("No funcionan {} de {}", failed.len(), apps.len());
+    Ok(())
+}
