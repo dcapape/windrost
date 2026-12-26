@@ -282,6 +282,13 @@ impl Vm<'_> {
         Ok(())
     }
 
+    /// Deja que la máquina llegue a los servidores de este Windows que solo atienden
+    /// conexiones locales, por la dirección de la puerta de enlace.
+    pub fn reach_localhost(&self) -> Result {
+        let option = "--nat-localhostreachable1";
+        manage(&["modifyvm", self.name, option, "on"]).map(drop)
+    }
+
     /// Deja la máquina sin disco. El archivo se conserva.
     pub fn remove_disk(&self) -> Result {
         let current = self.info("\"IDE-0-0\"")?.unwrap_or_default();

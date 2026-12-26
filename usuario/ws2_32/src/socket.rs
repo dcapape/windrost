@@ -540,18 +540,39 @@ pub unsafe extern "system" fn ioctlsocket(socket: u64, command: i32, argument: *
 }
 
 #[unsafe(no_mangle)]
-pub extern "system" fn WSAIoctl(
-    _socket: u64,
-    _code: u32,
+pub unsafe extern "system" fn WSAIoctl(
+    socket: u64,
+    code: u32,
     _input: u64,
     _input_size: u32,
-    _output: u64,
-    _output_size: u32,
-    _written: u64,
+    output: *mut u64,
+    output_size: u32,
+    written: *mut u32,
     _overlapped: u64,
     _routine: u64,
 ) -> i32 {
-    finish(Err(error::NOT_SUPPORTED))
+    /// Pide el socket del núcleo que hay debajo de las capas que se le añadan.
+    const BASE_HANDLE: u32 = 0x4800_0022;
+    /// Cada cuánto preguntar si el otro lado sigue ahí. Como en `setsockopt`, aquí no
+    /// cambia nada.
+    const KEEP_ALIVE: u32 = 0x9800_0004;
+    const SIZE: u32 = size_of::<u64>() as u32;
+    finish(options(socket).and_then(|_| {
+        match code {
+            BASE_HANDLE => {}
+            KEEP_ALIVE => return Ok(()),
+            _ => return Err(error::NOT_SUPPORTED),
+        }
+        if output.is_null() || output_size < SIZE || written.is_null() {
+            return Err(error::FAULT);
+        }
+        // SAFETY: lo garantiza quien llama. Aquí no hay capas: es el mismo.
+        unsafe {
+            output.write_unaligned(socket);
+            *written = SIZE;
+        }
+        Ok(())
+    }))
 }
 
 /// Repite la comprobación hasta que dé algo distinto de cero o pasen esos

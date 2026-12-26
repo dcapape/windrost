@@ -5,7 +5,7 @@ use super::packet::{Link, TCP, checksum, pseudo_header, u16_at, u32_at};
 use crate::scheduler::{TICKS_PER_SECOND, ticks};
 use alloc::collections::VecDeque;
 use alloc::vec::Vec;
-use comun::nt::Status;
+use comun::nt::{Status, afd};
 use core::net::SocketAddrV4;
 
 const FIN: u8 = 1 << 0;
@@ -145,6 +145,8 @@ pub struct Tcp {
     peer: SocketAddrV4,
     state: State,
     error: Option<Status>,
+    /// Ha llegado a abrirse.
+    connected: bool,
 
     /// Primer byte enviado del que no hay acuse.
     unacknowledged: u32,
@@ -197,6 +199,7 @@ impl Tcp {
             peer,
             state: State::Connecting,
             error: None,
+            connected: false,
             unacknowledged: sequence,
             next_out: sequence.wrapping_add(1),
             highest: sequence.wrapping_add(1),
@@ -253,6 +256,30 @@ impl Tcp {
 
     pub fn can_receive(&self) -> bool {
         !self.incoming.is_empty() || self.finished || self.error.is_some()
+    }
+
+    /// Lo que ve quien espera por ella con `\Device\Afd`, y por qué no se ha podido
+    /// conectar.
+    pub fn events(&self) -> (u32, Status) {
+        let mut events = 0;
+        if !self.incoming.is_empty() {
+            events |= afd::RECEIVE;
+        }
+        match self.error {
+            Some(error) if !self.connected => return (afd::CONNECT_FAIL, error),
+            Some(_) => return (events | afd::ABORT, Status::SUCCESS),
+            None => {}
+        }
+        if self.finished {
+            events |= afd::DISCONNECT;
+        }
+        if self.connected {
+            events |= afd::CONNECT;
+        }
+        if self.can_send() {
+            events |= afd::SEND;
+        }
+        (events, Status::SUCCESS)
     }
 
     /// Acepta lo que quepa y devuelve cuánto ha sido.
@@ -482,6 +509,7 @@ impl Tcp {
             return;
         }
         self.state = State::Open;
+        self.connected = true;
         self.unacknowledged = segment.acknowledged;
         self.next_in = segment.sequence.wrapping_add(1);
         if let Some(&[high, low]) = segment.option(2) {

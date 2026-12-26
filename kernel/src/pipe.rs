@@ -67,7 +67,7 @@ impl Completion {
     }
 
     /// Apunta que la operación queda en marcha.
-    fn start(&self) -> Result<(), Status> {
+    pub fn start(&self) -> Result<(), Status> {
         if let Some(event) = &self.event {
             event.set(false);
         }

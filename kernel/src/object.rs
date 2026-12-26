@@ -1,7 +1,7 @@
 //! Objetos a los que un proceso accede por un identificador (`HANDLE`).
 
 use crate::fs::OpenFile;
-use crate::net::Socket;
+use crate::net::{Afd, Socket};
 use crate::pipe::PipeEnd;
 use crate::port::Port;
 use crate::process::{Process, UserThread};
@@ -36,6 +36,8 @@ pub enum Object {
     Thread(Arc<UserThread>),
     Process(Arc<Process>),
     Socket(Arc<Socket>),
+    /// El controlador de la red, al que se le piden esperas por sockets.
+    Afd(Arc<Afd>),
     Port(Arc<Port>),
     /// La cola de mensajes de un hilo, para esperar por ella.
     Messages(Arc<Signal>),
@@ -45,7 +47,9 @@ impl Object {
     pub fn waitable(&self) -> Result<Waitable, Status> {
         Ok(match self {
             Self::ConsoleInput => Waitable::ConsoleInput,
-            Self::File(_) | Self::ConsoleOutput | Self::Null | Self::Pipe(_) => Waitable::Always,
+            Self::File(_) | Self::ConsoleOutput | Self::Null | Self::Pipe(_) | Self::Afd(_) => {
+                Waitable::Always
+            }
             Self::Image(_) | Self::PipeFolder | Self::Socket(_) => {
                 return Err(Status::OBJECT_TYPE_MISMATCH);
             }

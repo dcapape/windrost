@@ -58,6 +58,7 @@ pub mod syscall {
     pub const SET_IO_COMPLETION: u32 = 51;
     pub const REMOVE_IO_COMPLETION: u32 = 52;
     pub const RESUME_PROCESS: u32 = 53;
+    pub const DEVICE_IO_CONTROL: u32 = 54;
 
     // Red. En Windows son órdenes al controlador `afd`.
     pub const NETWORK_INFORMATION: u32 = 60;
@@ -210,6 +211,38 @@ pub struct SocketInformation {
     pub state: u32,
     /// `NTSTATUS` por el que ha dejado de servir, o cero.
     pub error: u32,
+}
+
+/// Lo que se le pide a `\Device\Afd` para esperar por sockets. No está en la
+/// documentación de Microsoft: sale del código de `wepoll` y de `mio`.
+pub mod afd {
+    pub const IOCTL_POLL: u32 = 0x12024;
+
+    // Sucesos por los que se puede esperar.
+    pub const RECEIVE: u32 = 0x01;
+    pub const SEND: u32 = 0x04;
+    /// El otro lado no enviará nada más.
+    pub const DISCONNECT: u32 = 0x08;
+    /// La conexión se ha cortado.
+    pub const ABORT: u32 = 0x10;
+    /// Se ha cerrado el propio socket.
+    pub const LOCAL_CLOSE: u32 = 0x20;
+    pub const CONNECT: u32 = 0x40;
+    pub const CONNECT_FAIL: u32 = 0x100;
+}
+
+/// `AFD_POLL_INFO` con un solo socket, que es como se usa.
+#[repr(C)]
+#[derive(Clone, Copy, Default)]
+pub struct AfdPollInfo {
+    /// Como el de `NtDelayExecution`.
+    pub timeout: i64,
+    pub count: u32,
+    pub exclusive: u32,
+    pub socket: u64,
+    /// Los que se esperan y, al terminar, los que ha habido.
+    pub events: u32,
+    pub status: u32,
 }
 
 /// Extremo de una conexión, con el puerto en el orden de la máquina.
