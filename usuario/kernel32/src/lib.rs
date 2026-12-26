@@ -19,7 +19,9 @@ mod file;
 mod mapping;
 mod memory;
 mod module;
+mod national;
 mod native;
+mod other;
 mod process;
 mod search;
 mod sync;
@@ -53,6 +55,7 @@ mod error {
     pub const ALREADY_EXISTS: u32 = 183;
     pub const ENVVAR_NOT_FOUND: u32 = 203;
     pub const DIRECTORY: u32 = 267;
+    pub const MORE_DATA: u32 = 234;
     pub const MESSAGE_NOT_FOUND: u32 = 317;
     pub const INVALID_ADDRESS: u32 = 487;
     pub const FILE_INVALID: u32 = 1006;

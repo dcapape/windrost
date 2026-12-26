@@ -1,0 +1,244 @@
+//! Funciones pequeñas de otras DLL de Windows que mi-os reúne en esta: `advapi32`,
+//! `userenv` y `bcryptprimitives`. También lo que aún no se puede hacer y los
+//! programas saben que puede fallar.
+
+use crate::text::{collect, copy_text, to_wide, wide};
+use crate::{Bool, FALSE, TRUE, error, fail};
+use alloc::vec::Vec;
+use core::ptr;
+
+/// Azar de `bcryptprimitives`, que es de donde lo saca Rust.
+#[unsafe(no_mangle)]
+pub unsafe extern "system" fn ProcessPrng(buffer: *mut u8, length: usize) -> Bool {
+    unsafe { comun::random::fill(core::slice::from_raw_parts_mut(buffer, length)) };
+    TRUE
+}
+
+/// Copia un texto con el convenio de `advapi32`: el tamaño entra y sale por
+/// `size`, contando el nulo.
+unsafe fn copy_sized<T: Copy + Default>(text: &[T], buffer: *mut T, size: *mut u32) -> Bool {
+    let needed = text.len() as u32 + 1;
+    unsafe {
+        if buffer.is_null() || *size < needed {
+            *size = needed;
+            return fail(error::INSUFFICIENT_BUFFER);
+        }
+        *size = needed;
+        copy_text(text, buffer, needed);
+    }
+    TRUE
+}
+
+const USER: &str = "usuario";
+
+#[unsafe(no_mangle)]
+pub unsafe extern "system" fn GetUserNameW(buffer: *mut u16, size: *mut u32) -> Bool {
+    unsafe { copy_sized(&USER.encode_utf16().collect::<Vec<_>>(), buffer, size) }
+}
+
+#[unsafe(no_mangle)]
+pub unsafe extern "system" fn GetUserNameA(buffer: *mut u8, size: *mut u32) -> Bool {
+    unsafe { copy_sized(USER.as_bytes(), buffer, size) }
+}
+
+#[unsafe(no_mangle)]
+pub unsafe extern "system" fn GetUserProfileDirectoryW(
+    _token: u64,
+    buffer: *mut u16,
+    size: *mut u32,
+) -> Bool {
+    unsafe { copy_sized(&r"C:\".encode_utf16().collect::<Vec<_>>(), buffer, size) }
+}
+
+/// No hay usuarios ni permisos: tampoco credenciales que abrir.
+#[unsafe(no_mangle)]
+pub extern "system" fn OpenProcessToken(_process: u64, _access: u32, _token: u64) -> Bool {
+    fail(error::ACCESS_DENIED)
+}
+
+#[unsafe(no_mangle)]
+pub extern "system" fn OpenThreadToken(_: u64, _: u32, _: Bool, _: u64) -> Bool {
+    fail(NO_TOKEN)
+}
+
+const NO_TOKEN: u32 = 1008;
+
+/// No hay registro: todas las claves faltan. Estas funciones devuelven el error.
+macro_rules! empty_registry {
+    ($($name:ident)*) => { $(
+        #[unsafe(no_mangle)]
+        pub extern "system" fn $name() -> u32 {
+            error::FILE_NOT_FOUND
+        }
+    )* };
+}
+
+empty_registry! {
+    RegOpenKeyA RegOpenKeyW RegOpenKeyExA RegOpenKeyExW RegQueryValueExA RegQueryValueExW
+    RegGetValueA RegGetValueW RegEnumKeyExA RegEnumKeyExW RegEnumValueA RegEnumValueW
+}
+
+#[unsafe(no_mangle)]
+pub extern "system" fn RegCloseKey(_key: u64) -> u32 {
+    0
+}
+
+/// Listas de procesos y módulos, avisos de cambios y temporizadores.
+macro_rules! unsupported {
+    ($($name:ident)*) => { $(
+        #[unsafe(no_mangle)]
+        pub extern "system" fn $name() -> Bool {
+            fail(error::NOT_SUPPORTED)
+        }
+    )* };
+}
+
+unsupported! {
+    Module32First Module32FirstW Module32Next Module32NextW
+    Process32First Process32FirstW Process32Next Process32NextW
+    Thread32First Thread32Next
+    SetWaitableTimer SetWaitableTimerEx CancelWaitableTimer
+    CancelIoEx ReadDirectoryChangesW
+}
+
+#[unsafe(no_mangle)]
+pub unsafe extern "system" fn IsWow64Process(_process: u64, result: *mut Bool) -> Bool {
+    unsafe { *result = FALSE };
+    TRUE
+}
+
+#[unsafe(no_mangle)]
+pub extern "system" fn GetCurrentProcessorNumber() -> u32 {
+    0
+}
+
+#[unsafe(no_mangle)]
+pub unsafe extern "system" fn GetNumaHighestNodeNumber(node: *mut u32) -> Bool {
+    unsafe { *node = 0 };
+    TRUE
+}
+
+/// Como en `GetProcessTimes`, se da el tiempo transcurrido.
+#[unsafe(no_mangle)]
+pub unsafe extern "system" fn GetThreadTimes(
+    _thread: u64,
+    created: *mut i64,
+    exited: *mut i64,
+    kernel: *mut i64,
+    user: *mut i64,
+) -> Bool {
+    unsafe { crate::process::GetProcessTimes(0, created, exited, kernel, user) }
+}
+
+/// La memoria nunca sale al disco, así que ya está fija.
+#[unsafe(no_mangle)]
+pub extern "system" fn VirtualLock(_address: u64, _size: usize) -> Bool {
+    TRUE
+}
+
+#[unsafe(no_mangle)]
+pub extern "system" fn VirtualUnlock(_address: u64, _size: usize) -> Bool {
+    TRUE
+}
+
+// --- Rutas ---
+
+#[unsafe(no_mangle)]
+pub unsafe extern "system" fn GetFullPathNameA(
+    path: *const u8,
+    size: u32,
+    buffer: *mut u8,
+    file_part: *mut *mut u8,
+) -> u32 {
+    let path = unsafe { to_wide(path) };
+    // SAFETY: la ruta acaba en nulo y `collect` da sitio de sobra.
+    let full = collect(|size, target| unsafe {
+        crate::file::GetFullPathNameW(path.as_ptr(), size, target, ptr::null_mut())
+    });
+    let Some(full) = full else {
+        return 0;
+    };
+    let length = unsafe { copy_text(full.as_bytes(), buffer, size) };
+    if !file_part.is_null() {
+        let start = full.rfind('\\').map_or(0, |at| at + 1);
+        let found = length < size && start < full.len();
+        let part = if found {
+            buffer.wrapping_add(start)
+        } else {
+            ptr::null_mut()
+        };
+        unsafe { *file_part = part };
+    }
+    length
+}
+
+#[unsafe(no_mangle)]
+pub unsafe extern "system" fn SearchPathA(
+    folders: *const u8,
+    name: *const u8,
+    extension: *const u8,
+    size: u32,
+    buffer: *mut u8,
+    file_part: *mut *mut u8,
+) -> u32 {
+    let (folders, name, extension) =
+        unsafe { (to_wide(folders), to_wide(name), to_wide(extension)) };
+    // SAFETY: igual que arriba.
+    let found = collect(|size, target| unsafe {
+        crate::process::SearchPathW(
+            crate::text::pointer(&folders),
+            crate::text::pointer(&name),
+            crate::text::pointer(&extension),
+            size,
+            target,
+            ptr::null_mut(),
+        )
+    });
+    let Some(found) = found else {
+        return 0;
+    };
+    let length = unsafe { copy_text(found.as_bytes(), buffer, size) };
+    if !file_part.is_null() && length < size {
+        let start = found.rfind('\\').map_or(0, |at| at + 1);
+        unsafe { *file_part = buffer.add(start) };
+    }
+    length
+}
+
+/// Aquí los nombres cortos y los largos son el mismo.
+unsafe fn same_name(path: *const u16, buffer: *mut u16, size: u32) -> u32 {
+    unsafe {
+        if crate::file::GetFileAttributesW(path) == u32::MAX {
+            return 0;
+        }
+        copy_text(wide(path), buffer, size)
+    }
+}
+
+#[unsafe(no_mangle)]
+pub unsafe extern "system" fn GetLongPathNameW(
+    path: *const u16,
+    buffer: *mut u16,
+    size: u32,
+) -> u32 {
+    unsafe { same_name(path, buffer, size) }
+}
+
+#[unsafe(no_mangle)]
+pub unsafe extern "system" fn GetShortPathNameW(
+    path: *const u16,
+    buffer: *mut u16,
+    size: u32,
+) -> u32 {
+    unsafe { same_name(path, buffer, size) }
+}
+
+#[unsafe(no_mangle)]
+pub unsafe extern "system" fn GetDiskFreeSpaceExA(
+    _folder: *const u8,
+    available: *mut u64,
+    total: *mut u64,
+    free: *mut u64,
+) -> Bool {
+    unsafe { crate::volume::GetDiskFreeSpaceExW(ptr::null(), available, total, free) }
+}

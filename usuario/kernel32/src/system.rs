@@ -161,6 +161,33 @@ pub unsafe extern "system" fn GetComputerNameA(buffer: *mut u8, size: *mut u32) 
     }
 }
 
+/// `kind` elige entre el nombre, el dominio y el nombre completo. No hay dominio.
+#[unsafe(no_mangle)]
+pub unsafe extern "system" fn GetComputerNameExW(
+    kind: u32,
+    buffer: *mut u16,
+    size: *mut u32,
+) -> Bool {
+    const DNS_DOMAIN: u32 = 2;
+    const PHYSICAL_DNS_DOMAIN: u32 = 6;
+    const COUNT: u32 = 8;
+    if kind >= COUNT || size.is_null() {
+        return fail(error::INVALID_PARAMETER);
+    }
+    let name = match kind {
+        DNS_DOMAIN | PHYSICAL_DNS_DOMAIN => "",
+        _ => COMPUTER,
+    };
+    let text: Vec<u16> = name.encode_utf16().collect();
+    // SAFETY: lo garantiza quien llama.
+    unsafe {
+        let length = copy_text(&text, buffer, *size);
+        let fits = length < *size;
+        *size = length;
+        if fits { TRUE } else { fail(error::MORE_DATA) }
+    }
+}
+
 /// Español de España.
 #[unsafe(no_mangle)]
 pub extern "system" fn GetUserDefaultLangID() -> u16 {

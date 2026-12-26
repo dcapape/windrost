@@ -21,7 +21,9 @@ bat | sharkdp/bat | bat.exe | | MIT OR Apache-2.0 | cat con colores
 eza | eza-community/eza | eza.exe | | EUPL-1.2 | ls moderno
 lsd | lsd-rs/lsd | lsd.exe | | Apache-2.0 | ls con iconos
 hexyl | sharkdp/hexyl | hexyl.exe | | MIT OR Apache-2.0 | visor hexadecimal
+viu | atanunq/viu | viu.exe | | MIT | ver imágenes en la consola
 dust | bootandy/dust | dust.exe | | Apache-2.0 | qué ocupa el disco
+dfdu | jordond/dfdu | dfdu.exe | dfdu-x86_64 | MIT | mapa del disco, interactivo
 ouch | ouch-org/ouch | ouch.exe | | MIT | comprimir y descomprimir
 jaq | 01mf02/jaq | jaq.exe | | MIT | consultar JSON, como jq
 xan | medialab/xan | xan.exe | | Unlicense OR MIT | tablas CSV
@@ -78,6 +80,7 @@ alacritty | alacritty/alacritty | alacritty.exe | portable.exe | Apache-2.0 OR M
 arke | Koimsurai/Arke | arke.exe | arke.exe | AGPL-3.0-only | explorador de archivos
 rustyfiles | gelenmedya/rustyfiles | rustyfiles.exe | win-Portable.zip | MIT | explorador de archivos
 argus | Ray-lea/Argus | argus.exe | _x64.exe | AGPL-3.0-or-later | administrador de tareas
+taskman | aufkrawall/taskman | taskman.exe | | MIT | administrador de tareas; dibuja por CPU con TASKMAN_RENDERER=cpu
 photoview | HuhDept/WinRust | - | solo viene dentro del instalador de WinRust; hay que compilarla | MIT OR Apache-2.0 | visor de imágenes
 rtaskmgr-win32 | HuhDept/WinRust | - | solo viene dentro del instalador de WinRust; hay que compilarla | MIT OR Apache-2.0 | administrador de tareas
 wiztree | HuhDept/WinRust | - | solo viene dentro del instalador de WinRust; hay que compilarla | MIT OR Apache-2.0 | mapa de lo que ocupa el disco

@@ -34,12 +34,42 @@ struct Answer {
     name: [u16; MAX_NAME],
 }
 
+impl FindData<u16> {
+    /// Como una entrada de las que da `GetFileInformationByHandleEx`. Entre el
+    /// tamaño del nombre y el propio nombre hay `gap` bytes.
+    pub fn to_entry(self, gap: usize) -> Vec<u8> {
+        let time = |[low, high]: [u32; 2]| (high as u64) << 32 | low as u64;
+        let size = (self.size_high as u64) << 32 | self.size_low as u64;
+        let length = self.name.iter().position(|&c| c == 0).unwrap_or(0);
+        let mut entry = alloc::vec![0; 8];
+        for value in [
+            time(self.created),
+            time(self.accessed),
+            time(self.written),
+            time(self.written),
+            size,
+            size.next_multiple_of(512),
+        ] {
+            entry.extend(value.to_le_bytes());
+        }
+        entry.extend(self.attributes.to_le_bytes());
+        entry.extend((length as u32 * 2).to_le_bytes());
+        entry.resize(entry.len() + gap, 0);
+        entry.extend(self.name[..length].iter().flat_map(|c| c.to_le_bytes()));
+        entry
+    }
+}
+
 fn halves(value: i64) -> [u32; 2] {
     [value as u32, (value >> 32) as u32]
 }
 
 /// Siguiente archivo de una carpeta abierta.
-fn next(directory: u64, pattern: Option<&[u16]>) -> Result<FindData<u16>, Status> {
+pub fn next(
+    directory: u64,
+    pattern: Option<&[u16]>,
+    restart: bool,
+) -> Result<FindData<u16>, Status> {
     let pattern = pattern.map(|text| UnicodeString {
         length: text.len() as u16 * 2,
         maximum_length: text.len() as u16 * 2,
@@ -63,7 +93,7 @@ fn next(directory: u64, pattern: Option<&[u16]>) -> Result<FindData<u16>, Status
             file::DIRECTORY_INFORMATION,
             1,
             pattern.as_ref().map_or(ptr::null(), |p| p),
-            0,
+            restart as u8,
         )
     }
     .ok()?;
@@ -142,7 +172,7 @@ unsafe fn first(path: *const u16) -> Option<(u64, FindData<u16>)> {
             return None;
         }
     };
-    match next(directory.0, Some(pattern)) {
+    match next(directory.0, Some(pattern), false) {
         Ok(data) => {
             let handle = directory.0;
             mem::forget(directory);
@@ -179,12 +209,12 @@ pub unsafe extern "system" fn FindFirstFileA(path: *const u8, data: *mut FindDat
 
 #[unsafe(no_mangle)]
 pub unsafe extern "system" fn FindNextFileW(handle: u64, data: *mut FindData<u16>) -> Bool {
-    finish(next(handle, None).map(|found| unsafe { *data = found }))
+    finish(next(handle, None, false).map(|found| unsafe { *data = found }))
 }
 
 #[unsafe(no_mangle)]
 pub unsafe extern "system" fn FindNextFileA(handle: u64, data: *mut FindData<u8>) -> Bool {
-    finish(next(handle, None).map(|found| unsafe { *data = to_ansi(&found) }))
+    finish(next(handle, None, false).map(|found| unsafe { *data = to_ansi(&found) }))
 }
 
 #[unsafe(no_mangle)]

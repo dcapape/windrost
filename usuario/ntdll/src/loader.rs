@@ -273,15 +273,39 @@ fn real_name(name: &[u16]) -> Option<&'static str> {
         let prefix: Vec<u16> = prefix.encode_utf16().collect();
         name.len() > prefix.len() && same_name(&name[..prefix.len()], &prefix)
     };
-    if starts("api-ms-win-crt-") {
-        Some("ucrtbase.dll")
+    let is = |other: &str| same_name(name, &other.encode_utf16().collect::<Vec<_>>());
+    if starts("api-ms-win-crt-") || is("ucrtbase.dll") || is("vcruntime140.dll") {
+        Some("msvcrt.dll")
     } else if starts("api-ms-win-")
-        || same_name(name, &"kernelbase.dll".encode_utf16().collect::<Vec<_>>())
+        || [
+            "kernelbase.dll",
+            "advapi32.dll",
+            "userenv.dll",
+            "bcryptprimitives.dll",
+        ]
+        .into_iter()
+        .any(is)
     {
         Some("kernel32.dll")
     } else {
         None
     }
+}
+
+/// DLL de Windows que mi-os puede no tener. Un programa que las pide arranca igual, y
+/// solo termina si llega a usar una de sus funciones.
+const OPTIONAL: [&str; 24] = [
+    "bcrypt", "comctl32", "comdlg32", "crypt32", "dbghelp", "dwmapi", "gdi32", "imm32", "iphlpapi",
+    "mswsock", "netapi32", "ole32", "oleaut32", "psapi", "rpcrt4", "secur32", "setupapi",
+    "shell32", "shlwapi", "user32", "version", "winhttp", "winmm", "ws2_32",
+];
+
+fn is_optional(name: &[u16]) -> bool {
+    let is = |other: &str| {
+        let other: Vec<u16> = other.encode_utf16().chain(".dll".encode_utf16()).collect();
+        same_name(name, &other)
+    };
+    OPTIONAL.into_iter().any(is)
 }
 
 /// Apunta una imagen en las listas de módulos.
@@ -445,14 +469,17 @@ fn link_imports(module: &'static Module, pending: &mut Vec<&'static Module>) -> 
         while (*descriptor).library != 0 {
             let library = CStr::from_ptr(at::<c_char>(base, (*descriptor).library));
             let name: Vec<u16> = library.to_bytes().iter().map(|&b| b as u16).collect();
-            let module = load(&name, pending).inspect_err(|&status| {
-                if status == Status::DLL_NOT_FOUND {
-                    report(&alloc::format!(
-                        "no se encuentra {}",
-                        library.to_string_lossy()
-                    ));
+            let module = match load(&name, pending) {
+                Ok(module) => Some(module),
+                Err(Status::DLL_NOT_FOUND) if is_optional(&name) => None,
+                Err(status) => {
+                    if status == Status::DLL_NOT_FOUND {
+                        let library = library.to_string_lossy();
+                        report(&alloc::format!("no se encuentra {library}"));
+                    }
+                    return Err(status);
                 }
-            })?;
+            };
 
             let addresses = at::<u64>(base, (*descriptor).addresses).cast_mut();
             // Algunos enlazadores solo rellenan la segunda tabla.
@@ -470,7 +497,10 @@ fn link_imports(module: &'static Module, pending: &mut Vec<&'static Module>) -> 
                     // Delante del nombre va una pista de dos bytes.
                     Symbol::Name(CStr::from_ptr(at::<c_char>(base, value as u32 + 2)))
                 };
-                let found = resolve(module.base, symbol, pending);
+                let found = match module {
+                    Some(module) => resolve(module.base, symbol, pending),
+                    None => Err(Status::ENTRYPOINT_NOT_FOUND),
+                };
                 *addresses.add(i) = found.or_else(|status| {
                     let library = library.to_string_lossy();
                     let missing = match symbol {
@@ -479,7 +509,7 @@ fn link_imports(module: &'static Module, pending: &mut Vec<&'static Module>) -> 
                         }
                         Symbol::Ordinal(n) => alloc::format!("el n.º {n} en {library}"),
                     };
-                    if is_incomplete(module) {
+                    if module.is_none_or(is_incomplete) {
                         return Ok(stub(missing));
                     }
                     report(&alloc::format!("no se encuentra {missing}"));

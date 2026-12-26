@@ -28,14 +28,13 @@ VirtualBox (Archivo > Herramientas > Medios).
 
 ## Qué programas funcionan
 
-Los `.exe` de consola de 64 bits que solo usen `kernel32.dll`, `ntdll.dll` y `ws2_32.dll`, y
-dentro de ellas las funciones ya escritas (unas 140). Si falta una DLL o una
-función, el programa no arranca y la pantalla dice cuál es.
+Los `.exe` de consola de 64 bits cuyas funciones estén en las DLL de mi-os:
+`ntdll.dll`, `kernel32.dll`, `msvcrt.dll`, `ws2_32.dll` y las que estas sustituyen.
+Entre ellos están los programas corrientes de Rust. De las apps del gestor, ripgrep ya
+arranca y da su versión, pero para buscar le faltan funciones de la consola. Si falta
+una DLL o una función, la pantalla dice cuál es.
 
-Todavía no funcionan los programas compilados de la forma habitual en C, C++ o
-Rust: necesitan la biblioteca de C (`msvcrt.dll` o `ucrtbase.dll`). Tampoco hay
-hilos, memoria local de hilo (TLS), excepciones estructuradas ni teclado: leer de
-la consola devuelve siempre el final de la entrada.
+No hay teclado: leer de la consola devuelve siempre el final de la entrada.
 
 ## Gestor de aplicaciones
 
@@ -59,8 +58,9 @@ Mientras mi-os no tenga teclado, se usa con `cargo xtask gestor <orden>`.
   con una línea.
 - Solo habla por HTTPS con servidores de GitHub, y comprueba el certificado y el
   SHA-256 que publica GitHub. Si un archivo antiguo no lo tiene, avisa.
-- **Instalar no es ejecutar**: casi todas piden todavía DLL o funciones que mi-os no
-  tiene. Al instalarlas, el gestor dice cuáles.
+- **Instalar no es ejecutar**: muchas piden todavía DLL o funciones que mi-os no tiene.
+  Al instalarlas, el gestor dice cuáles. A veces funcionan igualmente, porque no llegan
+  a usarlas.
 - GitHub admite 60 consultas por hora sin cuenta, y cada instalación gasta una.
   `novedades` no gasta ninguna.
 
