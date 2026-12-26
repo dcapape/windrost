@@ -68,15 +68,24 @@ ACPI del equipo; solo se ha probado en VirtualBox, con BIOS y con UEFI.
 Los `.exe` de 64 bits cuyas funciones estén en las DLL de mi-os: `ntdll.dll`,
 `kernel32.dll`, `msvcrt.dll`, `combase.dll`, `oleaut32.dll`, `shell32.dll`,
 `secur32.dll`, `crypt32.dll`, `ws2_32.dll`, `iphlpapi.dll`, `user32.dll`, `gdi32.dll`,
-`msimg32.dll` y las que estas sustituyen, como `ole32.dll`, `shlwapi.dll`, `advapi32.dll`,
-`ucrtbase.dll` o `VCRUNTIME140.dll`.
+`msimg32.dll`, `version.dll`, `imm32.dll`, `dwmapi.dll`, `uxtheme.dll`, `winmm.dll` y las
+que estas sustituyen, como `ole32.dll`, `shlwapi.dll`, `advapi32.dll`, `ucrtbase.dll` o
+`VCRUNTIME140.dll`.
 Entre ellos están los programas corrientes de Rust, los de C++ con excepciones y 42 de
 las 44 apps del gestor (ver más abajo). Si falta una función, la pantalla dice cuál es
 cuando el programa intenta usarla.
 
 Las DLL solo tienen lo que piden las apps, y algunas partes contestan que no hay:
 `combase.dll` no tiene clases COM registradas, `secur32.dll` no tiene protocolos de
-seguridad, y `shell32.dll` no abre documentos ni programas.
+seguridad, y `shell32.dll` no abre documentos ni programas. Otras contestan como un Windows
+sin esa parte, para que el programa siga sin ella:
+
+- `imm32.dll`: no hay editor de entrada para escribir en chino, japonés o coreano.
+- `dwmapi.dll`: no hay composición de escritorio, así que tampoco marcos transparentes ni
+  título oscuro. Los límites de una ventana sí los da.
+- `uxtheme.dll`: no hay temas ni animaciones, y el programa dibuja al modo clásico.
+- `winmm.dll`: no hay tarjeta de sonido. La hora y los avisos periódicos sí funcionan, con
+  una precisión de 10 milisegundos: si se pide más, contesta que no puede.
 
 `crypt32.dll` comprueba los certificados de los servidores con las raíces de Mozilla:
 firmas, fechas, uso y nombre. No sabe si se han revocado, y lo dice a quien lo pregunta.
@@ -240,7 +249,9 @@ Sin las herramientas de C++ de Visual Studio, Rust necesita el entorno GNU:
   `kernel32.dll`, `msvcrt.dll`, `combase.dll` y `oleaut32.dll` (COM), `shell32.dll`
   (carpetas del usuario), `secur32.dll`, `crypt32.dll` (certificados), `ws2_32.dll`
   (sockets y DNS), `iphlpapi.dll` (tarjetas de red), `user32.dll` (ventanas),
-  `gdi32.dll` y `msimg32.dll` (dibujo) y `gestor.exe`, con el `lanzador.exe` que usa para
+  `gdi32.dll` y `msimg32.dll` (dibujo), `version.dll` (la versión de un archivo),
+  `imm32.dll`, `dwmapi.dll` y `uxtheme.dll` (dicen que no hay), `winmm.dll` (avisos
+  periódicos) y `gestor.exe`, con el `lanzador.exe` que usa para
   las órdenes. `scp/` compila el de `puressh`, y `shutdown/` es también `halt`, `poweroff` y
   `reboot`.
 - `programas/` y `ejemplos/`: programas de prueba; los segundos, enlazados como

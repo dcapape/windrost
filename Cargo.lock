@@ -311,6 +311,13 @@ dependencies = [
 ]
 
 [[package]]
+name = "dwmapi"
+version = "0.1.0"
+dependencies = [
+ "comun",
+]
+
+[[package]]
 name = "ecdsa"
 version = "0.17.1"
 source = "registry+https://github.com/rust-lang/crates.io-index"
@@ -525,6 +532,13 @@ dependencies = [
  "subtle",
  "typenum",
  "zeroize",
+]
+
+[[package]]
+name = "imm32"
+version = "0.1.0"
+dependencies = [
+ "comun",
 ]
 
 [[package]]
@@ -1101,6 +1115,20 @@ dependencies = [
 ]
 
 [[package]]
+name = "uxtheme"
+version = "0.1.0"
+dependencies = [
+ "comun",
+]
+
+[[package]]
+name = "version"
+version = "0.1.0"
+dependencies = [
+ "comun",
+]
+
+[[package]]
 name = "wasi"
 version = "0.11.1+wasi-snapshot-preview1"
 source = "registry+https://github.com/rust-lang/crates.io-index"
@@ -1187,6 +1215,13 @@ name = "windows_x86_64_msvc"
 version = "0.52.6"
 source = "registry+https://github.com/rust-lang/crates.io-index"
 checksum = "589f6da84c646204747d1270a2a5661ea66ed1cced2631d546fdfb155959f9ec"
+
+[[package]]
+name = "winmm"
+version = "0.1.0"
+dependencies = [
+ "comun",
+]
 
 [[package]]
 name = "wnaf"

@@ -22,7 +22,7 @@ type Result<T = ()> = std::result::Result<T, Box<dyn Error + Send + Sync>>;
 
 const WINDOWS: &str = "x86_64-pc-windows-gnu";
 /// Paquetes que se compilan, en orden: cada uno usa los anteriores.
-const PACKAGES: [&str; 16] = [
+const PACKAGES: [&str; 21] = [
     "ntdll",
     "kernel32",
     "msvcrt",
@@ -36,6 +36,11 @@ const PACKAGES: [&str; 16] = [
     "crypt32",
     "secur32",
     "shell32",
+    "version",
+    "imm32",
+    "dwmapi",
+    "uxtheme",
+    "winmm",
     "programas",
     "gestor",
     "shutdown",
@@ -49,7 +54,7 @@ const SYSTEM: &str = r"C:\Windows\System32";
 const TESTS: &str = r"C:\Pruebas";
 const MANAGER: &str = r"C:\Windows\System32\gestor.exe";
 /// Nombre y carpeta de destino.
-const PROGRAMS: [(&str, &str); 37] = [
+const PROGRAMS: [(&str, &str); 43] = [
     ("ntdll.dll", SYSTEM),
     ("kernel32.dll", SYSTEM),
     ("msvcrt.dll", SYSTEM),
@@ -63,6 +68,11 @@ const PROGRAMS: [(&str, &str); 37] = [
     ("crypt32.dll", SYSTEM),
     ("secur32.dll", SYSTEM),
     ("shell32.dll", SYSTEM),
+    ("version.dll", SYSTEM),
+    ("imm32.dll", SYSTEM),
+    ("dwmapi.dll", SYSTEM),
+    ("uxtheme.dll", SYSTEM),
+    ("winmm.dll", SYSTEM),
     ("minimo.exe", TESTS),
     ("hola-nt.exe", TESTS),
     ("hola.exe", TESTS),
@@ -87,6 +97,7 @@ const PROGRAMS: [(&str, &str); 37] = [
     ("certificados.exe", TESTS),
     ("vulkan.exe", TESTS),
     ("apagado.exe", TESTS),
+    ("extras.exe", TESTS),
 ];
 /// Otros nombres de `shutdown.exe`, que mira con cuál lo han llamado.
 const POWER: &str = "shutdown.exe";
@@ -101,7 +112,7 @@ const PROGRAMS_DONE: &str = "[ok] programas completados";
 /// En lugar de una línea de órdenes: ejecuta `COMPARED`.
 const COMPARE: &str = "comparar";
 /// Programas que deben dar el mismo resultado en Windows y en mi-os.
-const COMPARED: [&str; 22] = [
+const COMPARED: [&str; 23] = [
     "hola-nt.exe",
     "hola.exe",
     "pruebas.exe uno  \"dos tres\"",
@@ -124,6 +135,7 @@ const COMPARED: [&str; 22] = [
     "puertos.exe",
     "sockets.exe <servidor>",
     "certificados.exe",
+    "extras.exe comparar",
 ];
 /// En `COMPARED`, la dirección de un `LocalServer`, que no es la misma en los dos.
 const SERVER: &str = "<servidor>";
@@ -516,7 +528,7 @@ struct Scenario<'a> {
     expected: &'static [&'static str],
 }
 
-const SCENARIOS: [Scenario<'static>; 20] = [
+const SCENARIOS: [Scenario<'static>; 21] = [
     Scenario {
         name: "normal",
         firmware: Firmware::Bios,
@@ -561,6 +573,40 @@ const SCENARIOS: [Scenario<'static>; 20] = [
         network: true,
         keys: &[],
         expected: &[PROGRAMS_DONE],
+    },
+    Scenario {
+        name: "extras",
+        firmware: Firmware::Bios,
+        command_line: r"ejecutar=C:\Pruebas\extras.exe",
+        disk: true,
+        network: false,
+        keys: &[],
+        expected: &[
+            "contexto: 0",
+            "anterior: 0",
+            "quitarlo: 1, 0",
+            "composición: 0x0 0",
+            "marco pintado: 0x0 0",
+            "límites: 0x0 true",
+            "oscuro: 0x80263001",
+            "extender: 0x80263001",
+            "esperar: 0x80263001",
+            "temas: 0 0",
+            "tema: 0, error 0x80070490",
+            "animación: 0 0 0",
+            "sin nombre: true",
+            "precisión: [10, 1000000], 97 97",
+            "tarjetas: 0 0",
+            "cualquiera: 2",
+            "alias m»: 266 «»",
+            "from 0»: 263 «»",
+            "cortado: 1, 236, 0xcc",
+            r#"1, 0: Ok("")"#,
+            "cortado: 1, 252, 0xcc",
+            r#"1, 9: Ok("Pequeña\0")"#,
+            "[código de salida: 0x0]",
+            PROGRAMS_DONE,
+        ],
     },
     Scenario {
         name: "teclado",
@@ -919,10 +965,8 @@ fn test_scenario(scenario: &Scenario, build: &Build, folder: &Path) -> Result {
     )?;
     if scenario.name == VULKAN {
         // Windows puede tener su propio Vulkan, pero prefiere el que esté junto al programa.
-        fs::copy(
-            components::swiftshader(),
-            programs_dir().join("vulkan-1.dll"),
-        )?;
+        let vulkan = windows_programs(folder)?.join("vulkan-1.dll");
+        fs::copy(components::swiftshader(), vulkan)?;
         compare_with_windows(scenario, folder, &VULKAN_COMPARED, None)?;
     }
     Ok(())
@@ -1018,6 +1062,17 @@ fn run_temporary(
     result.and(deleted)
 }
 
+/// Copia los programas de prueba a una carpeta sin las DLL de mi-os. Donde se compilan,
+/// Windows usaría algunas, como `version.dll`, en lugar de las suyas.
+fn windows_programs(folder: &Path) -> Result<PathBuf> {
+    let folder = folder.join("programas");
+    fs::create_dir_all(&folder)?;
+    for (name, _) in PROGRAMS.iter().filter(|(_, place)| *place == TESTS) {
+        fs::copy(programs_dir().join(name), folder.join(name))?;
+    }
+    Ok(folder)
+}
+
 /// Ejecuta en este Windows los mismos programas y compara lo que escriben y el
 /// código con el que terminan.
 fn compare_with_windows(
@@ -1028,6 +1083,7 @@ fn compare_with_windows(
 ) -> Result {
     let bytes = read(&folder.join(format!("{}.log", scenario.name)))?;
     let log = String::from_utf8_lossy(&bytes).replace('\r', "");
+    let programs = windows_programs(folder)?;
     let folder = &folder.join("windows");
     let fill = |line: &str, address| match server {
         Some(server) => server.fill(line, address),
@@ -1037,7 +1093,7 @@ fn compare_with_windows(
     let mut differences = String::new();
     for line in lines {
         let (name, arguments) = line.split_once(' ').unwrap_or((line, ""));
-        let output = Command::new(programs_dir().join(name))
+        let output = Command::new(programs.join(name))
             .raw_arg(fill(arguments, "127.0.0.1"))
             .current_dir(folder)
             .stdin(Stdio::null())
