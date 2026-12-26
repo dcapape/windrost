@@ -146,6 +146,7 @@ impl Call<'_> {
             syscall::QUERY_SYSTEM_INFORMATION => self.query_system(),
             syscall::OPEN_PROCESS => self.open_process(),
             syscall::READ_VIRTUAL_MEMORY => self.read_memory(),
+            syscall::FLUSH_BUFFERS_FILE => self.flush_file(),
             _ => Err(Status::INVALID_SYSTEM_SERVICE),
         }
     }
@@ -446,6 +447,12 @@ impl Call<'_> {
         }
         self.completion(link)?.finish_now(information)?;
         Ok(Status::SUCCESS)
+    }
+
+    // NtFlushBuffersFile(archivo, *estado)
+    fn flush_file(&self) -> Result<Status> {
+        self.file(0)?.flush()?;
+        self.finish_io(self.arg(1)?, 0)
     }
 
     // NtQueryInformationFile(archivo, estado, datos, tamaño, clase)

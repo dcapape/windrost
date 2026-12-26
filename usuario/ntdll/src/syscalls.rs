@@ -77,6 +77,7 @@ system_calls! {
         who: *const ClientId) = OPEN_PROCESS;
     #[unsafe(no_mangle)] NtReadVirtualMemory(process: u64, address: u64, buffer: *mut u8, length: u64,
         read: *mut u64) = READ_VIRTUAL_MEMORY;
+    #[unsafe(no_mangle)] NtFlushBuffersFile(file: u64, io_status: *mut IoStatus) = FLUSH_BUFFERS_FILE;
     #[unsafe(no_mangle)] NtCreateEvent(event: *mut u64, access: u32, attributes: *const ObjectAttributes, kind: u32,
         signaled: u8) = CREATE_EVENT;
     #[unsafe(no_mangle)] NtSetEvent(event: u64, before: *mut u32) = SET_EVENT;

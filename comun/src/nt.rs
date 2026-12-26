@@ -63,6 +63,7 @@ pub mod syscall {
     pub const QUERY_SYSTEM_INFORMATION: u32 = 56;
     pub const OPEN_PROCESS: u32 = 57;
     pub const READ_VIRTUAL_MEMORY: u32 = 58;
+    pub const FLUSH_BUFFERS_FILE: u32 = 59;
 
     // Red. En Windows son órdenes al controlador `afd`.
     pub const NETWORK_INFORMATION: u32 = 60;

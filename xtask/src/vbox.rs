@@ -309,6 +309,10 @@ impl Vm<'_> {
                 self.attach("0", "dvddrive", "none")?;
             }
             self.attach("0", "hdd", text(disk)?)?;
+            // De fábrica no hace caso cuando el núcleo pide que lo escrito llegue al disco
+            // de verdad, y un corte de luz en este equipo podría desordenarlo.
+            const HEED_FLUSH: &str = "VBoxInternal/Devices/piix3ide/0/LUN#0/Config/IgnoreFlush";
+            manage(&["setextradata", self.name, HEED_FLUSH, "0"])?;
         }
         Ok(())
     }

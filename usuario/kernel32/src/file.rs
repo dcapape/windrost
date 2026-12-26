@@ -238,10 +238,19 @@ pub extern "system" fn CloseHandle(handle: u64) -> Bool {
     check(unsafe { NtClose(handle) })
 }
 
-/// Lo escrito ya está en el disco cuando vuelve `WriteFile`.
+/// Solo hay algo que esperar en los archivos: lo demás se entrega en el momento.
 #[unsafe(no_mangle)]
 pub extern "system" fn FlushFileBuffers(handle: u64) -> Bool {
-    finish(device_type(handle).map(drop))
+    let result = device_type(handle).and_then(|kind| {
+        if kind != file::DEVICE_DISK {
+            return Ok(());
+        }
+        // SAFETY: el estado es válido durante la llamada.
+        unsafe { NtFlushBuffersFile(handle, &mut IoStatus::default()) }
+            .ok()
+            .map(drop)
+    });
+    finish(result)
 }
 
 pub fn device_type(handle: u64) -> Result<u32, Status> {
