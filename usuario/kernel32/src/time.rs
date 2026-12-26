@@ -1,6 +1,8 @@
 use crate::native::*;
-use crate::{Bool, TRUE, check, error, fail};
+use crate::processes::ask_system;
+use crate::{Bool, TRUE, check, error, fail, finish};
 use comun::date::{Date, UNITS_PER_DAY, UNITS_PER_SECOND};
+use comun::nt::{ProcessorPerformanceInformation, system};
 
 const UNITS_PER_MS: i64 = 10_000;
 
@@ -151,14 +153,22 @@ pub unsafe extern "system" fn TzSpecificLocalTimeToSystemTime(
     TRUE
 }
 
-/// No se mide cuánto descansa la CPU: cuenta como que siempre trabaja.
+/// El tiempo del núcleo incluye el de descanso.
 #[unsafe(no_mangle)]
 pub unsafe extern "system" fn GetSystemTimes(
     idle: *mut i64,
     kernel: *mut i64,
     user: *mut i64,
 ) -> Bool {
-    for (target, value) in [(idle, 0), (kernel, 0), (user, uptime())] {
+    let times: ProcessorPerformanceInformation = match ask_system(system::PROCESSOR_PERFORMANCE) {
+        Ok(times) => times,
+        Err(error) => return finish(Err(error)),
+    };
+    for (target, value) in [
+        (idle, times.idle_time),
+        (kernel, times.kernel_time),
+        (user, times.user_time),
+    ] {
         if !target.is_null() {
             unsafe { target.write_unaligned(value) };
         }

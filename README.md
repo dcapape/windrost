@@ -164,14 +164,19 @@ programas interactivos guarda una captura en `target/apps`, que hay que mirar.
 
 De las 44 probadas, a 26 de diciembre de 2026:
 
-- Hacen su trabajo (27): coreutils, ripgrep, grep, fd, findutils, sd, sed, diffutils, bat,
+- Hacen su trabajo (28): coreutils, ripgrep, grep, fd, findutils, sd, sed, diffutils, bat,
   eza, lsd, hexyl, dust, ouch, jaq, xan, choose, fend, hyperfine, difftastic, typst,
-  nushell, brush, zoxide, starship, turso y xh.
-- Dibujan su pantalla (4): edit, kibi, helix y yazi, aunque a este le faltan los iconos.
+  nushell, brush, zoxide, starship, turso, xh y procs.
+- Dibujan su pantalla (5): edit, kibi, helix, bottom y yazi, aunque a este le faltan los
+  iconos.
 - Arrancan y muestran su ayuda o su versión, sin más pruebas (11): viu, dfdu, just, rage,
   skim, zellij, boa, wasmi, miniserve, trippy y resvg.
-- No funcionan (2): a procs y bottom les falta poder ver los demás procesos (`psapi.dll`,
-  `pdh.dll`).
+
+Para ver qué hay en marcha sirven `procs`, que hace una lista, y `btm` (bottom), que se
+actualiza solo y enseña también el procesador, la memoria, el disco y la red. `procs` se
+oculta a sí mismo y a quien lo abre, así que sin nada más en marcha no enseña ninguno.
+Falta por saber de quién es cada conexión de red, la temperatura y lo que se lee y escribe
+en cada disco.
 
 También funciona en Windows, con la variable `GESTOR_CARPETA` para elegir dónde
 instala.
@@ -227,6 +232,7 @@ Sin las herramientas de C++ de Visual Studio, Rust necesita el entorno GNU:
   - `memory/`: marcos físicos, tablas de páginas y montón.
   - `scheduler.rs`, `stack.rs`, `sync.rs`: hilos, sus pilas y cerrojos.
   - `pe.rs`, `process.rs`: carga de ejecutables y creación de procesos.
+  - `information.rs`: lo que los programas pueden saber de los demás procesos.
   - `syscall.rs`, `object.rs`, `port.rs`: llamadas al sistema, sus objetos y los puertos
     de finalización.
   - `window.rs`, `desktop.rs`, `input.rs`: ventanas, pantalla, teclado y ratón.

@@ -21,7 +21,7 @@ const EVERYONE: &[u8] = &[1, 1, 0, 0, 0, 0, 0, 1, 0, 0, 0, 0];
 /// `S-1-5-32-544`: los administradores.
 const ADMINISTRATORS: &[u8] = &[1, 2, 0, 0, 0, 0, 0, 5, 32, 0, 0, 0, 0x20, 2, 0, 0];
 /// `S-1-5-21-0-0-0-1000`: el único usuario.
-const USER: &[u8] = &[
+pub const USER: &[u8] = &[
     1, 5, 0, 0, 0, 0, 0, 5, 21, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0xE8, 3, 0, 0,
 ];
 
@@ -402,6 +402,23 @@ pub unsafe extern "system" fn CheckTokenMembership(
     TRUE
 }
 
+/// `TOKEN_GROUPS`: cuántos, un puntero y unas opciones para cada uno, y detrás los
+/// identificadores. `at` es dónde quedará.
+fn groups(at: u64) -> Vec<u8> {
+    const GROUPS: [&[u8]; 2] = [EVERYONE, ADMINISTRATORS];
+    /// Obligatorio, puesto de origen y en uso.
+    const ENABLED: u64 = 7;
+    let mut data = (GROUPS.len() as u64).to_le_bytes().to_vec();
+    let mut next = at + 8 + 16 * GROUPS.len() as u64;
+    for group in GROUPS {
+        data.extend(next.to_le_bytes());
+        data.extend(ENABLED.to_le_bytes());
+        next += group.len() as u64;
+    }
+    data.extend(GROUPS.concat());
+    data
+}
+
 #[unsafe(no_mangle)]
 pub unsafe extern "system" fn GetTokenInformation(
     _token: u64,
@@ -411,6 +428,7 @@ pub unsafe extern "system" fn GetTokenInformation(
     needed: *mut u32,
 ) -> Bool {
     const TOKEN_USER: u32 = 1;
+    const TOKEN_GROUPS: u32 = 2;
     const TOKEN_OWNER: u32 = 4;
     const TOKEN_PRIMARY_GROUP: u32 = 5;
     const TOKEN_ELEVATION_TYPE: u32 = 18;
@@ -419,10 +437,12 @@ pub unsafe extern "system" fn GetTokenInformation(
     let start = match class {
         TOKEN_USER => 16,
         TOKEN_OWNER | TOKEN_PRIMARY_GROUP => 8,
-        TOKEN_ELEVATION_TYPE | TOKEN_ELEVATION => 0,
+        TOKEN_GROUPS | TOKEN_ELEVATION_TYPE | TOKEN_ELEVATION => 0,
         _ => return fail(error::NOT_SUPPORTED),
     };
-    let data = if start == 0 {
+    let data = if class == TOKEN_GROUPS {
+        groups(target as u64)
+    } else if start == 0 {
         1u32.to_le_bytes().to_vec()
     } else {
         let mut data = alloc::vec![0; start];

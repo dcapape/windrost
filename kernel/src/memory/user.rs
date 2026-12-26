@@ -12,6 +12,7 @@ use comun::nt::{MemoryBasicInformation, Status, memory};
 use core::mem::{MaybeUninit, size_of};
 use core::ops::Range;
 use core::slice;
+use core::sync::atomic::{AtomicU64, Ordering};
 
 /// Las reservas empiezan en múltiplos de 64 KiB, como en Windows.
 pub const GRANULARITY: u64 = 0x1_0000;
@@ -26,6 +27,21 @@ pub struct AddressSpace {
     root: u64,
     /// Zonas reservadas, por su inicio.
     regions: BTreeMap<u64, Region>,
+    /// Páginas con memoria. También crecen al leer una pila, con `&self`.
+    pages: AtomicU64,
+    peak_pages: AtomicU64,
+    /// Bytes de direcciones reservadas.
+    reserved: u64,
+    peak_reserved: u64,
+}
+
+/// Cuánto ocupa un proceso, en bytes.
+#[derive(Clone, Copy, Default)]
+pub struct Usage {
+    pub memory: u64,
+    pub peak_memory: u64,
+    pub reserved: u64,
+    pub peak_reserved: u64,
 }
 
 #[derive(Clone, Copy)]
@@ -95,7 +111,28 @@ impl AddressSpace {
         Ok(Self {
             root: paging::new_root().map_err(|_| Status::NO_MEMORY)?,
             regions: BTreeMap::new(),
+            pages: AtomicU64::new(0),
+            peak_pages: AtomicU64::new(0),
+            reserved: 0,
+            peak_reserved: 0,
         })
+    }
+
+    pub fn usage(&self) -> Usage {
+        Usage {
+            memory: self.pages.load(Ordering::Relaxed) * PAGE_SIZE,
+            peak_memory: self.peak_pages.load(Ordering::Relaxed) * PAGE_SIZE,
+            reserved: self.reserved,
+            peak_reserved: self.peak_reserved,
+        }
+    }
+
+    /// Da memoria a una página que no la tenía, y la cuenta.
+    fn add_page(&self, page: u64, flags: u64) -> Result<(), Status> {
+        paging::map_new(self.root, page, flags).map_err(|_| Status::NO_MEMORY)?;
+        let pages = self.pages.fetch_add(1, Ordering::Relaxed) + 1;
+        self.peak_pages.fetch_max(pages, Ordering::Relaxed);
+        Ok(())
     }
 
     pub fn root(&self) -> u64 {
@@ -142,6 +179,8 @@ impl AddressSpace {
             stack_limit: None,
         };
         self.regions.insert(start, region);
+        self.reserved += end - start;
+        self.peak_reserved = self.peak_reserved.max(self.reserved);
         Ok((start, end - start))
     }
 
@@ -205,7 +244,7 @@ impl AddressSpace {
         is_stack
             && paging::entry(self.root, page).is_none()
             && frames::stats().0 > KERNEL_RESERVE
-            && paging::map_new(self.root, page, USER | WRITE | NO_EXECUTE).is_ok()
+            && self.add_page(page, USER | WRITE | NO_EXECUTE).is_ok()
     }
 
     /// Describe las páginas iguales que hay a partir de una dirección.
@@ -274,7 +313,7 @@ impl AddressSpace {
         for page in each_page(&range) {
             if paging::set_flags(self.root, page, flags).is_none() {
                 // La comprobación anterior deja margen también para las tablas.
-                paging::map_new(self.root, page, flags).map_err(|_| Status::NO_MEMORY)?;
+                self.add_page(page, flags)?;
             }
         }
         Ok(range)
@@ -289,6 +328,7 @@ impl AddressSpace {
             unsafe {
                 if let Some(frame) = paging::unmap(self.root, page) {
                     frames::free(frame);
+                    self.pages.fetch_sub(1, Ordering::Relaxed);
                 }
             }
             // Salta de una vez lo que no tenga ni tablas: puede ser enorme.
@@ -304,6 +344,7 @@ impl AddressSpace {
         let size = region.size;
         let range = self.decommit(base, size)?;
         self.regions.remove(&base);
+        self.reserved -= size;
         Ok(range)
     }
 

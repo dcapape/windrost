@@ -9,7 +9,8 @@
 extern crate alloc;
 
 use alloc::vec::Vec;
-use comun::nt::{NetworkInformation, Status};
+use comun::nt::{NetworkInformation, Status, Traffic};
+use core::alloc::Layout;
 use core::mem::offset_of;
 use core::ptr;
 
@@ -18,6 +19,8 @@ comun::runtime!();
 mod error {
     pub const INVALID_PARAMETER: u32 = 87;
     pub const BUFFER_OVERFLOW: u32 = 111;
+    pub const NOT_ENOUGH_MEMORY: u32 = 8;
+    pub const INSUFFICIENT_BUFFER: u32 = 122;
     pub const NO_DATA: u32 = 232;
 }
 
@@ -159,19 +162,22 @@ struct Card {
     mask: [u8; 4],
     dns: Option<[u8; 4]>,
     gateway: Option<[u8; 4]>,
+    traffic: Traffic,
 }
 
 fn luid(kind: u32, index: u32) -> u64 {
     (kind as u64) << 48 | (index as u64) << 24
 }
 
-fn cards() -> Vec<Card> {
-    /// Al arrancar, la dirección puede tardar un poco en llegar. Unidades de 100 ns.
-    const LIMIT: i64 = -5 * 10_000_000;
+/// Al arrancar, la dirección puede tardar un poco en llegar. Unidades de 100 ns.
+const PATIENT: i64 = -5 * 10_000_000;
+const NO_WAIT: i64 = 0;
+
+fn cards(limit: i64) -> Vec<Card> {
     let mut found = NetworkInformation::default();
     let mut cards = Vec::new();
     // SAFETY: los punteros son válidos durante la llamada.
-    if unsafe { NtQueryNetwork(&mut found, &LIMIT) } == Status::SUCCESS {
+    if unsafe { NtQueryNetwork(&mut found, &limit) } == Status::SUCCESS {
         let known = |address: [u8; 4]| (address != [0; 4]).then_some(address);
         cards.push(Card {
             index: 2,
@@ -182,6 +188,7 @@ fn cards() -> Vec<Card> {
             mask: found.mask,
             dns: known(found.dns),
             gateway: known(found.gateway),
+            traffic: found.traffic,
         });
     }
     cards.push(Card {
@@ -193,6 +200,7 @@ fn cards() -> Vec<Card> {
         mask: [255, 0, 0, 0],
         dns: None,
         gateway: None,
+        traffic: Traffic::default(),
     });
     cards
 }
@@ -330,7 +338,7 @@ pub unsafe extern "system" fn GetAdaptersAddresses(
         AF_INET6 => return error::NO_DATA,
         _ => return error::INVALID_PARAMETER,
     }
-    let cards = cards();
+    let cards = cards(PATIENT);
     let needed = (cards.len() * size_of::<Entry>()) as u32;
     // SAFETY: lo garantiza quien llama, que dice cuánto le cabe.
     unsafe {
@@ -376,4 +384,169 @@ pub unsafe extern "system" fn ConvertInterfaceLuidToIndex(id: *const u64, index:
         Some(_) => 0,
         None => error::INVALID_PARAMETER,
     }
+}
+
+// --- Tráfico ---
+
+/// `MIB_IF_ROW2`: una tarjeta y lo que ha pasado por ella.
+#[repr(C)]
+#[derive(Clone, Copy)]
+pub struct Row {
+    luid: u64,
+    index: u32,
+    id: [u32; 4],
+    alias: [u16; 257],
+    description: [u16; 257],
+    physical_length: u32,
+    physical_address: [u8; 32],
+    permanent_address: [u8; 32],
+    mtu: u32,
+    kind: u32,
+    tunnel: u32,
+    media: u32,
+    physical_media: u32,
+    access: u32,
+    direction: u32,
+    flags: u32,
+    status: u32,
+    administrative_status: u32,
+    connected: u32,
+    network: [u32; 4],
+    connection: u32,
+    transmit_speed: u64,
+    receive_speed: u64,
+    received_bytes: u64,
+    received: u64,
+    received_other: [u64; 4],
+    received_unicast_bytes: u64,
+    received_other_bytes: [u64; 2],
+    sent_bytes: u64,
+    sent: u64,
+    sent_other: [u64; 3],
+    sent_unicast_bytes: u64,
+    sent_other_bytes: [u64; 2],
+    queue: u64,
+}
+
+/// `MIB_IF_TABLE2`; las tarjetas van detrás.
+#[repr(C, align(8))]
+pub struct Table {
+    count: u32,
+}
+
+const _: () = {
+    assert!(size_of::<Row>() == 1352 && offset_of!(Row, received_bytes) == 1208);
+    assert!(offset_of!(Row, status) == 1156 && offset_of!(Row, sent_bytes) == 1280);
+    assert!(size_of::<Table>() == 8);
+};
+
+impl Card {
+    fn row(&self) -> Row {
+        const UP: u32 = 1;
+        let mut physical_address = [0; 32];
+        if let Some(mac) = self.mac {
+            physical_address[..6].copy_from_slice(&mac);
+        }
+        let mut text = [0; 257];
+        for (unit, c) in text[..256].iter_mut().zip(self.text.encode_utf16()) {
+            *unit = c;
+        }
+        // Los mismos datos que en `GetAdaptersAddresses`.
+        let adapter = self.entry(0, 0, 0).adapter;
+        Row {
+            luid: adapter.luid,
+            index: self.index,
+            id: [0, 0, 0, self.index.swap_bytes()],
+            alias: text,
+            description: text,
+            physical_length: adapter.physical_length,
+            physical_address,
+            permanent_address: physical_address,
+            mtu: adapter.mtu,
+            kind: self.kind,
+            tunnel: 0,
+            media: 0,
+            physical_media: 0,
+            access: 2,
+            direction: 0,
+            flags: 0,
+            status: UP,
+            administrative_status: UP,
+            connected: UP,
+            network: [0; 4],
+            connection: adapter.connection,
+            transmit_speed: adapter.transmit_speed,
+            receive_speed: adapter.receive_speed,
+            received_bytes: self.traffic.received_bytes,
+            received: self.traffic.received,
+            received_other: [0; 4],
+            received_unicast_bytes: self.traffic.received_bytes,
+            received_other_bytes: [0; 2],
+            sent_bytes: self.traffic.sent_bytes,
+            sent: self.traffic.sent,
+            sent_other: [0; 3],
+            sent_unicast_bytes: self.traffic.sent_bytes,
+            sent_other_bytes: [0; 2],
+            queue: 0,
+        }
+    }
+}
+
+fn table_layout(count: usize) -> Layout {
+    let size = size_of::<Table>() + count * size_of::<Row>();
+    Layout::from_size_align(size, align_of::<Table>()).expect("son pocas tarjetas")
+}
+
+#[unsafe(no_mangle)]
+pub unsafe extern "system" fn GetIfTable2(target: *mut *mut Table) -> u32 {
+    let cards = cards(NO_WAIT);
+    // SAFETY: el bloque es de ese tamaño, y quien llama da dónde guardar el puntero.
+    unsafe {
+        let table: *mut Table = alloc::alloc::alloc(table_layout(cards.len())).cast();
+        if table.is_null() {
+            return error::NOT_ENOUGH_MEMORY;
+        }
+        (*table).count = cards.len() as u32;
+        let rows: *mut Row = table.add(1).cast();
+        for (index, card) in cards.iter().enumerate() {
+            rows.add(index).write(card.row());
+        }
+        *target = table;
+    }
+    0
+}
+
+/// La única tabla que se da así es la de `GetIfTable2`.
+#[unsafe(no_mangle)]
+pub unsafe extern "system" fn FreeMibTable(table: *mut Table) {
+    if !table.is_null() {
+        // SAFETY: es de `GetIfTable2`, que la reservó con ese tamaño.
+        unsafe { alloc::alloc::dealloc(table.cast(), table_layout((*table).count as usize)) };
+    }
+}
+
+/// Las conexiones de cada proceso. El núcleo aún no apunta de quién son, así que las
+/// tablas salen vacías.
+unsafe fn empty_table(target: *mut u32, size: *mut u32) -> u32 {
+    // SAFETY: lo garantiza quien llama, que dice cuánto le cabe.
+    unsafe {
+        if target.is_null() || ptr::replace(size, 4) < 4 {
+            *size = 4;
+            return error::INSUFFICIENT_BUFFER;
+        }
+        *target = 0;
+    }
+    0
+}
+
+#[unsafe(no_mangle)]
+pub unsafe extern "system" fn GetTcpTable2(target: *mut u32, size: *mut u32, _sorted: i32) -> u32 {
+    // SAFETY: igual que arriba.
+    unsafe { empty_table(target, size) }
+}
+
+#[unsafe(no_mangle)]
+pub unsafe extern "system" fn GetTcp6Table2(target: *mut u32, size: *mut u32, _sorted: i32) -> u32 {
+    // SAFETY: igual que arriba.
+    unsafe { empty_table(target, size) }
 }

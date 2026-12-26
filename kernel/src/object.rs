@@ -200,6 +200,11 @@ impl HandleTable {
         Ok(entry.object)
     }
 
+    /// Cuántos hay abiertos.
+    pub fn count(&self) -> usize {
+        self.entries.iter().flatten().count()
+    }
+
     /// Cierra todo y no admite nada más.
     pub fn close_all(&mut self) {
         self.closed = true;

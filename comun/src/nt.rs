@@ -60,6 +60,9 @@ pub mod syscall {
     pub const RESUME_PROCESS: u32 = 53;
     pub const DEVICE_IO_CONTROL: u32 = 54;
     pub const SHUTDOWN_SYSTEM: u32 = 55;
+    pub const QUERY_SYSTEM_INFORMATION: u32 = 56;
+    pub const OPEN_PROCESS: u32 = 57;
+    pub const READ_VIRTUAL_MEMORY: u32 = 58;
 
     // Red. En Windows son órdenes al controlador `afd`.
     pub const NETWORK_INFORMATION: u32 = 60;
@@ -98,6 +101,8 @@ impl Status {
     pub const INFO_LENGTH_MISMATCH: Self = Self(0xC000_0004);
     pub const ACCESS_VIOLATION: Self = Self(0xC000_0005);
     pub const INVALID_HANDLE: Self = Self(0xC000_0008);
+    pub const PARTIAL_COPY: Self = Self(0x8000_000D);
+    pub const INVALID_CID: Self = Self(0xC000_000B);
     pub const INVALID_PARAMETER: Self = Self(0xC000_000D);
     pub const NO_SUCH_FILE: Self = Self(0xC000_000F);
     pub const END_OF_FILE: Self = Self(0xC000_0011);
@@ -208,6 +213,17 @@ pub struct NetworkInformation {
     pub dns: [u8; 4],
     pub mac: [u8; 6],
     pub reserved: u16,
+    pub traffic: Traffic,
+}
+
+/// Lo que ha pasado por la tarjeta desde el arranque.
+#[repr(C)]
+#[derive(Clone, Copy, Default)]
+pub struct Traffic {
+    pub received: u64,
+    pub received_bytes: u64,
+    pub sent: u64,
+    pub sent_bytes: u64,
 }
 
 #[repr(C)]
@@ -509,6 +525,192 @@ pub struct ProcessBasicInformation {
     pub process_id: u64,
     pub parent_id: u64,
 }
+
+/// `CLIENT_ID`.
+#[repr(C)]
+#[derive(Clone, Copy, Default)]
+pub struct ClientId {
+    pub process: u64,
+    pub thread: u64,
+}
+
+/// Procesos que no son programas, con los identificadores que tienen en Windows: el
+/// tiempo que la CPU descansa y los hilos del núcleo.
+pub const IDLE_PROCESS: u64 = 0;
+pub const SYSTEM_PROCESS: u64 = 4;
+
+/// Clases de `NtQuerySystemInformation`.
+pub mod system {
+    pub const BASIC: u32 = 0;
+    pub const PERFORMANCE: u32 = 2;
+    pub const TIME_OF_DAY: u32 = 3;
+    pub const PROCESSES: u32 = 5;
+    pub const PROCESSOR_PERFORMANCE: u32 = 8;
+}
+
+/// Clases de `NtQueryInformationProcess`.
+pub mod process {
+    pub const BASIC: u32 = 0;
+    pub const IO_COUNTERS: u32 = 2;
+    pub const MEMORY: u32 = 3;
+    pub const TIMES: u32 = 4;
+    pub const HANDLE_COUNT: u32 = 20;
+    pub const SESSION: u32 = 24;
+    pub const WOW64: u32 = 26;
+    /// La ruta con la que se abrió, como `C:\\...`.
+    pub const WIN32_IMAGE_NAME: u32 = 43;
+    pub const COMMAND_LINE: u32 = 60;
+}
+
+/// Solo hay una sesión, la de quien usa el equipo.
+pub const SESSION: u32 = 1;
+
+/// `SYSTEM_BASIC_INFORMATION`.
+#[repr(C)]
+#[derive(Clone, Copy, Default)]
+pub struct SystemBasicInformation {
+    pub reserved: u32,
+    pub timer_resolution: u32,
+    pub page_size: u32,
+    pub physical_pages: u32,
+    pub lowest_page: u32,
+    pub highest_page: u32,
+    pub granularity: u32,
+    pub reserved1: u32,
+    pub minimum_address: u64,
+    pub maximum_address: u64,
+    pub affinity: u64,
+    pub processors: u64,
+}
+
+/// El principio de `SYSTEM_PERFORMANCE_INFORMATION`; lo demás va a cero.
+#[repr(C)]
+#[derive(Clone, Copy)]
+pub struct SystemPerformanceInformation {
+    pub idle_time: i64,
+    pub read_bytes: u64,
+    pub write_bytes: u64,
+    pub other_bytes: u64,
+    pub reads: u32,
+    pub writes: u32,
+    pub others: u32,
+    pub available_pages: u32,
+    pub committed_pages: u32,
+    pub commit_limit: u32,
+    pub peak_commitment: u32,
+    pub rest: [u32; 63],
+}
+
+const _: () = assert!(size_of::<SystemPerformanceInformation>() == 312);
+
+/// `SYSTEM_TIMEOFDAY_INFORMATION`.
+#[repr(C)]
+#[derive(Clone, Copy, Default)]
+pub struct SystemTimeOfDayInformation {
+    pub boot_time: i64,
+    pub current_time: i64,
+    pub zone_bias: i64,
+    pub zone: u32,
+    pub reserved: u32,
+    pub boot_time_bias: u64,
+    pub sleep_time_bias: u64,
+}
+
+/// `SYSTEM_PROCESSOR_PERFORMANCE_INFORMATION`. El tiempo de núcleo incluye el de
+/// descanso.
+#[repr(C)]
+#[derive(Clone, Copy, Default)]
+pub struct ProcessorPerformanceInformation {
+    pub idle_time: i64,
+    pub kernel_time: i64,
+    pub user_time: i64,
+    pub reserved: [i64; 2],
+    pub interrupts: u64,
+}
+
+/// `IO_COUNTERS`.
+#[repr(C)]
+#[derive(Clone, Copy, Default)]
+pub struct IoCounters {
+    pub reads: u64,
+    pub writes: u64,
+    pub others: u64,
+    pub read_bytes: u64,
+    pub write_bytes: u64,
+    pub other_bytes: u64,
+}
+
+/// `VM_COUNTERS_EX`.
+#[repr(C)]
+#[derive(Clone, Copy, Default)]
+pub struct VmCounters {
+    pub peak_virtual_size: u64,
+    pub virtual_size: u64,
+    pub page_faults: u64,
+    pub peak_working_set: u64,
+    pub working_set: u64,
+    /// El máximo y el actual, de la paginada y de la que no lo es.
+    pub quota: [u64; 4],
+    pub pagefile: u64,
+    pub peak_pagefile: u64,
+    /// No está en `VM_COUNTERS`, que se queda en el anterior.
+    pub private: u64,
+}
+
+/// `KERNEL_USER_TIMES`.
+#[repr(C)]
+#[derive(Clone, Copy, Default)]
+pub struct ProcessTimes {
+    pub created: i64,
+    pub exited: i64,
+    pub kernel: i64,
+    pub user: i64,
+}
+
+/// `SYSTEM_PROCESS_INFORMATION`. Detrás van sus hilos y después su nombre.
+#[repr(C)]
+#[derive(Clone, Copy)]
+pub struct SystemProcessInformation {
+    pub next: u32,
+    pub threads: u32,
+    pub private_working_set: u64,
+    pub hard_faults: u32,
+    pub peak_threads: u32,
+    pub cycles: u64,
+    pub created: i64,
+    pub user_time: i64,
+    pub kernel_time: i64,
+    pub name: UnicodeString,
+    pub base_priority: u64,
+    pub id: u64,
+    pub parent: u64,
+    pub handles: u32,
+    pub session: u32,
+    pub key: u64,
+    pub memory: VmCounters,
+    pub io: IoCounters,
+}
+
+const _: () = assert!(size_of::<SystemProcessInformation>() == 256);
+
+/// `SYSTEM_THREAD_INFORMATION`.
+#[repr(C)]
+#[derive(Clone, Copy, Default)]
+pub struct SystemThreadInformation {
+    pub kernel_time: i64,
+    pub user_time: i64,
+    pub created: i64,
+    pub wait_time: u64,
+    pub start: u64,
+    pub id: ClientId,
+    pub priority: i32,
+    pub base_priority: i32,
+    pub switches: u32,
+    pub state: u32,
+    pub wait_reason: u64,
+}
+
+const _: () = assert!(size_of::<SystemThreadInformation>() == 80);
 
 /// Código de salida de lo que sigue en marcha.
 pub const STILL_ACTIVE: Status = Status(0x103);

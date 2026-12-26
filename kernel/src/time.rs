@@ -58,7 +58,11 @@ pub fn init() {
 }
 
 pub fn now() -> i64 {
-    BOOT_TIME.load(Ordering::Relaxed) + uptime()
+    boot_time() + uptime()
+}
+
+pub fn boot_time() -> i64 {
+    BOOT_TIME.load(Ordering::Relaxed)
 }
 
 /// Tiempo desde el arranque. Nunca retrocede.

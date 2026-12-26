@@ -278,6 +278,8 @@ fn real_name(name: &[u16]) -> Option<&'static str> {
         Some("combase.dll")
     } else if is("shlwapi.dll") {
         Some("shell32.dll")
+    } else if is("dxgi.dll") {
+        Some("gdi32.dll")
     } else if is("sspicli.dll") || is("security.dll") {
         Some("secur32.dll")
     } else if starts("api-ms-win-crt-") || is("ucrtbase.dll") || is("vcruntime140.dll") {
@@ -289,6 +291,12 @@ fn real_name(name: &[u16]) -> Option<&'static str> {
             "userenv.dll",
             "bcrypt.dll",
             "bcryptprimitives.dll",
+            // Los procesos y los contadores que piden los monitores del sistema.
+            "psapi.dll",
+            "pdh.dll",
+            "powrprof.dll",
+            "setupapi.dll",
+            "netapi32.dll",
         ]
         .into_iter()
         .any(is)
@@ -301,7 +309,7 @@ fn real_name(name: &[u16]) -> Option<&'static str> {
 
 /// DLL de Windows que mi-os puede no tener. Un programa que las pide arranca igual, y
 /// solo termina si llega a usar una de sus funciones.
-const OPTIONAL: [&str; 38] = [
+const OPTIONAL: [&str; 33] = [
     "cfgmgr32",
     "comctl32",
     "comdlg32",
@@ -317,17 +325,12 @@ const OPTIONAL: [&str; 38] = [
     "msvcp140",
     "mswsock",
     "ncrypt",
-    "netapi32",
     "normaliz",
     "oleaut32",
     "opengl32",
-    "pdh",
-    "powrprof",
     "propsys",
-    "psapi",
     "rpcrt4",
     "secur32",
-    "setupapi",
     "shell32",
     "shlwapi",
     "user32",

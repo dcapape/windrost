@@ -524,6 +524,7 @@ pub unsafe extern "system" fn GetDriveTypeW(root: *const u16) -> u32 {
     const FIXED: u32 = 3;
     match unsafe { wide(root) } {
         [] | [0x43 | 0x63, 0x3A, ..] => FIXED,
+        volume if VOLUME.encode_utf16().eq(volume.iter().copied()) => FIXED,
         _ => NO_ROOT,
     }
 }

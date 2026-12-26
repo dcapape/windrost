@@ -47,6 +47,28 @@ pub unsafe extern "system" fn EnumerateSecurityPackagesW(count: *mut u32, list: 
     0
 }
 
+/// Las sesiones iniciadas: ninguna, porque en mi-os nadie se identifica al entrar.
+#[unsafe(no_mangle)]
+pub unsafe extern "system" fn LsaEnumerateLogonSessions(count: *mut u32, list: *mut u64) -> u32 {
+    // SAFETY: lo garantiza quien llama.
+    unsafe {
+        *count = 0;
+        *list = 0;
+    }
+    0
+}
+
+#[unsafe(no_mangle)]
+pub extern "system" fn LsaGetLogonSessionData(_session: u64, _data: u64) -> u32 {
+    const NO_SUCH_LOGON_SESSION: u32 = 0xC000_005F;
+    NO_SUCH_LOGON_SESSION
+}
+
+#[unsafe(no_mangle)]
+pub extern "system" fn LsaFreeReturnBuffer(_buffer: u64) -> u32 {
+    0
+}
+
 /// `SecurityFunctionTable`: la versión y punteros a las funciones de esta DLL.
 #[repr(C)]
 pub struct Functions {

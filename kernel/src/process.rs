@@ -6,20 +6,26 @@ use crate::object::HandleTable;
 use crate::pe::Image;
 use crate::scheduler::{self, UserEntry};
 use crate::sync::{Mutex, SpinLock};
+use crate::time;
 use crate::wait::Mutant;
 use alloc::collections::VecDeque;
 use alloc::string::String;
 use alloc::sync::{Arc, Weak};
 use alloc::vec::Vec;
 use comun::nt::{
-    NewProcess, Peb, ProcessParameters, STILL_ACTIVE, Status, Teb, UnicodeString, memory,
+    IoCounters, NewProcess, Peb, ProcessParameters, ProcessTimes, STILL_ACTIVE, Status, Teb,
+    UnicodeString, memory,
 };
 use core::mem::size_of;
-use core::sync::atomic::{AtomicBool, AtomicU32, AtomicU64, Ordering};
+use core::sync::atomic::{AtomicBool, AtomicI64, AtomicU32, AtomicU64, Ordering};
 
 pub struct Process {
     pub id: u64,
     pub name: String,
+    /// Ruta completa del programa.
+    pub path: String,
+    pub usage: CpuUsage,
+    pub io: IoUsage,
     /// Tabla de páginas, para el planificador, que no puede tomar un `Mutex`.
     pub root: u64,
     pub space: Mutex<AddressSpace>,
@@ -41,6 +47,79 @@ pub struct Process {
     ended: AtomicBool,
 }
 
+/// Tiempo de CPU gastado, que apunta el planificador al cambiar de hilo.
+pub struct CpuUsage {
+    created: i64,
+    /// Cero mientras siga en marcha.
+    exited: AtomicI64,
+    kernel: AtomicI64,
+    user: AtomicI64,
+}
+
+impl CpuUsage {
+    fn new() -> Self {
+        Self {
+            created: time::now(),
+            exited: AtomicI64::new(0),
+            kernel: AtomicI64::new(0),
+            user: AtomicI64::new(0),
+        }
+    }
+
+    pub fn add(&self, elapsed: i64, in_user_mode: bool) {
+        let target = if in_user_mode {
+            &self.user
+        } else {
+            &self.kernel
+        };
+        target.fetch_add(elapsed, Ordering::Relaxed);
+    }
+
+    fn finish(&self) {
+        self.exited.store(time::now(), Ordering::Relaxed);
+    }
+
+    pub fn times(&self) -> ProcessTimes {
+        ProcessTimes {
+            created: self.created,
+            exited: self.exited.load(Ordering::Relaxed),
+            kernel: self.kernel.load(Ordering::Relaxed),
+            user: self.user.load(Ordering::Relaxed),
+        }
+    }
+}
+
+/// Lo que ha leído y escrito con `NtReadFile` y `NtWriteFile`.
+#[derive(Default)]
+pub struct IoUsage {
+    reads: AtomicU64,
+    writes: AtomicU64,
+    read_bytes: AtomicU64,
+    write_bytes: AtomicU64,
+}
+
+impl IoUsage {
+    pub fn add_read(&self, bytes: u64) {
+        self.reads.fetch_add(1, Ordering::Relaxed);
+        self.read_bytes.fetch_add(bytes, Ordering::Relaxed);
+    }
+
+    pub fn add_write(&self, bytes: u64) {
+        self.writes.fetch_add(1, Ordering::Relaxed);
+        self.write_bytes.fetch_add(bytes, Ordering::Relaxed);
+    }
+
+    pub fn counters(&self) -> IoCounters {
+        IoCounters {
+            reads: self.reads.load(Ordering::Relaxed),
+            writes: self.writes.load(Ordering::Relaxed),
+            read_bytes: self.read_bytes.load(Ordering::Relaxed),
+            write_bytes: self.write_bytes.load(Ordering::Relaxed),
+            ..IoCounters::default()
+        }
+    }
+}
+
 #[derive(Clone, Copy, Default)]
 pub struct EntryPoints {
     /// Donde empieza cualquier hilo que no sea el primero.
@@ -60,6 +139,9 @@ pub struct UserThread {
     pub id: u64,
     pub process: Arc<Process>,
     pub teb: u64,
+    /// Función con la que empezó.
+    pub start: u64,
+    pub usage: CpuUsage,
     /// Memoria que se devuelve al terminar el hilo: su pila y su TEB.
     regions: [Option<u64>; 2],
     /// Exclusiones mutuas que tiene tomadas.
@@ -72,9 +154,10 @@ pub struct UserThread {
     exit_status: AtomicU32,
 }
 
-/// Los identificadores de procesos y de hilos salen de la misma serie.
+/// Los identificadores de procesos y de hilos salen de la misma serie. El primero
+/// que se da es el siguiente a `SYSTEM_PROCESS`.
 fn next_id() -> u64 {
-    static NEXT: AtomicU64 = AtomicU64::new(1);
+    static NEXT: AtomicU64 = AtomicU64::new(2);
     NEXT.fetch_add(1, Ordering::Relaxed) * 4
 }
 
@@ -84,6 +167,9 @@ impl Process {
         Self {
             id,
             name: name.into(),
+            path: String::new(),
+            usage: CpuUsage::new(),
+            io: IoUsage::default(),
             root: space.root(),
             space: Mutex::new(space),
             handles: Mutex::new(HandleTable::with_console(true)),
@@ -121,6 +207,8 @@ impl Process {
             id,
             process: self.clone(),
             teb,
+            start: entry.rcx,
+            usage: CpuUsage::new(),
             regions,
             mutants: SpinLock::new(Vec::new()),
             apcs: SpinLock::new(VecDeque::new()),
@@ -285,6 +373,10 @@ impl UserThread {
         &raw const self.suspended as usize
     }
 
+    pub fn is_suspended(&self) -> bool {
+        self.suspended.load(Ordering::Relaxed)
+    }
+
     /// Pone en marcha un hilo creado parado. Devuelve si lo estaba.
     pub fn resume(&self) -> bool {
         let suspended = self.suspended.swap(false, Ordering::Relaxed);
@@ -306,6 +398,12 @@ pub fn all() -> Vec<Arc<Process>> {
     all.retain(|process| process.strong_count() > 0);
     let running = all.iter().filter_map(Weak::upgrade);
     running.filter(|process| !process.is_finished()).collect()
+}
+
+/// El proceso con ese identificador, aunque ya haya terminado si alguien lo conserva.
+pub fn find(id: u64) -> Option<Arc<Process>> {
+    let all: Vec<_> = ALL.lock().iter().filter_map(Weak::upgrade).collect();
+    all.into_iter().find(|process| process.id == id)
 }
 
 /// Procesos unidos a la consola.
@@ -359,9 +457,11 @@ pub fn exit_thread() -> ! {
         if last {
             // Un proceso sin hilos termina con el código del último.
             process.finish(thread.exit_status());
+            process.usage.finish();
             process.ended.store(true, Ordering::Relaxed);
         }
         scheduler::wake(process.live_key());
+        thread.usage.finish();
         thread.exited.store(true, Ordering::Relaxed);
         scheduler::wake(thread.exit_key());
         if last {
@@ -554,6 +654,7 @@ pub fn create(new: Creation) -> Result<(Arc<Process>, Arc<UserThread>), Status> 
 
     let name = new.path.rsplit('\\').next().unwrap_or(new.path);
     let mut process = Process::new(name, space);
+    process.path = new.path.into();
     process.handles = Mutex::new(new.handles);
     process.peb = peb;
     process.entry_points = EntryPoints {

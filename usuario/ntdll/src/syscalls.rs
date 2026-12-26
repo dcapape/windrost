@@ -1,6 +1,6 @@
 use comun::nt::{
-    CompletionPacket, Context, Endpoint, ExceptionRecord, IoStatus, NetworkInformation, NewProcess,
-    ObjectAttributes, SocketInformation, Status, UnicodeString, file, syscall,
+    ClientId, CompletionPacket, Context, Endpoint, ExceptionRecord, IoStatus, NetworkInformation,
+    NewProcess, ObjectAttributes, SocketInformation, Status, UnicodeString, file, syscall,
 };
 use core::arch::naked_asm;
 
@@ -71,6 +71,12 @@ system_calls! {
         written: *mut u32) = QUERY_INFORMATION_THREAD;
     #[unsafe(no_mangle)] NtQueryInformationProcess(process: u64, class: u32, buffer: *mut u8, length: u32,
         written: *mut u32) = QUERY_INFORMATION_PROCESS;
+    #[unsafe(no_mangle)] NtQuerySystemInformation(class: u32, buffer: *mut u8, length: u32, written: *mut u32)
+        = QUERY_SYSTEM_INFORMATION;
+    #[unsafe(no_mangle)] NtOpenProcess(process: *mut u64, access: u32, attributes: *const ObjectAttributes,
+        who: *const ClientId) = OPEN_PROCESS;
+    #[unsafe(no_mangle)] NtReadVirtualMemory(process: u64, address: u64, buffer: *mut u8, length: u64,
+        read: *mut u64) = READ_VIRTUAL_MEMORY;
     #[unsafe(no_mangle)] NtCreateEvent(event: *mut u64, access: u32, attributes: *const ObjectAttributes, kind: u32,
         signaled: u8) = CREATE_EVENT;
     #[unsafe(no_mangle)] NtSetEvent(event: u64, before: *mut u32) = SET_EVENT;

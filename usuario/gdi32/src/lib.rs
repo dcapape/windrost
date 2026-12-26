@@ -84,3 +84,26 @@ unsafe fn wide(text: *const u8, length: usize) -> Vec<u16> {
 pub extern "system" fn inicio_gdi32(_module: u64, _reason: u32, _reserved: u64) -> Bool {
     TRUE
 }
+
+/// Lo que se pregunta al controlador de la tarjeta gráfica, que no hay. Dan un
+/// `NTSTATUS`.
+macro_rules! no_adapter {
+    ($($name:ident)*) => { $(
+        #[unsafe(no_mangle)]
+        pub extern "system" fn $name() -> u32 {
+            comun::nt::Status::NOT_SUPPORTED.0
+        }
+    )* };
+}
+
+no_adapter! {
+    D3DKMTOpenAdapterFromLuid D3DKMTQueryAdapterInfo D3DKMTCloseAdapter
+}
+
+/// La única función que hay de `dxgi.dll`: dice que no hay tarjetas para Direct3D.
+#[unsafe(no_mangle)]
+pub unsafe extern "system" fn CreateDXGIFactory1(_interface: u64, factory: *mut u64) -> u32 {
+    const DXGI_ERROR_UNSUPPORTED: u32 = 0x887A_0004;
+    unsafe { *factory = 0 };
+    DXGI_ERROR_UNSUPPORTED
+}

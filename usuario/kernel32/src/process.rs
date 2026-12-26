@@ -2,7 +2,7 @@ use crate::environment;
 use crate::native::*;
 use crate::text::{copy_text, pointer, to_wide, units, wide};
 use crate::thread::teb;
-use crate::{Bool, FALSE, INVALID_HANDLE, TRUE, check, error, fail, finish};
+use crate::{Bool, FALSE, TRUE, check, error, fail, finish};
 use alloc::string::String;
 use alloc::vec::Vec;
 use comun::nt::{CURRENT_PROCESS, NewProcess, ProcessBasicInformation, Status, UnicodeString};
@@ -83,33 +83,6 @@ pub unsafe extern "system" fn GetProcessAffinityMask(
     system_mask: *mut u64,
 ) -> Bool {
     unsafe { (*process_mask, *system_mask) = (1, 1) };
-    TRUE
-}
-
-/// Todavía no se cuenta el tiempo de cada proceso: se da el transcurrido.
-#[unsafe(no_mangle)]
-pub unsafe extern "system" fn GetProcessTimes(
-    _process: u64,
-    created: *mut i64,
-    exited: *mut i64,
-    kernel: *mut i64,
-    user: *mut i64,
-) -> Bool {
-    static START: AtomicPtr<()> = AtomicPtr::new(ptr::null_mut());
-    let now = crate::time::uptime();
-    let first = START.compare_exchange(
-        ptr::null_mut(),
-        now as *mut (),
-        Ordering::Relaxed,
-        Ordering::Relaxed,
-    );
-    let start = first.map_or_else(|start| start as i64, |_| now);
-    unsafe {
-        created.write_unaligned(crate::time::now() - (now - start));
-        exited.write_unaligned(0);
-        kernel.write_unaligned(0);
-        user.write_unaligned(now - start);
-    }
     TRUE
 }
 
@@ -524,29 +497,6 @@ pub extern "system" fn SetHandleInformation(handle: u64, mask: u32, flags: u32) 
 #[unsafe(no_mangle)]
 pub unsafe extern "system" fn GetHandleInformation(handle: u64, flags: *mut u32) -> Bool {
     check(unsafe { NtSetHandleInherit(handle, 2, flags) })
-}
-
-/// Los demás procesos solo se conocen por el identificador que da su creación.
-#[unsafe(no_mangle)]
-pub extern "system" fn OpenProcess(_access: u32, _inherit: Bool, id: u32) -> u64 {
-    if id != GetCurrentProcessId() {
-        fail(error::INVALID_PARAMETER);
-        return 0;
-    }
-    let mut handle = INVALID_HANDLE;
-    // SAFETY: el puntero es válido durante la llamada.
-    let status = unsafe {
-        NtDuplicateObject(
-            CURRENT_PROCESS,
-            CURRENT_PROCESS,
-            CURRENT_PROCESS,
-            &mut handle,
-            0,
-            0,
-            2,
-        )
-    };
-    if check(status) == FALSE { 0 } else { handle }
 }
 
 #[unsafe(no_mangle)]

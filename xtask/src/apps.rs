@@ -109,7 +109,10 @@ fn watch(vm: &Vm, app: &App) -> Result {
         if app.expected == SCREEN {
             let started = app.commands.last().is_some_and(|last| log.contains(last))
                 && (log.contains("Instalada en") || !log.contains("bajando"));
-            if !done && started {
+            if !started {
+                // La descarga acaba de empezar: aún no cuenta.
+                drawing_since = None;
+            } else if !done {
                 let since = *drawing_since.get_or_insert_with(Instant::now);
                 if since.elapsed() > DRAWING_TIME {
                     return Ok(());

@@ -13,16 +13,15 @@ use crate::pipe::{self, Access, Completion};
 use crate::port::{Link, Port};
 use crate::process::{self, Apc, Creation, Process, UserThread};
 use crate::wait::{self, Event, Mutant, Semaphore};
-use crate::{exception, power, scheduler, terminal, time};
+use crate::{exception, information, power, scheduler, terminal, time};
 use alloc::string::String;
 use alloc::sync::Arc;
 use alloc::vec::Vec;
 use comun::nt::{
-    self, AfdPollInfo, CURRENT_PROCESS, CURRENT_THREAD, CompletionPacket, Context,
+    self, AfdPollInfo, CURRENT_PROCESS, CURRENT_THREAD, ClientId, CompletionPacket, Context,
     DeviceInformation, Endpoint, ExceptionRecord, FileBasicInformation, FileDirectoryInformation,
-    FileRenameInformation, FileStandardInformation, IoStatus, NewProcess, ObjectAttributes,
-    ProcessBasicInformation, Status, ThreadBasicInformation, UnicodeString, VolumeSizeInformation,
-    file, memory, network, syscall,
+    FileRenameInformation, FileStandardInformation, IoStatus, NewProcess, ObjectAttributes, Status,
+    ThreadBasicInformation, UnicodeString, VolumeSizeInformation, file, memory, network, syscall,
 };
 use core::net::{Ipv4Addr, SocketAddrV4};
 
@@ -144,6 +143,9 @@ impl Call<'_> {
             syscall::REMOVE_IO_COMPLETION => self.take_from_port(),
             syscall::WINDOW_CONTROL => self.window_control(),
             syscall::SHUTDOWN_SYSTEM => power::shut_down(self.arg(0)? as u32),
+            syscall::QUERY_SYSTEM_INFORMATION => self.query_system(),
+            syscall::OPEN_PROCESS => self.open_process(),
+            syscall::READ_VIRTUAL_MEMORY => self.read_memory(),
             _ => Err(Status::INVALID_SYSTEM_SERVICE),
         }
     }
@@ -338,6 +340,7 @@ impl Call<'_> {
         {
             let mut data = alloc::vec![0; length as usize];
             self.process.space.lock().read(buffer, &mut data)?;
+            self.process.io.add_write(length as u64);
             return pipe.start_write(self.completion(Some(&pipe.link))?, data);
         }
         let requested = self.offset()?;
@@ -363,6 +366,7 @@ impl Call<'_> {
             }
             done += chunk.len() as u64;
         }
+        self.process.io.add_write(done);
         let link = match &object {
             Object::File(opened) => Some(&opened.link),
             _ => None,
@@ -393,6 +397,7 @@ impl Call<'_> {
                     return Err(Status::END_OF_FILE);
                 }
                 self.process.space.lock().write(buffer, &data)?;
+                self.process.io.add_read(data.len() as u64);
                 return self.complete_io(None, io_status, data.len() as u64);
             }
             _ => return Err(Status::OBJECT_TYPE_MISMATCH),
@@ -419,6 +424,7 @@ impl Call<'_> {
             return Err(Status::END_OF_FILE);
         }
         *position = start + done;
+        self.process.io.add_read(done);
         self.complete_io(Some(&opened.link), io_status, done)
     }
 
@@ -806,12 +812,71 @@ impl Call<'_> {
 
     // NtQueryVirtualMemory(proceso, dirección, clase, datos, tamaño, *escrito)
     fn query_memory(&self) -> Result<Status> {
-        self.check_process(0)?;
+        let process = self.process_arg(0)?;
         if self.arg(2)? as u32 != 0 {
             return Err(Status::INVALID_INFO_CLASS);
         }
-        let information = self.process.space.lock().query(self.arg(1)?)?;
+        let information = process.space.lock().query(self.arg(1)?)?;
         self.describe(information)
+    }
+
+    // NtReadVirtualMemory(proceso, dirección, *copia, tamaño, *leído)
+    fn read_memory(&self) -> Result<Status> {
+        let process = self.process_arg(0)?;
+        let (from, to, size) = (self.arg(1)?, self.arg(2)?, self.arg(3)?);
+        let mut done = 0;
+        let mut status = Status::SUCCESS;
+        while done < size {
+            let mut chunk = alloc::vec![0; CHUNK.min((size - done) as usize)];
+            // Uno después de otro: los dos cerrojos nunca se tienen a la vez.
+            let source = from.checked_add(done).ok_or(Status::ACCESS_VIOLATION)?;
+            let read = process.space.lock().read(source, &mut chunk);
+            if read.is_err() {
+                status = Status::PARTIAL_COPY;
+                break;
+            }
+            self.process.space.lock().write(to + done, &chunk)?;
+            done += chunk.len() as u64;
+        }
+        self.write_optional(self.arg(4)?, done)?;
+        Ok(status)
+    }
+
+    // NtOpenProcess(*proceso, acceso, *atributos, *quién). Aquí nadie tiene menos
+    // permisos que otro.
+    fn open_process(&self) -> Result<Status> {
+        let attributes = match self.arg(2)? {
+            0 => 0,
+            address => self.read::<ObjectAttributes>(address)?.attributes,
+        };
+        let who: ClientId = self.read(self.arg(3)?)?;
+        if who.process == nt::SYSTEM_PROCESS {
+            return Err(Status::ACCESS_DENIED);
+        }
+        let process = process::find(who.process).ok_or(Status::INVALID_CID)?;
+        self.insert(self.arg(0)?, Object::Process(process), attributes)?;
+        Ok(Status::SUCCESS)
+    }
+
+    // NtQuerySystemInformation(clase, datos, tamaño, *escrito)
+    fn query_system(&self) -> Result<Status> {
+        let answer = information::system(self.arg(0)? as u32, self.arg(1)?)?;
+        self.give(1, &answer)
+    }
+
+    /// Escribe una respuesta de cualquier tamaño en los argumentos (…, datos, tamaño,
+    /// *escrito), que empiezan en `first`. Si no cabe, dice cuánto ocupa.
+    fn give(&self, first: u64, answer: &[u8]) -> Result<Status> {
+        let fits = self.arg(first + 1)? as u32 as usize >= answer.len();
+        if fits {
+            let target = self.arg(first)?;
+            self.process.space.lock().write(target, answer)?;
+        }
+        self.write_optional(self.arg(first + 2)?, answer.len() as u32)?;
+        match fits {
+            true => Ok(Status::SUCCESS),
+            false => Err(Status::INFO_LENGTH_MISMATCH),
+        }
     }
 
     /// Escribe el resultado de las consultas de argumentos (…, datos, tamaño,
@@ -881,9 +946,12 @@ impl Call<'_> {
 
     // NtQueryInformationThread(hilo, clase, datos, tamaño, *escrito)
     fn query_thread(&self) -> Result<Status> {
+        const TIMES: u32 = 1;
         let thread = self.thread_arg(0)?;
-        if self.arg(1)? as u32 != 0 {
-            return Err(Status::INVALID_INFO_CLASS);
+        match self.arg(1)? as u32 {
+            0 => {}
+            TIMES => return self.describe(thread.usage.times()),
+            _ => return Err(Status::INVALID_INFO_CLASS),
         }
         self.describe(ThreadBasicInformation {
             exit_status: thread.exit_status().0 as u64,
@@ -898,22 +966,14 @@ impl Call<'_> {
     // NtQueryInformationProcess: los mismos argumentos.
     fn query_process(&self) -> Result<Status> {
         let process = self.process_arg(0)?;
-        if self.arg(1)? as u32 != 0 {
-            return Err(Status::INVALID_INFO_CLASS);
+        let class = self.arg(1)? as u32;
+        let mut answer = information::process(&process, class, self.arg(2)?)?;
+        // `VM_COUNTERS` es lo mismo sin el último campo.
+        let length = self.arg(3)? as u32 as usize;
+        if class == nt::process::MEMORY && length == answer.len() - 8 {
+            answer.truncate(length);
         }
-        // Mientras le queden hilos no ha terminado del todo.
-        let status = match process.has_ended() {
-            true => process.exit_status(),
-            false => nt::STILL_ACTIVE,
-        };
-        self.describe(ProcessBasicInformation {
-            exit_status: status.0 as u64,
-            peb: process.peb,
-            affinity: 1,
-            base_priority: 8,
-            process_id: process.id,
-            parent_id: process.parent(),
-        })
+        self.give(2, &answer)
     }
 
     /// Tic en el que vence un plazo, como el de `NtDelayExecution`.

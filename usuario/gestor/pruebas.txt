@@ -32,7 +32,8 @@ just | --version | just 1.
 difftastic | C:\Apps\difftastic\gestor.txt C:\Apps\difftastic\gestor.txt | No changes
 rage | --version | rage 0.
 typst | fonts | New Computer Modern
-procs | | gestor.exe
+# No se enseña a sí misma ni a quien la abre: hace falta otro programa en marcha.
+procs | gestor instalar procs coreutils brush ;; orden C:\Apps\brush\brush.exe -c "sleep 20 & procs" | coreutils.exe
 edit | C:\Apps\edit\gestor.txt | pantalla
 kibi | C:\Apps\kibi\gestor.txt | pantalla
 nushell | -n -c "40 + 2" | 42
