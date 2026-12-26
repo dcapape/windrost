@@ -34,6 +34,13 @@ pub struct Class {
     pub menu: u64,
 }
 
+impl Class {
+    /// Su función espera los textos de las funciones acabadas en `A`.
+    pub fn is_narrow(&self) -> bool {
+        self.narrow && !crate::narrow::is_ours(self.procedure.load(Relaxed))
+    }
+}
+
 struct Classes {
     list: Vec<Arc<Class>>,
     next: u16,

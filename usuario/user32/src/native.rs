@@ -90,6 +90,22 @@ unsafe extern "system" {
     pub fn RestoreDC(context: u64, saved: i32) -> i32;
     pub fn IntersectClipRect(context: u64, left: i32, top: i32, right: i32, bottom: i32) -> i32;
     pub fn GetClipBox(context: u64, area: *mut Rect) -> i32;
+    pub fn CreateFontW(
+        height: i32,
+        width: i32,
+        escapement: i32,
+        orientation: i32,
+        weight: i32,
+        italic: u32,
+        underline: u32,
+        strike_out: u32,
+        charset: u32,
+        out_precision: u32,
+        clip_precision: u32,
+        quality: u32,
+        pitch: u32,
+        name: *const u16,
+    ) -> u64;
 }
 
 pub const SRCCOPY: u32 = 0x00CC_0020;
@@ -126,11 +142,13 @@ pub mod ws {
     pub const MINIMIZE_BOX: u32 = 0x0002_0000;
     pub const MAXIMIZE_BOX: u32 = 0x0001_0000;
     pub const TAB_STOP: u32 = 0x0001_0000;
+    pub const GROUP: u32 = 0x0002_0000;
 
     pub const EX_DIALOG_FRAME: u32 = 0x0001;
     pub const EX_NO_PARENT_NOTIFY: u32 = 0x0004;
     pub const EX_WINDOW_EDGE: u32 = 0x0100;
     pub const EX_CLIENT_EDGE: u32 = 0x0200;
+    pub const EX_CONTROL_PARENT: u32 = 0x0001_0000;
     pub const EX_STATIC_EDGE: u32 = 0x0002_0000;
 }
 
@@ -157,8 +175,12 @@ pub mod wm {
     pub const SET_CURSOR: u32 = 0x0020;
     pub const MOUSE_ACTIVATE: u32 = 0x0021;
     pub const GET_MIN_MAX_INFO: u32 = 0x0024;
+    pub const KEY_TO_ITEM: u32 = 0x002E;
+    pub const CHAR_TO_ITEM: u32 = 0x002F;
     pub const SET_FONT: u32 = 0x0030;
     pub const GET_FONT: u32 = 0x0031;
+    pub const QUERY_DRAG_ICON: u32 = 0x0037;
+    pub const COMPARE_ITEM: u32 = 0x0039;
     pub const POS_CHANGING: u32 = 0x0046;
     pub const POS_CHANGED: u32 = 0x0047;
     pub const CONTEXT_MENU: u32 = 0x007B;
@@ -190,8 +212,10 @@ pub mod wm {
     pub const VERTICAL_SCROLL: u32 = 0x0115;
     pub const INIT_MENU: u32 = 0x0116;
     pub const INIT_MENU_POPUP: u32 = 0x0117;
+    pub const ENTER_IDLE: u32 = 0x0121;
     pub const CONTROL_COLOR_FIRST: u32 = 0x0132;
     pub const CONTROL_COLOR_BUTTON: u32 = 0x0135;
+    pub const CONTROL_COLOR_DIALOG: u32 = 0x0136;
     pub const CONTROL_COLOR_SCROLL_BAR: u32 = 0x0137;
     pub const CONTROL_COLOR_STATIC: u32 = 0x0138;
     pub const MOUSE_MOVE: u32 = 0x0200;
@@ -214,6 +238,11 @@ pub mod wm {
 
 /// Teclas que atienden los controles.
 pub mod key {
+    pub const TAB: u64 = 0x09;
+    pub const RETURN: u64 = 0x0D;
+    pub const SHIFT: u64 = 0x10;
+    pub const CONTROL: u64 = 0x11;
+    pub const ESCAPE: u64 = 0x1B;
     pub const PAGE_UP: u64 = 0x21;
     pub const PAGE_DOWN: u64 = 0x22;
     pub const END: u64 = 0x23;

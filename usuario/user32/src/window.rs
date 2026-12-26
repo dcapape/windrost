@@ -1,7 +1,9 @@
 //! Ventanas del proceso: crearlas, colocarlas, preguntar por ellas y destruirlas.
 
 use crate::class::{self, Class};
-use crate::message::{call, send};
+use crate::dialog::Dialog;
+use crate::message::{SendMessageA, SendMessageW, call, send};
+use crate::narrow;
 use crate::native::*;
 use crate::scroll::Bar;
 use crate::text::{self, is_number, units, wide};
@@ -44,6 +46,7 @@ pub struct Window {
     pub layer: Option<(u32, u8, u32)>,
     /// Barras de desplazamiento: horizontal, vertical y la del control `ScrollBar`.
     pub bars: [Bar; 3],
+    pub dialog: Option<Dialog>,
     /// Control con el borde fino de los cuadros de texto y las listas.
     pub flat: bool,
     /// El ratón está encima. Solo se mira en los de borde fino.
@@ -246,7 +249,7 @@ pub unsafe extern "system" fn CreateWindowExW(
         window,
         Window {
             procedure: class.procedure.load(Relaxed),
-            narrow: class.narrow,
+            narrow: class.is_narrow(),
             thread: thread_id(),
             instance,
             id: menu,
@@ -266,6 +269,7 @@ pub unsafe extern "system" fn CreateWindowExW(
             system_menu: 0,
             layer: None,
             bars: [Bar::default(); 3],
+            dialog: None,
             flat: false,
             hot: false,
             tracking: false,
@@ -283,7 +287,7 @@ pub unsafe extern "system" fn CreateWindowExW(
     let ended = |text: &[u16]| -> Vec<u16> { text.iter().copied().chain([0]).collect() };
     let wide_names = (ended(title), ended(&class.name));
     let narrow_names = class
-        .narrow
+        .is_narrow()
         .then(|| (narrow_text(title), narrow_text(&class.name)));
     let (name, class_name) = match &narrow_names {
         Some((title, class)) => (title.as_ptr() as u64, class.as_ptr() as u64),
@@ -1484,7 +1488,7 @@ fn set_long(window: u64, index: i32, new: u64, size: usize, narrow: bool) -> u64
         }
         _ => with(window, |window| match index {
             PROCEDURE => {
-                window.narrow = narrow;
+                window.narrow = narrow && !narrow::is_ours(new);
                 core::mem::replace(&mut window.procedure, new)
             }
             INSTANCE => core::mem::replace(&mut window.instance, new),
@@ -1547,26 +1551,32 @@ pub unsafe extern "system" fn CallWindowProcA(
     wparam: u64,
     lparam: u64,
 ) -> u64 {
-    unsafe { CallWindowProcW(procedure, window, message, wparam, lparam) }
+    let Some(target) = procedure else {
+        return 0;
+    };
+    let go = |message, wparam, lparam| call(target, window, message, wparam, lparam);
+    match narrow::is_ours(target as usize as u64) {
+        true => narrow::to_wide(window, message, wparam, lparam, &go),
+        false => go(message, wparam, lparam),
+    }
 }
 
 // Títulos.
 
 /// La ventana es de este proceso y espera textos de las funciones acabadas en `W`.
-fn is_wide(window: u64) -> Option<bool> {
+pub fn is_wide(window: u64) -> Option<bool> {
     windows().get(&window).map(|window| !window.narrow)
 }
 
 #[unsafe(no_mangle)]
 pub unsafe extern "system" fn SetWindowTextW(window: u64, title: *const u16) -> Bool {
-    if is_wide(window) == Some(true) {
-        let empty = [0u16];
-        let title = if title.is_null() {
-            empty.as_ptr()
-        } else {
-            title
-        };
-        return (send(window, wm::SET_TEXT, 0, title as u64) != 0) as Bool;
+    let empty = [0u16];
+    let title = match title.is_null() {
+        true => empty.as_ptr(),
+        false => title,
+    };
+    if is_wide(window).is_some() {
+        return (SendMessageW(window, wm::SET_TEXT, 0, title as u64) != 0) as Bool;
     }
     let done = set_title(window, unsafe { units(title) });
     frame::refresh(window);
@@ -1575,13 +1585,12 @@ pub unsafe extern "system" fn SetWindowTextW(window: u64, title: *const u16) -> 
 
 #[unsafe(no_mangle)]
 pub unsafe extern "system" fn SetWindowTextA(window: u64, title: *const u8) -> Bool {
-    if is_wide(window) == Some(false) {
-        let title = if title.is_null() {
-            c"".as_ptr().cast()
-        } else {
-            title
-        };
-        return (send(window, wm::SET_TEXT, 0, title as u64) != 0) as Bool;
+    let title = match title.is_null() {
+        true => c"".as_ptr().cast(),
+        false => title,
+    };
+    if is_wide(window).is_some() {
+        return (SendMessageA(window, wm::SET_TEXT, 0, title as u64) != 0) as Bool;
     }
     let title = unsafe { wide(title) };
     unsafe { SetWindowTextW(window, title.as_ptr()) }
@@ -1589,8 +1598,8 @@ pub unsafe extern "system" fn SetWindowTextA(window: u64, title: *const u8) -> B
 
 #[unsafe(no_mangle)]
 pub unsafe extern "system" fn GetWindowTextW(window: u64, target: *mut u16, size: i32) -> i32 {
-    if is_wide(window) == Some(true) && size > 0 {
-        return send(window, wm::GET_TEXT, size as u64, target as u64) as i32;
+    if is_wide(window).is_some() && size > 0 {
+        return SendMessageW(window, wm::GET_TEXT, size as u64, target as u64) as i32;
     }
     let title = kernel_text(window, false).unwrap_or_default();
     unsafe { text::give(&title, target, size) }
@@ -1598,6 +1607,9 @@ pub unsafe extern "system" fn GetWindowTextW(window: u64, target: *mut u16, size
 
 #[unsafe(no_mangle)]
 pub unsafe extern "system" fn GetWindowTextA(window: u64, target: *mut u8, size: i32) -> i32 {
+    if is_wide(window).is_some() && size > 0 {
+        return SendMessageA(window, wm::GET_TEXT, size as u64, target as u64) as i32;
+    }
     let title = kernel_text(window, false).unwrap_or_default();
     unsafe { text::give_narrow(&title, target, size) }
 }
@@ -1605,15 +1617,18 @@ pub unsafe extern "system" fn GetWindowTextA(window: u64, target: *mut u8, size:
 #[unsafe(no_mangle)]
 pub extern "system" fn GetWindowTextLengthW(window: u64) -> i32 {
     match is_wide(window) {
-        Some(true) => send(window, wm::GET_TEXT_LENGTH, 0, 0) as i32,
-        _ => kernel_text(window, false).map_or(0, |title| title.len() as i32),
+        Some(_) => SendMessageW(window, wm::GET_TEXT_LENGTH, 0, 0) as i32,
+        None => kernel_text(window, false).map_or(0, |title| title.len() as i32),
     }
 }
 
 #[unsafe(no_mangle)]
 pub extern "system" fn GetWindowTextLengthA(window: u64) -> i32 {
-    // Como mucho: un carácter ocupa hasta tres bytes por unidad.
-    kernel_text(window, false).map_or(0, |title| title.len() as i32 * 3)
+    match is_wide(window) {
+        Some(_) => SendMessageA(window, wm::GET_TEXT_LENGTH, 0, 0) as i32,
+        // Como mucho: un carácter ocupa hasta tres bytes por unidad.
+        None => kernel_text(window, false).map_or(0, |title| title.len() as i32 * 3),
+    }
 }
 
 // Propiedades: datos con nombre que cualquiera cuelga de una ventana.
@@ -1691,7 +1706,7 @@ pub extern "system" fn SendDlgItemMessageW(
     wparam: u64,
     lparam: u64,
 ) -> u64 {
-    send(GetDlgItem(window, id), message, wparam, lparam)
+    SendMessageW(GetDlgItem(window, id), message, wparam, lparam)
 }
 
 // Transparencia.
