@@ -10,6 +10,7 @@ use programas::say;
 #[link(name = "kernel32")]
 unsafe extern "system" {
     fn ExitProcess(code: u32) -> !;
+    fn GetCurrentProcessId() -> u32;
 }
 
 #[repr(C)]
@@ -65,6 +66,15 @@ unsafe extern "system" {
     ) -> i32;
     fn shutdown(socket: u64, how: i32) -> i32;
     fn closesocket(socket: u64) -> i32;
+    fn WSADuplicateSocketW(socket: u64, process: u32, information: *mut [u32; 157]) -> i32;
+    fn WSASocketW(
+        family: i32,
+        kind: i32,
+        protocol: i32,
+        information: *const [u32; 157],
+        group: u32,
+        flags: u32,
+    ) -> u64;
 }
 
 /// Principio de `IP_ADAPTER_ADDRESSES_LH`, con lo que se mira aquí.
@@ -170,10 +180,12 @@ unsafe fn exchange(server: &Address) {
     }
 }
 
+const NON_BLOCKING: u32 = 0x8004_667E;
+const WOULD_BLOCK: i32 = 10035;
+const IN_USE: i32 = 10048;
+
 /// Conexión sin espera: `connect` vuelve en el acto y `select` avisa.
 unsafe fn without_waiting(server: &Address) {
-    const NON_BLOCKING: u32 = 0x8004_667E;
-    const WOULD_BLOCK: i32 = 10035;
     unsafe {
         let stream = socket(INET, STREAM, 6);
         let done = ioctlsocket(stream, NON_BLOCKING as i32, &mut 1);
@@ -194,7 +206,6 @@ unsafe fn without_waiting(server: &Address) {
 
 unsafe fn failures() {
     const REFUSED: i32 = 10061;
-    const IN_USE: i32 = 10048;
     const NOT_FOUND: i32 = 11001;
     unsafe {
         let stream = socket(INET, STREAM, 0);
@@ -218,6 +229,35 @@ unsafe fn failures() {
         let name = c"no-existe.invalid".as_ptr().cast();
         let code = getaddrinfo(name, ptr::null(), ptr::null(), &mut list);
         check("nombre inexistente", code == NOT_FOUND);
+    }
+}
+
+/// Dos identificadores para el mismo socket, como hace `try_clone` en Rust.
+unsafe fn duplicates() {
+    /// `FROM_PROTOCOL_INFO`: lo que diga la información.
+    const KNOWN: i32 = -1;
+    unsafe {
+        let (one, other) = (socket(INET, DATAGRAM, 0), socket(INET, DATAGRAM, 0));
+        let own = address([0; 4], 50_124);
+        check("puerto del original", bind(one, &own, SIZE) == 0);
+        let mut information = [0; 157];
+        let done = WSADuplicateSocketW(one, GetCurrentProcessId(), &mut information);
+        check("prepara el duplicado", done == 0);
+        let two = WSASocketW(KNOWN, KNOWN, KNOWN, &information, 0, 0);
+        check("recoge el duplicado", two != u64::MAX && two != one);
+        let again = WSASocketW(KNOWN, KNOWN, KNOWN, &information, 0, 0);
+        check("solo se recoge una vez", again == u64::MAX);
+        let done = ioctlsocket(one, NON_BLOCKING as i32, &mut 1);
+        check("original sin espera", done == 0);
+        let empty = recv(two, [0; 8].as_mut_ptr(), 8, 0) < 0;
+        let shared = empty && WSAGetLastError() == WOULD_BLOCK;
+        check("el duplicado tampoco espera", shared);
+        closesocket(one);
+        let used = bind(other, &own, SIZE) != 0 && WSAGetLastError() == IN_USE;
+        check("sigue abierto sin el original", used);
+        closesocket(two);
+        check("se cierra con el último", bind(other, &own, SIZE) == 0);
+        closesocket(other);
     }
 }
 
@@ -276,6 +316,7 @@ extern "system" fn inicio() -> ! {
         exchange(&server);
         without_waiting(&server);
         failures();
+        duplicates();
         adapters();
         say!("[ok] red");
         ExitProcess(0)
