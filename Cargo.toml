@@ -18,6 +18,7 @@ members = [
     "usuario/msvcrt",
     "usuario/ntdll",
     "usuario/oleaut32",
+    "usuario/ordenes",
     "usuario/scp",
     "usuario/secur32",
     "usuario/shell32",

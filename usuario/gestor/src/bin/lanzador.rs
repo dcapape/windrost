@@ -1,6 +1,7 @@
 //! `lanzador.exe`: el gestor pone en `C:\Apps\bin` una copia por cada orden, con el
 //! nombre de la orden, para que se encuentre desde cualquier sitio. Al final de la
-//! copia va el programa que abre y, si hace falta, su primer argumento (`ls`).
+//! copia va el programa que abre y, si hace falta, su primer argumento (`ls`). En
+//! `C:\Windows\System32` hay otras, con los nombres que tienen en Windows algunas órdenes.
 
 #![no_std]
 #![no_main]

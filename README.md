@@ -84,6 +84,33 @@ aviso**: lo que no se haya guardado en ellos se pierde.
 Los programas pueden pedirlo con `ExitWindowsEx`. El núcleo sigue lo que dicen las tablas
 ACPI del equipo; solo se ha probado en VirtualBox, con BIOS y con UEFI.
 
+## Órdenes con su nombre de Windows
+
+Vienen con mi-os, sin instalar nada, y las encuentra cualquier programa desde cualquier
+carpeta. Admiten las opciones de Windows más usadas y terminan con sus mismos códigos:
+
+| Orden | Qué hace |
+|---|---|
+| `cls`, `clear`, `limpiar` | borra la pantalla |
+| `dir` | lista una carpeta: `/b`, `/s`, `/w`, `/a`, `/o`… |
+| `copy`, `move`, `ren` (o `rename`) | copia, mueve y cambia de nombre; `/y` no pregunta |
+| `del` (o `erase`) | borra archivos: `/s`, `/q`, `/f`, `/p` |
+| `md`, `rd` | crea y borra carpetas; `rd /s /q` borra lo que tengan |
+| `type`, `where`, `ver` | enseña un archivo, busca un programa y dice la versión |
+| `tasklist`, `taskkill` | lista y cierra procesos: `/fo`, `/fi`, `/im`, `/pid`, `/t` |
+| `winget` | el gestor de aplicaciones: `install`, `uninstall`, `upgrade`, `list`, `search` |
+| `notepad`, `taskmgr` | abren `edit` y `bottom`, si se han instalado con el gestor |
+
+Dentro de brush hay que tener en cuenta que:
+
+- La barra `\` se escribe doble o entre comillas; también vale `/`: `dir C:/Windows`.
+- `type` es una orden suya, que dice qué es otra orden. Para ver un archivo, `cat`.
+- `dir` es la de Windows, no la de coreutils.
+
+No está `cmd.exe`: los programas que lo usan para lanzar órdenes (`cmd /c dir`) aún no
+pueden, ni se ejecutan los `.bat`. Tampoco hay `ipconfig`, `ping`, `findstr` ni `xcopy`.
+`sort`, `find` o `mkdir` son las de Unix, y vienen con coreutils y findutils.
+
 ## Qué programas funcionan
 
 Los `.exe` de 64 bits cuyas funciones estén en las DLL de mi-os: `ntdll.dll`,
@@ -185,7 +212,7 @@ Google solo publica el código: el gestor lo saca de Electron, que lo lleva ya c
 las instala en `C:\Apps`:
 
 ```
-gestor lista [texto]        apps del catálogo
+gestor lista [texto]        apps del catálogo, y si están instaladas
 gestor info <app>           origen, licencia y última versión
 gestor instalar <app>...    la última versión; con app@versión, esa
 gestor ejecutar <app> ...   la ejecuta, y la instala antes si hace falta
@@ -204,6 +231,8 @@ cargo xtask gestor instalar coreutils brush
 cargo xtask run
 ```
 
+- Una app del catálogo no se puede abrir hasta instalarla: antes, brush contesta
+  «command not found».
 - Las apps instaladas se llaman por el nombre de su programa (`rg`, `bat`…). El gestor
   pone uno pequeño por cada orden en `C:\Apps\bin`, que está en el `PATH`; a las
   instaladas antes de que existiera, se las pone `gestor instalar <app>`.
@@ -312,7 +341,7 @@ Sin las herramientas de C++ de Visual Studio, Rust necesita el entorno GNU:
   `user32.dll` (ventanas), `gdi32.dll` y `msimg32.dll` (dibujo), `version.dll` (la versión
   de un archivo), `imm32.dll`, `dwmapi.dll` y `uxtheme.dll` (dicen que no hay), `winmm.dll`
   (avisos periódicos) y `gestor.exe`, con el `lanzador.exe` que usa para
-  las órdenes. `scp/` compila el de `puressh`, y `shutdown/` es también `halt`, `poweroff` y
+  las órdenes. `ordenes/` tiene las de Windows, como `dir`. `scp/` compila el de `puressh`, y `shutdown/` es también `halt`, `poweroff` y
   `reboot`.
   - `kernel32/src/registry/`: el registro, del que el núcleo no sabe nada.
 - `programas/` y `ejemplos/`: programas de prueba; los segundos, enlazados como
