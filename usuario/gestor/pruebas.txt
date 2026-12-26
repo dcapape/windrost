@@ -2,8 +2,9 @@
 #
 # identificador | órdenes, separadas por « ;; » | texto que debe dar la última
 #
-# Las órdenes son los argumentos de la app. Con «pantalla» en vez de texto, la app
-# se deja abierta y se guarda una captura, que hay que mirar.
+# Las órdenes son los argumentos de la app, o del gestor si empiezan por «gestor».
+# Con «pantalla» en vez de texto, la app se deja abierta y se guarda una captura, que
+# hay que mirar.
 
 coreutils | ls C:\Windows | System32
 ripgrep | -n licencia C:\Apps\ripgrep | licencia=Unlicense OR MIT
@@ -34,7 +35,7 @@ procs | | gestor.exe
 edit | C:\Apps\edit\gestor.txt | pantalla
 kibi | C:\Apps\kibi\gestor.txt | pantalla
 nushell | -n -c "40 + 2" | 42
-brush | -c "echo $((40 + 2))" | 42
+brush | gestor instalar coreutils ripgrep ;; -c "ls C:/Windows | rg System | tr a-z A-Z" | SYSTEM32
 yazi | C:\ | pantalla
 bottom | | pantalla
 helix | C:\Apps\helix\gestor.txt | pantalla

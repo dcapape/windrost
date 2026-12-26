@@ -60,6 +60,7 @@ unsafe extern "system" {
     fn WaitForSingleObject(object: u64, timeout: u32) -> u32;
     fn GetExitCodeProcess(process: u64, code: *mut u32) -> i32;
     fn ExitProcess(code: u32) -> !;
+    fn GetModuleFileNameW(module: u64, name: *mut u16, size: u32) -> u32;
 }
 
 /// `WIN32_FIND_DATAW`.
@@ -74,11 +75,15 @@ struct Found {
     short_name: [u16; 14],
 }
 
-/// `STARTUPINFOW`, sin nada que pedir.
+/// `STARTUPINFOW`.
 #[repr(C)]
 struct Startup {
     size: u32,
-    rest: [u64; 12],
+    unused: [u32; 14],
+    flags: u32,
+    more: [u64; 2],
+    /// Entrada, salida y errores.
+    handles: [u64; 3],
 }
 
 /// `PROCESS_INFORMATION`.
@@ -156,6 +161,33 @@ pub fn command_line() -> String {
         let length = (0..).take_while(|&index| *text.add(index) != 0).count();
         String::from_utf16_lossy(core::slice::from_raw_parts(text, length))
     }
+}
+
+/// Separa la primera palabra, que puede ir entre comillas, del resto.
+pub fn split_word(line: &str) -> (&str, &str) {
+    let line = line.trim_start();
+    let (word, rest) = match line.strip_prefix('"') {
+        Some(quoted) => quoted.split_once('"').unwrap_or((quoted, "")),
+        None => line.split_once([' ', '\t']).unwrap_or((line, "")),
+    };
+    (word, rest.trim_start())
+}
+
+/// Ruta de este ejecutable.
+pub fn own_path() -> String {
+    let mut path = [0; 1024];
+    // SAFETY: el puntero es válido durante la llamada.
+    let length = unsafe { GetModuleFileNameW(0, path.as_mut_ptr(), 1024) } as usize;
+    String::from_utf16_lossy(&path[..length])
+}
+
+/// Un archivo que acompaña a este ejecutable, en su carpeta o en la del sistema.
+pub fn find_beside(name: &str) -> Option<String> {
+    let own = own_path();
+    let (folder, _) = own.rsplit_once('\\')?;
+    let system = variable("SystemRoot").unwrap_or_default() + "\\System32";
+    let paths = [folder, &system].map(|folder| alloc::format!("{folder}\\{name}"));
+    paths.into_iter().find(|path| exists(path))
 }
 
 pub fn variable(name: &str) -> Option<String> {
@@ -317,6 +349,12 @@ fn list(folder: &str) -> Vec<(String, bool)> {
     names
 }
 
+/// Nombres de los archivos de una carpeta.
+pub fn files(folder: &str) -> Vec<String> {
+    let files = list(folder).into_iter().filter(|(_, is_folder)| !is_folder);
+    files.map(|(name, _)| name).collect()
+}
+
 /// Borra una carpeta con todo lo que tenga.
 pub fn delete_folder(path: &str) -> Result {
     for (name, is_folder) in list(path) {
@@ -372,9 +410,15 @@ pub fn has_symbol(module: u64, symbol: &Symbol) -> bool {
 
 /// Ejecuta un programa en esta misma consola y devuelve su código de salida.
 pub fn run(program: &str, arguments: &str) -> Result<u32> {
+    const USE_HANDLES: u32 = 0x100;
+    // SAFETY: no tiene requisitos.
+    let handles = [-10_i32, -11, -12].map(|which| unsafe { GetStdHandle(which as u32) });
     let startup = Startup {
         size: size_of::<Startup>() as u32,
-        rest: [0; 12],
+        unused: [0; 14],
+        flags: USE_HANDLES,
+        more: [0; 2],
+        handles,
     };
     let mut command = wide(alloc::format!("\"{program}\" {arguments}").trim_end());
     let mut started = Started::default();

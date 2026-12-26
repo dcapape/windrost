@@ -39,9 +39,13 @@ fn apps() -> Result<Vec<App>> {
             let (commands, expected) = rest.rsplit_once('|').ok_or("faltan campos")?;
             let id = id.trim().to_owned();
             let commands = commands.split(" ;; ").map(|arguments| {
-                format!(r"C:\gestor.exe ejecutar {id} {}", arguments.trim())
-                    .trim_end()
-                    .to_owned()
+                let arguments = arguments.trim();
+                match arguments.strip_prefix("gestor ") {
+                    Some(order) => format!(r"C:\gestor.exe {order}"),
+                    None => format!(r"C:\gestor.exe ejecutar {id} {arguments}")
+                        .trim_end()
+                        .to_owned(),
+                }
             });
             Ok(App {
                 commands: commands.collect(),

@@ -39,7 +39,7 @@ const PACKAGES: [&str; 13] = [
 /// Programas corrientes de Rust, enlazados como en cualquier Windows.
 const EXAMPLES: &str = "ejemplos";
 /// Nombre y carpeta de destino, dentro de `C:\\`.
-const PROGRAMS: [(&str, &str); 28] = [
+const PROGRAMS: [(&str, &str); 29] = [
     ("ntdll.dll", "Windows\\System32\\"),
     ("kernel32.dll", "Windows\\System32\\"),
     ("msvcrt.dll", "Windows\\System32\\"),
@@ -62,6 +62,7 @@ const PROGRAMS: [(&str, &str); 28] = [
     ("rust.exe", ""),
     ("red.exe", ""),
     ("gestor.exe", ""),
+    ("lanzador.exe", "Windows\\System32\\"),
     ("procesos.exe", ""),
     ("teclado.exe", ""),
     ("dibujo.exe", ""),
@@ -642,7 +643,7 @@ const SCENARIOS: [Scenario<'static>; 16] = [
     Scenario {
         name: "gestor",
         firmware: Firmware::Bios,
-        command_line: r"ejecutar=C:\gestor.exe ejecutar ripgrep -n licencia C:\Apps\ripgrep;C:\gestor.exe novedades;C:\gestor.exe quitar ripgrep",
+        command_line: r"ejecutar=C:\gestor.exe ejecutar ripgrep -n licencia C:\Apps\ripgrep;C:\Apps\bin\rg.exe --files C:\Apps\bin;C:\gestor.exe novedades;C:\gestor.exe quitar ripgrep;C:\Apps\bin\rg.exe",
         disk: true,
         network: true,
         keys: &[],
@@ -650,6 +651,9 @@ const SCENARIOS: [Scenario<'static>; 16] = [
             "Comprobada con su SHA-256",
             // Lo encuentra el propio ripgrep en su carpeta.
             "=Unlicense OR MIT",
+            // La orden que pone el gestor, y que quita con la app.
+            "C:\\Apps\\bin\\rg.exe\r\n",
+            "[no se puede ejecutar: error 0xc0000034]",
             "al día",
             "ripgrep: quitada",
             PROGRAMS_DONE,

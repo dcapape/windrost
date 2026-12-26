@@ -8,6 +8,11 @@ name = "gestor"
 path = "src/main.rs"
 test = false
 
+[[bin]]
+name = "lanzador"
+path = "src/bin/lanzador.rs"
+test = false
+
 [dependencies]
 comun = { path = "../../comun" }
 getrandom.workspace = true

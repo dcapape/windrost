@@ -381,7 +381,7 @@ pub fn wait(process: &Process) -> Status {
 
 const SYSTEM_DLL: &str = r"C:\Windows\System32\ntdll.dll";
 pub const DEFAULT_ENVIRONMENT: &str = "ComSpec=C:\\Windows\\System32\\cmd.exe\0\
-    HOMEDRIVE=C:\0HOMEPATH=\\\0OS=Windows_NT\0PATH=C:\\Windows\\System32;C:\\\0\
+    HOMEDRIVE=C:\0HOMEPATH=\\\0OS=Windows_NT\0PATH=C:\\Windows\\System32;C:\\;C:\\Apps\\bin\0\
     PATHEXT=.COM;.EXE\0PROCESSOR_ARCHITECTURE=AMD64\0SystemDrive=C:\0\
     SystemRoot=C:\\Windows\0TEMP=C:\\Temp\0TMP=C:\\Temp\0USERPROFILE=C:\\\0\
     windir=C:\\Windows\0\0";

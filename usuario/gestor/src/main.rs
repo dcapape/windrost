@@ -9,10 +9,12 @@
 extern crate alloc;
 
 mod catalog;
+mod commands;
 mod http;
 mod json;
 mod net;
 mod pe;
+mod shortcut;
 mod store;
 mod system;
 mod tls;
@@ -26,6 +28,7 @@ use http::Client;
 use json::Json;
 use sha2::{Digest, Sha256};
 use store::Installed;
+use system::split_word;
 
 /// Un texto para quien usa el gestor.
 pub struct Error(String);
@@ -58,16 +61,6 @@ fn reserve(size: usize) -> Result<Vec<u8>> {
     data.try_reserve_exact(size)
         .map_err(|_| "no hay memoria suficiente")?;
     Ok(data)
-}
-
-/// Separa la primera palabra, que puede ir entre comillas, del resto.
-fn split_word(line: &str) -> (&str, &str) {
-    let line = line.trim_start();
-    let (word, rest) = match line.strip_prefix('"') {
-        Some(quoted) => quoted.split_once('"').unwrap_or((quoted, "")),
-        None => line.split_once([' ', '\t']).unwrap_or((line, "")),
-    };
-    (word, rest.trim_start())
 }
 
 #[unsafe(no_mangle)]
@@ -117,6 +110,7 @@ fn run(order: &str, rest: &str) -> Result<u32> {
                 return Err(alloc::format!("{} no está instalada", app.id).into());
             }
             store::remove(&app)?;
+            commands::withdraw(&app)?;
             say!("{}: quitada", app.id);
             Ok(())
         })?,
@@ -284,6 +278,7 @@ fn install(client: &Client, app: &App, version: Option<&str>) -> Result<Installe
         };
         if installed.version == wanted {
             say!("{}: ya está la versión {wanted}", app.id);
+            commands::publish(app, &installed)?;
             return Ok(installed);
         }
     }
@@ -333,6 +328,8 @@ fn put(client: &Client, app: &App, release: &Release) -> Result<Installed> {
     }
     say!("  Instalada en {folder}");
     let installed = store::installed(app).ok_or("la instalación no ha quedado bien")?;
+    commands::withdraw(app)?;
+    commands::publish(app, &installed)?;
     review(app, &system::read(&installed.program)?, false);
     Ok(installed)
 }
