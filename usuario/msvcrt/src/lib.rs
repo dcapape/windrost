@@ -15,6 +15,7 @@ mod cxx;
 mod environment;
 mod errno;
 mod files;
+mod fma;
 mod folders;
 mod format;
 mod jump;

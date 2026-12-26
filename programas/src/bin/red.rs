@@ -1,4 +1,5 @@
-//! Prueba de la red con `ws2_32.dll`: nombres, TCP, UDP y errores.
+//! Prueba de la red con `ws2_32.dll` e `iphlpapi.dll`: nombres, TCP, UDP, errores y
+//! tarjetas de red.
 
 #![no_std]
 #![no_main]
@@ -64,6 +65,53 @@ unsafe extern "system" {
     ) -> i32;
     fn shutdown(socket: u64, how: i32) -> i32;
     fn closesocket(socket: u64) -> i32;
+}
+
+/// Principio de `IP_ADAPTER_ADDRESSES_LH`, con lo que se mira aquí.
+#[repr(C)]
+struct Adapter {
+    length: u32,
+    index: u32,
+    next: *const Adapter,
+    name: *const u8,
+    unicast: *const Unicast,
+    others: [u64; 6],
+    physical_address: [u8; 8],
+    physical_length: u32,
+    flags: u32,
+    mtu: u32,
+    kind: u32,
+    status: u32,
+    index_v6: u32,
+    zones: [u32; 16],
+    prefix: u64,
+    speeds: [u64; 2],
+    wins: u64,
+    gateway: *const Unicast,
+    metrics: [u32; 2],
+    luid: u64,
+}
+
+/// Principio común de las direcciones de una tarjeta y sus puertas de enlace.
+#[repr(C)]
+struct Unicast {
+    length: u32,
+    flags: u32,
+    next: *const Unicast,
+    address: *const Address,
+}
+
+#[link(name = "iphlpapi")]
+unsafe extern "system" {
+    fn GetAdaptersAddresses(
+        family: u32,
+        flags: u32,
+        reserved: u64,
+        target: *mut Adapter,
+        size: *mut u32,
+    ) -> u32;
+    fn ConvertInterfaceLuidToIndex(luid: *const u64, index: *mut u32) -> u32;
+    fn ConvertLengthToIpv4Mask(length: u32, mask: *mut [u8; 4]) -> u32;
 }
 
 const INET: i32 = 2;
@@ -167,9 +215,50 @@ unsafe fn failures() {
         closesocket(two);
 
         let mut list = ptr::null();
-        let name = "no-existe.invalid\0".as_ptr();
+        let name = c"no-existe.invalid".as_ptr().cast();
         let code = getaddrinfo(name, ptr::null(), ptr::null(), &mut list);
         check("nombre inexistente", code == NOT_FOUND);
+    }
+}
+
+/// Tiene que haber una tarjeta con dirección y salida, y la del propio equipo.
+unsafe fn adapters() {
+    const INCLUDE_GATEWAYS: u32 = 0x80;
+    const BUFFER_OVERFLOW: u32 = 111;
+    const LOOPBACK: u32 = 24;
+    const UP: u32 = 1;
+    static mut SPACE: [u64; 8192] = [0; 8192];
+    unsafe {
+        let target = (&raw mut SPACE).cast::<Adapter>();
+        let mut size = 0;
+        let list = |target, size| GetAdaptersAddresses(2, INCLUDE_GATEWAYS, 0, target, size);
+        let small = list(ptr::null_mut(), &mut size) == BUFFER_OVERFLOW;
+        check("dice cuánto ocupan las tarjetas", small && size > 0);
+        size = size_of::<[u64; 8192]>() as u32;
+        check("da las tarjetas", list(target, &mut size) == 0);
+        let (mut loopback, mut outside) = (false, false);
+        let mut next = target.cast_const();
+        while let Some(adapter) = next.as_ref() {
+            next = adapter.next;
+            let mut index = 0;
+            let known = ConvertInterfaceLuidToIndex(&adapter.luid, &mut index) == 0;
+            check("reconoce la tarjeta", known && index == adapter.index);
+            let Some(unicast) = adapter.unicast.as_ref() else {
+                continue;
+            };
+            let address = (*unicast.address).address;
+            loopback |= adapter.kind == LOOPBACK && address == [127, 0, 0, 1];
+            outside |= adapter.kind != LOOPBACK
+                && adapter.status == UP
+                && adapter.physical_length == 6
+                && !adapter.gateway.is_null()
+                && (*(*adapter.gateway).address).address != [0; 4];
+        }
+        check("está la del propio equipo", loopback);
+        check("hay una con salida", outside);
+        let mut mask = [0; 4];
+        let made = ConvertLengthToIpv4Mask(20, &mut mask) == 0;
+        check("máscara de red", made && mask == [255, 255, 240, 0]);
     }
 }
 
@@ -180,13 +269,14 @@ extern "system" fn inicio() -> ! {
         let mut data = [0; 64];
         check("empieza", WSAStartup(0x0202, data.as_mut_ptr()) == 0);
         let mut list = ptr::null();
-        let code = getaddrinfo(HOST.as_ptr(), "80\0".as_ptr(), ptr::null(), &mut list);
+        let code = getaddrinfo(HOST.as_ptr(), c"80".as_ptr().cast(), ptr::null(), &mut list);
         check("resuelve el nombre", code == 0 && !list.is_null());
         let server = *(*list).address;
         freeaddrinfo(list);
         exchange(&server);
         without_waiting(&server);
         failures();
+        adapters();
         say!("[ok] red");
         ExitProcess(0)
     }

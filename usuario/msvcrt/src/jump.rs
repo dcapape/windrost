@@ -47,6 +47,13 @@ pub unsafe extern "C" fn _setjmpex(_buffer: *mut u64, _frame: u64) -> i32 {
     naked_asm!("jmp {}", sym _setjmp)
 }
 
+/// El nombre que le da `vcruntime140.dll`.
+#[unsafe(no_mangle)]
+#[unsafe(naked)]
+pub unsafe extern "C" fn __intrinsic_setjmp(_buffer: *mut u64, _frame: u64) -> i32 {
+    naked_asm!("jmp {}", sym _setjmp)
+}
+
 /// Sin marco guardado: vuelve sin avisar a nadie por el camino.
 #[unsafe(naked)]
 unsafe extern "C" fn restore(_buffer: *const u64, _value: i32) -> ! {

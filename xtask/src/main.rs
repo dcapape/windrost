@@ -21,7 +21,7 @@ type Result<T = ()> = std::result::Result<T, Box<dyn Error + Send + Sync>>;
 
 const WINDOWS: &str = "x86_64-pc-windows-gnu";
 /// Paquetes que se compilan, en orden: cada uno usa los anteriores.
-const PACKAGES: [&str; 13] = [
+const PACKAGES: [&str; 14] = [
     "ntdll",
     "kernel32",
     "msvcrt",
@@ -31,6 +31,7 @@ const PACKAGES: [&str; 13] = [
     "ws2_32",
     "combase",
     "oleaut32",
+    "iphlpapi",
     "secur32",
     "shell32",
     "programas",
@@ -39,7 +40,7 @@ const PACKAGES: [&str; 13] = [
 /// Programas corrientes de Rust, enlazados como en cualquier Windows.
 const EXAMPLES: &str = "ejemplos";
 /// Nombre y carpeta de destino, dentro de `C:\\`.
-const PROGRAMS: [(&str, &str); 29] = [
+const PROGRAMS: [(&str, &str); 30] = [
     ("ntdll.dll", "Windows\\System32\\"),
     ("kernel32.dll", "Windows\\System32\\"),
     ("msvcrt.dll", "Windows\\System32\\"),
@@ -49,6 +50,7 @@ const PROGRAMS: [(&str, &str); 29] = [
     ("user32.dll", "Windows\\System32\\"),
     ("combase.dll", "Windows\\System32\\"),
     ("oleaut32.dll", "Windows\\System32\\"),
+    ("iphlpapi.dll", "Windows\\System32\\"),
     ("secur32.dll", "Windows\\System32\\"),
     ("shell32.dll", "Windows\\System32\\"),
     ("minimo.exe", ""),
@@ -643,7 +645,7 @@ const SCENARIOS: [Scenario<'static>; 16] = [
     Scenario {
         name: "gestor",
         firmware: Firmware::Bios,
-        command_line: r"ejecutar=C:\gestor.exe ejecutar ripgrep -n licencia C:\Apps\ripgrep;C:\Apps\bin\rg.exe --files C:\Apps\bin;C:\gestor.exe novedades;C:\gestor.exe quitar ripgrep;C:\Apps\bin\rg.exe",
+        command_line: r"ejecutar=C:\gestor.exe ejecutar ripgrep -n licencia C:\Apps\ripgrep;C:\Apps\bin\rg.exe --color never --files C:\Apps\bin;C:\gestor.exe novedades;C:\gestor.exe quitar ripgrep;C:\Apps\bin\rg.exe",
         disk: true,
         network: true,
         keys: &[],
@@ -652,7 +654,7 @@ const SCENARIOS: [Scenario<'static>; 16] = [
             // Lo encuentra el propio ripgrep en su carpeta.
             "=Unlicense OR MIT",
             // La orden que pone el gestor, y que quita con la app.
-            "C:\\Apps\\bin\\rg.exe\r\n",
+            "\nC:\\Apps\\bin\\rg.exe\n",
             "[no se puede ejecutar: error 0xc0000034]",
             "al día",
             "ripgrep: quitada",

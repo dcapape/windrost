@@ -4,6 +4,8 @@
 
 #![no_std]
 #![allow(non_snake_case)]
+// Quien llama responde de los punteros, como en cualquier función de Windows.
+#![allow(clippy::missing_safety_doc)]
 
 use core::ptr;
 

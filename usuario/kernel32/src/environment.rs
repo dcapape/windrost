@@ -124,8 +124,7 @@ pub unsafe extern "system" fn SetEnvironmentVariableW(name: *const u16, value: *
         };
         list.sort_by_key(|v| key(v));
     } else if !existed {
-        // Como Windows: lo anota, pero no cuenta como fallo.
-        fail(error::ENVVAR_NOT_FOUND);
+        // Quitar una que no está no es un fallo.
         return TRUE;
     }
     let mut new: Vec<u16> = Vec::new();

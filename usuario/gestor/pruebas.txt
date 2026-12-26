@@ -26,7 +26,7 @@ jaq | -n 40+2 | 42
 xan | headers C:\Apps\xan\gestor.txt | 0
 choose | 0 -i C:\Apps\choose\gestor.txt | licencia=GPL
 fend | 6 feet to cm | 182.88 cm
-hyperfine | -N -r 3 C:\hola.exe | Range
+hyperfine | -N -r 3 C:\hola.exe | Wall Time
 just | --version | just 1.
 difftastic | C:\Apps\difftastic\gestor.txt C:\Apps\difftastic\gestor.txt | No changes
 rage | --version | rage 0.
@@ -41,12 +41,12 @@ bottom | | pantalla
 helix | C:\Apps\helix\gestor.txt | pantalla
 skim | --version | sk
 zoxide | add C:\Windows ;; query Win | C:\Windows
-starship | module directory | C:
+starship | module directory | ~
 zellij | --version | zellij 0.
 boa | --help | Usage
 wasmi | --help | Usage
 turso | :memory: "select 40 + 2" | 42
-xh | --ignore-stdin https://example.com | Example Domain
+xh | --ignore-stdin https://www.rust-lang.org | Rust
 miniserve | --help | Usage
 trippy | --help | Usage
 resvg | --help | USAGE
