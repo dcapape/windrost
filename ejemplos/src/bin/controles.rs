@@ -123,6 +123,8 @@ unsafe extern "system" {
     fn GetParent(window: Handle) -> Handle;
     fn GetFocus() -> Handle;
     fn SetFocus(window: Handle) -> Handle;
+    fn SendMessageA(window: Handle, message: u32, wparam: u64, lparam: u64) -> u64;
+    fn GetListBoxInfo(list: Handle) -> u32;
     fn GetDialogBaseUnits() -> i32;
     fn MapDialogRect(dialog: Handle, area: *mut Rect) -> i32;
     fn CreateDialogIndirectParamW(
@@ -168,6 +170,26 @@ unsafe extern "system" {
     fn GetDlgItemTextA(dialog: Handle, id: i32, text: *mut u8, size: i32) -> i32;
     fn GetDlgItemTextW(dialog: Handle, id: i32, text: *mut u16, size: i32) -> i32;
     fn SendDlgItemMessageA(dialog: Handle, id: i32, message: u32, w: u64, l: u64) -> u64;
+}
+
+#[link(name = "gdi32")]
+unsafe extern "system" {
+    fn CreateFontW(
+        height: i32,
+        width: i32,
+        escapement: i32,
+        orientation: i32,
+        weight: i32,
+        italic: u32,
+        underline: u32,
+        strike_out: u32,
+        charset: u32,
+        out_precision: u32,
+        clip_precision: u32,
+        quality: u32,
+        pitch: u32,
+        name: *const u16,
+    ) -> Handle;
 }
 
 #[link(name = "kernel32")]
@@ -222,7 +244,12 @@ unsafe extern "system" fn listener(window: Handle, message: u32, w: u64, l: u64)
                 );
             }
             COMMAND => println!("    aviso {:#x} de {}", w >> 16 & 0xFFFF, w & 0xFFFF),
-            _ => {}
+            // SAFETY: son los datos que manda Windows.
+            _ => {
+                if let Some(answer) = unsafe { owner_drawn(message, l) } {
+                    return answer;
+                }
+            }
         }
     }
     // SAFETY: son los datos que manda Windows.
@@ -291,6 +318,7 @@ fn main() {
             scroll_bars();
             scroll_control();
             dialogs();
+            lists();
         } else {
             interactive();
         }
@@ -1007,6 +1035,495 @@ unsafe fn dialogs() {
     }
 }
 
+// Listas.
+
+/// Los mensajes de los controles que dibuja el programa.
+unsafe fn owner_drawn(message: u32, l: u64) -> Option<u64> {
+    #[repr(C)]
+    struct Measure {
+        kind: u32,
+        control: u32,
+        item: u32,
+        width: u32,
+        height: u32,
+        data: u64,
+    }
+    #[repr(C)]
+    struct Delete {
+        kind: u32,
+        control: u32,
+        item: u32,
+        window: Handle,
+        data: u64,
+    }
+    #[repr(C)]
+    struct Compare {
+        kind: u32,
+        control: u32,
+        window: Handle,
+        first: u32,
+        first_data: u64,
+        second: u32,
+        second_data: u64,
+        locale: u32,
+    }
+    unsafe {
+        match message {
+            0x2C => {
+                let measure = &mut *(l as *mut Measure);
+                let Measure {
+                    kind,
+                    control,
+                    item,
+                    data,
+                    ..
+                } = *measure;
+                // Con textos, Windows da aquí la dirección del texto.
+                let data = if data < 1000 { data } else { 0 };
+                println!("    medir {kind} {control} {} {data}", item as i32);
+                measure.height = 20 + item % 3 * 5;
+                Some(1)
+            }
+            0x2D => {
+                let delete = &*(l as *const Delete);
+                println!(
+                    "    borrar {} {} {} {}",
+                    delete.kind, delete.control, delete.item, delete.data
+                );
+                Some(1)
+            }
+            0x39 => {
+                let compare = &*(l as *const Compare);
+                let order = compare.first_data.cmp(&compare.second_data);
+                Some(order as i64 as u64)
+            }
+            _ => None,
+        }
+    }
+}
+
+/// Crea un control con la letra de los diálogos.
+unsafe fn create_in(parent: Handle, class: &str, style: u32, area: [i32; 4], id: u64) -> Handle {
+    unsafe {
+        let window = create(class, "", style | CHILD | VISIBLE, area, parent, id);
+        SendMessageW(window, 0x30, font(), 0);
+        window
+    }
+}
+
+/// Segoe UI de 9 puntos, que mide lo mismo en Windows y en mi-os.
+fn font() -> Handle {
+    thread_local! {
+        static FONT: Cell<Handle> = const { Cell::new(0) };
+    }
+    if FONT.get() == 0 {
+        let name = wide("Segoe UI");
+        // SAFETY: el nombre es válido durante la llamada.
+        FONT.set(unsafe { CreateFontW(-12, 0, 0, 0, 400, 0, 0, 0, 1, 0, 0, 0, 0, name.as_ptr()) });
+    }
+    FONT.get()
+}
+
+unsafe fn send(window: Handle, message: u32, w: i64, l: i64) -> i32 {
+    unsafe { SendMessageW(window, message, w as u64, l as u64) as i32 }
+}
+
+unsafe fn send_text(window: Handle, message: u32, w: i64, text: &str) -> i32 {
+    let text = wide(text);
+    unsafe { SendMessageW(window, message, w as u64, text.as_ptr() as u64) as i32 }
+}
+
+/// Texto de un elemento de una lista: `get` lo da y `length` dice lo que mide.
+unsafe fn item_text(window: Handle, get: u32, length: u32, at: i64) -> String {
+    unsafe {
+        let size = send(window, length, at, 0);
+        if size < 0 {
+            return format!("({size})");
+        }
+        let mut text = vec![0u16; size as usize + 1];
+        send(window, get, at, text.as_mut_ptr() as i64);
+        String::from_utf16_lossy(&text[..size as usize])
+    }
+}
+
+/// Todo lo que se puede preguntar de una lista.
+unsafe fn list_state(list: Handle) {
+    unsafe {
+        let count = send(list, 0x18B, 0, 0);
+        let texts: Vec<_> = (0..count as i64)
+            .map(|at| item_text(list, 0x189, 0x18A, at))
+            .collect();
+        let mut chosen = [0i32; 20];
+        let chosen_count = send(list, 0x191, 20, chosen.as_mut_ptr() as i64);
+        let ask = |message| send(list, message, 0, 0);
+        println!(
+            "  {texts:?} elegido {} cuántos {} {:?} foco {} ancla {} primero {}",
+            ask(0x188),
+            ask(0x190),
+            &chosen[..chosen_count.max(0) as usize],
+            ask(0x19F),
+            ask(0x19D),
+            ask(0x18E)
+        );
+    }
+}
+
+/// Solo lo que cambia al moverse por ella.
+unsafe fn list_place(list: Handle, what: &str) {
+    unsafe {
+        let mut chosen = [0i32; 20];
+        let count = send(list, 0x191, 20, chosen.as_mut_ptr() as i64);
+        let ask = |message| send(list, message, 0, 0);
+        println!(
+            "  {what}: {} {:?} foco {} ancla {} primero {}",
+            ask(0x188),
+            &chosen[..count.max(0) as usize],
+            ask(0x19F),
+            ask(0x19D),
+            ask(0x18E)
+        );
+    }
+}
+
+fn point(x: i32, y: i32) -> i64 {
+    ((y as u16 as i64) << 16) | x as u16 as i64
+}
+
+const NOTIFY: u32 = 1;
+const SORT: u32 = 2;
+const MULTIPLE: u32 = 8;
+const FIXED: u32 = 0x10;
+const VARIABLE: u32 = 0x20;
+const STRINGS: u32 = 0x40;
+const NO_INTEGRAL: u32 = 0x100;
+const COLUMNS: u32 = 0x200;
+const EXTENDED: u32 = 0x800;
+const NO_SELECTION: u32 = 0x4000;
+
+unsafe fn lists() {
+    unsafe {
+        println!("listas");
+        let parent = create("madre", "", POPUP, [-4000, -3000, 400, 300], 0, 0);
+        let area = [10, 10, 120, 100];
+        let bars = VERTICAL_SCROLL | HORIZONTAL_SCROLL;
+        LOGGING.set(true);
+
+        let list = create_in(parent, "ListBox", NOTIFY | SORT | BORDER | bars, area, 5);
+        let mut place = Rect::default();
+        GetWindowRect(list, &mut place);
+        println!(
+            "{} {} {:#x}",
+            place.right - place.left,
+            place.bottom - place.top,
+            GetWindowLongPtrW(list, -16) as u32
+        );
+        println!(
+            "{} {} {} {}",
+            send(list, 0x1A1, 0, 0),
+            send(list, 0x87, 0, 0),
+            send(list, 0x193, 0, 0),
+            GetListBoxInfo(list)
+        );
+        list_state(list);
+        for text in [
+            "pera", "Manzana", "uva", "manzana", "Ciruela", "", "10", "9",
+        ] {
+            println!("  {text:?}: {}", send_text(list, 0x180, 0, text));
+        }
+        list_state(list);
+        println!("{:#x}", GetWindowLongPtrW(list, -16) as u32);
+        println!("{}", send_text(list, 0x181, 2, "sin ordenar"));
+        println!("{}", send_text(list, 0x181, -1, "al final"));
+        println!("{}", send_text(list, 0x181, 50, "lejos"));
+        println!("{:#x}", GetWindowLongPtrW(list, -16) as u32);
+        list_state(list);
+        println!("buscar");
+        for (start, text) in [
+            (-1, "ma"),
+            (3, "MA"),
+            (5, "MA"),
+            (4, "manzana"),
+            (-1, "zz"),
+            (-1, ""),
+            (50, "p"),
+        ] {
+            println!(
+                "  {start} {text:?}: {} {} {}",
+                send_text(list, 0x18F, start, text),
+                send_text(list, 0x1A2, start, text),
+                send_text(list, 0x18C, start, text)
+            );
+            list_place(list, "elegido");
+        }
+        println!("elegir");
+        for at in [3, 9, -1, 10, 0, -2] {
+            println!("  {at}: {}", send(list, 0x186, at, 0));
+            list_place(list, "está");
+        }
+        for (message, w, l) in [
+            (0x185, 1, 2),
+            (0x187, 0, 0),
+            (0x187, 1, 0),
+            (0x187, 50, 0),
+            (0x19B, 1, 3),
+            (0x183, 1, 3),
+            (0x190, 0, 0),
+            (0x191, 5, 0),
+            (0x19E, 4, 0),
+            (0x19E, 90, 0),
+            (0x19F, 0, 0),
+            (0x197, 3, 0),
+            (0x18E, 0, 0),
+            (0x197, 90, 0),
+            (0x18E, 0, 0),
+            (0x197, -1, 0),
+            (0x19A, 2, 77),
+            (0x199, 2, 0),
+            (0x199, 90, 0),
+            (0x19A, 90, 1),
+            (0x1A7, 3, 0),
+            (0x1A8, 100, 1000),
+            (0x194, 300, 0),
+            (0x193, 0, 0),
+            (0x1A0, 0, 18),
+            (0x1A1, 0, 0),
+            (0x1A1, 3, 0),
+            (0x1A0, 0, 0),
+            (0x1A0, 0, 300),
+            (0x1A0, 0, 15),
+            (0x18A, 90, 0),
+            (0x189, 90, 0),
+            (0x182, 90, 0),
+            (0x182, 2, 0),
+            (0x182, -1, 0),
+        ] {
+            let answer = send(list, message, w, l);
+            println!(
+                "  {message:#x} {w} {l}: {answer} {}",
+                send(list, 0x18E, 0, 0)
+            );
+        }
+        list_state(list);
+        println!("sitios");
+        send(list, 0x194, 0, 0);
+        for top in [0, 2] {
+            send(list, 0x197, top, 0);
+            for at in [0, 1, 5, 9, 50] {
+                let mut area = Rect::default();
+                let found = send(list, 0x198, at, &raw mut area as i64);
+                println!("  {at}: {found} {area:?}");
+            }
+            for (x, y) in [
+                (5, 5),
+                (5, 20),
+                (5, 95),
+                (-5, 20),
+                (500, 20),
+                (5, -9),
+                (5, 900),
+            ] {
+                println!("  {x} {y}: {:#x}", send(list, 0x1A9, 0, point(x, y)));
+            }
+        }
+
+        println!("teclas de una lista");
+        send(list, 0x186, -1, 0);
+        SetFocus(list);
+        for key in [
+            0x28, 0x28, 0x26, 0x26, 0x26, 0x23, 0x28, 0x24, 0x22, 0x22, 0x22, 0x21, 0x21, 0x25,
+            0x27, 0x20, 0x0D, 0x41,
+        ] {
+            send(list, KEY_DOWN, key, 0);
+            list_place(list, &format!("{key:#x}"));
+        }
+        for letter in "mmpx9".chars() {
+            send(list, 0x102, letter as i64, 0);
+            list_place(list, &format!("{letter}"));
+        }
+        println!("ratón");
+        for (message, x, y) in [
+            (0x201, 5, 20),
+            (0x202, 5, 20),
+            (0x201, 5, 20),
+            (0x202, 5, 20),
+            (0x201, 5, 50),
+            (0x202, 5, 70),
+            (0x203, 5, 50),
+            (0x202, 5, 50),
+        ] {
+            send(list, message, 1, point(x, y));
+            list_place(list, &format!("{message:#x} {x} {y}"));
+        }
+        println!("{}", send(list, 0x184, 0, 0));
+        list_state(list);
+        send(list, 0x201, 1, point(5, 20));
+        send(list, 0x202, 1, point(5, 20));
+        send(list, KEY_DOWN, 0x28, 0);
+        println!("destruir");
+        SetFocus(0);
+        DestroyWindow(list);
+
+        for (name, style) in [("varios", MULTIPLE), ("ampliada", EXTENDED)] {
+            println!("{name}");
+            let style = NOTIFY | BORDER | bars | style;
+            let list = create_in(parent, "ListBox", style, area, 6);
+            for at in 0..12 {
+                send_text(list, 0x180, 0, &format!("elemento {at}"));
+            }
+            list_state(list);
+            for (message, w, l) in [
+                (0x185, 1, 2),
+                (0x185, 1, 4),
+                (0x187, 2, 0),
+                (0x187, 3, 0),
+                (0x186, 3, 0),
+                (0x188, 0, 0),
+                (0x19B, 1, point(6, 8)),
+                (0x19B, 0, point(7, 7)),
+                (0x183, 9, 11),
+                (0x183, 11, 10),
+                (0x185, 0, 50),
+                (0x185, 0, 4),
+                (0x19C, 5, 0),
+                (0x19E, 6, 0),
+                (0x185, 1, -1),
+                (0x185, 0, -1),
+            ] {
+                println!("  {message:#x} {w} {l:#x}: {}", send(list, message, w, l));
+                list_place(list, "está");
+            }
+            println!("{}", send_text(list, 0x18C, -1, "elemento 5"));
+            SetFocus(list);
+            for key in [0x24, 0x28, 0x20, 0x28, 0x20, 0x20, 0x23, 0x26, 0x21, 0x22] {
+                send(list, KEY_DOWN, key, 0);
+                list_place(list, &format!("{key:#x}"));
+            }
+            send(list, 0x102, 'e' as i64, 0);
+            list_place(list, "e");
+            send(list, 0x197, 0, 0);
+            for (message, keys, y) in [
+                (0x201, 1, 20),
+                (0x202, 0, 20),
+                (0x201, 1, 50),
+                (0x202, 0, 50),
+                (0x201, 1, 50),
+                (0x202, 0, 50),
+                (0x201, 9, 5),
+                (0x202, 8, 5),
+                (0x201, 5, 65),
+                (0x202, 4, 65),
+                (0x201, 9, 35),
+                (0x202, 8, 35),
+                (0x201, 9, 35),
+                (0x202, 8, 35),
+                (0x201, 13, 80),
+                (0x202, 12, 80),
+                (0x203, 1, 20),
+                (0x202, 0, 20),
+            ] {
+                send(list, message, keys, point(5, y));
+                list_place(list, &format!("{message:#x} {keys} {y}"));
+            }
+            println!("{}", send(list, 0x182, 0, 0));
+            list_place(list, "sin el primero");
+            send_text(list, 0x181, 0, "nuevo");
+            list_place(list, "con otro");
+            SetFocus(0);
+            DestroyWindow(list);
+        }
+
+        println!("en columnas");
+        let style = NOTIFY | COLUMNS | HORIZONTAL_SCROLL;
+        let list = create_in(parent, "ListBox", style, [10, 10, 200, 70], 7);
+        println!("{}", send(list, 0x195, 60, 0));
+        for at in 0..23 {
+            send_text(list, 0x180, 0, &format!("{at}"));
+        }
+        println!("{}", GetListBoxInfo(list));
+        for at in [0, 1, 4, 13] {
+            let mut area = Rect::default();
+            send(list, 0x198, at, &raw mut area as i64);
+            println!("  {at}: {area:?}");
+        }
+        for (x, y) in [(5, 5), (65, 5), (125, 20), (190, 5)] {
+            println!("  {x} {y}: {:#x}", send(list, 0x1A9, 0, point(x, y)));
+        }
+        SetFocus(list);
+        for key in [0x28, 0x27, 0x27, 0x27, 0x27, 0x25, 0x23, 0x22, 0x21, 0x24] {
+            send(list, KEY_DOWN, key, 0);
+            list_place(list, &format!("{key:#x}"));
+        }
+        DestroyWindow(list);
+
+        println!("dibujada por el programa");
+        for style in [
+            FIXED,
+            VARIABLE,
+            FIXED | STRINGS,
+            FIXED | SORT,
+            VARIABLE | STRINGS | SORT,
+        ] {
+            println!("{style:#x}");
+            let style = style | NOTIFY | NO_INTEGRAL | bars;
+            let list = create_in(parent, "ListBox", style, area, 8);
+            let strings = style & STRINGS != 0;
+            if !strings {
+                for data in [30, 10, 20, 40] {
+                    println!("  {}", send(list, 0x180, 0, data));
+                }
+                println!("  {}", send(list, 0x181, 1, 25));
+                println!("  {}", send(list, 0x18F, -1, 20));
+                println!("  {}", send(list, 0x1A2, -1, 20));
+            } else {
+                for text in ["b", "a", "c"] {
+                    println!("  {}", send_text(list, 0x180, 0, text));
+                }
+            }
+            for at in 0..send(list, 0x18B, 0, 0) as i64 {
+                let mut area = Rect::default();
+                send(list, 0x198, at, &raw mut area as i64);
+                println!(
+                    "  {at}: {} {area:?} {}",
+                    if style & STRINGS == 0 {
+                        send(list, 0x199, at, 0)
+                    } else {
+                        0
+                    },
+                    send(list, 0x1A1, at, 0)
+                );
+            }
+            println!("  {}", send(list, 0x182, 1, 0));
+            println!("  {}", send(list, 0x184, 0, 0));
+            if strings {
+                send_text(list, 0x180, 0, "último");
+            }
+            DestroyWindow(list);
+        }
+
+        println!("sin elegir");
+        let list = create_in(parent, "ListBox", NOTIFY | NO_SELECTION, area, 9);
+        send_text(list, 0x180, 0, "uno");
+        println!("{}", send(list, 0x186, 0, 0));
+        send(list, 0x201, 1, point(5, 5));
+        send(list, 0x202, 1, point(5, 5));
+        list_state(list);
+        let text = c"desde A";
+        println!(
+            "{}",
+            SendMessageA(list, 0x180, 0, text.as_ptr() as u64) as i32
+        );
+        let mut narrow = [9u8; 20];
+        println!(
+            "{} {} {narrow:?}",
+            SendMessageA(list, 0x18A, 1, 0) as i32,
+            SendMessageA(list, 0x189, 1, narrow.as_mut_ptr() as u64) as i32
+        );
+        println!("{narrow:?}");
+        LOGGING.set(false);
+        DestroyWindow(parent);
+    }
+}
+
 // Lo que se ve.
 
 /// Mueve una barra según lo que pide y cuenta dónde queda.
@@ -1039,6 +1556,9 @@ unsafe extern "system" fn visible(window: Handle, message: u32, w: u64, l: u64) 
         match message {
             0x114 | 0x115 if l != 0 => scroll(l, 2, w),
             0x114 | 0x115 => scroll(window, message as i32 & 1, w),
+            COMMAND if w >> 16 & 0xFFFF == 1 => {
+                println!("lista {}: {}", w & 0xFFFF, send(l, 0x188, 0, 0));
+            }
             0x02 => {
                 println!("destruida");
                 PostQuitMessage(0);
@@ -1069,6 +1589,32 @@ unsafe fn interactive() {
             2,
         );
         SetScrollInfo(bar, 2, &scroll_info(7, [0, 50, 10, 0]), 1);
+        let bars = VERTICAL_SCROLL | HORIZONTAL_SCROLL | BORDER;
+        let simple = create_in(window, "ListBox", NOTIFY | bars, [20, 90, 150, 110], 3);
+        let several = create_in(
+            window,
+            "ListBox",
+            NOTIFY | EXTENDED | bars,
+            [190, 90, 150, 110],
+            4,
+        );
+        let off = create_in(
+            window,
+            "ListBox",
+            0x0800_0000 | bars,
+            [360, 90, 150, 110],
+            5,
+        );
+        for at in 1..=20 {
+            for list in [simple, several, off] {
+                send_text(list, 0x180, 0, &format!("Elemento {at}"));
+            }
+        }
+        send(simple, 0x186, 2, 0);
+        send(off, 0x186, 1, 0);
+        for at in [1, 3, 4] {
+            send(several, 0x185, 1, at);
+        }
         ShowWindow(window, 5);
         UpdateWindow(window);
         println!("ventana lista");

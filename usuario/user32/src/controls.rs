@@ -7,9 +7,9 @@ use crate::icon;
 use crate::message::send;
 use crate::native::*;
 use crate::notice::{ReleaseCapture, SetCapture, SetFocus};
-use crate::paint::{BeginPaint, EndPaint, invalidate};
+use crate::paint::{BeginPaint, EndPaint, GetDC, ReleaseDC, invalidate};
 use crate::window::{self, GetClientRect, with};
-use crate::{Procedure, dialog, narrow, scroll};
+use crate::{Procedure, dialog, listbox, narrow, scroll};
 
 /// Mensajes de los botones.
 pub const GET_CHECK: u32 = 0xF0;
@@ -53,6 +53,8 @@ pub fn register() {
         REDRAW | DOUBLE | class::style::GLOBAL,
         OWN,
     );
+    let style = DOUBLE | class::style::GLOBAL;
+    add("ListBox", listbox::procedure, style, 0);
     crate::menu::register(instance);
 }
 
@@ -147,6 +149,19 @@ pub fn paint(window: u64, given: u64, draw: impl FnOnce(u64, &Rect)) {
             EndPaint(window, paint.as_ptr());
         }
     }
+}
+
+/// Mide textos con la fuente de un control.
+pub fn measuring<T>(window: u64, action: impl FnOnce(u64) -> T) -> T {
+    let context = GetDC(0);
+    let result = unsafe {
+        let old = SelectObject(context, font_of(window));
+        let result = action(context);
+        SelectObject(context, old);
+        result
+    };
+    ReleaseDC(0, context);
+    result
 }
 
 /// Lo que tienen en común los controles.
@@ -310,7 +325,6 @@ fn draw_button(window: u64, context: u64, area: &Rect) {
 unsafe extern "system" fn button(window: u64, message: u32, wparam: u64, lparam: u64) -> u64 {
     const GET_STATE: u32 = 0xF2;
     const SET_STATE: u32 = 0xF3;
-    const SPACE: u64 = 0x20;
     let press = |pressed: bool| {
         set(window, PRESSED, pressed as u32);
         invalidate(window, None, true);
@@ -355,11 +369,11 @@ unsafe extern "system" fn button(window: u64, message: u32, wparam: u64, lparam:
             }
             0
         }
-        wm::KEY_DOWN if wparam == SPACE => {
+        wm::KEY_DOWN if wparam == key::SPACE => {
             press(true);
             0
         }
-        wm::KEY_UP if wparam == SPACE => {
+        wm::KEY_UP if wparam == key::SPACE => {
             if get(window, PRESSED) != 0 {
                 press(false);
                 click(window);

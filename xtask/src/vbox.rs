@@ -119,23 +119,37 @@ fn scancodes(key: &str) -> Option<Vec<u8>> {
             |(row, first): (&str, u8)| Some(first + row.chars().position(|k| k == c)? as u8);
         ROWS.into_iter().find_map(place)
     };
+    // Con otra tecla pulsada: `<mayús+fin>`, `<ctrl+v>`.
+    let combined = key.strip_prefix('<').and_then(|key| key.strip_suffix('>'));
+    if let Some((modifier, key)) = combined.and_then(|key| key.split_once('+')) {
+        let modifier = match modifier {
+            "mayús" => SHIFT,
+            "ctrl" => CONTROL,
+            "alt" => ALT,
+            _ => return None,
+        };
+        let key = match key.chars().count() {
+            1 => key.to_owned(),
+            _ => format!("<{key}>"),
+        };
+        return Some([vec![modifier], scancodes(&key)?, vec![modifier | 0x80]].concat());
+    }
     Some(match key {
         "<intro>" => press(0x1C),
         "<atrás>" => press(0x0E),
         "<f1>" => press(0x3B),
+        "<f4>" => press(0x3E),
         "<f5>" => press(0x3F),
         "<esc>" => press(0x01),
         "<tab>" => press(0x0F),
         "<alt>" => press(0x38),
-        "<alt+f4>" => with(ALT, 0x3E),
-        "<alt+tab>" => with(ALT, 0x0F),
         "<abajo>" => extended(0x50),
         "<arriba>" => extended(0x48),
         "<izquierda>" => extended(0x4B),
+        "<derecha>" => extended(0x4D),
         "<inicio>" => extended(0x47),
         "<fin>" => extended(0x4F),
         "<supr>" => extended(0x53),
-        "<ctrl+c>" => with(CONTROL, 0x2E),
         " " => press(0x39),
         "´" => press(0x28),
         "è" => [press(0x1A), press(0x12)].concat(),

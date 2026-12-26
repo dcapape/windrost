@@ -669,7 +669,15 @@ const SCENARIOS: [Scenario<'static>; 21] = [
                 "barra 1:",
                 "<ir 633,90><clic><ir 633,490><clic><ir 300,513><arrastrar 60,0><ir 90,110><mantener 900>",
             ),
-            ("barra 0:", "<foto barras-fin><alt+f4>"),
+            (
+                "barra 0:",
+                "<foto barras-fin><ir 120,235><foto lista-encima><clic><abajo>",
+            ),
+            (
+                "lista 3: 5",
+                "<foto listas><ir 290,265><clic><mayús+arriba><mayús+arriba>",
+            ),
+            ("lista 4: 4", "<foto listas-varios><alt+f4>"),
         ],
         expected: &["fin: 0", PROGRAMS_DONE],
     },

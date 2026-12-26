@@ -32,6 +32,14 @@ unsafe extern "system" {
     pub fn GetCurrentThreadId() -> u32;
     pub fn GetModuleHandleW(name: *const u16) -> u64;
     pub fn GetTickCount() -> u32;
+    pub fn CompareStringW(
+        locale: u32,
+        flags: u32,
+        first: *const u16,
+        first_length: i32,
+        second: *const u16,
+        second_length: i32,
+    ) -> i32;
 }
 
 #[link(name = "gdi32")]
@@ -214,6 +222,7 @@ pub mod wm {
     pub const INIT_MENU_POPUP: u32 = 0x0117;
     pub const ENTER_IDLE: u32 = 0x0121;
     pub const CONTROL_COLOR_FIRST: u32 = 0x0132;
+    pub const CONTROL_COLOR_LIST: u32 = 0x0134;
     pub const CONTROL_COLOR_BUTTON: u32 = 0x0135;
     pub const CONTROL_COLOR_DIALOG: u32 = 0x0136;
     pub const CONTROL_COLOR_SCROLL_BAR: u32 = 0x0137;
@@ -234,6 +243,7 @@ pub mod wm {
     pub const MOVING: u32 = 0x0216;
     pub const ENTER_SIZE_MOVE: u32 = 0x0231;
     pub const EXIT_SIZE_MOVE: u32 = 0x0232;
+    pub const PRINT_CLIENT: u32 = 0x0318;
 }
 
 /// Teclas que atienden los controles.
@@ -243,6 +253,7 @@ pub mod key {
     pub const SHIFT: u64 = 0x10;
     pub const CONTROL: u64 = 0x11;
     pub const ESCAPE: u64 = 0x1B;
+    pub const SPACE: u64 = 0x20;
     pub const PAGE_UP: u64 = 0x21;
     pub const PAGE_DOWN: u64 = 0x22;
     pub const END: u64 = 0x23;

@@ -526,6 +526,7 @@ pub mod mask {
     pub const POSITION: u32 = 4;
     pub const DISABLE_USELESS: u32 = 8;
     pub const TRACKED: u32 = 0x10;
+    pub const ALL: u32 = RANGE | PAGE | POSITION | TRACKED;
 }
 
 const DISABLE_BOTH: u32 = 3;
@@ -534,7 +535,7 @@ const DISABLE_BOTH: u32 = 3;
 #[repr(C)]
 #[derive(Clone, Copy, Default)]
 pub struct ScrollInfo {
-    size: u32,
+    pub size: u32,
     pub mask: u32,
     pub minimum: i32,
     pub maximum: i32,
