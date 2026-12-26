@@ -233,10 +233,64 @@ pub fn mark(context: u64, area: &Rect, round: bool, checked: bool) {
     }
 }
 
+/// Hacia dónde apunta una flecha.
+#[derive(Clone, Copy)]
+pub enum Direction {
+    Left,
+    Up,
+    Right,
+    Down,
+}
+
+/// Flecha fina en ángulo, en medio de `area`.
+pub fn chevron(context: u64, area: &Rect, direction: Direction, color: u32) {
+    const REACH: i32 = 3;
+    let (x, y) = (
+        (area.left + area.right - 1) / 2,
+        (area.top + area.bottom - 1) / 2,
+    );
+    for at in -REACH..=REACH {
+        // Lo que se aparta de la punta, a lo largo de la flecha.
+        let back = at.abs() - REACH / 2;
+        let point = match direction {
+            Direction::Up => Rect::sized(x + at, y + back - 1, 1, 2),
+            Direction::Down => Rect::sized(x + at, y - back, 1, 2),
+            Direction::Left => Rect::sized(x + back - 1, y + at, 2, 1),
+            Direction::Right => Rect::sized(x - back, y + at, 2, 1),
+        };
+        fill(context, &point, color);
+    }
+}
+
+/// Colores comunes de los controles.
+pub mod theme {
+    pub const ACCENT: u32 = 0xD7_7800;
+    pub const BORDER: u32 = 0x7A_7A7A;
+    pub const BORDER_HOT: u32 = 0x17_1717;
+    pub const BORDER_DISABLED: u32 = 0xCC_CCCC;
+    pub const TRACK: u32 = 0xF0_F0F0;
+    pub const THUMB: u32 = 0xCD_CDCD;
+    pub const THUMB_HOT: u32 = 0xA6_A6A6;
+    pub const THUMB_PRESSED: u32 = 0x60_6060;
+    pub const ARROW: u32 = 0x60_6060;
+    pub const ARROW_HOT: u32 = 0xDA_DADA;
+    pub const ARROW_DISABLED: u32 = 0xBF_BFBF;
+
+    /// Borde de un cuadro de texto o de una lista.
+    pub const fn border(enabled: bool, focused: bool, hot: bool) -> u32 {
+        match (enabled, focused, hot) {
+            (false, ..) => BORDER_DISABLED,
+            (_, true, _) => ACCENT,
+            (.., true) => BORDER_HOT,
+            _ => BORDER,
+        }
+    }
+}
+
 /// Colores de los controles, cuando el programa no los elige.
 pub fn control_color(message: u32, context: u64) -> u64 {
     let back = match message {
-        wm::CONTROL_COLOR_BUTTON | wm::CONTROL_COLOR_STATIC | 0x0136 => BUTTON_FACE,
+        wm::CONTROL_COLOR_BUTTON..=wm::CONTROL_COLOR_STATIC => BUTTON_FACE,
         _ => WINDOW,
     };
     unsafe {

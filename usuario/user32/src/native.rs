@@ -108,12 +108,15 @@ pub mod error {
     pub const CLASS_EXISTS: u32 = 1410;
     pub const CLASS_IN_USE: u32 = 1412;
     pub const CLIPBOARD_NOT_OPEN: u32 = 1418;
+    pub const NO_SCROLL_BARS: u32 = 1447;
     pub const TIMEOUT: u32 = 1460;
 }
 
 pub mod ws {
     pub const POPUP: u32 = 0x8000_0000;
     pub const CLIP_SIBLINGS: u32 = 0x0400_0000;
+    pub const VERTICAL_SCROLL: u32 = 0x0020_0000;
+    pub const HORIZONTAL_SCROLL: u32 = 0x0010_0000;
     pub const MAXIMIZED: u32 = 0x0100_0000;
     pub const CAPTION: u32 = 0x00C0_0000;
     pub const BORDER: u32 = 0x0080_0000;
@@ -183,10 +186,13 @@ pub mod wm {
     pub const COMMAND: u32 = 0x0111;
     pub const SYSTEM_COMMAND: u32 = 0x0112;
     pub const TIMER: u32 = 0x0113;
+    pub const HORIZONTAL_SCROLL: u32 = 0x0114;
+    pub const VERTICAL_SCROLL: u32 = 0x0115;
     pub const INIT_MENU: u32 = 0x0116;
     pub const INIT_MENU_POPUP: u32 = 0x0117;
     pub const CONTROL_COLOR_FIRST: u32 = 0x0132;
     pub const CONTROL_COLOR_BUTTON: u32 = 0x0135;
+    pub const CONTROL_COLOR_SCROLL_BAR: u32 = 0x0137;
     pub const CONTROL_COLOR_STATIC: u32 = 0x0138;
     pub const MOUSE_MOVE: u32 = 0x0200;
     pub const LEFT_DOWN: u32 = 0x0201;
@@ -206,13 +212,28 @@ pub mod wm {
     pub const EXIT_SIZE_MOVE: u32 = 0x0232;
 }
 
+/// Teclas que atienden los controles.
+pub mod key {
+    pub const PAGE_UP: u64 = 0x21;
+    pub const PAGE_DOWN: u64 = 0x22;
+    pub const END: u64 = 0x23;
+    pub const HOME: u64 = 0x24;
+    pub const LEFT: u64 = 0x25;
+    pub const UP: u64 = 0x26;
+    pub const RIGHT: u64 = 0x27;
+    pub const DOWN: u64 = 0x28;
+}
+
 /// Zonas de una ventana, las respuestas a `WM_NCHITTEST`.
 pub mod hit {
     pub const TRANSPARENT: i32 = -1;
     pub const NOWHERE: i32 = 0;
     pub const CLIENT: i32 = 1;
     pub const CAPTION: i32 = 2;
+    pub const SIZE_CORNER: i32 = 4;
     pub const MENU: i32 = 5;
+    pub const HORIZONTAL_SCROLL: i32 = 6;
+    pub const VERTICAL_SCROLL: i32 = 7;
     pub const MINIMIZE: i32 = 8;
     pub const MAXIMIZE: i32 = 9;
     pub const LEFT: i32 = 10;

@@ -400,6 +400,15 @@ impl Vm<'_> {
                 self.screenshot(&self.folder.join(format!("{name}.png")))?;
                 continue;
             }
+            if let Some(ms) = key.strip_prefix("<mantener ") {
+                // Con el botón pulsado un rato, y una foto antes de soltarlo.
+                let ms = ms.trim_end_matches('>').parse()?;
+                self.move_mouse(&[[0, 0, 0, 1]])?;
+                std::thread::sleep(std::time::Duration::from_millis(ms));
+                self.screenshot(&self.folder.join("pulsado.png"))?;
+                self.move_mouse(&[[0, 0, 0, 0]])?;
+                continue;
+            }
             if let Some(events) = mouse_events(key.trim_matches(['<', '>'])) {
                 self.move_mouse(&events)?;
                 continue;

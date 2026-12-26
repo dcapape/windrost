@@ -2,7 +2,7 @@
 
 use crate::native::*;
 use crate::window::with;
-use crate::{Bool, FALSE, Procedure, TRUE, input, notice, window};
+use crate::{Bool, FALSE, Procedure, TRUE, frame, input, notice, window};
 use alloc::collections::BTreeMap;
 use alloc::vec::Vec;
 use comun::nt::Status;
@@ -254,6 +254,16 @@ fn next(window: u64, (first, last): (u32, u32), flags: u32) -> Result<Option<Mes
                 }
                 _ => continue,
             },
+            _ if retrieved.message.message == message::MOUSE_LEAVE
+                && !frame::leave(retrieved.message.window, keep) =>
+            {
+                if keep {
+                    let kind = message::MOUSE_LEAVE as u64;
+                    let window = retrieved.message.window;
+                    request(operation::GET_MESSAGE, window, [target, kind, kind, 0])?;
+                }
+                continue;
+            }
             _ => retrieved.message,
         };
         let position = pack(message.x, message.y);

@@ -7,7 +7,7 @@ use crate::native::*;
 use crate::notice::{ReleaseCapture, SetCapture};
 use crate::paint::{GetWindowDC, ReleaseDC};
 use crate::window::{self, SetWindowPos, ShowWindow, swp, with};
-use crate::{Bool, FALSE, TRUE, icon, menu};
+use crate::{Bool, FALSE, TRUE, icon, menu, scroll};
 
 /// Borde de las ventanas que se pueden cambiar de tamaño.
 pub const THICK: i32 = 8;
@@ -69,11 +69,18 @@ pub fn inside(window: u64, frame: &Rect) -> Rect {
         return *frame;
     };
     let insets = insets(info.style, info.ex_style, menu::bar_of(window).is_some());
-    Rect::new(
+    let area = Rect::new(
         frame.left + insets.left,
         frame.top + insets.top,
         frame.right - insets.right,
         frame.bottom - insets.bottom,
+    );
+    let (right, bottom) = scroll::insets(info.style, area.width(), area.height());
+    Rect::new(
+        area.left,
+        area.top,
+        area.right - right,
+        area.bottom - bottom,
     )
 }
 
@@ -180,6 +187,9 @@ pub fn hit_test(window: u64, x: i32, y: i32) -> i32 {
             };
         }
     }
+    if let Some(zone) = scroll::hit_test(&info, x + info.frame.left, y + info.frame.top) {
+        return zone;
+    }
     for (zone, area, _) in buttons(&info).into_iter().flatten() {
         if area.contains(x, y) {
             return zone;
@@ -255,9 +265,14 @@ fn paint(window: u64, pressed: i32) {
         return;
     }
     let active = with(window, |window| window.active).unwrap_or(false);
+    if with(window, |window| window.flat) == Some(true) {
+        paint_flat(window, &info);
+        return;
+    }
     let context = GetWindowDC(window);
     let whole = Rect::sized(0, 0, info.frame.width(), info.frame.height());
-    let client = info.client.offset(-info.frame.left, -info.frame.top);
+    // Con las barras de desplazamiento, que van dentro del borde.
+    let client = scroll::with_bars(&info).offset(-info.frame.left, -info.frame.top);
     let border = border(info.style, info.ex_style);
     let bar = menu::bar_of(window);
     let is_child = info.parent != 0;
@@ -339,7 +354,62 @@ fn paint(window: u64, pressed: i32) {
         let area = Rect::new(client.left, top, client.right, top + MENU);
         menu::draw_bar(context, bar, &area, None);
     }
+    scroll::draw_in_frame(window, &info, context);
     ReleaseDC(window, context);
+}
+
+/// El de los cuadros de texto y las listas: una línea que dice si tiene el teclado,
+/// si está el ratón encima y si se puede usar.
+fn paint_flat(window: u64, info: &WindowInfo) {
+    let context = GetWindowDC(window);
+    let whole = Rect::sized(0, 0, info.frame.width(), info.frame.height());
+    let client = scroll::with_bars(info).offset(-info.frame.left, -info.frame.top);
+    let disabled = info.style & style::DISABLED != 0;
+    let back = match disabled {
+        true => graphics::GetSysColor(graphics::BUTTON_FACE),
+        false => graphics::GetSysColor(graphics::WINDOW),
+    };
+    for side in [
+        Rect::new(0, 0, whole.right, client.top),
+        Rect::new(0, client.bottom, whole.right, whole.bottom),
+        Rect::new(0, client.top, client.left, client.bottom),
+        Rect::new(client.right, client.top, whole.right, client.bottom),
+    ] {
+        fill(context, &side, back);
+    }
+    if client.top > 0 {
+        let hot = with(window, |window| window.hot).unwrap_or(false);
+        let focused = state().focus == window;
+        let line = graphics::theme::border(!disabled, focused, hot);
+        graphics::frame(context, &whole, line);
+    }
+    scroll::draw_in_frame(window, info, context);
+    ReleaseDC(window, context);
+}
+
+/// El ratón pasa por una zona de la ventana.
+pub fn hover(window: u64, zone: i32, x: i32, y: i32) {
+    if with(window, |window| {
+        window.flat && !core::mem::replace(&mut window.hot, true)
+    }) == Some(true)
+    {
+        refresh(window);
+        let _ = request(operation::TRACK, window, [1, 0, 0, 0]);
+    }
+    scroll::hover(window, zone, x, y);
+}
+
+/// El ratón se ha ido de la ventana. Devuelve si el programa quería saberlo.
+pub fn leave(window: u64, keep: bool) -> bool {
+    if with(window, |window| core::mem::take(&mut window.hot)) == Some(true) {
+        refresh(window);
+    }
+    scroll::leave(window);
+    with(window, |window| match keep {
+        true => window.tracking,
+        false => core::mem::take(&mut window.tracking),
+    })
+    .unwrap_or(false)
 }
 
 /// Dónde está la barra del menú en la pantalla.
@@ -351,7 +421,7 @@ pub fn bar_area(window: u64) -> Option<Rect> {
     Some(Rect::new(
         info.client.left,
         top,
-        info.client.right,
+        scroll::with_bars(&info).right,
         top + MENU,
     ))
 }
@@ -374,6 +444,8 @@ pub mod command {
     pub const MINIMIZE: u64 = 0xF020;
     pub const MAXIMIZE: u64 = 0xF030;
     pub const CLOSE: u64 = 0xF060;
+    pub const VERTICAL_SCROLL: u64 = 0xF070;
+    pub const HORIZONTAL_SCROLL: u64 = 0xF080;
     pub const MOUSE_MENU: u64 = 0xF090;
     pub const KEY_MENU: u64 = 0xF100;
     pub const RESTORE: u64 = 0xF120;
@@ -394,6 +466,14 @@ pub fn mouse_down(window: u64, zone: i32, at: u64) {
             send(window, wm::SYSTEM_COMMAND, order, at);
         }
         hit::MINIMIZE | hit::MAXIMIZE | hit::CLOSE => press_button(window, zone, at),
+        hit::HORIZONTAL_SCROLL => {
+            let order = command::HORIZONTAL_SCROLL | zone as u64;
+            send(window, wm::SYSTEM_COMMAND, order, at);
+        }
+        hit::VERTICAL_SCROLL => {
+            let order = command::VERTICAL_SCROLL | zone as u64;
+            send(window, wm::SYSTEM_COMMAND, order, at);
+        }
         _ => {}
     }
 }
@@ -414,8 +494,11 @@ pub fn double_click(window: u64, zone: i32, at: u64) {
     }
 }
 
-/// Recoge mensajes mientras se arrastra algo. `action` recibe los del ratón y el
-/// teclado, y dice si se sigue.
+/// Temporizador que atiende `drag`, con un número que no usará ningún programa.
+pub const DRAG_TIMER: u64 = 0x6D69_6F73;
+
+/// Recoge mensajes mientras se arrastra algo. `action` recibe los del ratón, los del
+/// teclado y los de `DRAG_TIMER`, y dice si se sigue.
 pub fn drag(window: u64, mut action: impl FnMut(&Message) -> bool) {
     SetCapture(window);
     loop {
@@ -430,7 +513,8 @@ pub fn drag(window: u64, mut action: impl FnMut(&Message) -> bool) {
         }
         let is_input = (message::KEY_FIRST..=message::KEY_LAST).contains(&message.message)
             || (message::MOUSE_FIRST..=message::MOUSE_LAST).contains(&message.message);
-        if !is_input {
+        let is_timer = (message.message, message.wparam) == (wm::TIMER, DRAG_TIMER);
+        if !is_input && !(is_timer && message.window == window) {
             unsafe { DispatchMessageW(&message) };
         } else if !action(&message) {
             break;

@@ -12,7 +12,7 @@ use crate::text::{units, wide};
 use crate::window::{
     self, CreateWindowExW, DestroyWindow, EnableWindow, GetClientRect, ShowWindow, with,
 };
-use crate::{Bool, FALSE, Procedure, TRUE};
+use crate::{Bool, FALSE, Procedure, TRUE, scroll};
 use alloc::vec::Vec;
 
 const OK: u64 = 1;
@@ -40,10 +40,17 @@ pub fn register() {
         class::add(&class, name.encode_utf16().collect(), false);
     };
     const REDRAW: u32 = class::style::HORIZONTAL_REDRAW | class::style::VERTICAL_REDRAW;
+    const DOUBLE: u32 = class::style::DOUBLE_CLICKS;
     let face = graphics::BUTTON_FACE as u64 + 1;
     add("Button", button, REDRAW | class::style::GLOBAL, 0);
     add("Static", label, REDRAW | class::style::GLOBAL, 0);
     add("#32770", dialog, class::style::GLOBAL, face);
+    add(
+        "ScrollBar",
+        scroll::procedure,
+        REDRAW | DOUBLE | class::style::GLOBAL,
+        0,
+    );
     crate::menu::register(instance);
 }
 
@@ -65,9 +72,44 @@ fn set(window: u64, at: usize, value: u32) {
     });
 }
 
+/// La que recibe los avisos de un control: la que lo contiene, o la dueña.
+pub fn notified(window: u64) -> u64 {
+    info(window).map_or(0, |info| match info.parent {
+        0 => info.owner,
+        parent => parent,
+    })
+}
+
+pub fn client(window: u64) -> Rect {
+    let mut area = Rect::default();
+    unsafe { GetClientRect(window, &mut area) };
+    area
+}
+
+pub fn is_enabled(window: u64) -> bool {
+    info(window).is_some_and(|info| info.style & style::DISABLED == 0)
+}
+
+/// Punto de la pantalla de un mensaje del ratón.
+pub fn to_screen(window: u64, lparam: u64) -> Point {
+    let mut at = Point {
+        x: low(lparam),
+        y: high(lparam),
+    };
+    unsafe { window::ClientToScreen(window, &mut at) };
+    at
+}
+
+/// Líneas que pide la rueda, hacia arriba si son positivas.
+pub fn wheel_lines(wparam: u64) -> i32 {
+    const NOTCH: i32 = 120;
+    const LINES: i32 = 3;
+    high(wparam) * LINES / NOTCH
+}
+
 /// Pregunta a la que lo contiene con qué colores dibujar.
-fn back_brush(window: u64, context: u64, message: u32) -> u64 {
-    let parent = info(window).map_or(0, |info| info.parent);
+pub fn back_brush(window: u64, context: u64, message: u32) -> u64 {
+    let parent = notified(window);
     let brush = send(parent, message, context, window);
     if brush == 0 {
         graphics::control_color(message, context)
@@ -76,29 +118,37 @@ fn back_brush(window: u64, context: u64, message: u32) -> u64 {
     }
 }
 
-/// Dibuja un control con su fuente, dentro de `WM_PAINT`.
-fn paint(window: u64, draw: impl FnOnce(u64, &Rect)) {
+/// Fuente de un control, o la normal si no le han dado ninguna.
+pub fn font_of(window: u64) -> u64 {
+    match with(window, |window| window.font).unwrap_or(0) {
+        0 => unsafe { GetStockObject(DEFAULT_GUI_FONT) },
+        font => font,
+    }
+}
+
+/// Dibuja un control con su fuente, dentro de `WM_PAINT`. Si el mensaje trae un
+/// contexto, se dibuja en él.
+pub fn paint(window: u64, given: u64, draw: impl FnOnce(u64, &Rect)) {
     let mut paint = core::mem::MaybeUninit::uninit();
-    let mut area = Rect::default();
-    let font = with(window, |window| window.font).unwrap_or(0);
+    let area = client(window);
+    let font = font_of(window);
     unsafe {
-        GetClientRect(window, &mut area);
-        let context = BeginPaint(window, paint.as_mut_ptr());
-        let font = if font != 0 {
-            font
-        } else {
-            GetStockObject(DEFAULT_GUI_FONT)
+        let context = match given {
+            0 => BeginPaint(window, paint.as_mut_ptr()),
+            given => given,
         };
         let old = SelectObject(context, font);
         SetBkMode(context, 1);
         draw(context, &area);
         SelectObject(context, old);
-        EndPaint(window, paint.as_ptr());
+        if given == 0 {
+            EndPaint(window, paint.as_ptr());
+        }
     }
 }
 
 /// Lo que tienen en común los controles.
-fn common(window: u64, message: u32, wparam: u64, lparam: u64) -> u64 {
+pub fn common(window: u64, message: u32, wparam: u64, lparam: u64) -> u64 {
     match message {
         wm::SET_FONT => {
             with(window, |window| window.font = wparam);
@@ -137,11 +187,9 @@ const CHECKED: usize = 0;
 const PRESSED: usize = 1;
 
 /// Avisa a la ventana que contiene un control.
-fn notify(window: u64, code: u64) {
-    if let Some(parent) = info(window).map(|info| info.parent) {
-        let id = with(window, |window| window.id).unwrap_or(0) & 0xFFFF;
-        send(parent, wm::COMMAND, code << 16 | id, window);
-    }
+pub fn notify(window: u64, code: u64) {
+    let id = with(window, |window| window.id).unwrap_or(0) & 0xFFFF;
+    send(notified(window), wm::COMMAND, code << 16 | id, window);
 }
 
 fn click(window: u64) {
@@ -252,7 +300,9 @@ unsafe extern "system" fn button(window: u64, message: u32, wparam: u64, lparam:
     };
     match message {
         wm::PAINT => {
-            paint(window, |context, area| draw_button(window, context, area));
+            paint(window, wparam, |context, area| {
+                draw_button(window, context, area);
+            });
             0
         }
         wm::NC_HIT_TEST => {
@@ -360,7 +410,7 @@ unsafe extern "system" fn label(window: u64, message: u32, wparam: u64, lparam: 
     match message {
         wm::PAINT => {
             let style = info(window).map_or(0, |info| info.style);
-            paint(window, |context, area| {
+            paint(window, wparam, |context, area| {
                 let brush = back_brush(window, context, wm::CONTROL_COLOR_STATIC);
                 unsafe { graphics::FillRect(context, area, brush) };
                 if style & KIND == ICON {

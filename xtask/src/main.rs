@@ -49,7 +49,7 @@ const SYSTEM: &str = r"C:\Windows\System32";
 const TESTS: &str = r"C:\Pruebas";
 const MANAGER: &str = r"C:\Windows\System32\gestor.exe";
 /// Nombre y carpeta de destino.
-const PROGRAMS: [(&str, &str); 37] = [
+const PROGRAMS: [(&str, &str); 38] = [
     ("ntdll.dll", SYSTEM),
     ("kernel32.dll", SYSTEM),
     ("msvcrt.dll", SYSTEM),
@@ -82,6 +82,7 @@ const PROGRAMS: [(&str, &str); 37] = [
     ("dibujo.exe", TESTS),
     ("ventanas.exe", TESTS),
     ("letras.exe", TESTS),
+    ("controles.exe", TESTS),
     ("puertos.exe", TESTS),
     ("sockets.exe", TESTS),
     ("certificados.exe", TESTS),
@@ -101,7 +102,7 @@ const PROGRAMS_DONE: &str = "[ok] programas completados";
 /// En lugar de una línea de órdenes: ejecuta `COMPARED`.
 const COMPARE: &str = "comparar";
 /// Programas que deben dar el mismo resultado en Windows y en mi-os.
-const COMPARED: [&str; 22] = [
+const COMPARED: [&str; 23] = [
     "hola-nt.exe",
     "hola.exe",
     "pruebas.exe uno  \"dos tres\"",
@@ -120,6 +121,7 @@ const COMPARED: [&str; 22] = [
     "procesos.exe",
     "dibujo.exe",
     "ventanas.exe comparar",
+    "controles.exe comparar",
     "letras.exe medir",
     "puertos.exe",
     "sockets.exe <servidor>",
@@ -516,7 +518,7 @@ struct Scenario<'a> {
     expected: &'static [&'static str],
 }
 
-const SCENARIOS: [Scenario<'static>; 20] = [
+const SCENARIOS: [Scenario<'static>; 21] = [
     Scenario {
         name: "normal",
         firmware: Firmware::Bios,
@@ -651,6 +653,25 @@ const SCENARIOS: [Scenario<'static>; 20] = [
             "[código de salida: 0x0]",
             PROGRAMS_DONE,
         ],
+    },
+    Scenario {
+        name: "controles",
+        firmware: Firmware::Bios,
+        command_line: r"ejecutar=C:\Pruebas\controles.exe",
+        disk: true,
+        network: false,
+        keys: &[
+            (
+                "ventana lista",
+                "<foto barras><ir 120,110><foto barra-encima><clic><ir 633,270><foto marco-encima><arrastrar 0,80>",
+            ),
+            (
+                "barra 1:",
+                "<ir 633,90><clic><ir 633,490><clic><ir 300,513><arrastrar 60,0><ir 90,110><mantener 900>",
+            ),
+            ("barra 0:", "<foto barras-fin><alt+f4>"),
+        ],
+        expected: &["fin: 0", PROGRAMS_DONE],
     },
     Scenario {
         name: VULKAN,

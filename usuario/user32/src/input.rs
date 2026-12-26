@@ -3,7 +3,7 @@
 use crate::message::send;
 use crate::native::*;
 use crate::window::{root, with};
-use crate::{Bool, FALSE, TRUE, class, notice, text};
+use crate::{Bool, FALSE, TRUE, class, frame, notice, text};
 use comun::user::Lock;
 use core::sync::atomic::{AtomicU32, AtomicU64, Ordering::Relaxed};
 
@@ -95,6 +95,7 @@ pub fn locate(message: Message, keep: bool) -> Option<Message> {
                 return None;
             }
             send(message.window, wm::SET_CURSOR, message.window, parameter);
+            frame::hover(message.window, zone, x, y);
         }
     }
     if is_button_down(message.message) && !keep {
@@ -398,7 +399,13 @@ pub unsafe extern "system" fn TrackMouseEvent(track: *mut Track) -> Bool {
         return TRUE;
     }
     let on = track.flags & CANCEL == 0;
-    request(operation::TRACK, track.window, [on as u64, 0, 0, 0]).is_ok() as Bool
+    watch_leave(track.window, on) as Bool
+}
+
+/// Pide o deja de pedir `WM_MOUSELEAVE` para una ventana.
+pub fn watch_leave(window: u64, on: bool) -> bool {
+    with(window, |window| window.tracking = on);
+    request(operation::TRACK, window, [on as u64, 0, 0, 0]).is_ok()
 }
 
 #[unsafe(no_mangle)]

@@ -3,6 +3,7 @@
 use crate::class::{self, Class};
 use crate::message::{call, send};
 use crate::native::*;
+use crate::scroll::Bar;
 use crate::text::{self, is_number, units, wide};
 use crate::{Bool, FALSE, Procedure, TRUE, frame, menu, notice, paint};
 use alloc::collections::BTreeMap;
@@ -41,6 +42,14 @@ pub struct Window {
     pub active: bool,
     pub system_menu: u64,
     pub layer: Option<(u32, u8, u32)>,
+    /// Barras de desplazamiento: horizontal, vertical y la del control `ScrollBar`.
+    pub bars: [Bar; 3],
+    /// Control con el borde fino de los cuadros de texto y las listas.
+    pub flat: bool,
+    /// El ratón está encima. Solo se mira en los de borde fino.
+    pub hot: bool,
+    /// El programa ha pedido saber cuándo se va el ratón.
+    pub tracking: bool,
     /// Está destruyéndose.
     pub dying: bool,
     /// Falta decirle su tamaño y su sitio.
@@ -256,6 +265,10 @@ pub unsafe extern "system" fn CreateWindowExW(
             active: false,
             system_menu: 0,
             layer: None,
+            bars: [Bar::default(); 3],
+            flat: false,
+            hot: false,
+            tracking: false,
             unplaced: false,
             dying: false,
             class: class.clone(),
@@ -557,7 +570,7 @@ fn move_to(window: u64, frame: &Rect, client: &Rect) {
     let _ = request(operation::SET_MARGIN, window, [margin as u64, 0, 0, 0]);
 }
 
-fn set_styles(window: u64, style: u32, ex_style: u32) {
+pub fn set_styles(window: u64, style: u32, ex_style: u32) {
     let _ = request(
         operation::SET_STYLE,
         window,
