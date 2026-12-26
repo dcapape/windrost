@@ -73,6 +73,10 @@ const PROGRAMS: [(&str, &str); 30] = [
     ("puertos.exe", ""),
 ];
 
+/// Lo que abre el núcleo al encender si está instalado y no se le pide otra cosa.
+const SHELL: &str = r"C:\Apps\brush\brush.exe";
+/// Prueba en la que un programa propio ocupa el lugar de brush.
+const STARTUP: &str = "arranque";
 /// Línea del núcleo que indica que los programas han terminado.
 const PROGRAMS_DONE: &str = "[ok] programas completados";
 /// En lugar de una línea de órdenes: ejecuta `COMPARED`.
@@ -128,7 +132,8 @@ Uso: cargo xtask <orden>
 
   build         compila el núcleo y genera target/mi-os.iso
   run [--efi] [programa.exe [argumentos]]
-                arranca la máquina virtual «mi-os», con ese programa si se indica
+                arranca la máquina virtual «mi-os», con ese programa si se indica.
+                Si no, abre brush, en cuanto se haya instalado con el gestor
   gestor <orden> [apps]
                 arranca «mi-os» y ejecuta en ella el gestor de aplicaciones
   componentes [orden]
@@ -186,12 +191,14 @@ fn build_kernel() -> Result<Vec<u8>> {
 }
 
 /// Un archivo que se instala en el disco de mi-os.
+#[derive(Clone)]
 struct Installed {
     destination: String,
     data: Vec<u8>,
 }
 
 /// Todo lo que hace falta para generar una ISO.
+#[derive(Clone)]
 struct Build {
     kernel: Vec<u8>,
     files: Vec<Installed>,
@@ -429,7 +436,7 @@ struct Scenario<'a> {
     expected: &'static [&'static str],
 }
 
-const SCENARIOS: [Scenario<'static>; 16] = [
+const SCENARIOS: [Scenario<'static>; 17] = [
     Scenario {
         name: "normal",
         firmware: Firmware::Bios,
@@ -437,7 +444,34 @@ const SCENARIOS: [Scenario<'static>; 16] = [
         disk: true,
         network: false,
         keys: &[],
-        expected: &["¡Hola, mundo, desde kernel32.dll!", PROGRAMS_DONE],
+        expected: &[
+            "¡Hola, mundo, desde kernel32.dll!",
+            "cargo xtask gestor instalar coreutils brush",
+            PROGRAMS_DONE,
+        ],
+    },
+    Scenario {
+        name: STARTUP,
+        firmware: Firmware::Bios,
+        command_line: "",
+        disk: true,
+        network: false,
+        keys: &[
+            (
+                "abierto: 1",
+                "ls 'a b' | cat > /x_1; echo $((2*3)) \\ #{}<intro>",
+            ),
+            ("abierto: 2", "x"),
+        ],
+        expected: &[
+            r#"línea: "ls 'a b' | cat > /x_1; echo $((2*3)) \\ #{}\r\n""#,
+            "tecla: 0x58",
+            "[código de salida: 0x3]",
+            "abierto: 3",
+            "respuesta: true",
+            "se ha cerrado sin leer ninguna tecla: no se vuelve a abrir",
+            "cargo xtask gestor instalar brush",
+        ],
     },
     Scenario {
         name: "comparar",
@@ -703,9 +737,21 @@ fn test(names: &[&str]) -> Result {
 }
 
 fn test_scenario(scenario: &Scenario, build: &Build, folder: &Path) -> Result {
-    run_temporary(scenario, build, folder, TEST_MEMORY_MEGABYTES, None, |vm| {
-        wait_output(vm, scenario)
-    })?;
+    let mut build = build.clone();
+    if scenario.name == STARTUP {
+        build.files.push(Installed {
+            destination: SHELL.into(),
+            data: read(&programs_dir().join("arranque.exe"))?,
+        });
+    }
+    run_temporary(
+        scenario,
+        &build,
+        folder,
+        TEST_MEMORY_MEGABYTES,
+        None,
+        |vm| wait_output(vm, scenario),
+    )?;
     if scenario.command_line == COMPARE {
         let bytes = read(&folder.join(format!("{}.log", scenario.name)))?;
         compare_with_windows(&String::from_utf8_lossy(&bytes), &folder.join("windows"))?;
