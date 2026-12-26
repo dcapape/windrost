@@ -2,7 +2,7 @@
 //! se abren vacíos y no se pueden cambiar, porque no hay dónde guardarlos.
 
 use crate::certificate::{self, Certificate, Data};
-use crate::{Bool, Result, duplicate, error, finish, release};
+use crate::{Blob, Bool, Result, duplicate, error, finish, release};
 use alloc::string::String;
 use alloc::sync::Arc;
 use alloc::vec::Vec;
@@ -26,7 +26,28 @@ mod add {
     pub const NEWER_INHERIT: u32 = 7;
 }
 
+/// Qué se busca. Las que comparan nombres dicen además si el propio o el del emisor.
+mod find {
+    pub const ANY: u32 = 0;
+    pub const HASH: u32 = 0x1_0000;
+    pub const NAME: u32 = 0x2_0007;
+    pub const ISSUER_NAME: u32 = 0x2_0004;
+    pub const TEXT: u32 = 0x8_0007;
+    pub const ISSUER_TEXT: u32 = 0x8_0004;
+    pub const CERTIFICATE: u32 = 0xB_0000;
+    pub const ISSUER_OF: u32 = 0xC_0000;
+    pub const SAME: u32 = 0xD_0000;
+}
+
 impl Store {
+    /// Uno nuevo con esos certificados.
+    pub fn with(certificates: Vec<Arc<Data>>) -> Arc<Self> {
+        Arc::new(Self {
+            certificates: Lock::new(certificates),
+            read_only: false,
+        })
+    }
+
     pub fn certificates(&self) -> Vec<Arc<Data>> {
         self.certificates.lock().clone()
     }
@@ -190,6 +211,70 @@ pub unsafe extern "system" fn CertEnumCertificatesInStore(
             ptr::null()
         }
     }
+}
+
+/// Si un certificado es el que se busca. `None` si eso no se sabe buscar.
+unsafe fn matches(data: &Data, kind: u32, wanted: *const u8) -> Option<bool> {
+    if kind == find::ANY {
+        return Some(true);
+    }
+    if wanted.is_null() {
+        return None;
+    }
+    // SAFETY: quien llama garantiza que `wanted` es lo que pide cada clase.
+    unsafe {
+        let blob = || {
+            let blob = wanted.cast::<Blob>().read_unaligned();
+            core::slice::from_raw_parts(blob.data, blob.size as usize)
+        };
+        let context = || &(*wanted.cast::<Certificate>()).data;
+        Some(match kind {
+            find::HASH => data.hash(crate::hash::SHA1) == blob(),
+            find::NAME => data.subject() == blob(),
+            find::ISSUER_NAME => data.issuer() == blob(),
+            find::TEXT | find::ISSUER_TEXT => {
+                let name = match kind {
+                    find::TEXT => data.subject(),
+                    _ => data.issuer(),
+                };
+                let text = system_name(wanted, true).to_lowercase();
+                crate::names::searchable(name).contains(&text)
+            }
+            find::CERTIFICATE => data.is_described_by(wanted.cast()),
+            find::ISSUER_OF => data.subject() == context().issuer(),
+            find::SAME => data.is_same(context()),
+            _ => return None,
+        })
+    }
+}
+
+/// Da el primero que lo cumpla detrás de `previous`, y suelta este.
+#[unsafe(no_mangle)]
+pub unsafe extern "system" fn CertFindCertificateInStore(
+    store: *const Store,
+    _encoding: u32,
+    _flags: u32,
+    kind: u32,
+    wanted: *const u8,
+    previous: *const Certificate,
+) -> *const Certificate {
+    // SAFETY: lo garantiza quien llama.
+    let mut found = unsafe { CertEnumCertificatesInStore(store, previous) };
+    // SAFETY: igual que arriba, y `found` lo acaba de dar la de enumerar.
+    unsafe {
+        while let Some(certificate) = found.as_ref() {
+            match matches(&certificate.data, kind, wanted) {
+                Some(true) => return found,
+                Some(false) => found = CertEnumCertificatesInStore(store, found),
+                None => {
+                    release(found);
+                    finish(Err(error::NOT_FOUND));
+                    return ptr::null();
+                }
+            }
+        }
+    }
+    found
 }
 
 #[unsafe(no_mangle)]

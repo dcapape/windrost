@@ -2,20 +2,29 @@
 //! cadenas. De las firmas, las fechas, los usos y los nombres se encarga `webpki`, la
 //! misma biblioteca que usa `rustls` en el gestor, y las raíces son las de Mozilla.
 //!
+//! También abre lo firmado, como la firma de los programas, y hace de `wintrust.dll`.
+//!
 //! No sabe si un certificado se ha revocado: a quien lo pregunta le dice que no se sabe.
 
 #![no_std]
 #![allow(non_snake_case)]
 // Quien llama responde de los punteros, como en cualquier función de Windows.
-#![allow(clippy::missing_safety_doc)]
+#![allow(clippy::missing_safety_doc, clippy::too_many_arguments)]
 
 extern crate alloc;
 
 mod certificate;
 mod chain;
 mod der;
+mod file;
+mod hash;
+mod layout;
+mod message;
+mod names;
+mod signed;
 mod store;
 mod text;
+mod trust;
 
 use alloc::sync::Arc;
 
@@ -36,6 +45,12 @@ mod error {
     pub const NOT_FOUND: u32 = 0x8009_2004;
     pub const EXISTS: u32 = 0x8009_2005;
     pub const PENDING_CLOSE: u32 = 0x8009_200F;
+    pub const UNEXPECTED_ENCODING: u32 = 0x8009_1005;
+    pub const INVALID_MESSAGE_TYPE: u32 = 0x8009_1004;
+    pub const INVALID_INDEX: u32 = 0x8009_1008;
+    /// También vale para los certificados.
+    pub const NO_ATTRIBUTES: u32 = 0x8009_100F;
+    pub const NO_MATCH: u32 = 0x8009_2009;
     pub const BAD_TAG: u32 = 0x8009_310B;
 }
 

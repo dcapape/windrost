@@ -46,16 +46,17 @@ const PACKAGES: [&str; 21] = [
     "gestor",
     "shutdown",
 ];
-/// Programas corrientes de Rust, enlazados como en cualquier Windows.
+/// Programas corrientes de Rust, enlazados como en cualquier Windows. Alguno necesita
+/// `dlltool`, por las DLL de las que Rust no trae la biblioteca de importación.
 const EXAMPLES: &str = "ejemplos";
-/// También es corriente, pero una de sus bibliotecas necesita `dlltool`.
+/// También es corriente, y necesita lo mismo.
 const SCP: &str = "scp";
 const SYSTEM: &str = r"C:\Windows\System32";
 /// Los programas de prueba, y el que se le da a `run`.
 const TESTS: &str = r"C:\Pruebas";
 const MANAGER: &str = r"C:\Windows\System32\gestor.exe";
 /// Nombre y carpeta de destino.
-const PROGRAMS: [(&str, &str); 48] = [
+const PROGRAMS: [(&str, &str); 49] = [
     ("ntdll.dll", SYSTEM),
     ("kernel32.dll", SYSTEM),
     ("msvcrt.dll", SYSTEM),
@@ -104,6 +105,7 @@ const PROGRAMS: [(&str, &str); 48] = [
     ("extras.exe", TESTS),
     ("registro.exe", TESTS),
     ("permisos.exe", TESTS),
+    ("sueltas.exe", TESTS),
 ];
 /// Otros nombres de `shutdown.exe`, que mira con cuál lo han llamado.
 const POWER: &str = "shutdown.exe";
@@ -123,7 +125,7 @@ const CUTS: u64 = 5;
 /// En lugar de una línea de órdenes: ejecuta `COMPARED`.
 const COMPARE: &str = "comparar";
 /// Programas que deben dar el mismo resultado en Windows y en mi-os.
-const COMPARED: [&str; 28] = [
+const COMPARED: [&str; 29] = [
     "hola-nt.exe",
     "hola.exe",
     "pruebas.exe uno  \"dos tres\"",
@@ -152,6 +154,7 @@ const COMPARED: [&str; 28] = [
     "explorador.exe",
     "registro.exe",
     "permisos.exe",
+    "sueltas.exe comparar",
 ];
 /// En `COMPARED`, la dirección de un `LocalServer`, que no es la misma en los dos.
 const SERVER: &str = "<servidor>";
@@ -342,9 +345,9 @@ fn build_programs() -> Result<Vec<Installed>> {
     for package in PACKAGES {
         build(package, &flags, "abort")?;
     }
-    build(EXAMPLES, &[], "unwind")?;
-    let dlltool = format!("-Cdlltool={}", std::env::current_exe()?.display());
-    build(SCP, &[dlltool], "unwind")?;
+    let dlltool = [format!("-Cdlltool={}", std::env::current_exe()?.display())];
+    build(EXAMPLES, &dlltool, "unwind")?;
+    build(SCP, &dlltool, "unwind")?;
     let install = |(name, folder): &(&str, &str)| {
         Ok(Installed {
             destination: format!("{folder}\\{name}"),
@@ -548,7 +551,7 @@ struct Scenario<'a> {
     expected: &'static [&'static str],
 }
 
-const SCENARIOS: [Scenario<'static>; 26] = [
+const SCENARIOS: [Scenario<'static>; 27] = [
     Scenario {
         name: "normal",
         firmware: Firmware::Bios,
@@ -624,6 +627,24 @@ const SCENARIOS: [Scenario<'static>; 26] = [
             r#"1, 0: Ok("")"#,
             "cortado: 1, 252, 0xcc",
             r#"1, 9: Ok("Pequeña\0")"#,
+            "[código de salida: 0x0]",
+            PROGRAMS_DONE,
+        ],
+    },
+    Scenario {
+        name: "sueltas",
+        firmware: Firmware::Bios,
+        command_line: r"ejecutar=C:\Pruebas\sueltas.exe",
+        disk: true,
+        network: true,
+        keys: &[],
+        expected: &[
+            "cadena del portapapeles: bien",
+            "ratón fingido y última ventana activa: bien",
+            "dibujos de los menús: bien",
+            r#"letras: 104 ["Courier New", "Cousine", "Segoe UI", "Selawik"]"#,
+            r#"[("Segoe UI", "Regular", 400, 4), ("Segoe UI", "Bold", 700, 4)]"#,
+            "hay red: 1 1",
             "[código de salida: 0x0]",
             PROGRAMS_DONE,
         ],

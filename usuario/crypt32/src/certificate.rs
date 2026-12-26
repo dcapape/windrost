@@ -1,8 +1,9 @@
 //! Los certificados: `CERT_CONTEXT` y lo que señala.
 
 use crate::der::{self, Reader};
+use crate::layout::{Layout, give};
 use crate::store::Store;
-use crate::{Blob, Bool, Result, duplicate, error, finish, release};
+use crate::{Blob, Bool, Result, duplicate, error, finish, hash, release};
 use alloc::boxed::Box;
 use alloc::string::String;
 use alloc::sync::Arc;
@@ -38,7 +39,7 @@ struct Extension {
 
 /// `CERT_INFO`. Las fechas son `FILETIME`, que solo pide alineación de 4.
 #[repr(C)]
-struct Info {
+pub struct Info {
     version: u32,
     serial: Blob,
     signature: Algorithm,
@@ -63,7 +64,7 @@ pub struct Data {
     info: Info,
     _serial: Vec<u8>,
     _texts: Vec<String>,
-    _extensions: Vec<Extension>,
+    extensions: Vec<Extension>,
 }
 
 // SAFETY: los punteros señalan a memoria suya, que nadie cambia.
@@ -167,7 +168,7 @@ impl Data {
             info,
             _serial: serial,
             _texts: texts,
-            _extensions: extensions,
+            extensions,
         }))
     }
 
@@ -190,6 +191,39 @@ impl Data {
         self.field(self.info.issuer) == self.field(self.info.subject)
     }
 
+    pub fn issuer(&self) -> &[u8] {
+        self.field(self.info.issuer)
+    }
+
+    pub fn subject(&self) -> &[u8] {
+        self.field(self.info.subject)
+    }
+
+    /// El contenido de una extensión, por su identificador.
+    pub fn extension(&self, id: &str) -> Option<&[u8]> {
+        let same = |extension: &&Extension| {
+            // SAFETY: es uno de los textos de `_texts`, que acaban en nulo.
+            let own = unsafe { crate::ansi(extension.id) };
+            own == id.as_bytes()
+        };
+        let found = self.extensions.iter().find(same)?;
+        Some(self.field(found.value))
+    }
+
+    pub fn hash(&self, algorithm: u32) -> Vec<u8> {
+        hash::of(algorithm, &[&self.der])
+    }
+
+    /// Si el emisor y el número de serie son los de una `CERT_INFO` del programa.
+    pub unsafe fn is_described_by(&self, info: *const Info) -> bool {
+        // SAFETY: lo garantiza quien llama.
+        unsafe {
+            let read = |blob: Blob| slice::from_raw_parts(blob.data, blob.size as usize);
+            read((*info).issuer) == self.issuer()
+                && read((*info).serial) == self.field(self.info.serial)
+        }
+    }
+
     /// Un emisor no repite números de serie.
     pub fn is_same(&self, other: &Self) -> bool {
         let key = |data: &Self| (data.info.issuer, data.info.serial);
@@ -197,6 +231,13 @@ impl Data {
         self.field(issuer) == other.field(other_issuer)
             && self.field(serial) == other.field(other_serial)
     }
+}
+
+/// Una `CERT_INFO` en la que solo se sabe de qué certificado se habla.
+pub fn put_identity(layout: &mut Layout, issuer: &[u8], serial: &[u8]) {
+    let at = layout.reserve(size_of::<Info>());
+    layout.blob(at + core::mem::offset_of!(Info, serial), serial);
+    layout.blob(at + core::mem::offset_of!(Info, issuer), issuer);
 }
 
 /// `CERT_CONTEXT`, y detrás lo que es solo de esta DLL.
@@ -282,7 +323,42 @@ pub unsafe extern "system" fn CertFreeCertificateContext(certificate: *const Cer
     1
 }
 
-/// Las propiedades son notas sobre el certificado, como la respuesta OCSP que manda el
+/// Las que se calculan a partir del propio certificado.
+#[unsafe(no_mangle)]
+pub unsafe extern "system" fn CertGetCertificateContextProperty(
+    certificate: *const Certificate,
+    property: u32,
+    target: *mut u8,
+    size: *mut u32,
+) -> Bool {
+    const SHA1: u32 = 3;
+    const MD5: u32 = 4;
+    const KEY_ID: u32 = 20;
+    const SHA256: u32 = 107;
+    // SAFETY: lo garantiza quien llama.
+    let Some(certificate) = (unsafe { certificate.as_ref() }) else {
+        return finish(Err(error::INVALID_ARGUMENT));
+    };
+    let data = &certificate.data;
+    let value = match property {
+        SHA1 => data.hash(hash::SHA1),
+        MD5 => data.hash(hash::MD5),
+        SHA256 => data.hash(hash::SHA256),
+        KEY_ID => {
+            let written = data.extension("2.5.29.14");
+            let written = written.and_then(|id| der::Reader(id).expect(der::OCTET_STRING));
+            match written {
+                Some(id) => id.content.to_vec(),
+                None => hash::of(hash::SHA1, &[data.field(data.info.key.data)]),
+            }
+        }
+        _ => return finish(Err(error::NOT_FOUND)),
+    };
+    // SAFETY: igual que arriba.
+    finish(unsafe { give(&value, target, size) })
+}
+
+/// Las propiedades que se añaden son notas sobre el certificado, como la respuesta OCSP que manda el
 /// servidor. Ninguna función de esta DLL las lee todavía, así que no se guardan.
 #[unsafe(no_mangle)]
 pub extern "system" fn CertSetCertificateContextProperty(

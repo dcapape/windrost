@@ -120,6 +120,14 @@ ventanas de un mismo hilo; las de otros programas no aceptan nada.
 firmas, fechas, uso y nombre. No sabe si se han revocado, y lo dice a quien lo pregunta.
 Tampoco puede enseñar la lista de raíces: el almacén `ROOT` no se abre.
 
+También lee la firma de los programas y hace de `wintrust.dll`. `WinVerifyTrust` distingue
+un programa sin firma, uno cambiado después de firmarlo y uno intacto, pero **nunca da una
+firma por buena**: mi-os no tiene las raíces de quienes certifican a los fabricantes de
+programas, y contesta que no confía en la suya.
+
+De `wininet.dll`, `sensapi.dll` y `dbghelp.dll` solo hay alguna función suelta, para los
+programas que las piden al arrancar. No hay impresoras: `StartDoc` siempre falla.
+
 ## Registro
 
 Los programas pueden leer y escribir en `HKEY_LOCAL_MACHINE`, `HKEY_CURRENT_USER`,
@@ -300,7 +308,7 @@ Sin las herramientas de C++ de Visual Studio, Rust necesita el entorno GNU:
 - `usuario/`: `ntdll.dll` (llamadas al sistema, cargador de DLL, montón),
   `kernel32.dll`, `msvcrt.dll`, `combase.dll` y `oleaut32.dll` (COM), `shell32.dll`
   (carpetas, rutas y operaciones con archivos), `secur32.dll`, `crypt32.dll`
-  (certificados), `ws2_32.dll` (sockets y DNS), `iphlpapi.dll` (tarjetas de red),
+  (certificados y firmas), `ws2_32.dll` (sockets y DNS), `iphlpapi.dll` (tarjetas de red),
   `user32.dll` (ventanas), `gdi32.dll` y `msimg32.dll` (dibujo), `version.dll` (la versión
   de un archivo), `imm32.dll`, `dwmapi.dll` y `uxtheme.dll` (dicen que no hay), `winmm.dll`
   (avisos periódicos) y `gestor.exe`, con el `lanzador.exe` que usa para
@@ -328,8 +336,9 @@ Sin las herramientas de C++ de Visual Studio, Rust necesita el entorno GNU:
 - No hay zonas horarias ni permisos de usuario.
 - Ventanas:
   - Solo hay dos tipos de letra, cada uno con su negrita: los nombres de ancho fijo dan
-    Cousine y los demás, Selawik. No hay cursiva ni texto girado, y un programa no puede
-    añadir las suyas.
+    Cousine y los demás, Selawik. En las listas de letras salen los dos y los de Windows
+    que miden lo mismo, `Courier New` y `Segoe UI`. No hay cursiva ni texto girado, y un
+    programa no puede añadir las suyas.
   - La primera letra de ancho fijo de cada programa tarda entre 0,1 y 0,2 segundos.
   - `Edit` no sabe de escritura de derecha a izquierda ni de letras que se unen, solo
     deshace lo último y no da su memoria (`EM_GETHANDLE`). Las listas no se llenan con

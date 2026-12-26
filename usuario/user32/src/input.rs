@@ -517,3 +517,41 @@ pub extern "system" fn ShowCursor(show: Bool) -> i32 {
     show_shape();
     count as i32
 }
+
+/// Como `ToUnicode`, en la página de códigos del sistema, que es UTF-8: una letra
+/// acentuada son dos caracteres, y más no caben.
+#[unsafe(no_mangle)]
+pub unsafe extern "system" fn ToAscii(
+    key: u32,
+    scan: u32,
+    state: *const [u8; 256],
+    target: *mut u16,
+    flags: u32,
+) -> i32 {
+    const RELEASED: u32 = 0x8000;
+    let mut unit = 0;
+    if scan & RELEASED != 0 || unsafe { ToUnicode(key, scan, state, &mut unit, 1, flags) } != 1 {
+        return 0;
+    }
+    let mut bytes = [0; 4];
+    let c = char::from_u32(unit as u32).unwrap_or_default();
+    match *c.encode_utf8(&mut bytes).as_bytes() {
+        [byte] => {
+            unsafe { *target = byte as u16 };
+            1
+        }
+        [first, second] => {
+            unsafe { *target = u16::from_le_bytes([first, second]) };
+            2
+        }
+        _ => 0,
+    }
+}
+
+/// Hace como si se hubiera movido o pulsado el ratón. No lleva la cuenta de `_extra`.
+#[unsafe(no_mangle)]
+pub extern "system" fn mouse_event(flags: u32, x: i32, y: i32, data: i32, _extra: u64) {
+    let place = [x as u32 as u64, y as u32 as u64];
+    let asked = [flags as u64, place[0], place[1], data as u32 as u64];
+    let _ = request(operation::MOUSE, 0, asked);
+}

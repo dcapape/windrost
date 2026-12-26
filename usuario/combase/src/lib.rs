@@ -12,6 +12,7 @@ extern crate alloc;
 mod apartment;
 mod class;
 mod clipboard;
+mod context;
 mod drag;
 mod lazy;
 mod medium;

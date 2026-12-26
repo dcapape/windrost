@@ -236,3 +236,19 @@ pub unsafe extern "system" fn FindFirstFileExW(
 ) -> u64 {
     unsafe { FindFirstFileW(path, data) }
 }
+
+/// Los flujos con nombre de un archivo. El disco de mi-os es FAT, que no los tiene, y
+/// Windows lo dice con este error en uno igual.
+#[unsafe(no_mangle)]
+pub unsafe extern "system" fn FindFirstStreamW(
+    path: *const u16,
+    _level: u32,
+    _data: u64,
+    _flags: u32,
+) -> u64 {
+    // Si el archivo no existe, el error es ese.
+    if unsafe { crate::file::GetFileAttributesW(path) } != u32::MAX {
+        fail(error::INVALID_PARAMETER);
+    }
+    INVALID_HANDLE
+}

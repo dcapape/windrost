@@ -38,6 +38,9 @@ struct Item {
     submenu: u64,
     text: Vec<u16>,
     data: u64,
+    /// Dibujos para cuando no está marcado y para cuando sí, en lugar de la marca de
+    /// siempre. Son del programa.
+    marks: [u64; 2],
 }
 
 impl Item {
@@ -155,7 +158,7 @@ unsafe fn item_from(flags: u32, id: u64, text: u64, narrow: bool) -> Item {
         id,
         submenu: if flags & mf::POPUP != 0 { id } else { 0 },
         text,
-        data: 0,
+        ..Item::default()
     }
 }
 
@@ -346,6 +349,7 @@ mod mask {
     pub const STATE: u32 = 0x1;
     pub const ID: u32 = 0x2;
     pub const SUBMENU: u32 = 0x4;
+    pub const MARKS: u32 = 0x8;
     pub const TYPE: u32 = 0x10;
     pub const DATA: u32 = 0x20;
     pub const TEXT: u32 = 0x40;
@@ -361,6 +365,9 @@ unsafe fn apply(item: &mut Item, info: &ItemInfo) {
     }
     if info.mask & mask::SUBMENU != 0 {
         item.submenu = info.submenu;
+    }
+    if info.mask & mask::MARKS != 0 {
+        item.marks = [info.unchecked, info.checked];
     }
     if info.mask & mask::DATA != 0 {
         item.data = info.data;
@@ -416,6 +423,7 @@ pub unsafe extern "system" fn GetMenuItemInfoW(
     info.id = item.id as u32;
     info.submenu = item.submenu;
     info.data = item.data;
+    [info.unchecked, info.checked] = item.marks;
     if info.mask & (mask::TYPE | mask::TEXT) != 0 {
         let capacity = info.count as i32;
         let count = unsafe { give(&item.text, info.text as *mut u16, capacity) };
@@ -425,6 +433,25 @@ pub unsafe extern "system" fn GetMenuItemInfoW(
         };
     }
     TRUE
+}
+
+#[unsafe(no_mangle)]
+pub extern "system" fn SetMenuItemBitmaps(
+    menu: u64,
+    item: u32,
+    flags: u32,
+    unchecked: u64,
+    checked: u64,
+) -> Bool {
+    let set = |item: &mut Item| item.marks = [unchecked, checked];
+    if with_item(menu, item, flags, set).is_some() {
+        return TRUE;
+    }
+    set_error(match IsMenu(menu) {
+        FALSE => error::INVALID_MENU,
+        _ => error::MENU_ITEM_NOT_FOUND,
+    });
+    FALSE
 }
 
 // Menús de los recursos.
@@ -477,7 +504,7 @@ impl Reader<'_> {
                 id: if is_popup { submenu } else { id },
                 submenu,
                 text,
-                data: 0,
+                ..Item::default()
             });
             if flags & END != 0 {
                 return Some(create(items));
@@ -507,7 +534,7 @@ impl Reader<'_> {
                 id: id as u64,
                 submenu,
                 text,
-                data: 0,
+                ..Item::default()
             });
             if flags & END != 0 {
                 return Some(create(items));
@@ -593,6 +620,106 @@ fn bar_places(context: u64, items: &[Item], area: &Rect) -> Vec<Rect> {
         place
     };
     items.iter().map(place).collect()
+}
+
+/// Lo mismo cuando no se está dibujando.
+fn screen_places(items: &[Item], area: &Rect) -> Vec<Rect> {
+    let context = GetDC(0);
+    let font = use_font(context);
+    let places = bar_places(context, items, area);
+    unsafe { SelectObject(context, font) };
+    ReleaseDC(0, context);
+    places
+}
+
+/// `MENUBARINFO`.
+#[repr(C)]
+pub struct BarInfo {
+    size: u32,
+    area: Rect,
+    menu: u64,
+    /// La ventana del que cuelga del elemento, si está abierto.
+    submenu: u64,
+    focused: u32,
+}
+
+const _: () = assert!(size_of::<BarInfo>() == 48);
+
+/// Dónde están en la pantalla los elementos de un menú desplegado, de arriba abajo.
+fn popup_places(items: &[Item], area: &Rect) -> Vec<Rect> {
+    let mut y = area.top + EDGE;
+    let place = |item: &Item| {
+        let height = match item.is_separator() {
+            true => SEPARATOR_HEIGHT,
+            false => ITEM_HEIGHT,
+        };
+        y += height;
+        Rect::new(area.left + EDGE, y - height, area.right - EDGE, y)
+    };
+    items.iter().map(place).collect()
+}
+
+/// El menú de una ventana, su sitio en la pantalla y los de sus elementos.
+fn described(window: u64, object: i32) -> Option<(u64, Rect, Vec<Rect>)> {
+    const SYSTEM: i32 = -1;
+    const BAR: i32 = -3;
+    const POPUP: i32 = -4;
+    match object {
+        BAR => {
+            let (menu, area) = (bar_of(window)?, frame::bar_area(window)?);
+            Some((menu, area, screen_places(&items(menu), &area)))
+        }
+        SYSTEM => {
+            let info = info(window).filter(|info| info.style & ws::SYSTEM_MENU != 0)?;
+            let (left, top) = (info.frame.left, info.frame.top);
+            let area = Rect::new(
+                left,
+                top,
+                info.client.left + frame::CAPTION,
+                info.client.top,
+            );
+            Some((GetSystemMenu(window, FALSE), area, alloc::vec![area]))
+        }
+        POPUP => {
+            let class = window::kernel_text(window, true)?;
+            if !class.iter().copied().eq(CLASS.encode_utf16()) {
+                set_error(error::INVALID_MENU);
+                return None;
+            }
+            let menu = with(window, |window| window.user_data)?;
+            let area = info(window)?.client;
+            Some((menu, area, popup_places(&items(menu), &area)))
+        }
+        _ => None,
+    }
+}
+
+/// Con cero en `item` da el menú entero y, si no, ese elemento contando desde uno. No
+/// dice si hay alguno abierto.
+#[unsafe(no_mangle)]
+pub unsafe extern "system" fn GetMenuBarInfo(
+    window: u64,
+    object: i32,
+    item: i32,
+    target: *mut BarInfo,
+) -> Bool {
+    let target = unsafe { &mut *target };
+    if target.size as usize != size_of::<BarInfo>() {
+        set_error(error::INVALID_PARAMETER);
+        return FALSE;
+    }
+    let Some((menu, whole, places)) = described(window, object) else {
+        return FALSE;
+    };
+    let area = match item {
+        0 => Some(&whole),
+        _ => usize::try_from(item - 1).ok().and_then(|at| places.get(at)),
+    };
+    let Some(&area) = area else {
+        return FALSE;
+    };
+    (target.area, target.menu, target.submenu, target.focused) = (area, menu, 0, 0);
+    TRUE
 }
 
 const ONE_LINE_CENTERED: u32 = 0x25;
@@ -700,15 +827,9 @@ fn draw_popup(window: u64, context: u64) {
     fill(context, &area, BACK);
     graphics::frame(context, &area, 0xA0_A0A0);
     let font = use_font(context);
-    let mut y = area.top + EDGE;
-    for (at, item) in items(menu).iter().enumerate() {
-        let height = if item.is_separator() {
-            SEPARATOR_HEIGHT
-        } else {
-            ITEM_HEIGHT
-        };
-        let line = Rect::new(area.left + EDGE, y, area.right - EDGE, y + height);
-        y += height;
+    let items = items(menu);
+    let places = popup_places(&items, &area);
+    for (at, (item, line)) in items.iter().zip(places).enumerate() {
         if item.is_separator() {
             let middle = line.top + SEPARATOR_HEIGHT / 2;
             fill(
@@ -727,9 +848,19 @@ fn draw_popup(window: u64, context: u64) {
             false => graphics::GetSysColor(graphics::GRAY_TEXT),
         };
         unsafe { SetTextColor(context, color) };
-        if item.state & mf::CHECKED != 0 {
-            let mark = Rect::sized(line.left + 6, line.top + 4, 14, 14);
-            draw_check(context, &mark, color);
+        let checked = item.state & mf::CHECKED != 0;
+        let mark = Rect::sized(line.left + 6, line.top + 4, 14, 14);
+        match item.marks[checked as usize] {
+            0 if checked => draw_check(context, &mark, color),
+            0 => {}
+            bitmap => {
+                let back = if selected == at as u64 + 1 {
+                    HOVERED
+                } else {
+                    BACK
+                };
+                draw_bitmap(context, &mark, bitmap, back);
+            }
         }
         let (text, shortcut) = split(&item.text);
         let inner = Rect::new(line.left + MARKS, line.top, line.right - 20, line.bottom);
@@ -749,6 +880,27 @@ fn draw_popup(window: u64, context: u64) {
         }
     }
     unsafe { SelectObject(context, font) };
+}
+
+/// Dibuja un mapa de bits centrado en `area`, sin salirse del renglón. Uno de un solo
+/// bit va con el color del texto sobre el del fondo.
+fn draw_bitmap(context: u64, area: &Rect, bitmap: u64, back: u32) {
+    let Some((width, height)) = crate::icon::size_of_bitmap(bitmap) else {
+        return;
+    };
+    let (width, height) = (width.min(MARKS - 2), height.min(ITEM_HEIGHT));
+    let x = (area.left + area.right - width) / 2;
+    let y = (area.top + area.bottom - height) / 2;
+    // SAFETY: son identificadores; los que no valgan se rechazan.
+    unsafe {
+        let source = CreateCompatibleDC(context);
+        let old = SelectObject(source, bitmap);
+        let old_back = SetBkColor(context, back);
+        BitBlt(context, x, y, width, height, source, 0, 0, SRCCOPY);
+        SetBkColor(context, old_back);
+        SelectObject(source, old);
+        DeleteDC(source);
+    }
 }
 
 fn draw_check(context: u64, area: &Rect, color: u32) {
@@ -1068,7 +1220,11 @@ impl Tracker {
                 wm::CHAR | wm::SYSTEM_CHAR => self.letter(message.wparam as u16),
                 _ => {
                     unsafe { DispatchMessageW(&message) };
-                    Next::Continue
+                    // Puede haber llamado a `EndMenu`.
+                    match state().capture == self.owner {
+                        true => Next::Continue,
+                        false => Next::Close,
+                    }
                 }
             };
             match next {
@@ -1168,11 +1324,7 @@ pub fn track_bar(window: u64, click: Option<(i32, i32)>, key: u32) {
     send(window, wm::ENTER_MENU_LOOP, 0, 0);
     send(window, wm::INIT_MENU, bar, 0);
     let entries = items(bar);
-    let context = GetDC(0);
-    let font = use_font(context);
-    let places = bar_places(context, &entries, &area);
-    unsafe { SelectObject(context, font) };
-    ReleaseDC(0, context);
+    let places = screen_places(&entries, &area);
     let first = match click {
         Some((x, y)) => places.iter().position(|place| place.contains(x, y)),
         None if key == 0 => Some(0),

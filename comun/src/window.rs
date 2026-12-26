@@ -292,6 +292,11 @@ pub mod operation {
     pub const QUEUE_STATUS: u32 = 36;
     /// Píxeles del borde que no se ven, salvo por arriba. `(ancho)`
     pub const SET_MARGIN: u32 = 37;
+    /// La ventana es la nueva que ve los cambios del portapapeles.
+    /// `(*u64 la que había, cambiarla)`
+    pub const CLIPBOARD_VIEWER: u32 = 38;
+    /// Entrada de un ratón fingido, como en `mouse_event`. `(opciones, x, y, rueda)`
+    pub const MOUSE: u32 = 39;
 
     /// De `GET_MESSAGE`.
     pub const WAIT: u32 = 1;

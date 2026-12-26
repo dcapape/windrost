@@ -49,6 +49,11 @@ pub fn changed(before: u64, after: u64) {
     }
 }
 
+/// Mientras algún hilo comparta COM, los que no lo han iniciado están con él.
+pub fn is_shared() -> bool {
+    PROCESS.lock().shared > 0
+}
+
 #[unsafe(no_mangle)]
 pub unsafe extern "system" fn CoGetApartmentType(kind: *mut i32, qualifier: *mut i32) -> i32 {
     const CURRENT: i32 = -1;

@@ -127,6 +127,11 @@ impl Call<'_> {
                 self.write(d, changes)?;
             }
             SET_MARGIN => window::set_margin(thread, window, a as i32)?,
+            CLIPBOARD_VIEWER => {
+                let old = window::clipboard_viewer((b as u32 != 0).then_some(window))?;
+                self.write(a, old as u64)?;
+            }
+            MOUSE => window::pretend_mouse(a as u32, (b as i32, c as i32), d as i32),
             QUEUE_STATUS => self.write(a, window::queue_status(thread))?,
             _ => return Err(Status::INVALID_PARAMETER),
         }

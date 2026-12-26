@@ -1289,6 +1289,35 @@ pub extern "system" fn GetWindow(window: u64, relation: u32) -> u64 {
     found.unwrap_or(0)
 }
 
+/// La última que ha estado activa entre una ventana y las que dependen de ella. Al
+/// activarse, una ventana pasa delante de las demás: es la que está más arriba.
+#[unsafe(no_mangle)]
+pub extern "system" fn GetLastActivePopup(window: u64) -> u64 {
+    let Some(description) = info(window) else {
+        return 0;
+    };
+    if description.owner != 0 || description.style & style::CHILD != 0 {
+        return window;
+    }
+    let belongs = |other: &u64| {
+        let owner = |&other: &u64| {
+            info(other)
+                .map(|info| info.owner)
+                .filter(|&owner| owner != 0)
+        };
+        core::iter::successors(Some(*other), owner).any(|other| other == window)
+    };
+    let input = state();
+    let active = [input.active, input.foreground].into_iter();
+    let visible = children(0).into_iter();
+    let visible = visible.filter(|&other| info(other).is_some_and(|info| info.visible != 0));
+    active
+        .filter(|&other| other != 0)
+        .chain(visible)
+        .find(belongs)
+        .unwrap_or(window)
+}
+
 #[unsafe(no_mangle)]
 pub extern "system" fn GetTopWindow(window: u64) -> u64 {
     let window = if window == DESKTOP { 0 } else { window };

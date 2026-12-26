@@ -21,6 +21,7 @@ mod error {
     pub const BUFFER_OVERFLOW: u32 = 111;
     pub const NOT_ENOUGH_MEMORY: u32 = 8;
     pub const INSUFFICIENT_BUFFER: u32 = 122;
+    pub const CALL_NOT_IMPLEMENTED: u32 = 120;
     pub const NO_DATA: u32 = 232;
 }
 
@@ -33,6 +34,16 @@ const TYPE_LOOPBACK: u32 = 24;
 #[link(name = "ntdll")]
 unsafe extern "system" {
     fn NtQueryNetwork(information: *mut NetworkInformation, timeout: *const i64) -> Status;
+}
+
+#[link(name = "kernel32")]
+unsafe extern "system" {
+    fn SetLastError(error: u32);
+}
+
+fn set_error(error: u32) {
+    // SAFETY: solo cambia el error del hilo.
+    unsafe { SetLastError(error) };
 }
 
 #[unsafe(no_mangle)]
@@ -549,4 +560,27 @@ pub unsafe extern "system" fn GetTcpTable2(target: *mut u32, size: *mut u32, _so
 pub unsafe extern "system" fn GetTcp6Table2(target: *mut u32, size: *mut u32, _sorted: i32) -> u32 {
     // SAFETY: igual que arriba.
     unsafe { empty_table(target, size) }
+}
+
+// --- `sensapi.dll` ---
+
+/// Si hay red. En `kind` queda de qué clase: aquí, siempre un cable.
+#[unsafe(no_mangle)]
+pub unsafe extern "system" fn IsNetworkAlive(kind: *mut u32) -> i32 {
+    const LOCAL_NETWORK: u32 = 1;
+    let alive = cards(PATIENT).iter().any(|card| card.kind != TYPE_LOOPBACK);
+    if !kind.is_null() {
+        // SAFETY: lo garantiza quien llama.
+        unsafe { kind.write_unaligned(if alive { LOCAL_NETWORK } else { 0 }) };
+    }
+    // Sin red tampoco es un error.
+    set_error(0);
+    alive as i32
+}
+
+/// Windows ya no lo comprueba, y contesta esto mismo.
+#[unsafe(no_mangle)]
+pub extern "system" fn IsDestinationReachableW(_destination: u64, _quality: u64) -> i32 {
+    set_error(error::CALL_NOT_IMPLEMENTED);
+    0
 }

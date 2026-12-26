@@ -129,6 +129,7 @@ pub const DSTINVERT: u32 = 0x0055_0009;
 pub const DEFAULT_GUI_FONT: i32 = 17;
 
 pub mod error {
+    pub const INVALID_HANDLE: u32 = 6;
     pub const INVALID_PARAMETER: u32 = 87;
     pub const INVALID_WINDOW: u32 = 1400;
     pub const INVALID_MENU: u32 = 1401;
@@ -138,6 +139,7 @@ pub mod error {
     pub const CLASS_IN_USE: u32 = 1412;
     pub const CLIPBOARD_NOT_OPEN: u32 = 1418;
     pub const NO_SCROLL_BARS: u32 = 1447;
+    pub const MENU_ITEM_NOT_FOUND: u32 = 1456;
     pub const TIMEOUT: u32 = 1460;
 }
 
@@ -248,6 +250,8 @@ pub mod wm {
     pub const MOVING: u32 = 0x0216;
     pub const ENTER_SIZE_MOVE: u32 = 0x0231;
     pub const EXIT_SIZE_MOVE: u32 = 0x0232;
+    pub const DRAW_CLIPBOARD: u32 = 0x0308;
+    pub const CHANGE_CLIPBOARD_CHAIN: u32 = 0x030D;
     pub const PRINT_CLIENT: u32 = 0x0318;
 }
 

@@ -200,3 +200,65 @@ pub unsafe extern "system" fn WideCharToMultiByte(
     let converted = String::from_utf16_lossy(units);
     unsafe { deliver(converted.as_bytes(), target, size) }
 }
+
+/// Copia el texto y su nulo. No se comprueba si cabe.
+#[unsafe(no_mangle)]
+pub unsafe extern "system" fn lstrcpyW(target: *mut u16, source: *const u16) -> *mut u16 {
+    if target.is_null() || source.is_null() {
+        return core::ptr::null_mut();
+    }
+    unsafe {
+        // Pueden solaparse.
+        target.copy_from(source, lstrlenW(source) as usize + 1);
+    }
+    target
+}
+
+#[unsafe(no_mangle)]
+pub unsafe extern "system" fn lstrcatW(target: *mut u16, source: *const u16) -> *mut u16 {
+    if target.is_null() || source.is_null() {
+        return core::ptr::null_mut();
+    }
+    unsafe { lstrcpyW(target.add(lstrlenW(target) as usize), source) };
+    target
+}
+
+/// Copia lo que quepa en `size`, siempre con un nulo al final.
+unsafe fn copy_start<T: Copy + Default + PartialEq>(
+    target: *mut T,
+    source: *const T,
+    size: i32,
+) -> *mut T {
+    if target.is_null() || source.is_null() {
+        return core::ptr::null_mut();
+    }
+    // Se mira cada carácter antes de pasar al siguiente: la memoria del origen puede
+    // acabar justo donde acaba lo que se copia.
+    for index in 0..size.max(0) as usize {
+        unsafe {
+            let c = match index + 1 == size as usize {
+                true => T::default(),
+                false => source.add(index).read(),
+            };
+            target.add(index).write(c);
+            if c == T::default() {
+                break;
+            }
+        }
+    }
+    target
+}
+
+#[unsafe(no_mangle)]
+pub unsafe extern "system" fn lstrcpynW(
+    target: *mut u16,
+    source: *const u16,
+    size: i32,
+) -> *mut u16 {
+    unsafe { copy_start(target, source, size) }
+}
+
+#[unsafe(no_mangle)]
+pub unsafe extern "system" fn lstrcpynA(target: *mut u8, source: *const u8, size: i32) -> *mut u8 {
+    unsafe { copy_start(target, source, size) }
+}
