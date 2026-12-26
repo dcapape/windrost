@@ -16,6 +16,20 @@ pub unsafe fn inb(port: u16) -> u8 {
 
 /// # Safety
 /// Igual que `outb`.
+pub unsafe fn outw(port: u16, value: u16) {
+    unsafe { asm!("out dx, ax", in("dx") port, in("ax") value, options(nostack, preserves_flags)) };
+}
+
+/// # Safety
+/// Igual que `inb`.
+pub unsafe fn inw(port: u16) -> u16 {
+    let value;
+    unsafe { asm!("in ax, dx", in("dx") port, out("ax") value, options(nostack, preserves_flags)) };
+    value
+}
+
+/// # Safety
+/// Igual que `outb`.
 pub unsafe fn outl(port: u16, value: u32) {
     unsafe {
         asm!("out dx, eax", in("dx") port, in("eax") value, options(nostack, preserves_flags))

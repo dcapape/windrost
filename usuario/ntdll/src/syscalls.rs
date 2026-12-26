@@ -103,6 +103,7 @@ system_calls! {
     #[unsafe(no_mangle)] NtCancelIoFileEx(file: u64, operation: *const IoStatus, io: *mut IoStatus) = CANCEL_IO;
     #[unsafe(no_mangle)] NtDeviceIoControlFile(file: u64, event: u64, routine: u64, context: u64, io: *mut IoStatus,
         code: u32, input: *const u8, input_size: u32, output: *mut u8, output_size: u32) = DEVICE_IO_CONTROL;
+    #[unsafe(no_mangle)] NtShutdownSystem(action: u32) = SHUTDOWN_SYSTEM;
     #[unsafe(no_mangle)] NtCreateIoCompletion(port: *mut u64, access: u32, attributes: *const ObjectAttributes,
         threads: u32) = CREATE_IO_COMPLETION;
     #[unsafe(no_mangle)] NtSetIoCompletion(port: u64, key: u64, context: u64, status: u32, information: u64)

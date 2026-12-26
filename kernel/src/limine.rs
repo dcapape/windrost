@@ -68,6 +68,13 @@ struct PhysicalOffsetResponse {
 
 #[repr(C)]
 #[derive(Clone, Copy)]
+struct AcpiResponse {
+    revision: u64,
+    address: *const u8,
+}
+
+#[repr(C)]
+#[derive(Clone, Copy)]
 struct MemoryMapResponse {
     revision: u64,
     count: u64,
@@ -140,6 +147,10 @@ static MEMORY_MAP: BootCell<Request<MemoryMapResponse>> =
     request(0x67cf3d9d378a806f, 0xe304acdfc50c3c62);
 
 #[used]
+#[unsafe(link_section = ".requests")]
+static ACPI: BootCell<Request<AcpiResponse>> = request(0xc5e77b6b397e7b43, 0x27637845accdcf3c);
+
+#[used]
 #[unsafe(link_section = ".requests_end")]
 static END_MARKER: [u64; 2] = [0xadc0e0531bb10d03, 0x9572709f31764c62];
 
@@ -199,6 +210,12 @@ unsafe fn text(pointer: *const c_char) -> &'static str {
 pub fn physical_offset() -> Option<u64> {
     // SAFETY: igual que en `framebuffer`.
     unsafe { PHYSICAL_OFFSET.read().response.as_ref() }.map(|r| r.offset)
+}
+
+/// Estructura `RSDP`, por la que se llega a las tablas ACPI, si el firmware las tiene.
+pub fn acpi() -> Option<*const u8> {
+    // SAFETY: igual que en `framebuffer`.
+    unsafe { ACPI.read().response.as_ref() }.map(|r| r.address)
 }
 
 pub fn memory_map() -> impl Iterator<Item = &'static MemoryRegion> {

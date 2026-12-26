@@ -18,6 +18,7 @@ mod object;
 mod pe;
 mod pipe;
 mod port;
+mod power;
 mod process;
 mod scheduler;
 mod serial;

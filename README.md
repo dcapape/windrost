@@ -21,6 +21,7 @@ antes de arrancar la versión nueva. La salida también queda en `vm/serie.log`.
 Si no se le da un programa, mi-os abre `brush` al encender, y lo vuelve a abrir al salir
 de él. Para eso hay que instalarlo antes, con `cargo xtask gestor instalar coreutils
 brush`; mientras tanto, la pantalla lo recuerda.
+Para apagar desde dentro está `shutdown /s`, y `shutdown /r` reinicia (ver más abajo).
 En una copia de trabajo de git (`git worktree`) la máquina se llama `mi-os-<carpeta>`,
 para no tocar la de la copia principal.
 
@@ -44,6 +45,23 @@ Dentro de `C:` cada cosa tiene su carpeta:
 `System32`, `Apps\bin` y `Pruebas` están en el `PATH`. En las primeras versiones, los
 programas de prueba y el gestor estaban en la raíz: el núcleo los borra de ahí la primera
 vez que arranca con un disco de entonces.
+
+## Apagar y reiniciar
+
+Desde brush o cualquier programa:
+
+| Orden | Qué hace |
+|---|---|
+| `shutdown /s`, `halt` o `poweroff` | apaga |
+| `shutdown /r` o `reboot` | reinicia |
+| `shutdown /s /t 60` | apaga dentro de 60 segundos; Ctrl+C lo cancela |
+
+Sin `/t` es inmediato. Antes se termina la escritura en curso, se borran los archivos
+temporales y se vacía la caché del disco. **Los programas abiertos no reciben ningún
+aviso**: lo que no se haya guardado en ellos se pierde.
+
+Los programas pueden pedirlo con `ExitWindowsEx`. El núcleo sigue lo que dicen las tablas
+ACPI del equipo; solo se ha probado en VirtualBox, con BIOS y con UEFI.
 
 ## Qué programas funcionan
 
@@ -212,6 +230,7 @@ Sin las herramientas de C++ de Visual Studio, Rust necesita el entorno GNU:
   - `syscall.rs`, `object.rs`, `port.rs`: llamadas al sistema, sus objetos y los puertos
     de finalización.
   - `window.rs`, `desktop.rs`, `input.rs`: ventanas, pantalla, teclado y ratón.
+  - `power.rs`: apagar y reiniciar, por ACPI.
   - `fs/`: disco IDE, FAT32 y archivos abiertos.
   - `net/`: tarjeta Intel e1000, IPv4, UDP, TCP, DHCP y las esperas de `\Device\Afd`,
     que usa `tokio`.
@@ -222,7 +241,8 @@ Sin las herramientas de C++ de Visual Studio, Rust necesita el entorno GNU:
   (carpetas del usuario), `secur32.dll`, `crypt32.dll` (certificados), `ws2_32.dll`
   (sockets y DNS), `iphlpapi.dll` (tarjetas de red), `user32.dll` (ventanas),
   `gdi32.dll` y `msimg32.dll` (dibujo) y `gestor.exe`, con el `lanzador.exe` que usa para
-  las órdenes. `scp/` compila el de `puressh`.
+  las órdenes. `scp/` compila el de `puressh`, y `shutdown/` es también `halt`, `poweroff` y
+  `reboot`.
 - `programas/` y `ejemplos/`: programas de prueba; los segundos, enlazados como
   cualquier programa de Rust. `cargo xtask test comparar` los ejecuta en Windows y en
   mi-os, y exige la misma salida y el mismo código. Para el dibujo compara cada píxel.
@@ -241,7 +261,7 @@ Sin las herramientas de C++ de Visual Studio, Rust necesita el entorno GNU:
   `mio`.
 - El disco se usa sin DMA ni interrupciones, aunque mueve muchos sectores por espera, y
   FAT32 no resiste un corte a media escritura.
-- No hay zonas horarias, permisos de usuario ni forma de renombrar archivos.
+- No hay zonas horarias ni permisos de usuario.
 - Ventanas:
   - Solo hay dos tipos de letra, cada uno con su negrita: los nombres de ancho fijo dan
     Cousine y los demás, Selawik. No hay cursiva ni texto girado, y un programa no puede

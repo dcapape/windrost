@@ -1,0 +1,13 @@
+[package]
+name = "shutdown"
+version.workspace = true
+edition.workspace = true
+
+[[bin]]
+name = "shutdown"
+path = "src/main.rs"
+test = false
+
+[dependencies]
+comun = { path = "../../comun" }
+programas = { path = "../../programas" }

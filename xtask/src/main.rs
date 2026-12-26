@@ -22,7 +22,7 @@ type Result<T = ()> = std::result::Result<T, Box<dyn Error + Send + Sync>>;
 
 const WINDOWS: &str = "x86_64-pc-windows-gnu";
 /// Paquetes que se compilan, en orden: cada uno usa los anteriores.
-const PACKAGES: [&str; 15] = [
+const PACKAGES: [&str; 16] = [
     "ntdll",
     "kernel32",
     "msvcrt",
@@ -38,6 +38,7 @@ const PACKAGES: [&str; 15] = [
     "shell32",
     "programas",
     "gestor",
+    "shutdown",
 ];
 /// Programas corrientes de Rust, enlazados como en cualquier Windows.
 const EXAMPLES: &str = "ejemplos";
@@ -48,7 +49,7 @@ const SYSTEM: &str = r"C:\Windows\System32";
 const TESTS: &str = r"C:\Pruebas";
 const MANAGER: &str = r"C:\Windows\System32\gestor.exe";
 /// Nombre y carpeta de destino.
-const PROGRAMS: [(&str, &str); 35] = [
+const PROGRAMS: [(&str, &str); 37] = [
     ("ntdll.dll", SYSTEM),
     ("kernel32.dll", SYSTEM),
     ("msvcrt.dll", SYSTEM),
@@ -75,6 +76,7 @@ const PROGRAMS: [(&str, &str); 35] = [
     ("gestor.exe", SYSTEM),
     ("lanzador.exe", SYSTEM),
     ("scp.exe", SYSTEM),
+    ("shutdown.exe", SYSTEM),
     ("procesos.exe", TESTS),
     ("teclado.exe", TESTS),
     ("dibujo.exe", TESTS),
@@ -84,7 +86,11 @@ const PROGRAMS: [(&str, &str); 35] = [
     ("sockets.exe", TESTS),
     ("certificados.exe", TESTS),
     ("vulkan.exe", TESTS),
+    ("apagado.exe", TESTS),
 ];
+/// Otros nombres de `shutdown.exe`, que mira con cuál lo han llamado.
+const POWER: &str = "shutdown.exe";
+const POWER_NAMES: [&str; 3] = ["halt.exe", "poweroff.exe", "reboot.exe"];
 
 /// Lo que abre el núcleo al encender si está instalado y no se le pide otra cosa.
 const SHELL: &str = r"C:\Apps\brush\brush.exe";
@@ -127,6 +133,19 @@ const HOST_FROM_VM: &str = "10.0.2.2";
 /// La única prueba con SwiftShader, que ocupa 5 MB y no va dentro de mi-os.
 const VULKAN: &str = "vulkan";
 const VULKAN_COMPARED: [&str; 1] = ["vulkan.exe comparar"];
+
+/// Pruebas en las que mi-os se reinicia y después se apaga solo.
+const SHUTDOWN: [&str; 2] = ["bios-apagar", "efi-apagar"];
+const SHUTDOWN_EXPECTED: &[&str] = &[
+    "hay un temporal: true",
+    "Reiniciando.",
+    "sigue entero: true",
+    "queda el temporal: false",
+    "explica el uso: true",
+    "tercera vez",
+    "se apagará en 1 segundos",
+    "Apagando.",
+];
 
 /// Nombre de la máquina virtual. Cada copia de trabajo de git (`git worktree`) usa
 /// las suyas, para no apagar las de otra.
@@ -307,7 +326,14 @@ fn build_programs() -> Result<Vec<Installed>> {
         })
     };
     let fonts = components::font_files().into_iter().map(font);
-    PROGRAMS.iter().map(install).chain(fonts).collect()
+    let power = POWER_NAMES.map(|name| {
+        Ok(Installed {
+            destination: format!("{SYSTEM}\\{name}"),
+            data: read(&programs_dir().join(POWER))?,
+        })
+    });
+    let programs = PROGRAMS.iter().map(install);
+    programs.chain(power).chain(fonts).collect()
 }
 
 fn programs_dir() -> PathBuf {
@@ -376,9 +402,11 @@ fn write_iso(iso: &Path, build: &Build, command_line: &str) -> Result {
         config += &format!("    cmdline: {command_line}\n");
     }
     for (index, file) in build.files.iter().enumerate() {
-        config += &format!("    module_path: boot():/boot/modulos/{index}\n");
+        // En cada carpeta de la ISO caben unos cuarenta.
+        let path = format!("boot/modulos/{}/{index}", index / 32);
+        config += &format!("    module_path: boot():/{path}\n");
         config += &format!("    module_string: {}\n", file.destination);
-        image.add(&format!("boot/modulos/{index}"), file.data.clone());
+        image.add(&path, file.data.clone());
     }
     image.add("boot/kernel.elf", build.kernel.clone());
     image.add("boot/limine/limine.conf", config.into_bytes());
@@ -488,7 +516,7 @@ struct Scenario<'a> {
     expected: &'static [&'static str],
 }
 
-const SCENARIOS: [Scenario<'static>; 18] = [
+const SCENARIOS: [Scenario<'static>; 20] = [
     Scenario {
         name: "normal",
         firmware: Firmware::Bios,
@@ -638,6 +666,24 @@ const SCENARIOS: [Scenario<'static>; 18] = [
             ("en pantalla: 1024x", "<foto vulkan-maximizada><alt+f4>"),
         ],
         expected: &["triángulo dibujado", "ventana cerrada", PROGRAMS_DONE],
+    },
+    Scenario {
+        name: SHUTDOWN[0],
+        firmware: Firmware::Bios,
+        command_line: r"ejecutar=C:\Pruebas\apagado.exe",
+        disk: true,
+        network: false,
+        keys: &[],
+        expected: SHUTDOWN_EXPECTED,
+    },
+    Scenario {
+        name: SHUTDOWN[1],
+        firmware: Firmware::Efi,
+        command_line: r"ejecutar=C:\Pruebas\apagado.exe",
+        disk: true,
+        network: false,
+        keys: &[],
+        expected: SHUTDOWN_EXPECTED,
     },
     Scenario {
         name: "bios-nucleo",
@@ -863,7 +909,13 @@ fn test_scenario(scenario: &Scenario, build: &Build, folder: &Path) -> Result {
         folder,
         TEST_MEMORY_MEGABYTES,
         None,
-        |vm| wait_output(vm, scenario),
+        |vm| {
+            wait_output(vm, scenario)?;
+            if SHUTDOWN.contains(&scenario.name) {
+                wait_off(vm)?;
+            }
+            Ok(())
+        },
     )?;
     if scenario.name == VULKAN {
         // Windows puede tener su propio Vulkan, pero prefiere el que esté junto al programa.
@@ -948,8 +1000,11 @@ fn run_temporary(
         }
         vm.start("headless")?;
         let output = watch(&vm);
-        let shot = vm.screenshot(&png);
-        vm.power_off()?;
+        let mut shot = Ok(());
+        if vm.is_on()? {
+            shot = vm.screenshot(&png);
+            vm.power_off()?;
+        }
         wait_off(&vm)?;
         output.and(shot)
     })();
@@ -1027,6 +1082,9 @@ fn wait_output(vm: &Vm, scenario: &Scenario) -> Result {
     let expected = scenario.expected;
     let timeout = if scenario.network {
         NETWORK_TIMEOUT
+    } else if SHUTDOWN.contains(&scenario.name) {
+        // Arranca tres veces.
+        3 * BOOT_TIMEOUT
     } else {
         BOOT_TIMEOUT
     };
@@ -1034,6 +1092,9 @@ fn wait_output(vm: &Vm, scenario: &Scenario) -> Result {
     let start = Instant::now();
     let mut failed_at = None;
     loop {
+        // Antes de leer: si se acaba de apagar, ya está todo escrito. Mientras se cierra,
+        // VirtualBox puede rechazar la consulta.
+        let crashed = vm.has_crashed().unwrap_or(false);
         let bytes = fs::read(vm.serial_log).unwrap_or_default();
         let output = String::from_utf8_lossy(&bytes);
         if let Some((_, typed)) = keys.next_if(|(after, _)| output.contains(after)) {
@@ -1048,7 +1109,6 @@ fn wait_output(vm: &Vm, scenario: &Scenario) -> Result {
         if failed_at.is_none() && (output.contains("PÁNICO") || output.contains("EXCEPCIÓN")) {
             failed_at = Some(Instant::now());
         }
-        let crashed = vm.has_crashed()?;
         if crashed
             || failed_at.is_some_and(|at| at.elapsed() > Duration::from_secs(1))
             || start.elapsed() > timeout

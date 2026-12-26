@@ -13,7 +13,7 @@ use crate::pipe::{self, Access, Completion};
 use crate::port::{Link, Port};
 use crate::process::{self, Apc, Creation, Process, UserThread};
 use crate::wait::{self, Event, Mutant, Semaphore};
-use crate::{exception, scheduler, terminal, time};
+use crate::{exception, power, scheduler, terminal, time};
 use alloc::string::String;
 use alloc::sync::Arc;
 use alloc::vec::Vec;
@@ -143,6 +143,7 @@ impl Call<'_> {
             syscall::SET_IO_COMPLETION => self.post_to_port(),
             syscall::REMOVE_IO_COMPLETION => self.take_from_port(),
             syscall::WINDOW_CONTROL => self.window_control(),
+            syscall::SHUTDOWN_SYSTEM => power::shut_down(self.arg(0)? as u32),
             _ => Err(Status::INVALID_SYSTEM_SERVICE),
         }
     }

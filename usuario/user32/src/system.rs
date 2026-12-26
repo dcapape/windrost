@@ -5,8 +5,10 @@ use crate::native::*;
 use crate::text::{give, give_narrow};
 use crate::window::screen;
 use crate::{Bool, FALSE, TRUE, frame};
+use comun::nt::power;
 
 const DPI: u32 = 96;
+const NOT_SUPPORTED: u32 = 50;
 
 #[unsafe(no_mangle)]
 pub extern "system" fn GetSystemMetrics(index: i32) -> i32 {
@@ -467,4 +469,24 @@ pub extern "system" fn GetCaretBlinkTime() -> u32 {
 #[unsafe(no_mangle)]
 pub extern "system" fn SetCaretBlinkTime(_: u32) -> Bool {
     TRUE
+}
+
+/// Apaga o reinicia. No hay sesiones que cerrar, y los demás programas no se enteran.
+#[unsafe(no_mangle)]
+pub extern "system" fn ExitWindowsEx(flags: u32, _reason: u32) -> Bool {
+    const SHUTDOWN: u32 = 1;
+    const REBOOT: u32 = 2;
+    const POWER_OFF: u32 = 8;
+    const RESTART_APPS: u32 = 0x40;
+    let action = if flags & (REBOOT | RESTART_APPS) != 0 {
+        power::REBOOT
+    } else if flags & (SHUTDOWN | POWER_OFF) != 0 {
+        power::OFF
+    } else {
+        set_error(NOT_SUPPORTED);
+        return FALSE;
+    };
+    // SAFETY: si sale bien, no vuelve.
+    set_error(unsafe { RtlNtStatusToDosError(NtShutdownSystem(action)) });
+    FALSE
 }

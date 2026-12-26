@@ -41,13 +41,14 @@ struct Handle {
     id: u64,
     access: u32,
     share: u32,
+    /// Al cerrarlo, el archivo queda marcado para borrarse.
+    delete_on_close: bool,
 }
 
 /// Archivo o carpeta abiertos. Se cierra al soltarlo.
 pub struct OpenFile {
     id: u64,
     access: u32,
-    delete_on_close: bool,
     pub position: Mutex<u64>,
     pub scan: Mutex<Option<Scan>>,
     pub link: Link,
@@ -102,6 +103,20 @@ pub fn remount() -> Result {
         volume,
         open: Vec::new(),
     });
+    Ok(())
+}
+
+/// Guarda lo que quede por escribir y cierra el disco para siempre, justo antes de
+/// apagar: quien intente usarlo después se queda esperando. Si no se puede guardar,
+/// todo sigue como estaba.
+pub fn shut_down() -> Result {
+    let mut guard = FILES.lock();
+    if let Some(files) = guard.as_mut() {
+        files.volume.flush()?;
+        files.remove_pending();
+        files.volume.flush()?;
+    }
+    core::mem::forget(guard);
     Ok(())
 }
 
@@ -352,6 +367,7 @@ impl Files {
             id,
             access,
             share: request.share,
+            delete_on_close: request.options & file::DELETE_ON_CLOSE != 0,
         };
         let location = entry.location;
         match self.open.iter_mut().find(|s| s.entry.location == location) {
@@ -374,12 +390,26 @@ impl Files {
         self.volume.remove(entry)
     }
 
-    fn close(&mut self, id: u64, delete: bool) {
+    /// Borra lo que se habría borrado al cerrarse.
+    fn remove_pending(&mut self) {
+        let mut open = core::mem::take(&mut self.open);
+        // Lo de dentro de una carpeta, antes que ella.
+        open.sort_by_key(|shared| core::cmp::Reverse(shared.path.len()));
+        for shared in open {
+            let marked = shared.delete_pending || shared.handles.iter().any(|h| h.delete_on_close);
+            if marked && let Err(error) = self.remove(&shared.entry) {
+                println!("C: error {:#x} al borrar {}", error.0, shared.path);
+            }
+        }
+    }
+
+    fn close(&mut self, id: u64) {
         let Ok(shared) = self.shared(id) else {
             return;
         };
-        shared.delete_pending |= delete;
-        shared.handles.retain(|h| h.id != id);
+        for closed in shared.handles.extract_if(.., |h| h.id == id) {
+            shared.delete_pending |= closed.delete_on_close;
+        }
         if shared.handles.is_empty() {
             let location = shared.entry.location;
             let index = self.open.iter().position(|s| s.entry.location == location);
@@ -403,7 +433,6 @@ pub fn open(path: &str, options: &OpenOptions) -> Result<(OpenFile, u64)> {
     let opened = OpenFile {
         id,
         access,
-        delete_on_close: options.options & file::DELETE_ON_CLOSE != 0,
         position: Mutex::new(0),
         scan: Mutex::new(None),
         link: Link::new(),
@@ -558,7 +587,7 @@ impl OpenFile {
 impl Drop for OpenFile {
     fn drop(&mut self) {
         let _ = with_files(|files| {
-            files.close(self.id, self.delete_on_close);
+            files.close(self.id);
             Ok(())
         });
     }

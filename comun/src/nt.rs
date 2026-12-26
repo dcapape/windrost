@@ -59,6 +59,7 @@ pub mod syscall {
     pub const REMOVE_IO_COMPLETION: u32 = 52;
     pub const RESUME_PROCESS: u32 = 53;
     pub const DEVICE_IO_CONTROL: u32 = 54;
+    pub const SHUTDOWN_SYSTEM: u32 = 55;
 
     // Red. En Windows son órdenes al controlador `afd`.
     pub const NETWORK_INFORMATION: u32 = 60;
@@ -166,6 +167,14 @@ impl Status {
             Err(self)
         }
     }
+}
+
+/// Lo que se le pide a `NtShutdownSystem`.
+pub mod power {
+    /// Dejarlo todo listo para apagar. mi-os también apaga.
+    pub const STOP: u32 = 0;
+    pub const REBOOT: u32 = 1;
+    pub const OFF: u32 = 2;
 }
 
 /// Tipos de objeto con nombre, para `OPEN_OBJECT`.
