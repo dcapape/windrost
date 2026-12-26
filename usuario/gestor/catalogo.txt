@@ -65,6 +65,7 @@ turso | tursodatabase/turso | tursodb.exe | turso_cli | MIT | base de datos comp
 xh | ducaale/xh | xh.exe | | MIT | peticiones HTTP
 miniserve | svenstaro/miniserve | miniserve.exe | | MIT | compartir archivos por HTTP
 trippy | fujiapple852/trippy | trip.exe | | Apache-2.0 | ping y traceroute
+puressh | KarpelesLab/puressh | ssh.exe | | MIT | entrar en otro equipo por SSH; no trae scp
 smoltcp | smoltcp-rs/smoltcp | - | es una biblioteca | 0BSD | pila TCP/IP
 rustls | rustls/rustls | - | es una biblioteca | Apache-2.0 OR ISC OR MIT | TLS; ya va dentro del gestor
 hickory-dns | hickory-dns/hickory-dns | - | es una biblioteca | MIT OR Apache-2.0 | DNS

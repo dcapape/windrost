@@ -50,3 +50,4 @@ xh | --ignore-stdin https://www.rust-lang.org | Rust
 miniserve | --help | Usage
 trippy | --help | Usage
 resvg | --help | USAGE
+puressh | -V | puressh_0.
