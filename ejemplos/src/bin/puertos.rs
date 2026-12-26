@@ -208,8 +208,10 @@ fn files(port: Handle) {
 
         // Con el bit bajo del suceso, el puerto no se entera.
         let done = event(true);
-        let mut operation = Overlapped::default();
-        operation.event = done as usize | 1;
+        let mut operation = Overlapped {
+            event: done as usize | 1,
+            ..Default::default()
+        };
         ReadFile(handle, buffer.as_mut_ptr(), 4, none, &mut operation);
         println!("con suceso: {}", WaitForSingleObject(done, 2000));
         println!("sin aviso: {}", next(port, 30));
