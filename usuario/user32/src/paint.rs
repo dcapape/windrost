@@ -148,6 +148,7 @@ pub unsafe extern "system" fn BeginPaint(window: u64, paint: *mut Paint) -> u64 
         return 0;
     };
     let update = info.update;
+    crate::system::cover_caret(window, true);
     let _ = request(operation::VALIDATE, window, [0; 4]);
     let context = context(window, false, Some(&update));
     let mut erase = info.erase != 0;
@@ -186,6 +187,7 @@ pub fn erase(window: u64) {
 #[unsafe(no_mangle)]
 pub unsafe extern "system" fn EndPaint(window: u64, paint: *const Paint) -> Bool {
     ReleaseDC(window, unsafe { (*paint).context });
+    crate::system::cover_caret(window, false);
     TRUE
 }
 
@@ -346,6 +348,7 @@ pub unsafe extern "system" fn ScrollWindowEx(
     let limit = unsafe { clip.as_ref() }.map_or(client, |clip| clip.intersect(&client));
     let target = whole.offset(dx, dy).intersect(&limit);
     if !target.is_empty() {
+        crate::system::cover_caret(window, true);
         let context = GetDC(window);
         let (width, height) = (target.width(), target.height());
         let (x, y) = (target.left - dx, target.top - dy);
@@ -363,6 +366,7 @@ pub unsafe extern "system" fn ScrollWindowEx(
             )
         };
         ReleaseDC(window, context);
+        crate::system::cover_caret(window, false);
     }
     if flags & SCROLL_CHILDREN != 0 {
         let inside: Vec<u64> = children(window);

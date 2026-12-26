@@ -149,7 +149,8 @@ lo suelta. Alt+Tab pasa de una ventana a otra y a la consola, y Alt+F4 cierra.
 
 El núcleo guarda las ventanas, reparte el teclado y el ratón y compone la pantalla.
 `user32.dll` hace lo demás dentro de cada programa: clases, mensajes, marcos, menús,
-botones y `MessageBox`. `gdi32.dll` dibuja en la memoria del programa.
+diálogos de recursos y controles (botones, textos, barras de desplazamiento, `ListBox`,
+`ComboBox` y `Edit`). `gdi32.dll` dibuja en la memoria del programa.
 
 Las letras de las ventanas son Selawik, con las medidas de Segoe UI, y las de ancho fijo
 y la consola, Cousine, con las de Courier New. Están en `C:\Windows\Fonts` y las dibuja
@@ -329,7 +330,10 @@ Sin las herramientas de C++ de Visual Studio, Rust necesita el entorno GNU:
     Cousine y los demás, Selawik. No hay cursiva ni texto girado, y un programa no puede
     añadir las suyas.
   - La primera letra de ancho fijo de cada programa tarda entre 0,1 y 0,2 segundos.
-  - No hay `Edit`, `ListBox`, `ComboBox` ni diálogos de recursos.
+  - `Edit` no sabe de escritura de derecha a izquierda ni de letras que se unen, solo
+    deshace lo último y no da su memoria (`EM_GETHANDLE`). Las listas no se llenan con
+    los archivos de una carpeta (`DlgDirList`).
+  - No están los controles de `comctl32.dll` ni los diálogos de `comdlg32.dll`.
   - Los punteros propios de un programa se ven como la flecha, y los iconos en PNG no
     se ven.
   - Lo pendiente de dibujar se guarda como un solo rectángulo.

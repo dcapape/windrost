@@ -5,7 +5,7 @@ use crate::frame::{self, command};
 use crate::message::send;
 use crate::native::*;
 use crate::window::{self, Position, ShowWindow, swp, with};
-use crate::{icon, input, menu, notice, paint, text};
+use crate::{icon, input, menu, notice, paint, scroll, text};
 use core::sync::atomic::Ordering::Relaxed;
 
 const VK_MENU: u64 = 0x12;
@@ -32,6 +32,8 @@ fn system_command(window: u64, order: u64, at: u64) {
         command::MOVE => frame::move_size(window, 0, side != 0),
         command::SIZE if side == 0 => frame::move_size(window, 8, false),
         command::SIZE => frame::move_size(window, side, true),
+        command::VERTICAL_SCROLL => scroll::track(window, scroll::VERTICAL, low(at), high(at)),
+        command::HORIZONTAL_SCROLL => scroll::track(window, scroll::HORIZONTAL, low(at), high(at)),
         command::MOUSE_MENU => menu::track_bar(window, Some((low(at), high(at))), 0),
         command::KEY_MENU => menu::track_bar(window, None, at as u32),
         _ => {}

@@ -54,7 +54,7 @@ const SYSTEM: &str = r"C:\Windows\System32";
 const TESTS: &str = r"C:\Pruebas";
 const MANAGER: &str = r"C:\Windows\System32\gestor.exe";
 /// Nombre y carpeta de destino.
-const PROGRAMS: [(&str, &str); 47] = [
+const PROGRAMS: [(&str, &str); 48] = [
     ("ntdll.dll", SYSTEM),
     ("kernel32.dll", SYSTEM),
     ("msvcrt.dll", SYSTEM),
@@ -93,6 +93,7 @@ const PROGRAMS: [(&str, &str); 47] = [
     ("dibujo.exe", TESTS),
     ("ventanas.exe", TESTS),
     ("letras.exe", TESTS),
+    ("controles.exe", TESTS),
     ("puertos.exe", TESTS),
     ("sockets.exe", TESTS),
     ("certificados.exe", TESTS),
@@ -120,7 +121,7 @@ const CUTS: u64 = 5;
 /// En lugar de una línea de órdenes: ejecuta `COMPARED`.
 const COMPARE: &str = "comparar";
 /// Programas que deben dar el mismo resultado en Windows y en mi-os.
-const COMPARED: [&str; 27] = [
+const COMPARED: [&str; 28] = [
     "hola-nt.exe",
     "hola.exe",
     "pruebas.exe uno  \"dos tres\"",
@@ -140,6 +141,7 @@ const COMPARED: [&str; 27] = [
     "monitor.exe",
     "dibujo.exe",
     "ventanas.exe comparar",
+    "controles.exe comparar",
     "letras.exe medir",
     "puertos.exe",
     "sockets.exe <servidor>",
@@ -540,7 +542,7 @@ struct Scenario<'a> {
     expected: &'static [&'static str],
 }
 
-const SCENARIOS: [Scenario<'static>; 24] = [
+const SCENARIOS: [Scenario<'static>; 25] = [
     Scenario {
         name: "normal",
         firmware: Firmware::Bios,
@@ -747,6 +749,81 @@ const SCENARIOS: [Scenario<'static>; 24] = [
             "respuesta 2: 1223, cancelado 1, «uno.txt» «uno.txt»",
             "respuesta 3: 0, cancelado 0, «» «uno.txt»",
             "[código de salida: 0x0]",
+            PROGRAMS_DONE,
+        ],
+    },
+    Scenario {
+        name: "controles",
+        firmware: Firmware::Bios,
+        command_line: r"ejecutar=C:\Pruebas\controles.exe",
+        disk: true,
+        network: false,
+        keys: &[
+            (
+                "ventana lista",
+                "<foto barras><ir 120,110><foto barra-encima><clic><ir 633,270><foto marco-encima><arrastrar 0,80>",
+            ),
+            (
+                "barra 1:",
+                "<ir 633,90><clic><ir 633,490><clic><ir 300,513><arrastrar 60,0><ir 90,110><mantener 900>",
+            ),
+            (
+                "barra 0:",
+                "<foto barras-fin><ir 120,235><foto lista-encima><clic><abajo>",
+            ),
+            (
+                "lista 3: 5",
+                "<foto listas><ir 290,265><clic><mayús+arriba><mayús+arriba>",
+            ),
+            (
+                "lista 4: 4",
+                "<foto listas-varios><ir 120,307><foto desplegable-encima><clic><ir 120,360><foto desplegable-abierto><clic>",
+            ),
+            ("desplegable 6: 2", "<foto desplegable-elegido><f4><abajo>"),
+            (
+                "desplegable 6: 3",
+                "<intro><foto desplegable-cerrado><ir 120,357><foto texto-encima><clic><fin> m´as",
+            ),
+            (
+                "texto 10: \"Una línea más\"",
+                "<mayús+inicio><foto texto-elegido><ctrl+c><fin><ctrl+v>",
+            ),
+            (
+                "texto 10: \"Una línea másUna línea más\"",
+                "<ctrl+z><ir 300,357><clic><fin>ab",
+            ),
+            (
+                "texto 11: \"secretoab\"",
+                "<foto clave><ir 120,395><clic><fin><intro>nueva",
+            ),
+            (
+                r#"texto 13: "Varias líneas\r\nnueva\r\nque"#,
+                "<arriba><mayús+abajo><mayús+abajo><foto varias-lineas><ir 480,427><clic><ctrl+a>M",
+            ),
+            (
+                "texto 20: \"M",
+                "<foto texto-desplegable>u<f4><foto texto-desplegable-abierto><abajo>",
+            ),
+            ("desplegable 20: 3", "<intro><foto controles-fin><alt+f4>"),
+            ("diálogo listo", "<foto dialogo>Ana<tab>1234<tab><abajo>"),
+            ("cambia 202", "<tab><tab><abajo><mayús+abajo>"),
+            ("cambia 204", "<tab><abajo>"),
+            ("cambia 205", "<tab>Hola<intro>mundo<tab><abajo>"),
+            (
+                "cambia 207",
+                "<tab><abajo><alt+c><f4><foto dialogo-desplegado><esc><ir 400,236><derecho><foto menu-texto><esc><alt+n><foto dialogo-lleno><intro>",
+            ),
+        ],
+        expected: &[
+            "200: \"Ana\"",
+            "201: \"1234\"",
+            "202: \"Málaga\"",
+            r#"206: "Hola\r\nmundo""#,
+            "207: \"11:00\"",
+            "frutas 2",
+            "color 3",
+            "dos 1",
+            "fin: 1",
             PROGRAMS_DONE,
         ],
     },

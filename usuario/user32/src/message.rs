@@ -2,7 +2,7 @@
 
 use crate::native::*;
 use crate::window::with;
-use crate::{Bool, FALSE, Procedure, TRUE, input, notice, window};
+use crate::{Bool, FALSE, Procedure, TRUE, frame, input, narrow, notice, window};
 use alloc::collections::BTreeMap;
 use alloc::vec::Vec;
 use comun::nt::Status;
@@ -120,12 +120,23 @@ pub extern "system" fn SendMessageW(window: u64, message: u32, wparam: u64, lpar
         }
         return 1;
     }
-    send(window, message, wparam, lparam)
+    let go = |message, wparam, lparam| send(window, message, wparam, lparam);
+    match window::is_wide(window) {
+        Some(false) => narrow::from_wide(window, message, wparam, lparam, &go),
+        _ => go(message, wparam, lparam),
+    }
 }
 
 #[unsafe(no_mangle)]
 pub extern "system" fn SendMessageA(window: u64, message: u32, wparam: u64, lparam: u64) -> u64 {
-    SendMessageW(window, message, wparam, lparam)
+    if window == BROADCAST {
+        return SendMessageW(window, message, wparam, lparam);
+    }
+    let go = |message, wparam, lparam| send(window, message, wparam, lparam);
+    match window::is_wide(window) {
+        Some(false) => go(message, wparam, lparam),
+        _ => narrow::to_wide(window, message, wparam, lparam, &go),
+    }
 }
 
 #[unsafe(no_mangle)]
@@ -254,6 +265,16 @@ fn next(window: u64, (first, last): (u32, u32), flags: u32) -> Result<Option<Mes
                 }
                 _ => continue,
             },
+            _ if retrieved.message.message == message::MOUSE_LEAVE
+                && !frame::leave(retrieved.message.window, keep) =>
+            {
+                if keep {
+                    let kind = message::MOUSE_LEAVE as u64;
+                    let window = retrieved.message.window;
+                    request(operation::GET_MESSAGE, window, [target, kind, kind, 0])?;
+                }
+                continue;
+            }
             _ => retrieved.message,
         };
         let position = pack(message.x, message.y);
