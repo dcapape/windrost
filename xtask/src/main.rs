@@ -35,7 +35,7 @@ const PACKAGES: [&str; 9] = [
 /// Programas corrientes de Rust, enlazados como en cualquier Windows.
 const EXAMPLES: &str = "ejemplos";
 /// Nombre y carpeta de destino, dentro de `C:\\`.
-const PROGRAMS: [(&str, &str); 21] = [
+const PROGRAMS: [(&str, &str); 22] = [
     ("ntdll.dll", "Windows\\System32\\"),
     ("kernel32.dll", "Windows\\System32\\"),
     ("msvcrt.dll", "Windows\\System32\\"),
@@ -57,6 +57,7 @@ const PROGRAMS: [(&str, &str); 21] = [
     ("dibujo.exe", ""),
     ("ventanas.exe", ""),
     ("letras.exe", ""),
+    ("puertos.exe", ""),
 ];
 
 /// Línea del núcleo que indica que los programas han terminado.
@@ -64,7 +65,7 @@ const PROGRAMS_DONE: &str = "[ok] programas completados";
 /// En lugar de una línea de órdenes: ejecuta `COMPARED`.
 const COMPARE: &str = "comparar";
 /// Programas que deben dar el mismo resultado en Windows y en mi-os.
-const COMPARED: [&str; 17] = [
+const COMPARED: [&str; 18] = [
     "hola-nt.exe",
     "hola.exe",
     "pruebas.exe uno  \"dos tres\"",
@@ -82,6 +83,7 @@ const COMPARED: [&str; 17] = [
     "dibujo.exe",
     "ventanas.exe comparar",
     "letras.exe medir",
+    "puertos.exe",
 ];
 
 /// Nombre de la máquina virtual. Cada copia de trabajo de git (`git worktree`) usa

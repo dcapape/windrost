@@ -139,7 +139,8 @@ Sin las herramientas de C++ de Visual Studio, Rust necesita el entorno GNU:
   - `memory/`: marcos físicos, tablas de páginas y montón.
   - `scheduler.rs`, `stack.rs`, `sync.rs`: hilos, sus pilas y cerrojos.
   - `pe.rs`, `process.rs`: carga de ejecutables y creación de procesos.
-  - `syscall.rs`, `object.rs`: llamadas al sistema y sus objetos.
+  - `syscall.rs`, `object.rs`, `port.rs`: llamadas al sistema, sus objetos y los puertos
+    de finalización.
   - `window.rs`, `desktop.rs`, `input.rs`: ventanas, pantalla, teclado y ratón.
   - `fs/`: disco IDE, FAT32 y archivos abiertos.
   - `net/`: tarjeta Intel e1000, IPv4, UDP, TCP y DHCP.

@@ -10,6 +10,7 @@ use crate::net::{self, Socket};
 use crate::object::{self, Object};
 use crate::pe::Image;
 use crate::pipe::{self, Access, Completion};
+use crate::port::{Link, Port};
 use crate::process::{self, Apc, Creation, Process, UserThread};
 use crate::wait::{self, Event, Mutant, Semaphore};
 use crate::{exception, scheduler, terminal, time};
@@ -17,10 +18,11 @@ use alloc::string::String;
 use alloc::sync::Arc;
 use alloc::vec::Vec;
 use comun::nt::{
-    self, CURRENT_PROCESS, CURRENT_THREAD, Context, DeviceInformation, Endpoint, ExceptionRecord,
-    FileBasicInformation, FileDirectoryInformation, FileRenameInformation, FileStandardInformation,
-    IoStatus, NewProcess, ObjectAttributes, ProcessBasicInformation, Status,
-    ThreadBasicInformation, UnicodeString, VolumeSizeInformation, file, memory, network, syscall,
+    self, CURRENT_PROCESS, CURRENT_THREAD, CompletionPacket, Context, DeviceInformation, Endpoint,
+    ExceptionRecord, FileBasicInformation, FileDirectoryInformation, FileRenameInformation,
+    FileStandardInformation, IoStatus, NewProcess, ObjectAttributes, ProcessBasicInformation,
+    Status, ThreadBasicInformation, UnicodeString, VolumeSizeInformation, file, memory, network,
+    syscall,
 };
 use core::net::{Ipv4Addr, SocketAddrV4};
 
@@ -135,6 +137,9 @@ impl Call<'_> {
             syscall::CANCEL_IO => self.cancel_io(),
             syscall::QUEUE_APC => self.queue_apc(),
             syscall::TAKE_APC => self.take_apc(),
+            syscall::CREATE_IO_COMPLETION => self.create_port(),
+            syscall::SET_IO_COMPLETION => self.post_to_port(),
+            syscall::REMOVE_IO_COMPLETION => self.take_from_port(),
             syscall::WINDOW_CONTROL => self.window_control(),
             _ => Err(Status::INVALID_SYSTEM_SERVICE),
         }
@@ -326,7 +331,7 @@ impl Call<'_> {
         {
             let mut data = alloc::vec![0; length as usize];
             self.process.space.lock().read(buffer, &mut data)?;
-            return pipe.start_write(self.completion()?, data);
+            return pipe.start_write(self.completion(Some(&pipe.link))?, data);
         }
         let requested = self.offset()?;
         let mut done = 0;
@@ -351,7 +356,11 @@ impl Call<'_> {
             }
             done += chunk.len() as u64;
         }
-        self.complete_io(io_status, done)
+        let link = match &object {
+            Object::File(opened) => Some(&opened.link),
+            _ => None,
+        };
+        self.complete_io(link, io_status, done)
     }
 
     // NtReadFile: los mismos argumentos que NtWriteFile.
@@ -362,7 +371,11 @@ impl Call<'_> {
             Object::File(opened) => opened,
             Object::Null => return Err(Status::END_OF_FILE),
             Object::Pipe(pipe) if pipe.asynchronous => {
-                return pipe.start_read(self.completion()?, buffer, length as usize);
+                return pipe.start_read(
+                    self.completion(Some(&pipe.link))?,
+                    buffer,
+                    length as usize,
+                );
             }
             Object::ConsoleInput | Object::Pipe(_) => {
                 let data = match &object {
@@ -373,7 +386,7 @@ impl Call<'_> {
                     return Err(Status::END_OF_FILE);
                 }
                 self.process.space.lock().write(buffer, &data)?;
-                return self.complete_io(io_status, data.len() as u64);
+                return self.complete_io(None, io_status, data.len() as u64);
             }
             _ => return Err(Status::OBJECT_TYPE_MISMATCH),
         };
@@ -399,26 +412,26 @@ impl Call<'_> {
             return Err(Status::END_OF_FILE);
         }
         *position = start + done;
-        self.complete_io(io_status, done)
+        self.complete_io(Some(&opened.link), io_status, done)
     }
 
     /// Cómo quiere enterarse de que la operación ha terminado quien ha llamado a
     /// `NtReadFile` o a `NtWriteFile`.
-    fn completion(&self) -> Result<Completion> {
+    fn completion(&self, link: Option<&Link>) -> Result<Completion> {
         let event = match self.arg(1)? {
             0 => None,
             _ => Some(self.object(1)?),
         };
         let rest = [self.arg(2)?, self.arg(3)?, self.arg(4)?];
-        Completion::new(self.thread, event, rest)
+        Completion::new(self.thread, event, link, rest)
     }
 
     /// Termina una lectura o una escritura que ya se ha hecho entera.
-    fn complete_io(&self, io_status: u64, information: u64) -> Result<Status> {
-        if self.arg(1)? == 0 && self.arg(2)? == 0 {
+    fn complete_io(&self, link: Option<&Link>, io_status: u64, information: u64) -> Result<Status> {
+        if self.arg(1)? == 0 && self.arg(2)? == 0 && link.is_none() {
             return self.finish_io(io_status, information);
         }
-        self.completion()?.finish(Status::SUCCESS, information)?;
+        self.completion(link)?.finish_now(information)?;
         Ok(Status::SUCCESS)
     }
 
@@ -480,8 +493,38 @@ impl Call<'_> {
         self.read(self.arg(2)?)
     }
 
+    /// Lo que cambia `NtSetInformationFile` sobre el puerto de un archivo o de una
+    /// canalización. Devuelve si era eso.
+    fn set_link(&self) -> Result<bool> {
+        let class = self.arg(4)? as u32;
+        if class != file::COMPLETION_INFORMATION
+            && class != file::COMPLETION_NOTIFICATION_INFORMATION
+        {
+            return Ok(false);
+        }
+        let object = self.object(0)?;
+        let link = match &object {
+            Object::File(opened) => &opened.link,
+            Object::Pipe(pipe) => &pipe.link,
+            _ => return Err(Status::INVALID_PARAMETER),
+        };
+        if class == file::COMPLETION_INFORMATION {
+            let [port, key]: [u64; 2] = self.question()?;
+            let Object::Port(port) = self.process.handles.lock().get(port)? else {
+                return Err(Status::OBJECT_TYPE_MISMATCH);
+            };
+            link.bind(port, key)?;
+        } else if self.question::<u32>()? & file::SKIP_PORT_ON_SUCCESS != 0 {
+            link.skip();
+        }
+        Ok(true)
+    }
+
     // NtSetInformationFile(archivo, estado, datos, tamaño, clase)
     fn set_file(&self) -> Result<Status> {
+        if self.set_link()? {
+            return self.finish_io(self.arg(1)?, 0);
+        }
         let opened = self.file(0)?;
         let not_negative = |value: i64| u64::try_from(value).map_err(|_| Status::INVALID_PARAMETER);
         match self.arg(4)? as u32 {
@@ -998,6 +1041,55 @@ impl Call<'_> {
         };
         let before = semaphore.release(self.arg(1)? as i32)?;
         self.write_optional(self.arg(2)?, before)?;
+        Ok(Status::SUCCESS)
+    }
+
+    // NtCreateIoCompletion(*puerto, acceso, *atributos, hilos a la vez)
+    fn create_port(&self) -> Result<Status> {
+        let object = Object::Port(Arc::new(Port::new()));
+        self.insert(self.arg(0)?, object, 0)?;
+        Ok(Status::SUCCESS)
+    }
+
+    fn port(&self) -> Result<Arc<Port>> {
+        match self.object(0)? {
+            Object::Port(port) => Ok(port),
+            _ => Err(Status::OBJECT_TYPE_MISMATCH),
+        }
+    }
+
+    // NtSetIoCompletion(puerto, clave, contexto, estado, información)
+    fn post_to_port(&self) -> Result<Status> {
+        self.port()?.post(CompletionPacket {
+            key: self.arg(1)?,
+            context: self.arg(2)?,
+            status: self.arg(3)? as u32 as u64,
+            information: self.arg(4)?,
+        });
+        Ok(Status::SUCCESS)
+    }
+
+    // NtRemoveIoCompletionEx(puerto, *avisos, cuántos caben, *cuántos, *plazo, avisable)
+    fn take_from_port(&self) -> Result<Status> {
+        let maximum = self.arg(2)? as u32 as usize;
+        if maximum == 0 {
+            return Err(Status::INVALID_PARAMETER);
+        }
+        let until = self.deadline(self.arg(4)?)?;
+        let alertable = self.arg(5)? as u8 != 0;
+        let packets = self.port()?.take(self.thread, maximum, alertable, until);
+        let packets = match packets {
+            Ok(packets) => packets,
+            Err(status) => {
+                self.write(self.arg(3)?, 0u32)?;
+                return Ok(status);
+            }
+        };
+        let size = size_of::<CompletionPacket>() as u64;
+        for (index, packet) in packets.iter().enumerate() {
+            self.write(self.arg(1)?.wrapping_add(index as u64 * size), *packet)?;
+        }
+        self.write(self.arg(3)?, packets.len() as u32)?;
         Ok(Status::SUCCESS)
     }
 

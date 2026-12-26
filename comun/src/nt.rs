@@ -54,6 +54,9 @@ pub mod syscall {
     pub const CANCEL_IO: u32 = 47;
     pub const QUEUE_APC: u32 = 48;
     pub const TAKE_APC: u32 = 49;
+    pub const CREATE_IO_COMPLETION: u32 = 50;
+    pub const SET_IO_COMPLETION: u32 = 51;
+    pub const REMOVE_IO_COMPLETION: u32 = 52;
 
     // Red. En Windows son órdenes al controlador `afd`.
     pub const NETWORK_INFORMATION: u32 = 60;
@@ -297,6 +300,11 @@ pub mod file {
     /// Propia de mi-os: el número que identifica el archivo en su volumen.
     pub const IDENTITY_INFORMATION: u32 = 1000;
     pub const END_OF_FILE_INFORMATION: u32 = 20;
+    /// Une el archivo a un puerto: su identificador y la clave de los avisos.
+    pub const COMPLETION_INFORMATION: u32 = 30;
+    pub const COMPLETION_NOTIFICATION_INFORMATION: u32 = 41;
+    /// No avisar al puerto de lo que termina antes de volver de la llamada.
+    pub const SKIP_PORT_ON_SUCCESS: u32 = 1;
     /// Clases de volumen.
     pub const SIZE_INFORMATION: u32 = 3;
     pub const DEVICE_INFORMATION: u32 = 4;
@@ -334,6 +342,18 @@ pub struct ObjectAttributes {
 #[repr(C)]
 #[derive(Clone, Copy, Default)]
 pub struct IoStatus {
+    pub status: u64,
+    pub information: u64,
+}
+
+/// `FILE_IO_COMPLETION_INFORMATION`: el aviso de un puerto de que una operación ha
+/// terminado. En `kernel32` es un `OVERLAPPED_ENTRY`.
+#[repr(C)]
+#[derive(Clone, Copy, Default)]
+pub struct CompletionPacket {
+    pub key: u64,
+    /// Dirección del `OVERLAPPED` de la operación.
+    pub context: u64,
     pub status: u64,
     pub information: u64,
 }

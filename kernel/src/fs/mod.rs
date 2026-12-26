@@ -3,6 +3,7 @@
 mod ata;
 mod fat;
 
+use crate::port::Link;
 use crate::println;
 use crate::sync::Mutex;
 use alloc::string::String;
@@ -49,6 +50,7 @@ pub struct OpenFile {
     delete_on_close: bool,
     pub position: Mutex<u64>,
     pub scan: Mutex<Option<Scan>>,
+    pub link: Link,
 }
 
 /// Recorrido de una carpeta a medias.
@@ -404,6 +406,7 @@ pub fn open(path: &str, options: &OpenOptions) -> Result<(OpenFile, u64)> {
         delete_on_close: options.options & file::DELETE_ON_CLOSE != 0,
         position: Mutex::new(0),
         scan: Mutex::new(None),
+        link: Link::new(),
     };
     Ok((opened, information))
 }

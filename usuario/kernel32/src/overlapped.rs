@@ -53,8 +53,12 @@ unsafe fn transfer(
     };
     if !overlapped.is_null() {
         request.io = overlapped.cast();
-        // El bit más bajo solo tiene sentido con puertos de finalización.
-        request.event = unsafe { (*overlapped).event } & !1;
+        let event = unsafe { (*overlapped).event };
+        request.event = event & !1;
+        // Con ese bit no se quiere aviso en el puerto del archivo.
+        if event & 1 == 0 {
+            request.context = overlapped as u64;
+        }
         request.offset = unsafe { &raw const (*overlapped).offset };
     }
     unsafe {
