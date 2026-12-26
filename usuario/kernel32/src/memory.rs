@@ -69,6 +69,14 @@ pub unsafe extern "system" fn LocalFree(block: *mut u8) -> *mut u8 {
 }
 
 #[unsafe(no_mangle)]
+pub unsafe extern "system" fn LocalSize(block: *mut u8) -> usize {
+    match block.is_null() {
+        true => 0,
+        false => unsafe { HeapSize(GetProcessHeap(), 0, block) },
+    }
+}
+
+#[unsafe(no_mangle)]
 pub extern "system" fn GlobalAlloc(flags: u32, size: usize) -> *mut u8 {
     legacy_allocate(flags, size)
 }
