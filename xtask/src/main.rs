@@ -9,9 +9,10 @@ mod vbox;
 
 use std::error::Error;
 use std::fs;
+use std::io::{BufRead, BufReader};
 use std::os::windows::process::CommandExt;
 use std::path::{Path, PathBuf};
-use std::process::{Command, ExitCode, Stdio};
+use std::process::{Child, Command, ExitCode, Stdio};
 use std::sync::atomic::{AtomicUsize, Ordering};
 use std::thread;
 use std::time::{Duration, Instant};
@@ -40,7 +41,7 @@ const PACKAGES: [&str; 14] = [
 /// Programas corrientes de Rust, enlazados como en cualquier Windows.
 const EXAMPLES: &str = "ejemplos";
 /// Nombre y carpeta de destino, dentro de `C:\\`.
-const PROGRAMS: [(&str, &str); 30] = [
+const PROGRAMS: [(&str, &str); 31] = [
     ("ntdll.dll", "Windows\\System32\\"),
     ("kernel32.dll", "Windows\\System32\\"),
     ("msvcrt.dll", "Windows\\System32\\"),
@@ -71,6 +72,7 @@ const PROGRAMS: [(&str, &str); 30] = [
     ("ventanas.exe", ""),
     ("letras.exe", ""),
     ("puertos.exe", ""),
+    ("sockets.exe", ""),
 ];
 
 /// Lo que abre el núcleo al encender si está instalado y no se le pide otra cosa.
@@ -82,7 +84,7 @@ const PROGRAMS_DONE: &str = "[ok] programas completados";
 /// En lugar de una línea de órdenes: ejecuta `COMPARED`.
 const COMPARE: &str = "comparar";
 /// Programas que deben dar el mismo resultado en Windows y en mi-os.
-const COMPARED: [&str; 20] = [
+const COMPARED: [&str; 21] = [
     "hola-nt.exe",
     "hola.exe",
     "pruebas.exe uno  \"dos tres\"",
@@ -103,7 +105,12 @@ const COMPARED: [&str; 20] = [
     "ventanas.exe comparar",
     "letras.exe medir",
     "puertos.exe",
+    "sockets.exe <servidor>",
 ];
+/// En `COMPARED`, la dirección de un `LocalServer`, que no es la misma en los dos.
+const SERVER: &str = "<servidor>";
+/// Con la que VirtualBox lleva a este Windows.
+const HOST_FROM_VM: &str = "10.0.2.2";
 
 /// Nombre de la máquina virtual. Cada copia de trabajo de git (`git worktree`) usa
 /// las suyas, para no apagar las de otra.
@@ -478,7 +485,7 @@ const SCENARIOS: [Scenario<'static>; 17] = [
         firmware: Firmware::Bios,
         command_line: COMPARE,
         disk: true,
-        network: false,
+        network: true,
         keys: &[],
         expected: &[PROGRAMS_DONE],
     },
@@ -736,7 +743,46 @@ fn test(names: &[&str]) -> Result {
     }
 }
 
+/// Con quién habla `sockets.exe`: él mismo en este Windows, mientras duren las pruebas.
+struct LocalServer {
+    process: Child,
+    port: u16,
+}
+
+impl LocalServer {
+    fn start() -> Result<Self> {
+        let mut process = Command::new(programs_dir().join("sockets.exe"))
+            .arg("servidor")
+            .stdin(Stdio::piped())
+            .stdout(Stdio::piped())
+            .spawn()?;
+        let output = process.stdout.take().ok_or("sin salida")?;
+        let mut line = String::new();
+        BufReader::new(output).read_line(&mut line)?;
+        let port = line.trim().parse();
+        // Aunque no se entienda lo que dice, hay que cerrarlo.
+        let mut server = Self { process, port: 0 };
+        server.port = port.map_err(|_| "el servidor de sockets.exe no arranca")?;
+        Ok(server)
+    }
+
+    /// La línea con la dirección con la que se le llama desde un sitio.
+    fn fill(&self, line: &str, address: &str) -> String {
+        line.replace(SERVER, &format!("{address}:{}", self.port))
+    }
+}
+
+impl Drop for LocalServer {
+    fn drop(&mut self) {
+        let _ = self.process.kill();
+        let _ = self.process.wait();
+    }
+}
+
 fn test_scenario(scenario: &Scenario, build: &Build, folder: &Path) -> Result {
+    if scenario.command_line == COMPARE {
+        return test_compared(scenario, build, folder);
+    }
     let mut build = build.clone();
     if scenario.name == STARTUP {
         build.files.push(Installed {
@@ -751,12 +797,24 @@ fn test_scenario(scenario: &Scenario, build: &Build, folder: &Path) -> Result {
         TEST_MEMORY_MEGABYTES,
         None,
         |vm| wait_output(vm, scenario),
-    )?;
-    if scenario.command_line == COMPARE {
-        let bytes = read(&folder.join(format!("{}.log", scenario.name)))?;
-        compare_with_windows(&String::from_utf8_lossy(&bytes), &folder.join("windows"))?;
-    }
-    Ok(())
+    )
+}
+
+/// Ejecuta `COMPARED` en mi-os y después aquí.
+fn test_compared(scenario: &Scenario, build: &Build, folder: &Path) -> Result {
+    let server = LocalServer::start()?;
+    let lines = COMPARED.map(|line| format!("C:\\{} <nul", server.fill(line, HOST_FROM_VM)));
+    let command_line = format!("ejecutar={}", lines.join(";"));
+    let scenario = &Scenario {
+        command_line: &command_line,
+        ..*scenario
+    };
+    run_temporary(scenario, build, folder, TEST_MEMORY_MEGABYTES, None, |vm| {
+        wait_output(vm, scenario)
+    })?;
+    let bytes = read(&folder.join(format!("{}.log", scenario.name)))?;
+    let log = String::from_utf8_lossy(&bytes);
+    compare_with_windows(&log, &folder.join("windows"), &server)
 }
 
 /// Arranca en una máquina temporal, que se borra al acabar. `watch` espera el
@@ -799,13 +857,7 @@ fn run_temporary(
         }
     }
 
-    let command_line = if scenario.command_line == COMPARE {
-        let lines = COMPARED.map(|line| format!("C:\\{line} <nul"));
-        format!("ejecutar={}", lines.join(";"))
-    } else {
-        scenario.command_line.to_owned()
-    };
-    write_iso(&iso, build, &command_line)?;
+    write_iso(&iso, build, scenario.command_line)?;
     vm.create()?;
     let result = (|| {
         if scenario.disk && !disk.exists() {
@@ -817,6 +869,9 @@ fn run_temporary(
         }
         let disk = scenario.disk.then_some(disk);
         vm.configure(&iso, disk, scenario.firmware, scenario.network)?;
+        if scenario.name == COMPARE {
+            vm.reach_localhost()?;
+        }
         vm.start("headless")?;
         let output = watch(&vm);
         let shot = vm.screenshot(&png);
@@ -836,13 +891,13 @@ fn run_temporary(
 
 /// Ejecuta en este Windows los mismos programas y compara lo que escriben y el
 /// código con el que terminan.
-fn compare_with_windows(log: &str, folder: &Path) -> Result {
+fn compare_with_windows(log: &str, folder: &Path, server: &LocalServer) -> Result {
     fs::create_dir_all(folder)?;
     let mut differences = String::new();
     for line in COMPARED {
         let (name, arguments) = line.split_once(' ').unwrap_or((line, ""));
         let output = Command::new(programs_dir().join(name))
-            .raw_arg(arguments)
+            .raw_arg(server.fill(arguments, "127.0.0.1"))
             .current_dir(folder)
             .stdin(Stdio::null())
             .output()?;
@@ -850,7 +905,7 @@ fn compare_with_windows(log: &str, folder: &Path) -> Result {
         let code = output.status.code().unwrap_or_default() as u32;
 
         let log = log.replace('\r', "");
-        let start = format!("> C:\\{line} <nul\n");
+        let start = format!("> C:\\{} <nul\n", server.fill(line, HOST_FROM_VM));
         let result = log
             .split_once(&start)
             .and_then(|(_, rest)| rest.split_once("[código de salida: "))

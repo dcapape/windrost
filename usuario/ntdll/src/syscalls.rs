@@ -101,6 +101,8 @@ system_calls! {
         completion: u32, instances: u32, incoming: u32, outgoing: u32, timeout: *const i64)
         = CREATE_NAMED_PIPE;
     #[unsafe(no_mangle)] NtCancelIoFileEx(file: u64, operation: *const IoStatus, io: *mut IoStatus) = CANCEL_IO;
+    #[unsafe(no_mangle)] NtDeviceIoControlFile(file: u64, event: u64, routine: u64, context: u64, io: *mut IoStatus,
+        code: u32, input: *const u8, input_size: u32, output: *mut u8, output_size: u32) = DEVICE_IO_CONTROL;
     #[unsafe(no_mangle)] NtCreateIoCompletion(port: *mut u64, access: u32, attributes: *const ObjectAttributes,
         threads: u32) = CREATE_IO_COMPLETION;
     #[unsafe(no_mangle)] NtSetIoCompletion(port: u64, key: u64, context: u64, status: u32, information: u64)
@@ -217,22 +219,4 @@ pub unsafe extern "system" fn NtOpenFile(
             0,
         )
     }
-}
-
-/// Órdenes propias de cada controlador. Ninguno de mi-os tiene; en Windows, la red se
-/// maneja así, y quien la use de esa forma recibe el error de que no se admite.
-#[unsafe(no_mangle)]
-pub unsafe extern "system" fn NtDeviceIoControlFile(
-    _file: u64,
-    _event: u64,
-    _routine: u64,
-    _context: u64,
-    _io: *mut IoStatus,
-    _code: u32,
-    _input: *const u8,
-    _input_size: u32,
-    _output: *mut u8,
-    _output_size: u32,
-) -> Status {
-    Status::INVALID_DEVICE_REQUEST
 }

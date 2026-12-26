@@ -4,6 +4,7 @@
 //! Un hilo mira la tarjeta en cada tic. Quien espera algo se bloquea hasta que
 //! cambie el estado de algún socket.
 
+mod afd;
 mod dhcp;
 mod e1000;
 mod packet;
@@ -13,6 +14,7 @@ use crate::memory::OutOfMemory;
 use crate::process::UserThread;
 use crate::scheduler::{self, WaitFor, ticks};
 use crate::sync::Mutex;
+pub use afd::Afd;
 use alloc::boxed::Box;
 use alloc::collections::{BTreeMap, VecDeque};
 use alloc::vec::Vec;
@@ -42,6 +44,8 @@ static STACK: Mutex<Option<Stack>> = Mutex::new(None);
 enum Kind {
     /// TCP sin conectar todavía.
     Idle,
+    /// Se conectará en cuanto haya dirección.
+    Waiting(SocketAddrV4),
     Tcp(Box<Tcp>),
     Udp {
         peer: Option<SocketAddrV4>,
@@ -55,11 +59,25 @@ struct Entry {
     port: u16,
 }
 
+impl Entry {
+    /// Empieza la conexión que estuviera esperando a tener dirección.
+    fn start(&mut self, link: &mut Link) {
+        if let Kind::Waiting(to) = self.kind
+            && link.config.is_ready()
+        {
+            let sequence = random::next() as u32;
+            self.kind = Kind::Tcp(Box::new(Tcp::connect(link, self.port, to, sequence)));
+        }
+    }
+}
+
 struct Stack {
     link: Link,
     dhcp: Dhcp,
     sockets: BTreeMap<u64, Entry>,
     next_id: u64,
+    /// Esperas pendientes pedidas a `\Device\Afd`.
+    polls: Vec<afd::Poll>,
     buffer: Vec<u8>,
 }
 
@@ -77,6 +95,7 @@ pub fn init() -> core::result::Result<Option<Mac>, OutOfMemory> {
         dhcp: Dhcp::new(random::next() as u32),
         sockets: BTreeMap::new(),
         next_id: 1,
+        polls: Vec::new(),
         buffer: Vec::new(),
     });
     scheduler::spawn("red", PRIORITY, || {
@@ -124,6 +143,7 @@ impl Stack {
         self.buffer = frame;
         self.dhcp.tick(&mut self.link);
         for entry in self.sockets.values_mut() {
+            entry.start(&mut self.link);
             if let Kind::Tcp(tcp) = &mut entry.kind {
                 let before = tcp.is_open();
                 tcp.tick(&mut self.link);
@@ -133,6 +153,7 @@ impl Stack {
         // Las que siguen en manos de un programa las quita él al cerrarlas.
         self.sockets
             .retain(|&id, entry| !matches!(&entry.kind, Kind::Tcp(tcp) if id & ORPHAN != 0 && tcp.is_over()));
+        self.finish_polls(news);
         if news {
             notify();
         }
@@ -332,23 +353,23 @@ impl Socket {
             return Err(Status::INVALID_PARAMETER);
         }
         wait(thread, until, |stack| {
-            if !stack.link.config.is_ready() {
-                return Ok(None);
-            }
-            let port = stack.assign_port(self.0)?;
+            stack.assign_port(self.0)?;
             let (entry, link) = stack.entry(self.0);
             match &mut entry.kind {
+                Kind::Udp { .. } if !link.config.is_ready() => Ok(None),
                 Kind::Udp { peer, .. } => {
                     *peer = Some(to);
                     Ok(Some(()))
                 }
                 Kind::Idle => {
-                    let sequence = random::next() as u32;
-                    entry.kind = Kind::Tcp(Box::new(Tcp::connect(link, port, to, sequence)));
+                    // Aunque quien llama no espere, la conexión sigue adelante.
+                    entry.kind = Kind::Waiting(to);
+                    entry.start(link);
                     Ok(None)
                 }
+                Kind::Waiting(peer) if *peer == to => Ok(None),
                 Kind::Tcp(tcp) if tcp.peer() == to => Ok(tcp.is_open()?.then_some(())),
-                Kind::Tcp(_) => Err(Status::CONNECTION_ACTIVE),
+                Kind::Waiting(_) | Kind::Tcp(_) => Err(Status::CONNECTION_ACTIVE),
             }
         })
     }
@@ -379,7 +400,7 @@ impl Socket {
                     let count = tcp.write(link, data)?;
                     Ok((count > 0 || data.is_empty()).then_some(count))
                 }
-                Kind::Tcp(_) => Ok(None),
+                Kind::Waiting(_) | Kind::Tcp(_) => Ok(None),
                 Kind::Udp { peer, .. } => {
                     let to = to.or(*peer).ok_or(Status::CONNECTION_INVALID)?;
                     link.send_udp(entry.port, to, data);
@@ -402,6 +423,7 @@ impl Socket {
             let (entry, link) = stack.entry(self.0);
             match &mut entry.kind {
                 Kind::Idle => Err(Status::CONNECTION_INVALID),
+                Kind::Waiting(_) => Ok(None),
                 Kind::Tcp(tcp) => {
                     let count = tcp.read(link, target, peek)?;
                     Ok(count.map(|count| (count, tcp.peer())))
@@ -447,6 +469,7 @@ impl Socket {
         let entry = stack.entry(self.0).0;
         let (peer, state, error) = match &entry.kind {
             Kind::Idle => (None, 0, None),
+            Kind::Waiting(to) => (Some(*to), 0, None),
             Kind::Udp { peer, queue } => {
                 let readable = if queue.is_empty() {
                     0
@@ -497,5 +520,7 @@ impl Drop for Socket {
                 stack.sockets.insert(self.0 | ORPHAN, entry);
             }
         }
+        // Quien esperaba por él se entera de que ya no está.
+        stack.finish_polls(true);
     }
 }

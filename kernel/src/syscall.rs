@@ -6,7 +6,7 @@ use crate::console;
 use crate::fs::{self, OpenFile, OpenOptions};
 use crate::memory::user;
 use crate::memory::user::bytes_of;
-use crate::net::{self, Socket};
+use crate::net::{self, Afd, Socket};
 use crate::object::{self, Object};
 use crate::pe::Image;
 use crate::pipe::{self, Access, Completion};
@@ -18,11 +18,11 @@ use alloc::string::String;
 use alloc::sync::Arc;
 use alloc::vec::Vec;
 use comun::nt::{
-    self, CURRENT_PROCESS, CURRENT_THREAD, CompletionPacket, Context, DeviceInformation, Endpoint,
-    ExceptionRecord, FileBasicInformation, FileDirectoryInformation, FileRenameInformation,
-    FileStandardInformation, IoStatus, NewProcess, ObjectAttributes, ProcessBasicInformation,
-    Status, ThreadBasicInformation, UnicodeString, VolumeSizeInformation, file, memory, network,
-    syscall,
+    self, AfdPollInfo, CURRENT_PROCESS, CURRENT_THREAD, CompletionPacket, Context,
+    DeviceInformation, Endpoint, ExceptionRecord, FileBasicInformation, FileDirectoryInformation,
+    FileRenameInformation, FileStandardInformation, IoStatus, NewProcess, ObjectAttributes,
+    ProcessBasicInformation, Status, ThreadBasicInformation, UnicodeString, VolumeSizeInformation,
+    file, memory, network, syscall,
 };
 use core::net::{Ipv4Addr, SocketAddrV4};
 
@@ -136,6 +136,7 @@ impl Call<'_> {
             syscall::QUERY_PIPE => self.query_pipe(),
             syscall::CREATE_NAMED_PIPE => self.create_named_pipe(),
             syscall::CANCEL_IO => self.cancel_io(),
+            syscall::DEVICE_IO_CONTROL => self.control_device(),
             syscall::QUEUE_APC => self.queue_apc(),
             syscall::TAKE_APC => self.take_apc(),
             syscall::CREATE_IO_COMPLETION => self.create_port(),
@@ -281,6 +282,10 @@ impl Call<'_> {
         let is = |name: &str| name.eq_ignore_ascii_case(device);
         let (object, information) = if path.eq_ignore_ascii_case(r"\Device\NamedPipe\") {
             (Object::PipeFolder, file::OPENED)
+        } else if Afd::is_path(&path) {
+            (Object::Afd(Arc::new(Afd::open())), file::OPENED)
+        } else if path.starts_with(r"\Device\") {
+            return Err(Status::OBJECT_NAME_NOT_FOUND);
         } else if is("CONIN$") {
             (Object::ConsoleInput, file::OPENED)
         } else if is("CONOUT$") {
@@ -507,6 +512,7 @@ impl Call<'_> {
         let link = match &object {
             Object::File(opened) => &opened.link,
             Object::Pipe(pipe) => &pipe.link,
+            Object::Afd(afd) => &afd.link,
             _ => return Err(Status::INVALID_PARAMETER),
         };
         if class == file::COMPLETION_INFORMATION {
@@ -1217,6 +1223,7 @@ impl Call<'_> {
     fn cancel_io(&self) -> Result<Status> {
         let any = match self.object(0)? {
             Object::Pipe(pipe) => pipe.cancel(self.process, self.arg(1)?),
+            Object::Afd(afd) => afd.cancel(self.process, self.arg(1)?),
             Object::ConsoleInput => terminal::cancel(),
             Object::File(_) | Object::ConsoleOutput | Object::Null => false,
             _ => return Err(Status::OBJECT_TYPE_MISMATCH),
@@ -1225,6 +1232,35 @@ impl Call<'_> {
             true => Ok(Status::SUCCESS),
             false => Err(Status::NOT_FOUND),
         }
+    }
+
+    // NtDeviceIoControlFile(archivo, evento, rutina, contexto, estado, orden, datos,
+    // tamaño, respuesta, tamaño). Solo la espera por un socket.
+    fn control_device(&self) -> Result<Status> {
+        let Object::Afd(afd) = self.object(0)? else {
+            return Err(Status::INVALID_DEVICE_REQUEST);
+        };
+        if self.arg(5)? as u32 != nt::afd::IOCTL_POLL {
+            return Err(Status::INVALID_DEVICE_REQUEST);
+        }
+        let (input, output) = (self.arg(6)?, self.arg(8)?);
+        let smallest = (self.arg(7)? as u32).min(self.arg(9)? as u32);
+        if (smallest as usize) < size_of::<AfdPollInfo>() {
+            return Err(Status::INVALID_PARAMETER);
+        }
+        let info: AfdPollInfo = self.read(input)?;
+        match info.count {
+            0 => return Err(Status::INVALID_PARAMETER),
+            1 => {}
+            _ => return Err(Status::NOT_SUPPORTED),
+        }
+        let Object::Socket(socket) = self.process.handles.lock().get(info.socket)? else {
+            return Err(Status::OBJECT_TYPE_MISMATCH);
+        };
+        // El plazo es lo primero de la petición.
+        let until = self.deadline(input)?;
+        let completion = self.completion(Some(&afd.link))?;
+        afd.start_poll(completion, &socket, info, output, until)
     }
 
     // NtQueueApcThread(hilo, función, tres argumentos)

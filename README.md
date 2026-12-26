@@ -18,6 +18,9 @@ cargo xtask componentes                  # inventario de lo ajeno (ver más abaj
 
 `run` crea la máquina virtual la primera vez. Si ya está encendida, la apaga
 antes de arrancar la versión nueva. La salida también queda en `vm/serie.log`.
+Si no se le da un programa, mi-os abre `brush` al encender, y lo vuelve a abrir al salir
+de él. Para eso hay que instalarlo antes, con `cargo xtask gestor instalar coreutils
+brush`; mientras tanto, la pantalla lo recuerda.
 En una copia de trabajo de git (`git worktree`) la máquina se llama `mi-os-<carpeta>`,
 para no tocar la de la copia principal.
 
@@ -86,7 +89,7 @@ demás:
 
 ```
 cargo xtask gestor instalar coreutils brush
-cargo xtask gestor ejecutar brush
+cargo xtask run
 ```
 
 - Las apps instaladas se llaman por el nombre de su programa (`rg`, `bat`…). El gestor
@@ -115,8 +118,9 @@ De las 44 probadas, a 26 de diciembre de 2026:
 - Dibujan su pantalla (4): edit, kibi, helix y yazi, aunque a este le faltan los iconos.
 - Arrancan y muestran su ayuda o su versión, sin más pruebas (11): viu, dfdu, just, rage,
   skim, zellij, boa, wasmi, miniserve, trippy y resvg.
-- No funcionan (3): a xh le falta `\Device\Afd`, la forma en que los programas hechos con
-  `tokio` esperan a la red, y las otras que la usen así tampoco se conectarán. A procs y
+- No funcionan (3): a xh le falta `crypt32.dll`, con la que comprueba los certificados:
+  solo se conecta por HTTPS con `--verify no`. Los programas hechos con `tokio` ya pueden
+  usar la red. A procs y
   bottom les falta poder ver los demás procesos (`psapi.dll`, `pdh.dll`).
 
 También funciona en Windows, con la variable `GESTOR_CARPETA` para elegir dónde
@@ -162,7 +166,8 @@ Sin las herramientas de C++ de Visual Studio, Rust necesita el entorno GNU:
     de finalización.
   - `window.rs`, `desktop.rs`, `input.rs`: ventanas, pantalla, teclado y ratón.
   - `fs/`: disco IDE, FAT32 y archivos abiertos.
-  - `net/`: tarjeta Intel e1000, IPv4, UDP, TCP y DHCP.
+  - `net/`: tarjeta Intel e1000, IPv4, UDP, TCP, DHCP y las esperas de `\Device\Afd`,
+    que usa `tokio`.
   - `tests.rs`: pruebas que se ejecutan dentro del núcleo.
 - `comun/`: constantes y estructuras de NT que comparten todos.
 - `usuario/`: `ntdll.dll` (llamadas al sistema, cargador de DLL, montón),
@@ -184,8 +189,10 @@ Sin las herramientas de C++ de Visual Studio, Rust necesita el entorno GNU:
   tarjeta se consulta cien veces por segundo, sin interrupciones.
 - El gestor necesita una CPU con `RDRAND`; sin ella no puede cifrar y se niega.
 - Las pruebas `red` y `gestor` necesitan Internet.
-- El disco se usa sin DMA ni interrupciones, y FAT32 no resiste un corte a media
-  escritura.
+- `\Device\Afd` solo admite esperar por un socket en cada petición, que es como lo usa
+  `mio`.
+- El disco se usa sin DMA ni interrupciones, aunque mueve muchos sectores por espera, y
+  FAT32 no resiste un corte a media escritura.
 - No hay zonas horarias, permisos de usuario ni forma de renombrar archivos.
 - Ventanas:
   - Solo hay dos tipos de letra, cada uno con su negrita: los nombres de ancho fijo dan
