@@ -114,7 +114,7 @@ extern "C" fn kmain() -> ! {
             None => {
                 run_programs(DEFAULT_PROGRAMS);
                 println!("Para que al encender se abra un intérprete de comandos, desde Windows:");
-                println!("  cargo xtask gestor instalar coreutils brush");
+                println!("  cargo xtask gestor instalar brush");
                 println!("  cargo xtask run");
             }
         }

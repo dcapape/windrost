@@ -31,7 +31,10 @@ const FONTS: [(&str, &[&str]); 2] = [
         &["Cousine-Regular.ttf", "Cousine-Bold.ttf", "OFL.txt"],
     ),
 ];
-/// Al lado de cada fuente y de SwiftShader, la versión que se bajó.
+/// Las órdenes de Unix, que vienen con mi-os.
+const COREUTILS: &str = "https://github.com/uutils/coreutils";
+const COREUTILS_FILES: [&str; 2] = ["coreutils.exe", "LICENSE"];
+/// Al lado de cada fuente, de SwiftShader y de coreutils, la versión que se bajó.
 const FONT_VERSION: &str = "version.txt";
 const SELAWIK: &str = "https://github.com/microsoft/Selawik";
 const GOOGLE_FONTS: &str = "https://github.com/google/fonts";
@@ -46,7 +49,7 @@ Uso: cargo xtask componentes [orden]
 
   (sin orden)   regenera COMPONENTES.md con todo lo que se usa
   comprobar     falla si COMPONENTES.md no está al día
-  preparar      baja Limine, las fuentes y SwiftShader, si no están ya
+  preparar      baja Limine, las fuentes, coreutils y SwiftShader, si no están ya
   novedades     muestra qué componentes tienen una versión nueva
   actualizar [nombre [versión]]
                 cambia ese componente, pasa todas las pruebas y, si alguna falla,
@@ -336,10 +339,16 @@ fn limine_is(folder: &Path, version: &str) -> Result<bool> {
         .any(|part| part == wanted.as_bytes()))
 }
 
-/// Lo que se baja y lleva al lado su versión: las fuentes y SwiftShader.
+/// Lo que se baja y lleva al lado su versión: las fuentes, SwiftShader y coreutils.
 fn pinned_files() -> impl Iterator<Item = (&'static str, &'static [&'static str])> {
     let swiftshader: (_, &'static [_]) = ("swiftshader", &SWIFTSHADER_FILES);
-    FONTS.into_iter().chain([swiftshader])
+    let coreutils: (_, &'static [_]) = ("coreutils", &COREUTILS_FILES);
+    FONTS.into_iter().chain([swiftshader, coreutils])
+}
+
+/// `coreutils.exe` y su licencia.
+pub fn coreutils() -> [PathBuf; 2] {
+    COREUTILS_FILES.map(|file| font_folder("coreutils").join(file))
 }
 
 /// La DLL de SwiftShader, para las pruebas.
@@ -485,6 +494,7 @@ fn latest(name: &str) -> Result<String> {
     match name {
         "limine" => Ok(latest_release(LIMINE)?.trim_start_matches('v').into()),
         "selawik" => latest_release(SELAWIK),
+        "coreutils" => latest_release(COREUTILS),
         "swiftshader" => Ok(latest_release(ELECTRON)?.trim_start_matches('v').into()),
         "cousine" => {
             // Esta lista no gasta las consultas por hora de la API de GitHub.
@@ -707,8 +717,8 @@ fn update_compatible() -> Result {
     })
 }
 
-/// Pone en `third_party` las versiones del inventario de Limine, de las fuentes y de
-/// SwiftShader, si no están ya.
+/// Pone en `third_party` las versiones del inventario de Limine, de las fuentes, de
+/// SwiftShader y de coreutils, si no están ya.
 fn prepare() -> Result {
     for name in ["limine"]
         .into_iter()
@@ -807,6 +817,29 @@ fn download(name: &str, version: &str) -> Result<PathBuf> {
             let url = format!("{RAW}/google/swiftshader/master/LICENSE.txt");
             save(&url, &folder.join("LICENSE.txt"))?;
             fs::remove_file(&archive)?;
+        }
+        "coreutils" => {
+            let inner = format!("coreutils-{version}-x86_64-pc-windows-msvc");
+            let file = format!("{inner}.zip");
+            let archive = folder.join(&file);
+            save(
+                &format!("{COREUTILS}/releases/download/{version}/{file}"),
+                &archive,
+            )?;
+            // El SHA-256 solo está en la ficha de la versión.
+            let api = COREUTILS.replace("github.com", "api.github.com/repos");
+            let release = fetch(&format!("{api}/releases/tags/{version}"))?;
+            let asset = release.split_once(&format!("\"{file}\""));
+            let digest = asset.and_then(|(_, rest)| rest.split_once("\"sha256:"));
+            let digest = digest.and_then(|(_, rest)| rest.get(..64));
+            let digest = digest.ok_or_else(|| format!("no está publicado el SHA-256 de {file}"))?;
+            check_hash(&archive, &format!("{digest}  {file}"), &file)?;
+            // Trae además cada orden suelta, y ocupan diez veces más.
+            let files = COREUTILS_FILES.map(|name| format!("{inner}/{name}"));
+            extract_only(&archive, &folder, &files.each_ref().map(String::as_str))?;
+            for name in COREUTILS_FILES {
+                fs::rename(folder.join(&inner).join(name), folder.join(name))?;
+            }
         }
         "cousine" => {
             for (_, files) in FONTS.iter().filter(|font| font.0 == name) {

@@ -484,7 +484,7 @@ const SYSTEM_DLL: &str = r"C:\Windows\System32\ntdll.dll";
 /// `USERPROFILE`.
 pub const DEFAULT_ENVIRONMENT: &str = "ComSpec=C:\\Windows\\System32\\cmd.exe\0\
     HOME=C:\\Users\\usuario\0HOMEDRIVE=C:\0HOMEPATH=\\Users\\usuario\0OS=Windows_NT\0\
-    PATH=C:\\Windows\\System32;C:\\Apps\\bin;C:\\Pruebas\0\
+    PATH=C:\\Windows\\System32;C:\\Apps\\bin;C:\\Pruebas;C:\\Windows\\Unix\0\
     PATHEXT=.COM;.EXE\0PROCESSOR_ARCHITECTURE=AMD64\0SystemDrive=C:\0\
     SystemRoot=C:\\Windows\0TEMP=C:\\Temp\0TMP=C:\\Temp\0\
     USERPROFILE=C:\\Users\\usuario\0\

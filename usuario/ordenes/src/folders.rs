@@ -170,7 +170,7 @@ struct Listing {
 }
 
 impl Listing {
-    fn entries(&self, folder: &str, pattern: &str) -> Vec<Entry> {
+    fn entries(&self, folder: &str, patterns: &[&str]) -> Vec<Entry> {
         let mut entries: Vec<Entry> = words::children(folder)
             .unwrap_or_default()
             .into_iter()
@@ -182,7 +182,8 @@ impl Listing {
             .filter(|entry| {
                 let own = entry.data.file_attributes();
                 let fits = |&(attribute, not): &(u32, bool)| (own & attribute != 0) != not;
-                matches(pattern, &entry.name) && self.attributes.iter().all(fits)
+                patterns.iter().any(|pattern| matches(pattern, &entry.name))
+                    && self.attributes.iter().all(fits)
             })
             .collect();
         // La primera letra es la que más manda.
@@ -204,7 +205,7 @@ impl Listing {
         entries
     }
 
-    fn show(&mut self, folder: &str, pattern: &str) {
+    fn show(&mut self, folder: &str, patterns: &[&str]) {
         let bare = self.words.has("b");
         let deep = self.words.has("s");
         let mut place = words::full(folder);
@@ -212,7 +213,7 @@ impl Listing {
         if place.len() > 3 && place.ends_with('\\') {
             place.pop();
         }
-        let entries = self.entries(folder, pattern);
+        let entries = self.entries(folder, patterns);
         let (mut files, mut bytes, mut folders) = (0, 0, 0);
         // Lo primero sale aunque no haya nada, para que se vea dónde se ha buscado.
         if !bare && (!entries.is_empty() || self.first) {
@@ -263,7 +264,7 @@ impl Listing {
             for entry in words::children(folder).unwrap_or_default() {
                 if entry.file_type().is_ok_and(|kind| kind.is_dir()) {
                     let name = entry.file_name().to_string_lossy().into_owned();
-                    self.show(&format!("{folder}{name}\\"), pattern);
+                    self.show(&format!("{folder}{name}\\"), patterns);
                 }
             }
         }
@@ -313,7 +314,8 @@ pub fn list(arguments: &[String]) -> Result {
         folders: 0,
         first: true,
     };
-    let mut place = String::new();
+    // Los de una misma carpeta van juntos: el intérprete cambia `*.txt` por todos sus nombres.
+    let mut groups: Vec<(String, Vec<&str>)> = Vec::new();
     for path in &paths {
         let (folder, pattern) = match path.is_empty() || Path::new(path).is_dir() {
             // `C:` es la carpeta actual de esa unidad, y no lleva barra.
@@ -324,10 +326,17 @@ pub fn list(arguments: &[String]) -> Result {
                 (folder.to_owned(), pattern)
             }
         };
+        match groups.last_mut() {
+            Some((last, patterns)) if *last == folder && pattern != "*" => patterns.push(pattern),
+            _ => groups.push((folder, vec![pattern])),
+        }
+    }
+    let mut place = String::new();
+    for (folder, patterns) in groups {
         if listing.first && !listing.words.has("b") {
             show_volume(&words::full(&folder));
         }
-        listing.show(&folder, pattern);
+        listing.show(&folder, &patterns);
         place = folder;
     }
     // Una carpeta vacía sí existe.

@@ -181,6 +181,9 @@ fn list(text: &str, only_installed: bool) {
         let state = match (installed, app.program) {
             (Some(installed), _) => alloc::format!(" [instalada {}]", installed.version),
             (None, Err(reason)) => alloc::format!(" [no instalable: {reason}]"),
+            (None, Ok(program)) if system::is_built_in(program) => {
+                " [ya viene en el sistema]".to_string()
+            }
             (None, Ok(_)) => {
                 absent = true;
                 " [sin instalar]".to_string()
@@ -368,7 +371,10 @@ fn unpack(app: &App, asset: &Asset, data: Vec<u8>, folder: &str) -> Result<Strin
         let main = main.ok_or_else(|| alloc::format!("el ZIP no trae {name}"))?;
         let used = |entry: &zip::Entry| entry.size.next_multiple_of(4096);
         // De una biblioteca no hace falta lo que la acompaña.
-        let wanted = |entry: &&zip::Entry| app.library.is_none() || entry.path == main.path;
+        let wanted = |entry: &&zip::Entry| {
+            let extra = app.library.is_some() || commands::is_repeated(app, &entry.path);
+            !extra || entry.path == main.path
+        };
         let wanted = || entries.iter().filter(wanted);
         check_space(&store::root(), wanted().map(used).sum())?;
         for entry in wanted() {

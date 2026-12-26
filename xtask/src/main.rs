@@ -115,11 +115,17 @@ const PROGRAMS: [(&str, &str); 50] = [
 const POWER: &str = "shutdown.exe";
 const POWER_NAMES: [&str; 3] = ["halt.exe", "poweroff.exe", "reboot.exe"];
 /// Las órdenes de `ordenes.exe`. Se llaman como en Windows, menos `clear` y `limpiar`.
-/// No están las que en Unix son otra cosa y ya vienen con coreutils, como `sort` o `mkdir`.
+/// No están las que en Unix son otra cosa y ya hace coreutils, como `sort` o `mkdir`.
 const ORDER_NAMES: [&str; 20] = [
     "clear", "cls", "copy", "del", "dir", "erase", "limpiar", "md", "move", "notepad", "rd", "ren",
     "rename", "taskkill", "tasklist", "taskmgr", "type", "ver", "where", "winget",
 ];
+
+/// Las órdenes de coreutils. Es la última carpeta del `PATH`: si el gestor instala otra
+/// versión, vale más la suya.
+const UNIX: &str = r"C:\Windows\Unix";
+/// Prueba que las lleva: a las demás no les hacen falta, y son 17 MB para cada disco.
+const WITH_COREUTILS: &str = "coreutils";
 
 /// Lo que abre el núcleo al encender si está instalado y no se le pide otra cosa.
 const SHELL: &str = r"C:\Apps\brush\brush.exe";
@@ -401,13 +407,51 @@ fn build_all() -> Result<Build> {
     })
 }
 
+/// Con las órdenes de Unix. Es lo que se arranca con `run`.
+fn build_complete() -> Result<Build> {
+    let mut build = build_all()?;
+    build.files.extend(coreutils()?);
+    Ok(build)
+}
+
+/// `coreutils.exe`, su licencia y un lanzador con el nombre de cada orden.
+fn coreutils() -> Result<Vec<Installed>> {
+    let program = format!("{SYSTEM}\\coreutils.exe");
+    let launcher = read(&programs_dir().join("lanzador.exe"))?;
+    let [executable, license] = components::coreutils();
+    if !executable.exists() {
+        return Err("falta coreutils: ejecuta «cargo xtask componentes preparar»".into());
+    }
+    let mut files = vec![
+        Installed {
+            destination: program.clone(),
+            data: read(&executable)?,
+        },
+        Installed {
+            destination: format!("{UNIX}\\LICENSE.txt"),
+            data: read(&license)?,
+        },
+    ];
+    files.extend(shortcut::COREUTILS.split(' ').map(|name| {
+        let target = shortcut::Target {
+            program: program.clone(),
+            argument: Some(name.into()),
+        };
+        Installed {
+            destination: format!("{UNIX}\\{name}.exe"),
+            data: shortcut::create(&launcher, &target),
+        }
+    }));
+    Ok(files)
+}
+
 fn build() -> Result<PathBuf> {
     build_iso(&[])
 }
 
 /// Genera la ISO. Si se indica un programa, lo incluye y lo ejecuta al arrancar.
 fn build_iso(program: &[&str]) -> Result<PathBuf> {
-    let mut build = build_all()?;
+    let mut build = build_complete()?;
     let mut command_line = String::new();
     if let [path, arguments @ ..] = program {
         let path = Path::new(path);
@@ -441,7 +485,9 @@ fn execute(program: &str, arguments: &[&str]) -> Result<String> {
 /// Arranca la máquina con uno de los programas que ya lleva mi-os.
 fn run_installed(program: &str, arguments: &[&str]) -> Result {
     let command_line = execute(program, arguments)?;
-    start(Firmware::Bios, || save_iso(&build_all()?, &command_line))
+    start(Firmware::Bios, || {
+        save_iso(&build_complete()?, &command_line)
+    })
 }
 
 /// Genera una ISO que arranca el núcleo con la línea de órdenes indicada.
@@ -570,7 +616,25 @@ struct Scenario<'a> {
     expected: &'static [&'static str],
 }
 
-const SCENARIOS: [Scenario<'static>; 26] = [
+const SCENARIOS: [Scenario<'static>; 27] = [
+    Scenario {
+        name: WITH_COREUTILS,
+        firmware: Firmware::Bios,
+        // `env` busca las otras por el `PATH`, y `where` dice dónde están.
+        command_line: r"ejecutar=C:\Windows\Unix\env.exe ls C:\Windows;C:\Windows\Unix\env.exe seq 41 42;C:\Windows\System32\where.exe sort;C:\Windows\System32\gestor.exe lista coreutils",
+        disk: true,
+        network: false,
+        keys: &[],
+        expected: &[
+            "Fonts",
+            "Unix",
+            "41\n42",
+            r"C:\Windows\Unix\sort.exe",
+            "[ya viene en el sistema]",
+            "[código de salida: 0x0]",
+            PROGRAMS_DONE,
+        ],
+    },
     Scenario {
         name: "normal",
         firmware: Firmware::Bios,
@@ -580,7 +644,7 @@ const SCENARIOS: [Scenario<'static>; 26] = [
         keys: &[],
         expected: &[
             "¡Hola, mundo, desde kernel32.dll!",
-            "cargo xtask gestor instalar coreutils brush",
+            "cargo xtask gestor instalar brush",
             PROGRAMS_DONE,
         ],
     },
@@ -1183,6 +1247,9 @@ fn test_scenario(scenario: &Scenario, build: &Build, folder: &Path) -> Result {
         return test_compared(scenario, build, folder);
     }
     let mut build = build.clone();
+    if scenario.name == WITH_COREUTILS {
+        build.files.extend(coreutils()?);
+    }
     if scenario.name == VULKAN {
         build.files.push(Installed {
             // Donde la deja el gestor.

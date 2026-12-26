@@ -190,6 +190,12 @@ pub fn find_beside(name: &str) -> Option<String> {
     paths.into_iter().find(|path| exists(path))
 }
 
+/// Si el sistema trae ese programa, sin instalarlo.
+pub fn is_built_in(program: &str) -> bool {
+    let system = variable("SystemRoot").unwrap_or_default();
+    exists(&alloc::format!("{system}\\System32\\{program}"))
+}
+
 pub fn variable(name: &str) -> Option<String> {
     let mut value = [0; 260];
     // SAFETY: los punteros son válidos durante la llamada.

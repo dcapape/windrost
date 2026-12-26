@@ -13,16 +13,7 @@ const LAUNCHER: &str = "lanzador.exe";
 
 /// Programas que llevan dentro varias órdenes: la que se quiere es su primer argumento.
 const MULTIPLE: [(&str, &str); 2] = [
-    (
-        "coreutils",
-        "arch b2sum base32 base64 basename basenc cat cksum comm cp csplit cut date dd df \
-         dir dircolors dirname du echo env expand expr factor false fmt fold head hostid \
-         hostname join kill link ln ls md5sum mkdir mktemp more mv nice nl nohup nproc \
-         numfmt od paste pathchk pr printenv printf ptx pwd readlink realpath rm rmdir \
-         seq sha1sum sha224sum sha256sum sha384sum sha512sum shred shuf sleep sort split \
-         stdbuf sum sync tac tail tee test timeout touch tr true truncate tsort tty uname \
-         unexpand uniq unlink uptime vdir wc whoami yes",
-    ),
+    ("coreutils", shortcut::COREUTILS),
     ("diffutils", "cmp diff"),
 ];
 
@@ -39,6 +30,35 @@ fn belongs(target: &Target, app: &App) -> bool {
     let start = store::folder(app) + "\\";
     let program = target.program.as_bytes().get(..start.len());
     program.is_some_and(|program| program.eq_ignore_ascii_case(start.as_bytes()))
+}
+
+/// Si un archivo de la app solo repite una de las órdenes que ya lleva dentro el programa
+/// principal. coreutils las trae todas también sueltas, y ocupan diez veces más.
+pub fn is_repeated(app: &App, path: &str) -> bool {
+    let name = path.rsplit('\\').next().unwrap_or_default();
+    let inside = MULTIPLE.iter().find(|(id, _)| *id == app.id);
+    let mut commands = inside.map_or("", |(_, commands)| commands).split(' ');
+    commands.any(|command| {
+        !command.is_empty() && alloc::format!("{command}.exe").eq_ignore_ascii_case(name)
+    })
+}
+
+/// Borra las repetidas de una app instalada antes de que el gestor dejara de guardarlas.
+fn tidy(app: &App, installed: &Installed) -> Result {
+    let main = &installed.program;
+    let place = main.rsplit_once('\\').map_or("", |(place, _)| place);
+    let mut deleted = 0;
+    for name in system::files(place) {
+        let path = alloc::format!("{place}\\{name}");
+        if is_repeated(app, &name) && !path.eq_ignore_ascii_case(main) {
+            system::delete_file(&path)?;
+            deleted += 1;
+        }
+    }
+    if deleted > 0 {
+        say!("  Borradas {deleted} copias repetidas de sus órdenes");
+    }
+    Ok(())
 }
 
 /// El programa principal, los que vienen a su lado y las órdenes que lleva dentro.
@@ -82,6 +102,7 @@ pub fn publish(app: &App, installed: &Installed) -> Result {
         );
     };
     let launcher = system::read(&launcher)?;
+    tidy(app, installed)?;
     let folder = folder();
     system::create_folder(&folder)?;
     let mut others = Vec::new();

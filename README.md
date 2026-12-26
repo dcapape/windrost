@@ -19,8 +19,8 @@ cargo xtask componentes                  # inventario de lo ajeno (ver más abaj
 `run` crea la máquina virtual la primera vez. Si ya está encendida, la apaga
 antes de arrancar la versión nueva. La salida también queda en `vm/serie.log`.
 Si no se le da un programa, mi-os abre `brush` al encender, y lo vuelve a abrir al salir
-de él. Para eso hay que instalarlo antes, con `cargo xtask gestor instalar coreutils
-brush`; mientras tanto, la pantalla lo recuerda.
+de él. Para eso hay que instalarlo antes, con `cargo xtask gestor instalar brush`; mientras
+tanto, la pantalla lo recuerda.
 Para apagar desde dentro está `shutdown /s`, y `shutdown /r` reinicia (ver más abajo).
 En una copia de trabajo de git (`git worktree`) la máquina se llama `mi-os-<carpeta>`,
 para no tocar la de la copia principal.
@@ -109,7 +109,15 @@ Dentro de brush hay que tener en cuenta que:
 
 No está `cmd.exe`: los programas que lo usan para lanzar órdenes (`cmd /c dir`) aún no
 pueden, ni se ejecutan los `.bat`. Tampoco hay `ipconfig`, `ping`, `findstr` ni `xcopy`.
-`sort`, `find` o `mkdir` son las de Unix, y vienen con coreutils y findutils.
+`sort`, `mkdir` o `more` son las de Unix, y `find` se instala con `findutils`.
+
+## Órdenes de Unix
+
+`ls`, `cp`, `cat`, `rm`, `sort` y las demás de coreutils también vienen con mi-os. Son las
+de [uutils](https://github.com/uutils/coreutils), hechas en Rust: un solo programa,
+`C:\Windows\System32\coreutils.exe`, con un acceso por cada orden en `C:\Windows\Unix`. Esa
+carpeta es la última del `PATH`, así que si instalas otra versión con
+`gestor instalar coreutils` se usa la tuya, y al quitarla vuelve la de mi-os.
 
 ## Qué programas funcionan
 
@@ -215,11 +223,10 @@ gestor revisar <app>        qué le falta a mi-os para ejecutarla
 ```
 
 Desde Windows se usa con `cargo xtask gestor <orden>`. Dentro de mi-os, `brush` y
-`nushell` sirven de intérprete de comandos. Para tener una terminal con `ls`, `cat` y
-demás:
+`nushell` sirven de intérprete de comandos. Para tener una terminal:
 
 ```
-cargo xtask gestor instalar coreutils brush
+cargo xtask gestor instalar brush
 cargo xtask run
 ```
 
@@ -228,6 +235,7 @@ cargo xtask run
 - Las apps instaladas se llaman por el nombre de su programa (`rg`, `bat`…). El gestor
   pone uno pequeño por cada orden en `C:\Apps\bin`, que está en el `PATH`; a las
   instaladas antes de que existiera, se las pone `gestor instalar <app>`.
+- De un paquete que trae sus órdenes repetidas, juntas y sueltas, solo guarda las juntas.
 - También instala bibliotecas, como `swiftshader`. Se ponen en `C:\Apps\bin`, y las
   encuentra cualquier programa: las DLL se buscan en su carpeta, en la del sistema y, al
   final, en el `PATH`.
@@ -302,7 +310,7 @@ exactas: nada cambia sin pedirlo. Para usar una biblioteca nueva hay que fijarla
 ```powershell
 winget install Rustlang.Rustup
 winget install Oracle.VirtualBox
-cargo xtask componentes preparar     # baja Limine, el arrancador, las fuentes y SwiftShader
+cargo xtask componentes preparar     # baja Limine, el arrancador, las fuentes, coreutils y SwiftShader
 ```
 
 Sin las herramientas de C++ de Visual Studio, Rust necesita el entorno GNU:

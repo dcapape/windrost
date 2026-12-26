@@ -4,7 +4,7 @@
 
 use crate::{
     BOOT_TIMEOUT, Build, Installed, MANAGER, MEMORY_MEGABYTES, PROGRAMS_DONE, Result, Scenario,
-    build_all, programs_dir, read, root, run_temporary, vbox::Firmware, vbox::Vm,
+    build_complete, programs_dir, read, root, run_temporary, vbox::Firmware, vbox::Vm,
 };
 use std::path::Path;
 use std::process::Command;
@@ -205,7 +205,7 @@ pub fn run(names: &[&str]) -> Result {
     }
     apps.retain(|app| names.is_empty() || names.contains(&app.id.as_str()));
 
-    let mut build = build_all()?;
+    let mut build = build_complete()?;
     let folder = root().join("target/apps");
     fs::create_dir_all(&folder)?;
     build.files.push(ask_versions(&apps, &folder)?);
