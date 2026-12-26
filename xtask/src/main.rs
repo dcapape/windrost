@@ -4,6 +4,7 @@ extern crate alloc;
 
 mod apps;
 mod components;
+mod folder;
 mod iso;
 mod vbox;
 
@@ -208,6 +209,9 @@ Uso: cargo xtask <orden>
   componentes [orden]
                 inventario de lo ajeno: listarlo, ver novedades y actualizarlo
   apps [nombre] prueba dentro de mi-os las apps que instala el gestor
+  probar <carpeta> <orden> [teclas]…
+                ejecuta un programa de este Windows en una máquina temporal, con
+                una captura tras cada tanda de teclas
   test [nombre] ejecuta las pruebas en máquinas virtuales temporales";
 
 fn main() -> ExitCode {
@@ -218,6 +222,7 @@ fn main() -> ExitCode {
         ["run", "--efi", ref program @ ..] => run(Firmware::Efi, program),
         ["run", ref program @ ..] => run(Firmware::Bios, program),
         ["test", ref names @ ..] => test(names),
+        ["probar", carpeta, orden, ref pasos @ ..] => folder::run(carpeta, orden, pasos),
         ["apps", ref names @ ..] => apps::run(names),
         ["componentes", ref arguments @ ..] => components::run(arguments),
         ["gestor", ref arguments @ ..] => run_installed(MANAGER, arguments),

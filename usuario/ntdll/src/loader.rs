@@ -309,7 +309,7 @@ fn real_name(name: &[u16]) -> Option<&'static str> {
 
 /// DLL de Windows que mi-os puede no tener. Un programa que las pide arranca igual, y
 /// solo termina si llega a usar una de sus funciones.
-const OPTIONAL: [&str; 28] = [
+const OPTIONAL: [&str; 29] = [
     "cfgmgr32",
     "comctl32",
     "comdlg32",
@@ -329,6 +329,7 @@ const OPTIONAL: [&str; 28] = [
     "propsys",
     "rpcrt4",
     "secur32",
+    "sensapi",
     "shell32",
     "shlwapi",
     "user32",
