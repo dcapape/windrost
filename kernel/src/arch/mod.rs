@@ -4,5 +4,6 @@ pub mod apic;
 pub mod cpu;
 pub mod gdt;
 pub mod interrupts;
+pub mod pci;
 pub mod port;
 pub mod syscall;

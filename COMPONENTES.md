@@ -1,0 +1,159 @@
+# Componentes de mi-os
+
+Todo lo ajeno que usa mi-os. Este archivo lo genera `cargo xtask componentes`: no lo edites a mano.
+
+- `cargo xtask componentes novedades` dice qué tiene una versión nueva.
+- `cargo xtask componentes actualizar <nombre>` la cambia y pasa las pruebas; si fallan, lo deja como estaba.
+
+## Herramientas
+
+| Nombre | Versión | Licencia | Para qué |
+|---|---|---|---|
+| [rust](https://github.com/rust-lang/rust) | 1.101.0 | MIT OR Apache-2.0 | compilador y bibliotecas `core` y `alloc` |
+| [limine](https://github.com/limine-bootloader/limine) | 11.4.1 | BSD-2-Clause | cargador de arranque, dentro de la ISO |
+
+## Bibliotecas elegidas
+
+Solo las usa `gestor.exe`. El núcleo y las DLL no dependen de ninguna.
+
+| Nombre | Versión | Licencia | Para qué |
+|---|---|---|---|
+| [getrandom](https://github.com/rust-random/getrandom) | 0.4.4 | MIT OR Apache-2.0 | punto de entrada de los números aleatorios, que da la CPU |
+| [miniz_oxide](https://github.com/Frommi/miniz_oxide/tree/master/miniz_oxide) | 0.9.1 | MIT OR Zlib OR Apache-2.0 | descomprimir los ZIP |
+| [rustls](https://github.com/rustls/rustls) | 0.23.49 | Apache-2.0 OR ISC OR MIT | protocolo TLS 1.3 y comprobación de certificados |
+| [rustls-rustcrypto](https://github.com/RustCrypto/rustls-rustcrypto) | 0.1.0-pre.0 | MIT OR Apache-2.0 | une `rustls` con los algoritmos de RustCrypto |
+| [sha2](https://github.com/RustCrypto/hashes) | 0.11.3 | MIT OR Apache-2.0 | comprobar el SHA-256 de cada descarga |
+| [webpki-roots](https://github.com/rustls/webpki-roots) | 1.0.12 | CDLA-Permissive-2.0 | autoridades de certificación en las que se confía |
+
+## Bibliotecas que traen las anteriores
+
+Son 69, con la versión exacta fijada en `Cargo.lock`.
+
+| Nombre | Versión | Licencia |
+|---|---|---|
+| [adler2](https://github.com/oyvindln/adler2) | 2.0.1 | 0BSD OR MIT OR Apache-2.0 |
+| [aead](https://github.com/RustCrypto/traits) | 0.6.1 | MIT OR Apache-2.0 |
+| [aes](https://github.com/RustCrypto/block-ciphers) | 0.9.4 | MIT OR Apache-2.0 |
+| [aes-gcm](https://github.com/RustCrypto/AEADs) | 0.11.1 | Apache-2.0 OR MIT |
+| [autocfg](https://github.com/cuviper/autocfg) | 1.5.2 | Apache-2.0 OR MIT |
+| [base16ct](https://github.com/RustCrypto/formats) | 1.0.0 | Apache-2.0 OR MIT |
+| [base64ct](https://github.com/RustCrypto/formats) | 1.8.3 | Apache-2.0 OR MIT |
+| [block-buffer](https://github.com/RustCrypto/utils) | 0.12.3 | MIT OR Apache-2.0 |
+| [cfg-if](https://github.com/rust-lang/cfg-if) | 1.0.5 | MIT OR Apache-2.0 |
+| [chacha20](https://github.com/RustCrypto/stream-ciphers) | 0.10.2 | MIT OR Apache-2.0 |
+| [chacha20poly1305](https://github.com/RustCrypto/AEADs) | 0.11.0 | Apache-2.0 OR MIT |
+| [cipher](https://github.com/RustCrypto/traits) | 0.5.3 | MIT OR Apache-2.0 |
+| [cmov](https://github.com/RustCrypto/utils) | 0.5.4 | Apache-2.0 OR MIT |
+| [const-oid](https://github.com/RustCrypto/formats) | 0.10.3 | Apache-2.0 OR MIT |
+| [cpubits](https://github.com/RustCrypto/utils) | 0.1.1 | MIT OR Apache-2.0 |
+| [cpufeatures](https://github.com/RustCrypto/utils) | 0.3.2 | MIT OR Apache-2.0 |
+| [crypto-bigint](https://github.com/RustCrypto/crypto-bigint) | 0.7.12 | Apache-2.0 OR MIT |
+| [crypto-common](https://github.com/RustCrypto/traits) | 0.2.2 | MIT OR Apache-2.0 |
+| [crypto-primes](https://github.com/entropyxyz/crypto-primes) | 0.7.2 | Apache-2.0 OR MIT |
+| [ctr](https://github.com/RustCrypto/block-modes) | 0.10.1 | MIT OR Apache-2.0 |
+| [ctutils](https://github.com/RustCrypto/utils) | 0.4.9 | Apache-2.0 OR MIT |
+| [curve25519-dalek](https://github.com/dalek-cryptography/curve25519-dalek/tree/main/curve25519-dalek) | 5.1.0 | BSD-3-Clause |
+| [curve25519-dalek-derive](https://github.com/dalek-cryptography/curve25519-dalek) | 0.1.1 | MIT OR Apache-2.0 |
+| [der](https://github.com/RustCrypto/formats) | 0.8.3 | Apache-2.0 OR MIT |
+| [digest](https://github.com/RustCrypto/traits) | 0.11.3 | MIT OR Apache-2.0 |
+| [ecdsa](https://github.com/RustCrypto/signatures) | 0.17.1 | Apache-2.0 OR MIT |
+| [ed25519](https://github.com/RustCrypto/signatures) | 3.0.0 | Apache-2.0 OR MIT |
+| [ed25519-dalek](https://github.com/dalek-cryptography/curve25519-dalek/tree/main/ed25519-dalek) | 3.0.0 | BSD-3-Clause |
+| [elliptic-curve](https://github.com/RustCrypto/traits) | 0.14.3 | Apache-2.0 OR MIT |
+| [ff](https://github.com/zkcrypto/ff) | 0.14.0 | MIT OR Apache-2.0 |
+| [ghash](https://github.com/RustCrypto/universal-hashes) | 0.6.0 | Apache-2.0 OR MIT |
+| [group](https://github.com/zkcrypto/group) | 0.14.0 | MIT OR Apache-2.0 |
+| [hkdf](https://github.com/RustCrypto/KDFs/) | 0.13.0 | MIT OR Apache-2.0 |
+| [hmac](https://github.com/RustCrypto/MACs) | 0.13.0 | MIT OR Apache-2.0 |
+| [hybrid-array](https://github.com/RustCrypto/hybrid-array) | 0.4.16 | MIT OR Apache-2.0 |
+| [inout](https://github.com/RustCrypto/utils) | 0.2.6 | MIT OR Apache-2.0 |
+| [num-traits](https://github.com/rust-num/num-traits) | 0.2.19 | MIT OR Apache-2.0 |
+| [once_cell](https://github.com/matklad/once_cell) | 1.21.4 | MIT OR Apache-2.0 |
+| [p256](https://github.com/RustCrypto/elliptic-curves) | 0.14.0 | Apache-2.0 OR MIT |
+| [p384](https://github.com/RustCrypto/elliptic-curves) | 0.14.0 | Apache-2.0 OR MIT |
+| [paste](https://github.com/dtolnay/paste) | 1.0.15 | MIT OR Apache-2.0 |
+| [pem-rfc7468](https://github.com/RustCrypto/formats) | 1.0.0 | Apache-2.0 OR MIT |
+| [pkcs1](https://github.com/RustCrypto/formats) | 0.8.0 | Apache-2.0 OR MIT |
+| [pkcs8](https://github.com/RustCrypto/formats) | 0.11.0 | Apache-2.0 OR MIT |
+| [poly1305](https://github.com/RustCrypto/universal-hashes) | 0.9.1 | Apache-2.0 OR MIT |
+| [polyval](https://github.com/RustCrypto/universal-hashes) | 0.7.3 | Apache-2.0 OR MIT |
+| [primefield](https://github.com/RustCrypto/elliptic-curves) | 0.14.0 | Apache-2.0 OR MIT |
+| [primeorder](https://github.com/RustCrypto/elliptic-curves) | 0.14.0 | Apache-2.0 OR MIT |
+| [proc-macro2](https://github.com/dtolnay/proc-macro2) | 1.0.109 | MIT OR Apache-2.0 |
+| [quote](https://github.com/dtolnay/quote) | 1.0.47 | MIT OR Apache-2.0 |
+| [rand_core](https://github.com/rust-random/rand_core) | 0.10.1 | MIT OR Apache-2.0 |
+| [rfc6979](https://github.com/RustCrypto/signatures) | 0.6.0 | Apache-2.0 OR MIT |
+| [rsa](https://github.com/RustCrypto/RSA) | 0.10.0 | MIT OR Apache-2.0 |
+| [rustc_version](https://github.com/djc/rustc-version-rs) | 0.4.1 | MIT OR Apache-2.0 |
+| [rustls-pki-types](https://github.com/rustls/pki-types) | 1.16.0 | MIT OR Apache-2.0 |
+| [rustls-webpki](https://github.com/rustls/webpki) | 0.103.17 | ISC |
+| [sec1](https://github.com/RustCrypto/formats) | 0.8.1 | Apache-2.0 OR MIT |
+| [semver](https://github.com/dtolnay/semver) | 1.0.28 | MIT OR Apache-2.0 |
+| [signature](https://github.com/RustCrypto/traits) | 3.0.0 | Apache-2.0 OR MIT |
+| [spki](https://github.com/RustCrypto/formats) | 0.8.1 | Apache-2.0 OR MIT |
+| [subtle](https://github.com/dalek-cryptography/subtle) | 2.6.1 | BSD-3-Clause |
+| [syn](https://github.com/dtolnay/syn) | 2.0.119 | MIT OR Apache-2.0 |
+| [typenum](https://github.com/paholg/typenum) | 1.20.1 | MIT OR Apache-2.0 |
+| [unicode-ident](https://github.com/dtolnay/unicode-ident) | 1.0.27 | (MIT OR Apache-2.0) AND Unicode-3.0 |
+| [universal-hash](https://github.com/RustCrypto/traits) | 0.6.1 | MIT OR Apache-2.0 |
+| [untrusted](https://github.com/briansmith/untrusted) | 0.9.0 | ISC |
+| [wnaf](https://github.com/RustCrypto/elliptic-curves) | 0.14.1 | Apache-2.0 OR MIT |
+| [x25519-dalek](https://github.com/dalek-cryptography/curve25519-dalek/tree/main/x25519-dalek) | 3.0.0 | BSD-3-Clause |
+| [zeroize](https://github.com/RustCrypto/utils) | 1.9.2 | Apache-2.0 OR MIT |
+
+## Apps que instala el gestor
+
+No van dentro de mi-os. `gestor instalar` baja la última versión del repositorio oficial, y `gestor novedades` y `gestor actualizar` las mantienen al día.
+
+| Nombre | Licencia | Para qué |
+|---|---|---|
+| [coreutils](https://github.com/uutils/coreutils) | MIT | ls, cp, cat, sort y demás órdenes básicas |
+| [ripgrep](https://github.com/BurntSushi/ripgrep) | Unlicense OR MIT | buscar texto, muy rápido |
+| [grep](https://github.com/uutils/grep) | MIT | grep compatible con GNU |
+| [fd](https://github.com/sharkdp/fd) | MIT OR Apache-2.0 | buscar archivos por nombre |
+| [findutils](https://github.com/uutils/findutils) | MIT | find y xargs |
+| [sd](https://github.com/chmln/sd) | MIT | buscar y reemplazar |
+| [sed](https://github.com/uutils/sed) | MIT | editar texto línea a línea |
+| [diffutils](https://github.com/uutils/diffutils) | MIT OR Apache-2.0 | diff y cmp |
+| [bat](https://github.com/sharkdp/bat) | MIT OR Apache-2.0 | cat con colores |
+| [eza](https://github.com/eza-community/eza) | EUPL-1.2 | ls moderno |
+| [lsd](https://github.com/lsd-rs/lsd) | Apache-2.0 | ls con iconos |
+| [hexyl](https://github.com/sharkdp/hexyl) | MIT OR Apache-2.0 | visor hexadecimal |
+| [dust](https://github.com/bootandy/dust) | Apache-2.0 | qué ocupa el disco |
+| [ouch](https://github.com/ouch-org/ouch) | MIT | comprimir y descomprimir |
+| [jaq](https://github.com/01mf02/jaq) | MIT | consultar JSON, como jq |
+| [xan](https://github.com/medialab/xan) | Unlicense OR MIT | tablas CSV |
+| [choose](https://github.com/theryangeary/choose) | GPL-3.0-or-later | cut más sencillo |
+| [fend](https://github.com/printfn/fend) | MIT | calculadora con unidades |
+| [hyperfine](https://github.com/sharkdp/hyperfine) | MIT OR Apache-2.0 | medir tiempos |
+| [just](https://github.com/casey/just) | CC0-1.0 | lanzador de tareas |
+| [difftastic](https://github.com/Wilfred/difftastic) | MIT | diferencias que entienden el código |
+| [rage](https://github.com/str4d/rage) | MIT OR Apache-2.0 | cifrar archivos |
+| [typst](https://github.com/typst/typst) | Apache-2.0 | generar PDF |
+| [procs](https://github.com/dalance/procs) | MIT | lista de procesos |
+| [edit](https://github.com/microsoft/edit) | MIT | editor de texto de Microsoft |
+| [kibi](https://github.com/ilai-deutel/kibi) | MIT OR Apache-2.0 | editor mínimo |
+| [nushell](https://github.com/nushell/nushell) | MIT | intérprete de comandos |
+| [brush](https://github.com/reubeno/brush) | MIT | intérprete compatible con bash |
+| [yazi](https://github.com/sxyazi/yazi) | MIT | gestor de archivos |
+| [bottom](https://github.com/ClementTsang/bottom) | MIT | monitor del sistema |
+| [helix](https://github.com/helix-editor/helix) | MPL-2.0 | editor avanzado |
+| [skim](https://github.com/skim-rs/skim) | MIT | búsqueda difusa |
+| [zoxide](https://github.com/ajeetdsouza/zoxide) | MIT | cd inteligente |
+| [starship](https://github.com/starship/starship) | ISC | indicador de comandos |
+| [zellij](https://github.com/zellij-org/zellij) | MIT | varios paneles |
+| [boa](https://github.com/boa-dev/boa) | Unlicense OR MIT | JavaScript |
+| [wasmi](https://github.com/wasmi-labs/wasmi) | MIT OR Apache-2.0 | ejecutar WebAssembly |
+| [turso](https://github.com/tursodatabase/turso) | MIT | base de datos compatible con SQLite |
+| [xh](https://github.com/ducaale/xh) | MIT | peticiones HTTP |
+| [miniserve](https://github.com/svenstaro/miniserve) | MIT | compartir archivos por HTTP |
+| [trippy](https://github.com/fujiapple852/trippy) | Apache-2.0 | ping y traceroute |
+| [resvg](https://github.com/linebender/resvg) | Apache-2.0 OR MIT | convertir SVG en PNG |
+| [doukutsu-rs](https://github.com/doukutsu-rs/doukutsu-rs) | MIT | motor de Cave Story |
+| [oculante](https://github.com/woelper/oculante) | MIT | visor de imágenes |
+| [alacritty](https://github.com/alacritty/alacritty) | Apache-2.0 OR MIT | terminal |
+| [arke](https://github.com/Koimsurai/Arke) | AGPL-3.0-only | explorador de archivos |
+| [rustyfiles](https://github.com/gelenmedya/rustyfiles) | MIT | explorador de archivos |
+| [argus](https://github.com/Ray-lea/Argus) | AGPL-3.0-or-later | administrador de tareas |
+| [lapce](https://github.com/lapce/lapce) | Apache-2.0 | editor de código |
+| [servo](https://github.com/servo/servo) | MPL-2.0 | motor web |

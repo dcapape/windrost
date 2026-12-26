@@ -1,6 +1,7 @@
 //! Objetos a los que un proceso accede por un identificador (`HANDLE`).
 
 use crate::fs::OpenFile;
+use crate::net::Socket;
 use crate::process::{Process, UserThread};
 use crate::sync::Mutex;
 use crate::wait::{Event, Mutant, Semaphore, Waitable};
@@ -24,6 +25,7 @@ pub enum Object {
     Semaphore(Arc<Semaphore>),
     Thread(Arc<UserThread>),
     Process(Arc<Process>),
+    Socket(Arc<Socket>),
 }
 
 impl Object {
@@ -31,7 +33,7 @@ impl Object {
         Ok(match self {
             Self::Console => Waitable::ConsoleInput,
             Self::File(_) => Waitable::Always,
-            Self::Image(_) => return Err(Status::OBJECT_TYPE_MISMATCH),
+            Self::Image(_) | Self::Socket(_) => return Err(Status::OBJECT_TYPE_MISMATCH),
             Self::Event(event) => Waitable::Event(event.clone()),
             Self::Mutant(mutant) => Waitable::Mutant(mutant.clone()),
             Self::Semaphore(semaphore) => Waitable::Semaphore(semaphore.clone()),

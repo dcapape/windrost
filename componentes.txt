@@ -1,0 +1,19 @@
+# Componentes ajenos que usa mi-os y para qué. La versión de las bibliotecas está en
+# `Cargo.toml` (las directas) y `Cargo.lock` (todas), y la de las apps la decide el
+# gestor al instalarlas (ver `usuario/gestor/catalogo.txt`).
+#
+# Con esto, `cargo xtask componentes` genera COMPONENTES.md.
+
+[Herramientas]
+# nombre | versión | origen | licencia | para qué
+rust | 1.101.0 | https://github.com/rust-lang/rust | MIT OR Apache-2.0 | compilador y bibliotecas `core` y `alloc`
+limine | 11.4.1 | https://github.com/limine-bootloader/limine | BSD-2-Clause | cargador de arranque, dentro de la ISO
+
+[Bibliotecas]
+# nombre | para qué
+getrandom | punto de entrada de los números aleatorios, que da la CPU
+miniz_oxide | descomprimir los ZIP
+rustls | protocolo TLS 1.3 y comprobación de certificados
+rustls-rustcrypto | une `rustls` con los algoritmos de RustCrypto
+sha2 | comprobar el SHA-256 de cada descarga
+webpki-roots | autoridades de certificación en las que se confía

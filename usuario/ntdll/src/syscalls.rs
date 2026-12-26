@@ -1,6 +1,6 @@
 use comun::nt::{
-    Context, ExceptionRecord, IoStatus, NewProcess, ObjectAttributes, Status, UnicodeString, file,
-    syscall,
+    Context, Endpoint, ExceptionRecord, IoStatus, NetworkInformation, NewProcess, ObjectAttributes,
+    SocketInformation, Status, UnicodeString, file, syscall,
 };
 use core::arch::naked_asm;
 
@@ -95,6 +95,17 @@ system_calls! {
     NtRaiseException(record: *const ExceptionRecord, context: *const Context, first: u8)
         = RAISE_EXCEPTION;
     NtCreateProcessFromRequest(request: *mut NewProcess) = CREATE_USER_PROCESS;
+    NtQueryNetwork(information: *mut NetworkInformation, timeout: *const i64)
+        = NETWORK_INFORMATION;
+    NtCreateSocket(socket: *mut u64, kind: u32, inherit: u32) = CREATE_SOCKET;
+    NtBindSocket(socket: u64, port: u16) = BIND_SOCKET;
+    NtConnectSocket(socket: u64, to: *const Endpoint, timeout: *const i64) = CONNECT_SOCKET;
+    NtSendSocket(socket: u64, data: *const u8, size: u32, to: *const Endpoint, sent: *mut u32,
+        timeout: *const i64) = SEND_SOCKET;
+    NtReceiveSocket(socket: u64, data: *mut u8, size: u32, options: u32, from: *mut Endpoint,
+        received: *mut u32, timeout: *const i64) = RECEIVE_SOCKET;
+    NtFinishSocket(socket: u64) = FINISH_SOCKET;
+    NtQuerySocket(socket: u64, information: *mut SocketInformation) = QUERY_SOCKET;
 }
 
 #[unsafe(no_mangle)]

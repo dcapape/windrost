@@ -6,6 +6,7 @@ use crate::console;
 use crate::fs::{self, OpenFile, OpenOptions};
 use crate::memory::user;
 use crate::memory::user::bytes_of;
+use crate::net::{self, Socket};
 use crate::object::{self, Object};
 use crate::pe::Image;
 use crate::process::{self, Creation, Process, UserThread};
@@ -15,11 +16,12 @@ use alloc::string::String;
 use alloc::sync::Arc;
 use alloc::vec::Vec;
 use comun::nt::{
-    self, CURRENT_PROCESS, CURRENT_THREAD, Context, DeviceInformation, ExceptionRecord,
+    self, CURRENT_PROCESS, CURRENT_THREAD, Context, DeviceInformation, Endpoint, ExceptionRecord,
     FileBasicInformation, FileDirectoryInformation, FileRenameInformation, FileStandardInformation,
     IoStatus, NewProcess, ObjectAttributes, ProcessBasicInformation, Status,
-    ThreadBasicInformation, UnicodeString, VolumeSizeInformation, file, memory, syscall,
+    ThreadBasicInformation, UnicodeString, VolumeSizeInformation, file, memory, network, syscall,
 };
+use core::net::{Ipv4Addr, SocketAddrV4};
 
 /// Trozo máximo que se copia de una vez entre el proceso y el núcleo.
 const CHUNK: usize = 64 * 1024;
@@ -115,6 +117,14 @@ impl Call<'_> {
             syscall::WAIT_ON_ADDRESS => self.wait_on_address(),
             syscall::WAKE_BY_ADDRESS => self.wake_by_address(),
             syscall::CREATE_USER_PROCESS => self.create_process(),
+            syscall::NETWORK_INFORMATION => self.network_information(),
+            syscall::CREATE_SOCKET => self.create_socket(),
+            syscall::BIND_SOCKET => self.bind_socket(),
+            syscall::CONNECT_SOCKET => self.connect_socket(),
+            syscall::SEND_SOCKET => self.send_socket(),
+            syscall::RECEIVE_SOCKET => self.receive_socket(),
+            syscall::FINISH_SOCKET => self.finish_socket(),
+            syscall::QUERY_SOCKET => self.query_socket(),
             _ => Err(Status::INVALID_SYSTEM_SERVICE),
         }
     }
@@ -1021,6 +1031,105 @@ impl Call<'_> {
             new.thread = handles.insert(Object::Thread(thread), false)?;
         }
         self.write(request, new)?;
+        Ok(Status::SUCCESS)
+    }
+
+    // Las llamadas de red son propias de mi-os. Los plazos son como los de
+    // `NtDelayExecution`; sin plazo, esperan lo que haga falta.
+
+    fn socket(&self) -> Result<Arc<Socket>> {
+        match self.object(0)? {
+            Object::Socket(socket) => Ok(socket),
+            _ => Err(Status::OBJECT_TYPE_MISMATCH),
+        }
+    }
+
+    fn endpoint(&self, address: u64) -> Result<Option<SocketAddrV4>> {
+        if address == 0 {
+            return Ok(None);
+        }
+        let endpoint: Endpoint = self.read(address)?;
+        let ip = Ipv4Addr::from_octets(endpoint.address);
+        Ok(Some(SocketAddrV4::new(ip, endpoint.port)))
+    }
+
+    // (*información, *plazo)
+    fn network_information(&self) -> Result<Status> {
+        let until = self.deadline(self.arg(1)?)?;
+        self.write(self.arg(0)?, net::information(self.thread, until)?)?;
+        Ok(Status::SUCCESS)
+    }
+
+    // (*socket, tipo, heredable)
+    fn create_socket(&self) -> Result<Status> {
+        let socket = Socket::open(self.arg(1)? as u32)?;
+        let attributes = match self.arg(2)? as u32 {
+            0 => 0,
+            _ => nt::object::INHERIT,
+        };
+        self.insert(self.arg(0)?, Object::Socket(Arc::new(socket)), attributes)?;
+        Ok(Status::SUCCESS)
+    }
+
+    // (socket, puerto)
+    fn bind_socket(&self) -> Result<Status> {
+        self.socket()?.bind(self.arg(1)? as u16)?;
+        Ok(Status::SUCCESS)
+    }
+
+    // (socket, *extremo, *plazo)
+    fn connect_socket(&self) -> Result<Status> {
+        let to = self.endpoint(self.arg(1)?)?;
+        let to = to.ok_or(Status::INVALID_PARAMETER)?;
+        let until = self.deadline(self.arg(2)?)?;
+        self.socket()?.connect(self.thread, to, until)?;
+        Ok(Status::SUCCESS)
+    }
+
+    // (socket, datos, tamaño, *extremo, *enviado, *plazo)
+    fn send_socket(&self) -> Result<Status> {
+        let socket = self.socket()?;
+        let mut data = alloc::vec![0; CHUNK.min(self.arg(2)? as u32 as usize)];
+        self.process.space.lock().read(self.arg(1)?, &mut data)?;
+        let to = self.endpoint(self.arg(3)?)?;
+        let until = self.deadline(self.arg(5)?)?;
+        let count = socket.send(self.thread, &data, to, until)?;
+        self.write(self.arg(4)?, count as u32)?;
+        Ok(Status::SUCCESS)
+    }
+
+    // (socket, datos, tamaño, opciones, *extremo, *recibido, *plazo)
+    fn receive_socket(&self) -> Result<Status> {
+        let socket = self.socket()?;
+        let mut data = alloc::vec![0; CHUNK.min(self.arg(2)? as u32 as usize)];
+        let peek = self.arg(3)? as u32 & network::PEEK != 0;
+        let until = self.deadline(self.arg(6)?)?;
+        let (count, from) = socket.receive(self.thread, &mut data, peek, until)?;
+        self.process
+            .space
+            .lock()
+            .write(self.arg(1)?, &data[..count])?;
+        if self.arg(4)? != 0 {
+            let endpoint = Endpoint {
+                address: from.ip().octets(),
+                port: from.port(),
+                reserved: 0,
+            };
+            self.write(self.arg(4)?, endpoint)?;
+        }
+        self.write(self.arg(5)?, count as u32)?;
+        Ok(Status::SUCCESS)
+    }
+
+    // (socket)
+    fn finish_socket(&self) -> Result<Status> {
+        self.socket()?.finish()?;
+        Ok(Status::SUCCESS)
+    }
+
+    // (socket, *información)
+    fn query_socket(&self) -> Result<Status> {
+        self.write(self.arg(1)?, self.socket()?.query()?)?;
         Ok(Status::SUCCESS)
     }
 }

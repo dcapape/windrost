@@ -1,0 +1,292 @@
+//! Tarjetas Intel PRO/1000 (82540EM y parecidas), que es la que emula VirtualBox.
+//! Según el manual público de Intel para programadores (PCI/PCI-X Family of
+//! Gigabit Ethernet Controllers).
+//!
+//! No usa interrupciones: la pila de red mira los anillos en cada tic.
+
+use super::packet::Mac;
+use crate::arch::pci::{self, Device};
+use crate::memory::paging::{self, NO_CACHE, NO_EXECUTE, WRITE};
+use crate::memory::{NETWORK_BASE, OutOfMemory, PAGE_SIZE, frames, phys_to_virt};
+use crate::scheduler;
+use alloc::vec::Vec;
+use core::ptr;
+use core::sync::atomic::{Ordering, fence};
+
+const INTEL: u16 = 0x8086;
+/// 82540EM, 82545EM y 82543GC: los tres modelos de VirtualBox.
+const MODELS: [u16; 3] = [0x100E, 0x100F, 0x1004];
+const REGISTERS_SIZE: u64 = 128 * 1024;
+
+const CONTROL: u64 = 0x0000;
+const INTERRUPT_MASK_CLEAR: u64 = 0x00D8;
+const RECEIVE_CONTROL: u64 = 0x0100;
+const TRANSMIT_CONTROL: u64 = 0x0400;
+const TRANSMIT_GAP: u64 = 0x0410;
+/// Base de los registros de cada anillo.
+const RECEIVE_RING: u64 = 0x2800;
+const TRANSMIT_RING: u64 = 0x3800;
+const MULTICAST_TABLE: u64 = 0x5200;
+const ADDRESS_LOW: u64 = 0x5400;
+const ADDRESS_HIGH: u64 = 0x5404;
+
+// Dentro de un anillo.
+const BASE_LOW: u64 = 0x00;
+const BASE_HIGH: u64 = 0x04;
+const LENGTH: u64 = 0x08;
+const HEAD: u64 = 0x10;
+const TAIL: u64 = 0x18;
+
+const CONTROL_AUTO_SPEED: u32 = 1 << 5;
+const CONTROL_LINK_UP: u32 = 1 << 6;
+const CONTROL_RESET: u32 = 1 << 26;
+
+const RECEIVE_ENABLE: u32 = 1 << 1;
+const RECEIVE_BROADCAST: u32 = 1 << 15;
+const RECEIVE_STRIP_CRC: u32 = 1 << 26;
+
+const TRANSMIT_ENABLE: u32 = 1 << 1;
+const TRANSMIT_PAD_SHORT: u32 = 1 << 3;
+// Valores que recomienda el manual para dúplex completo.
+const TRANSMIT_COLLISIONS: u32 = 0x10 << 4 | 0x40 << 12;
+const TRANSMIT_GAP_COPPER: u32 = 10 | 8 << 10 | 6 << 20;
+
+const DONE: u8 = 1 << 0;
+const END_OF_PACKET: u8 = 1 << 1;
+/// Fin del paquete, con CRC puesto por la tarjeta y aviso al terminar.
+const COMMAND_SEND: u8 = 1 << 0 | 1 << 1 | 1 << 3;
+
+const BUFFER_SIZE: usize = 2048;
+const RECEIVE_COUNT: usize = 256;
+const TRANSMIT_COUNT: usize = 64;
+
+#[repr(C)]
+#[derive(Clone, Copy)]
+struct ReceiveDescriptor {
+    address: u64,
+    length: u16,
+    checksum: u16,
+    status: u8,
+    errors: u8,
+    special: u16,
+}
+
+#[repr(C)]
+#[derive(Clone, Copy)]
+struct TransmitDescriptor {
+    address: u64,
+    length: u16,
+    checksum_offset: u8,
+    command: u8,
+    status: u8,
+    checksum_start: u8,
+    special: u16,
+}
+
+pub struct E1000 {
+    pub mac: Mac,
+    receive: *mut ReceiveDescriptor,
+    receive_next: usize,
+    transmit: *mut TransmitDescriptor,
+    transmit_next: usize,
+}
+
+// SAFETY: los anillos solo se tocan a través de esta estructura, que tiene un
+// único dueño.
+unsafe impl Send for E1000 {}
+
+fn read(register: u64) -> u32 {
+    // SAFETY: `find` ha mapeado los registros antes de cualquier uso.
+    unsafe { ptr::read_volatile((NETWORK_BASE + register) as *const u32) }
+}
+
+fn write(register: u64, value: u32) {
+    // SAFETY: igual que `read`.
+    unsafe { ptr::write_volatile((NETWORK_BASE + register) as *mut u32, value) };
+}
+
+/// Reserva los búferes de un anillo, dos por marco, y devuelve sus direcciones.
+fn buffers(count: usize) -> Result<Vec<u64>, OutOfMemory> {
+    let mut addresses = Vec::with_capacity(count);
+    for _ in 0..count / 2 {
+        let frame = frames::allocate()?;
+        addresses.extend([frame, frame + BUFFER_SIZE as u64]);
+    }
+    Ok(addresses)
+}
+
+fn set_ring(ring: u64, phys: u64, bytes: usize) {
+    write(ring + BASE_LOW, phys as u32);
+    write(ring + BASE_HIGH, (phys >> 32) as u32);
+    write(ring + LENGTH, bytes as u32);
+    write(ring + HEAD, 0);
+    write(ring + TAIL, 0);
+}
+
+impl E1000 {
+    /// Busca una tarjeta y la pone en marcha. Solo se llama una vez: los anillos
+    /// no se liberan nunca.
+    pub fn find() -> Result<Option<Self>, OutOfMemory> {
+        let known = |device: &Device| {
+            let (vendor, model) = device.id();
+            vendor == INTEL && MODELS.contains(&model)
+        };
+        let Some(device) = pci::devices().find(known) else {
+            return Ok(None);
+        };
+        let Some(phys) = device.memory() else {
+            return Ok(None);
+        };
+        device.enable();
+        for offset in (0..REGISTERS_SIZE).step_by(PAGE_SIZE as usize) {
+            paging::map(
+                paging::current_root(),
+                NETWORK_BASE + offset,
+                phys + offset,
+                WRITE | NO_EXECUTE | NO_CACHE,
+            )?;
+        }
+        Self::start().map(Some)
+    }
+
+    fn start() -> Result<Self, OutOfMemory> {
+        write(INTERRUPT_MASK_CLEAR, u32::MAX);
+        write(CONTROL, read(CONTROL) | CONTROL_RESET);
+        scheduler::sleep_ms(10);
+        write(INTERRUPT_MASK_CLEAR, u32::MAX);
+        write(CONTROL, CONTROL_AUTO_SPEED | CONTROL_LINK_UP);
+        for index in 0..128 {
+            write(MULTICAST_TABLE + index * 4, 0);
+        }
+        // Al reiniciarse, la tarjeta copia aquí la dirección de su memoria.
+        let (low, high) = (read(ADDRESS_LOW).to_le_bytes(), read(ADDRESS_HIGH));
+        let high = high.to_le_bytes();
+        let mac = [low[0], low[1], low[2], low[3], high[0], high[1]];
+
+        // Un marco por anillo: caben 256 descriptores.
+        let ring = frames::allocate()?;
+        let receive = phys_to_virt::<ReceiveDescriptor>(ring);
+        for (index, address) in buffers(RECEIVE_COUNT)?.into_iter().enumerate() {
+            let descriptor = ReceiveDescriptor {
+                address,
+                length: 0,
+                checksum: 0,
+                status: 0,
+                errors: 0,
+                special: 0,
+            };
+            // SAFETY: el marco es nuestro y `index` no pasa de 256.
+            unsafe { receive.add(index).write_volatile(descriptor) };
+        }
+        set_ring(
+            RECEIVE_RING,
+            ring,
+            RECEIVE_COUNT * size_of::<ReceiveDescriptor>(),
+        );
+
+        let ring = frames::allocate()?;
+        let transmit = phys_to_virt::<TransmitDescriptor>(ring);
+        for (index, address) in buffers(TRANSMIT_COUNT)?.into_iter().enumerate() {
+            let descriptor = TransmitDescriptor {
+                address,
+                length: 0,
+                checksum_offset: 0,
+                command: 0,
+                status: DONE,
+                checksum_start: 0,
+                special: 0,
+            };
+            // SAFETY: igual que arriba.
+            unsafe { transmit.add(index).write_volatile(descriptor) };
+        }
+        set_ring(
+            TRANSMIT_RING,
+            ring,
+            TRANSMIT_COUNT * size_of::<TransmitDescriptor>(),
+        );
+
+        fence(Ordering::SeqCst);
+        write(TRANSMIT_GAP, TRANSMIT_GAP_COPPER);
+        write(
+            TRANSMIT_CONTROL,
+            TRANSMIT_ENABLE | TRANSMIT_PAD_SHORT | TRANSMIT_COLLISIONS,
+        );
+        write(
+            RECEIVE_CONTROL,
+            RECEIVE_ENABLE | RECEIVE_BROADCAST | RECEIVE_STRIP_CRC,
+        );
+        // El último descriptor queda libre: con la cola igual a la cabeza la
+        // tarjeta creería que no hay ninguno.
+        write(RECEIVE_RING + TAIL, RECEIVE_COUNT as u32 - 1);
+
+        Ok(Self {
+            mac,
+            receive,
+            receive_next: 0,
+            transmit,
+            transmit_next: 0,
+        })
+    }
+
+    /// Copia en `target` la siguiente trama recibida y devuelve su tamaño.
+    pub fn receive(&mut self, target: &mut Vec<u8>) -> bool {
+        loop {
+            // SAFETY: `receive_next` siempre está dentro del anillo.
+            let slot = unsafe { self.receive.add(self.receive_next) };
+            // SAFETY: la tarjeta escribe el estado al final, y es lo primero que
+            // se mira.
+            let (descriptor, length) = unsafe {
+                if (&raw const (*slot).status).read_volatile() & DONE == 0 {
+                    return false;
+                }
+                fence(Ordering::Acquire);
+                let descriptor = slot.read_volatile();
+                (descriptor, descriptor.length as usize)
+            };
+            let complete = descriptor.status & END_OF_PACKET != 0 && descriptor.errors == 0;
+            let valid = complete && length <= BUFFER_SIZE;
+            if valid {
+                // SAFETY: el búfer es de este descriptor, que ahora es nuestro.
+                let data = unsafe {
+                    core::slice::from_raw_parts(phys_to_virt::<u8>(descriptor.address), length)
+                };
+                target.clear();
+                target.extend_from_slice(data);
+            }
+            // Se devuelve a la tarjeta.
+            // SAFETY: igual que arriba.
+            unsafe { (&raw mut (*slot).status).write_volatile(0) };
+            fence(Ordering::Release);
+            write(RECEIVE_RING + TAIL, self.receive_next as u32);
+            self.receive_next = (self.receive_next + 1) % RECEIVE_COUNT;
+            if valid {
+                return true;
+            }
+        }
+    }
+
+    /// Envía una trama. Si no queda sitio se pierde, como en cualquier red: quien
+    /// necesite que llegue la repetirá.
+    pub fn send(&mut self, frame: &[u8]) {
+        // SAFETY: `transmit_next` siempre está dentro del anillo.
+        let slot = unsafe { self.transmit.add(self.transmit_next) };
+        // SAFETY: es memoria del anillo.
+        let mut descriptor = unsafe { slot.read_volatile() };
+        if descriptor.status & DONE == 0 || frame.len() > BUFFER_SIZE {
+            return;
+        }
+        // SAFETY: la tarjeta ya ha terminado con este búfer, y la trama cabe.
+        unsafe {
+            phys_to_virt::<u8>(descriptor.address)
+                .copy_from_nonoverlapping(frame.as_ptr(), frame.len());
+        }
+        descriptor.length = frame.len() as u16;
+        descriptor.command = COMMAND_SEND;
+        descriptor.status = 0;
+        // SAFETY: igual que arriba.
+        unsafe { slot.write_volatile(descriptor) };
+        fence(Ordering::Release);
+        self.transmit_next = (self.transmit_next + 1) % TRANSMIT_COUNT;
+        write(TRANSMIT_RING + TAIL, self.transmit_next as u32);
+    }
+}

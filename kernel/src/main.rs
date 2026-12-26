@@ -11,6 +11,7 @@ mod fs;
 mod keyboard;
 mod limine;
 mod memory;
+mod net;
 mod object;
 mod pe;
 mod process;
@@ -79,6 +80,14 @@ extern "C" fn kmain() -> ! {
         }
         Err(Status::NO_SUCH_FILE) => println!("Disco: no hay"),
         Err(error) => println!("Disco: error {:#x}", error.0),
+    }
+
+    match net::init() {
+        Ok(Some([a, b, c, d, e, f])) => {
+            println!("Red: {a:02x}:{b:02x}:{c:02x}:{d:02x}:{e:02x}:{f:02x}");
+        }
+        Ok(None) => println!("Red: no hay"),
+        Err(_) => println!("Red: no hay memoria"),
     }
 
     let command = limine::command_line();

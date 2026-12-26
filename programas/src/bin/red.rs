@@ -1,0 +1,193 @@
+//! Prueba de la red con `ws2_32.dll`: nombres, TCP, UDP y errores.
+
+#![no_std]
+#![no_main]
+
+use core::ptr;
+use programas::say;
+
+#[link(name = "kernel32")]
+unsafe extern "system" {
+    fn ExitProcess(code: u32) -> !;
+}
+
+#[repr(C)]
+struct Information {
+    flags: i32,
+    family: i32,
+    kind: i32,
+    protocol: i32,
+    length: usize,
+    canonical_name: *const u8,
+    address: *const Address,
+    next: *const Information,
+}
+
+#[repr(C)]
+#[derive(Clone, Copy)]
+struct Address {
+    family: u16,
+    port: [u8; 2],
+    address: [u8; 4],
+    zero: [u8; 8],
+}
+
+#[repr(C)]
+struct Set {
+    count: u32,
+    sockets: [u64; 64],
+}
+
+#[link(name = "ws2_32")]
+unsafe extern "system" {
+    fn WSAStartup(version: u16, data: *mut u64) -> i32;
+    fn WSAGetLastError() -> i32;
+    fn getaddrinfo(
+        name: *const u8,
+        service: *const u8,
+        hints: *const Information,
+        result: *mut *const Information,
+    ) -> i32;
+    fn freeaddrinfo(information: *const Information);
+    fn socket(family: i32, kind: i32, protocol: i32) -> u64;
+    fn connect(socket: u64, address: *const Address, length: i32) -> i32;
+    fn bind(socket: u64, address: *const Address, length: i32) -> i32;
+    fn send(socket: u64, data: *const u8, size: i32, flags: i32) -> i32;
+    fn recv(socket: u64, data: *mut u8, size: i32, flags: i32) -> i32;
+    fn ioctlsocket(socket: u64, command: i32, argument: *mut u32) -> i32;
+    fn select(
+        count: i32,
+        read: *mut Set,
+        write: *mut Set,
+        failed: *mut Set,
+        time: *const [i32; 2],
+    ) -> i32;
+    fn shutdown(socket: u64, how: i32) -> i32;
+    fn closesocket(socket: u64) -> i32;
+}
+
+const INET: i32 = 2;
+const STREAM: i32 = 1;
+const DATAGRAM: i32 = 2;
+const SIZE: i32 = size_of::<Address>() as i32;
+const HOST: &str = "github.com\0";
+
+fn check(name: &str, passed: bool) {
+    // SAFETY: no tiene requisitos.
+    let error = unsafe { WSAGetLastError() };
+    say!("{name}: {}", if passed { "sí" } else { "NO" });
+    if !passed {
+        say!("[fallo] red, error {error}");
+        // SAFETY: no tiene requisitos.
+        unsafe { ExitProcess(1) }
+    }
+}
+
+fn address(address: [u8; 4], port: u16) -> Address {
+    Address {
+        family: INET as u16,
+        port: port.to_be_bytes(),
+        address,
+        zero: [0; 8],
+    }
+}
+
+/// Pide una página por HTTP y comprueba la respuesta entera.
+unsafe fn exchange(server: &Address) {
+    unsafe {
+        let stream = socket(INET, STREAM, 0);
+        check("conecta", connect(stream, server, SIZE) == 0);
+        let request = "HEAD / HTTP/1.1\r\nHost: github.com\r\nConnection: close\r\n\r\n";
+        let sent = send(stream, request.as_ptr(), request.len() as i32, 0);
+        check("envía", sent == request.len() as i32);
+        check("no enviará más", shutdown(stream, 1) == 0);
+        let mut answer = [0; 4096];
+        let mut length = 0;
+        loop {
+            let received = recv(
+                stream,
+                answer.as_mut_ptr().add(length),
+                (4096 - length) as i32,
+                0,
+            );
+            check("recibe", received >= 0);
+            length += received as usize;
+            if received == 0 || length == 4096 {
+                break;
+            }
+        }
+        check("es HTTP", answer[..length].starts_with(b"HTTP/1.1 "));
+        check("cierra", closesocket(stream) == 0);
+        check("no se cierra dos veces", closesocket(stream) != 0);
+    }
+}
+
+/// Conexión sin espera: `connect` vuelve en el acto y `select` avisa.
+unsafe fn without_waiting(server: &Address) {
+    const NON_BLOCKING: u32 = 0x8004_667E;
+    const WOULD_BLOCK: i32 = 10035;
+    unsafe {
+        let stream = socket(INET, STREAM, 6);
+        let done = ioctlsocket(stream, NON_BLOCKING as i32, &mut 1);
+        check("sin espera", done == 0);
+        let pending = connect(stream, server, SIZE) != 0 && WSAGetLastError() == WOULD_BLOCK;
+        check("conexión en curso", pending);
+        let mut writable = Set {
+            count: 1,
+            sockets: [stream; 64],
+        };
+        let ready = select(0, ptr::null_mut(), &mut writable, ptr::null_mut(), &[10, 0]);
+        check("select avisa", ready == 1 && writable.count == 1);
+        let empty = recv(stream, [0; 8].as_mut_ptr(), 8, 0) < 0;
+        check("nada que leer", empty && WSAGetLastError() == WOULD_BLOCK);
+        closesocket(stream);
+    }
+}
+
+unsafe fn failures() {
+    const REFUSED: i32 = 10061;
+    const IN_USE: i32 = 10048;
+    const NOT_FOUND: i32 = 11001;
+    unsafe {
+        let stream = socket(INET, STREAM, 0);
+        let refused = connect(stream, &address([127, 0, 0, 1], 9), SIZE) != 0;
+        check(
+            "conexión rechazada",
+            refused && WSAGetLastError() == REFUSED,
+        );
+        closesocket(stream);
+
+        let (one, two) = (socket(INET, DATAGRAM, 0), socket(INET, DATAGRAM, 0));
+        let own = address([0; 4], 50_123);
+        check("elige puerto", bind(one, &own, SIZE) == 0);
+        let used = bind(two, &own, SIZE) != 0 && WSAGetLastError() == IN_USE;
+        check("puerto ocupado", used);
+        closesocket(one);
+        check("puerto libre otra vez", bind(two, &own, SIZE) == 0);
+        closesocket(two);
+
+        let mut list = ptr::null();
+        let name = "no-existe.invalid\0".as_ptr();
+        let code = getaddrinfo(name, ptr::null(), ptr::null(), &mut list);
+        check("nombre inexistente", code == NOT_FOUND);
+    }
+}
+
+#[unsafe(no_mangle)]
+extern "system" fn inicio() -> ! {
+    // SAFETY: los punteros son válidos durante cada llamada.
+    unsafe {
+        let mut data = [0; 64];
+        check("empieza", WSAStartup(0x0202, data.as_mut_ptr()) == 0);
+        let mut list = ptr::null();
+        let code = getaddrinfo(HOST.as_ptr(), "80\0".as_ptr(), ptr::null(), &mut list);
+        check("resuelve el nombre", code == 0 && !list.is_null());
+        let server = *(*list).address;
+        freeaddrinfo(list);
+        exchange(&server);
+        without_waiting(&server);
+        failures();
+        say!("[ok] red");
+        ExitProcess(0)
+    }
+}

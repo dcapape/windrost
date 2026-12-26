@@ -8,7 +8,6 @@ pub mod crt;
 pub mod date;
 pub mod holes;
 pub mod nt;
-#[cfg(windows)]
 pub mod random;
 #[cfg(windows)]
 pub mod user;

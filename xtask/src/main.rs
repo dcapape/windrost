@@ -1,5 +1,8 @@
 //! Tareas del proyecto: `cargo xtask <build|run|test>`.
 
+extern crate alloc;
+
+mod components;
 mod iso;
 mod vbox;
 
@@ -17,16 +20,24 @@ type Result<T = ()> = std::result::Result<T, Box<dyn Error + Send + Sync>>;
 
 const WINDOWS: &str = "x86_64-pc-windows-gnu";
 /// Paquetes que se compilan juntos, en orden: cada grupo usa los anteriores.
-const PACKAGES: [&[&str]; 3] = [&["ntdll"], &["kernel32"], &["programas"]];
+const PACKAGES: [&[&str]; 4] = [
+    &["ntdll"],
+    &["kernel32"],
+    &["ws2_32"],
+    &["programas", "gestor"],
+];
 /// Nombre y carpeta de destino, dentro de `C:\\`.
-const PROGRAMS: [(&str, &str); 7] = [
+const PROGRAMS: [(&str, &str); 10] = [
     ("ntdll.dll", "Windows\\System32\\"),
     ("kernel32.dll", "Windows\\System32\\"),
+    ("ws2_32.dll", "Windows\\System32\\"),
     ("minimo.exe", ""),
     ("hola-nt.exe", ""),
     ("hola.exe", ""),
     ("pruebas.exe", ""),
     ("hilos.exe", ""),
+    ("red.exe", ""),
+    ("gestor.exe", ""),
 ];
 
 /// Línea del núcleo que indica que los programas han terminado.
@@ -48,17 +59,32 @@ const COMPARED: [&str; 11] = [
     "hilos.exe",
 ];
 
-const VM_NAME: &str = "mi-os";
+/// Nombre de la máquina virtual. Cada copia de trabajo de git (`git worktree`) usa
+/// las suyas, para no apagar las de otra.
+fn vm_name() -> String {
+    let folder = root().file_name().and_then(|name| name.to_str());
+    match folder {
+        Some(folder) if root().join(".git").is_file() => format!("mi-os-{folder}"),
+        _ => "mi-os".into(),
+    }
+}
+
 const DISK_MEGABYTES: u32 = 64;
 /// Máquinas de prueba encendidas a la vez.
 const PARALLEL_VMS: usize = 6;
 const BOOT_TIMEOUT: Duration = Duration::from_secs(30);
+/// Las pruebas con red dependen de Internet y de servidores ajenos.
+const NETWORK_TIMEOUT: Duration = Duration::from_secs(90);
 const USAGE: &str = "\
 Uso: cargo xtask <orden>
 
   build         compila el núcleo y genera target/mi-os.iso
   run [--efi] [programa.exe [argumentos]]
                 arranca la máquina virtual «mi-os», con ese programa si se indica
+  gestor <orden> [apps]
+                arranca «mi-os» y ejecuta en ella el gestor de aplicaciones
+  componentes [orden]
+                inventario de lo ajeno: listarlo, ver novedades y actualizarlo
   test [nombre] ejecuta las pruebas en máquinas virtuales temporales";
 
 fn main() -> ExitCode {
@@ -69,6 +95,8 @@ fn main() -> ExitCode {
         ["run", "--efi", ref program @ ..] => run(Firmware::Efi, program),
         ["run", ref program @ ..] => run(Firmware::Bios, program),
         ["test", ref names @ ..] => test(names),
+        ["componentes", ref arguments @ ..] => components::run(arguments),
+        ["gestor", ref arguments @ ..] => run_installed("C:\\gestor.exe", arguments),
         _ => Err(USAGE.into()),
     };
     match result {
@@ -137,6 +165,8 @@ fn build_programs() -> Result<Vec<Installed>> {
         "-Clink-self-contained=no".into(),
         format!("-L{own}"),
         format!("-L{tools}/lib/self-contained"),
+        // El gestor obtiene los números aleatorios de la CPU (ver `tls.rs`).
+        r#"--cfg=getrandom_backend="custom""#.into(),
     ];
     for packages in PACKAGES {
         let status = Command::new(env!("CARGO"))
@@ -175,26 +205,41 @@ fn build() -> Result<PathBuf> {
 
 /// Genera la ISO. Si se indica un programa, lo incluye y lo ejecuta al arrancar.
 fn build_iso(program: &[&str]) -> Result<PathBuf> {
-    let iso = root().join("target/mi-os.iso");
     let mut build = build_all()?;
     let mut command_line = String::new();
     if let [path, arguments @ ..] = program {
         let path = Path::new(path);
         let name = path.file_name().and_then(|name| name.to_str());
         let name = name.ok_or("el nombre del programa no es válido")?;
-        if name.contains([' ', ';']) || arguments.iter().any(|a| a.contains([';', '\n'])) {
-            return Err("de momento no se admiten espacios en el nombre ni «;»".into());
-        }
         let destination = format!("C:\\{name}");
-        command_line = format!("ejecutar={destination} {}", arguments.join(" "));
-        command_line.truncate(command_line.trim_end().len());
+        command_line = execute(&destination, arguments)?;
         build.files.push(Installed {
             data: read(path)?,
             destination,
         });
     }
-    write_iso(&iso, &build, &command_line)?;
+    save_iso(&build, &command_line)
+}
+
+fn save_iso(build: &Build, command_line: &str) -> Result<PathBuf> {
+    let iso = root().join("target/mi-os.iso");
+    write_iso(&iso, build, command_line)?;
     Ok(iso)
+}
+
+/// Línea de órdenes del núcleo que ejecuta un programa ya instalado.
+fn execute(program: &str, arguments: &[&str]) -> Result<String> {
+    if program.contains([' ', ';']) || arguments.iter().any(|a| a.contains([';', '\n'])) {
+        return Err("de momento no se admiten espacios en el nombre ni «;»".into());
+    }
+    let line = format!("ejecutar={program} {}", arguments.join(" "));
+    Ok(line.trim_end().into())
+}
+
+/// Arranca la máquina con uno de los programas que ya lleva mi-os.
+fn run_installed(program: &str, arguments: &[&str]) -> Result {
+    let command_line = execute(program, arguments)?;
+    start(Firmware::Bios, || save_iso(&build_all()?, &command_line))
 }
 
 /// Genera una ISO que arranca el núcleo con la línea de órdenes indicada.
@@ -230,11 +275,17 @@ fn write_iso(iso: &Path, build: &Build, command_line: &str) -> Result {
 }
 
 fn run(firmware: Firmware, program: &[&str]) -> Result {
+    start(firmware, || build_iso(program))
+}
+
+/// Enciende la máquina virtual con la ISO que se genere, una vez apagada.
+fn start(firmware: Firmware, build: impl FnOnce() -> Result<PathBuf>) -> Result {
     let folder = root().join("vm");
     fs::create_dir_all(&folder)?;
     let serial_log = folder.join("serie.log");
+    let name = vm_name();
     let vm = Vm {
-        name: VM_NAME,
+        name: &name,
         folder: &folder,
         serial_log: &serial_log,
     };
@@ -247,13 +298,13 @@ fn run(firmware: Firmware, program: &[&str]) -> Result {
         vm.power_off()?;
         wait_off(&vm)?;
     }
-    let iso = build_iso(program)?;
+    let iso = build()?;
     // El disco se conserva de una vez para otra.
     let disk = folder.join("disco.vhd");
     if !disk.exists() {
         vbox::create_disk(&disk, DISK_MEGABYTES)?;
     }
-    vm.configure(&iso, Some(&disk), firmware)?;
+    vm.configure(&iso, Some(&disk), firmware, true)?;
     vm.start("gui")?;
     println!("Puerto serie: {}", serial_log.display());
     Ok(())
@@ -280,16 +331,19 @@ struct Scenario {
     firmware: Firmware,
     command_line: &'static str,
     disk: bool,
+    /// Con tarjeta de red y salida a Internet.
+    network: bool,
     /// Textos que deben aparecer en el puerto serie. El último cierra la prueba.
     expected: &'static [&'static str],
 }
 
-const SCENARIOS: [Scenario; 11] = [
+const SCENARIOS: [Scenario; 13] = [
     Scenario {
         name: "normal",
         firmware: Firmware::Bios,
         command_line: "",
         disk: true,
+        network: false,
         expected: &["¡Hola, mundo, desde kernel32.dll!", PROGRAMS_DONE],
     },
     Scenario {
@@ -297,6 +351,7 @@ const SCENARIOS: [Scenario; 11] = [
         firmware: Firmware::Bios,
         command_line: COMPARE,
         disk: true,
+        network: false,
         expected: &[PROGRAMS_DONE],
     },
     Scenario {
@@ -304,6 +359,7 @@ const SCENARIOS: [Scenario; 11] = [
         firmware: Firmware::Bios,
         command_line: "prueba=nucleo",
         disk: true,
+        network: false,
         expected: &["[ok] pruebas completadas"],
     },
     Scenario {
@@ -311,6 +367,7 @@ const SCENARIOS: [Scenario; 11] = [
         firmware: Firmware::Bios,
         command_line: "prueba=usuario",
         disk: true,
+        network: false,
         expected: &["[ok] pruebas completadas"],
     },
     Scenario {
@@ -318,6 +375,7 @@ const SCENARIOS: [Scenario; 11] = [
         firmware: Firmware::Bios,
         command_line: "prueba=disco",
         disk: true,
+        network: false,
         expected: &["[ok] pruebas completadas"],
     },
     Scenario {
@@ -325,6 +383,7 @@ const SCENARIOS: [Scenario; 11] = [
         firmware: Firmware::Efi,
         command_line: "prueba=nucleo",
         disk: true,
+        network: false,
         expected: &["[ok] pruebas completadas"],
     },
     Scenario {
@@ -332,6 +391,7 @@ const SCENARIOS: [Scenario; 11] = [
         firmware: Firmware::Efi,
         command_line: "prueba=usuario",
         disk: true,
+        network: false,
         expected: &["[ok] pruebas completadas"],
     },
     Scenario {
@@ -339,6 +399,7 @@ const SCENARIOS: [Scenario; 11] = [
         firmware: Firmware::Efi,
         command_line: "prueba=disco",
         disk: true,
+        network: false,
         expected: &["[ok] pruebas completadas"],
     },
     Scenario {
@@ -346,6 +407,7 @@ const SCENARIOS: [Scenario; 11] = [
         firmware: Firmware::Bios,
         command_line: "prueba=fallo-pagina",
         disk: false,
+        network: false,
         expected: &[
             "#PF fallo de página",
             "Hilo: inicio",
@@ -358,6 +420,7 @@ const SCENARIOS: [Scenario; 11] = [
         firmware: Firmware::Bios,
         command_line: "prueba=desbordamiento",
         disk: false,
+        network: false,
         expected: &[
             "#DF doble fallo",
             "Hilo: recursivo",
@@ -370,10 +433,32 @@ const SCENARIOS: [Scenario; 11] = [
         firmware: Firmware::Bios,
         command_line: "prueba=interbloqueo",
         disk: false,
+        network: false,
         expected: &[
             "PÁNICO",
             "tests.rs",
             "interbloqueo: el cerrojo ya estaba tomado",
+        ],
+    },
+    Scenario {
+        name: "red",
+        firmware: Firmware::Bios,
+        command_line: r"ejecutar=C:\red.exe",
+        disk: true,
+        network: true,
+        expected: &["[ok] red", PROGRAMS_DONE],
+    },
+    Scenario {
+        name: "gestor",
+        firmware: Firmware::Bios,
+        command_line: r"ejecutar=C:\gestor.exe instalar kibi;C:\gestor.exe novedades;C:\gestor.exe quitar kibi",
+        disk: true,
+        network: true,
+        expected: &[
+            "Comprobada con su SHA-256",
+            "al día",
+            "kibi: quitada",
+            PROGRAMS_DONE,
         ],
     },
 ];
@@ -386,6 +471,9 @@ fn test(names: &[&str]) -> Result {
     if selected.is_empty() {
         let all = SCENARIOS.map(|s| s.name).join(", ");
         return Err(format!("no existe esa prueba; hay: {all}").into());
+    }
+    if names.is_empty() {
+        components::check()?;
     }
     let build = build_all()?;
     let folder = root().join("target/test-vm");
@@ -419,7 +507,7 @@ fn test_scenario(scenario: &Scenario, build: &Build, folder: &Path) -> Result {
     let file = |extension: &str| folder.join(format!("{}.{extension}", scenario.name));
     let (iso, serial_log, png) = (file("iso"), file("log"), file("png"));
     let disk = file("vhd");
-    let name = format!("{VM_NAME}-test-{}", scenario.name);
+    let name = format!("{}-test-{}", vm_name(), scenario.name);
     let vm = Vm {
         name: &name,
         folder,
@@ -454,9 +542,9 @@ fn test_scenario(scenario: &Scenario, build: &Build, folder: &Path) -> Result {
             vbox::create_disk(&disk, DISK_MEGABYTES)?;
         }
         let disk = scenario.disk.then_some(disk.as_path());
-        vm.configure(&iso, disk, scenario.firmware)?;
+        vm.configure(&iso, disk, scenario.firmware, scenario.network)?;
         vm.start("headless")?;
-        let output = wait_output(&vm, scenario.expected);
+        let output = wait_output(&vm, scenario);
         let shot = vm.screenshot(&png);
         vm.power_off()?;
         wait_off(&vm)?;
@@ -520,7 +608,13 @@ fn compare_with_windows(log: &str, folder: &Path) -> Result {
     }
 }
 
-fn wait_output(vm: &Vm, expected: &[&str]) -> Result {
+fn wait_output(vm: &Vm, scenario: &Scenario) -> Result {
+    let expected = scenario.expected;
+    let timeout = if scenario.network {
+        NETWORK_TIMEOUT
+    } else {
+        BOOT_TIMEOUT
+    };
     let start = Instant::now();
     let mut failed_at = None;
     loop {
@@ -537,7 +631,7 @@ fn wait_output(vm: &Vm, expected: &[&str]) -> Result {
         let crashed = vm.has_crashed()?;
         if crashed
             || failed_at.is_some_and(|at| at.elapsed() > Duration::from_secs(1))
-            || start.elapsed() > BOOT_TIMEOUT
+            || start.elapsed() > timeout
         {
             let cause = if crashed {
                 "la CPU virtual se ha detenido; "

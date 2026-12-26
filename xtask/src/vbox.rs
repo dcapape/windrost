@@ -124,8 +124,6 @@ impl Vm<'_> {
             "vboxvga",
             "--ioapic",
             "on",
-            "--nic1",
-            "none",
             "--audio-enabled",
             "off",
             "--boot1",
@@ -145,8 +143,27 @@ impl Vm<'_> {
 
     /// La máquina debe estar apagada. El disco va en el canal IDE principal y la
     /// ISO en el secundario.
-    pub fn configure(&self, iso: &Path, disk: Option<&Path>, firmware: Firmware) -> Result {
-        manage(&["modifyvm", self.name, "--firmware", firmware.name()])?;
+    pub fn configure(
+        &self,
+        iso: &Path,
+        disk: Option<&Path>,
+        firmware: Firmware,
+        network: bool,
+    ) -> Result {
+        // La tarjeta sale a Internet a través de Windows, y desde fuera no se puede
+        // entrar. El reloj va en hora universal, como lo lee el núcleo.
+        manage(&[
+            "modifyvm",
+            self.name,
+            "--firmware",
+            firmware.name(),
+            "--rtc-use-utc",
+            "on",
+            "--nic1",
+            if network { "nat" } else { "none" },
+            "--nic-type1",
+            "82540EM",
+        ])?;
         self.attach("1", "dvddrive", text(iso)?)?;
         if let Some(disk) = disk {
             // Las primeras versiones ponían aquí la ISO.

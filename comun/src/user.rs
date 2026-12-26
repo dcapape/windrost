@@ -71,21 +71,50 @@ pub fn process_heap() -> u64 {
     unsafe { (*RtlGetCurrentPeb()).process_heap }
 }
 
-// SAFETY: `ntdll` devuelve bloques disjuntos, alineados a 16 bytes.
+/// Alineación de los bloques del montón.
+const HEAP_ALIGNMENT: usize = 16;
+
+// SAFETY: `ntdll` devuelve bloques disjuntos, alineados a 16 bytes. Para más
+// alineación se pide de sobra y la dirección original se guarda justo delante.
 unsafe impl GlobalAlloc for ProcessHeap {
     unsafe fn alloc(&self, layout: Layout) -> *mut u8 {
-        if layout.align() > 16 {
-            return core::ptr::null_mut();
+        if layout.align() <= HEAP_ALIGNMENT {
+            return unsafe { RtlAllocateHeap(process_heap(), 0, layout.size()) };
         }
-        unsafe { RtlAllocateHeap(process_heap(), 0, layout.size()) }
+        unsafe {
+            let block = RtlAllocateHeap(process_heap(), 0, layout.size() + layout.align());
+            if block.is_null() {
+                return block;
+            }
+            // Siempre queda sitio: el bloque ya venía alineado a 16.
+            let aligned = block.add(layout.align() - block.addr() % layout.align());
+            aligned.cast::<*mut u8>().sub(1).write(block);
+            aligned
+        }
     }
 
-    unsafe fn dealloc(&self, block: *mut u8, _: Layout) {
-        unsafe { RtlFreeHeap(process_heap(), 0, block) };
+    unsafe fn dealloc(&self, block: *mut u8, layout: Layout) {
+        unsafe {
+            let block = match layout.align() {
+                ..=HEAP_ALIGNMENT => block,
+                _ => block.cast::<*mut u8>().sub(1).read(),
+            };
+            RtlFreeHeap(process_heap(), 0, block);
+        }
     }
 
-    unsafe fn realloc(&self, block: *mut u8, _: Layout, size: usize) -> *mut u8 {
-        unsafe { RtlReAllocateHeap(process_heap(), 0, block, size) }
+    unsafe fn realloc(&self, block: *mut u8, layout: Layout, size: usize) -> *mut u8 {
+        if layout.align() <= HEAP_ALIGNMENT {
+            return unsafe { RtlReAllocateHeap(process_heap(), 0, block, size) };
+        }
+        unsafe {
+            let new = self.alloc(Layout::from_size_align_unchecked(size, layout.align()));
+            if !new.is_null() {
+                new.copy_from_nonoverlapping(block, size.min(layout.size()));
+                self.dealloc(block, layout);
+            }
+            new
+        }
     }
 }
 

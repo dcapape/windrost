@@ -1,0 +1,375 @@
+//! Lo que se usa de `kernel32.dll`.
+
+use crate::Result;
+use alloc::string::String;
+use alloc::vec::Vec;
+use core::fmt::{self, Write};
+use core::ptr;
+
+const INVALID: u64 = u64::MAX;
+
+#[link(name = "kernel32")]
+unsafe extern "system" {
+    fn GetLastError() -> u32;
+    fn GetStdHandle(which: u32) -> u64;
+    fn SetConsoleOutputCP(page: u32) -> i32;
+    fn WriteFile(file: u64, data: *const u8, size: u32, written: *mut u32, overlapped: u64) -> i32;
+    fn ReadFile(file: u64, data: *mut u8, size: u32, read: *mut u32, overlapped: u64) -> i32;
+    fn CreateFileW(
+        name: *const u16,
+        access: u32,
+        share: u32,
+        security: u64,
+        disposition: u32,
+        flags: u32,
+        template: u64,
+    ) -> u64;
+    fn CloseHandle(handle: u64) -> i32;
+    fn GetFileSizeEx(file: u64, size: *mut i64) -> i32;
+    fn CreateDirectoryW(name: *const u16, security: u64) -> i32;
+    fn RemoveDirectoryW(name: *const u16) -> i32;
+    fn DeleteFileW(name: *const u16) -> i32;
+    fn GetFileAttributesW(name: *const u16) -> u32;
+    fn FindFirstFileW(pattern: *const u16, found: *mut Found) -> u64;
+    fn FindNextFileW(search: u64, found: *mut Found) -> i32;
+    fn FindClose(search: u64) -> i32;
+    fn GetDiskFreeSpaceExW(
+        folder: *const u16,
+        available: *mut u64,
+        total: *mut u64,
+        free: *mut u64,
+    ) -> i32;
+    fn GetCommandLineW() -> *const u16;
+    fn GetEnvironmentVariableW(name: *const u16, value: *mut u16, size: u32) -> u32;
+    fn GetSystemTimeAsFileTime(time: *mut u64);
+    fn LoadLibraryW(name: *const u16) -> u64;
+    fn GetProcAddress(module: u64, name: *const u8) -> u64;
+    fn CreateProcessW(
+        name: *const u16,
+        command: *mut u16,
+        process: u64,
+        thread: u64,
+        inherit: i32,
+        flags: u32,
+        environment: u64,
+        folder: *const u16,
+        startup: *const Startup,
+        information: *mut Started,
+    ) -> i32;
+    fn WaitForSingleObject(object: u64, timeout: u32) -> u32;
+    fn GetExitCodeProcess(process: u64, code: *mut u32) -> i32;
+    fn ExitProcess(code: u32) -> !;
+}
+
+/// `WIN32_FIND_DATAW`.
+#[repr(C)]
+struct Found {
+    attributes: u32,
+    times: [u32; 6],
+    size_high: u32,
+    size_low: u32,
+    reserved: [u32; 2],
+    name: [u16; 260],
+    short_name: [u16; 14],
+}
+
+/// `STARTUPINFOW`, sin nada que pedir.
+#[repr(C)]
+struct Startup {
+    size: u32,
+    rest: [u64; 12],
+}
+
+/// `PROCESS_INFORMATION`.
+#[repr(C)]
+#[derive(Default)]
+struct Started {
+    process: u64,
+    thread: u64,
+    ids: [u32; 2],
+}
+
+struct Handle(u64);
+
+impl Drop for Handle {
+    fn drop(&mut self) {
+        // SAFETY: el identificador es nuestro.
+        unsafe { CloseHandle(self.0) };
+    }
+}
+
+fn wide(text: &str) -> Vec<u16> {
+    text.encode_utf16().chain([0]).collect()
+}
+
+fn error(action: &str, name: &str) -> crate::Error {
+    // SAFETY: no tiene requisitos.
+    let code = unsafe { GetLastError() };
+    alloc::format!("no se puede {action} {name} (error {code})").into()
+}
+
+pub struct Output;
+
+impl Write for Output {
+    fn write_str(&mut self, text: &str) -> fmt::Result {
+        let mut written = 0;
+        // SAFETY: el texto es válido durante la llamada.
+        let done = unsafe {
+            let output = GetStdHandle(-11_i32 as u32);
+            WriteFile(output, text.as_ptr(), text.len() as u32, &mut written, 0)
+        };
+        if done != 0 { Ok(()) } else { Err(fmt::Error) }
+    }
+}
+
+/// Escribe sin saltar de línea.
+#[macro_export]
+macro_rules! print {
+    ($($arg:tt)*) => {{
+        use core::fmt::Write;
+        // De una vez: cada escritura es una llamada al sistema.
+        let _ = $crate::system::Output.write_str(&alloc::format!($($arg)*));
+    }};
+}
+
+#[macro_export]
+macro_rules! say {
+    ($($arg:tt)*) => { $crate::print!("{}\r\n", format_args!($($arg)*)) };
+}
+
+pub fn use_utf8() {
+    const UTF8: u32 = 65001;
+    // SAFETY: no tiene requisitos.
+    unsafe { SetConsoleOutputCP(UTF8) };
+}
+
+pub fn exit(code: u32) -> ! {
+    // SAFETY: no tiene requisitos.
+    unsafe { ExitProcess(code) }
+}
+
+pub fn command_line() -> String {
+    // SAFETY: el sistema devuelve un texto terminado en nulo.
+    unsafe {
+        let text = GetCommandLineW();
+        let length = (0..).take_while(|&index| *text.add(index) != 0).count();
+        String::from_utf16_lossy(core::slice::from_raw_parts(text, length))
+    }
+}
+
+pub fn variable(name: &str) -> Option<String> {
+    let mut value = [0; 260];
+    // SAFETY: los punteros son válidos durante la llamada.
+    let length =
+        unsafe { GetEnvironmentVariableW(wide(name).as_ptr(), value.as_mut_ptr(), 260) } as usize;
+    let value = value.get(..length).filter(|value| !value.is_empty())?;
+    Some(String::from_utf16_lossy(value))
+}
+
+/// Segundos desde 1970, en hora universal.
+pub fn unix_time() -> u64 {
+    const BETWEEN_1601_AND_1970: u64 = 11_644_473_600;
+    let mut time = 0;
+    // SAFETY: el puntero es válido durante la llamada.
+    unsafe { GetSystemTimeAsFileTime(&mut time) };
+    (time / 10_000_000).saturating_sub(BETWEEN_1601_AND_1970)
+}
+
+pub fn read(path: &str) -> Result<Vec<u8>> {
+    const READ: u32 = 0x8000_0000;
+    const SHARE_READ: u32 = 1;
+    const OPEN_EXISTING: u32 = 3;
+    let failed = || error("leer", path);
+    let name = wide(path);
+    // SAFETY: los punteros son válidos durante cada llamada.
+    unsafe {
+        let file = CreateFileW(name.as_ptr(), READ, SHARE_READ, 0, OPEN_EXISTING, 0, 0);
+        if file == INVALID {
+            return Err(failed());
+        }
+        let file = Handle(file);
+        let mut size = 0;
+        if GetFileSizeEx(file.0, &mut size) == 0 {
+            return Err(failed());
+        }
+        let mut data = crate::reserve(size as usize)?;
+        let mut read = 1;
+        while read != 0 {
+            let mut chunk = [0; 16 * 1024];
+            if ReadFile(file.0, chunk.as_mut_ptr(), chunk.len() as u32, &mut read, 0) == 0 {
+                return Err(failed());
+            }
+            data.extend(&chunk[..read as usize]);
+        }
+        Ok(data)
+    }
+}
+
+pub fn write(path: &str, data: &[u8]) -> Result {
+    const WRITE: u32 = 0x4000_0000;
+    const CREATE_ALWAYS: u32 = 2;
+    let name = wide(path);
+    // SAFETY: los punteros son válidos durante cada llamada.
+    unsafe {
+        let file = CreateFileW(name.as_ptr(), WRITE, 0, 0, CREATE_ALWAYS, 0, 0);
+        if file == INVALID {
+            return Err(error("crear", path));
+        }
+        let file = Handle(file);
+        for chunk in data.chunks(1 << 20) {
+            let mut written = 0;
+            let size = chunk.len() as u32;
+            if WriteFile(file.0, chunk.as_ptr(), size, &mut written, 0) == 0 || written != size {
+                return Err(error("escribir", path));
+            }
+        }
+    }
+    Ok(())
+}
+
+/// Crea una carpeta y las que falten por encima.
+pub fn create_folder(path: &str) -> Result {
+    if exists(path) {
+        return Ok(());
+    }
+    if let Some((parent, _)) = path.rsplit_once('\\')
+        && !parent.ends_with(':')
+    {
+        create_folder(parent)?;
+    }
+    // SAFETY: el puntero es válido durante la llamada.
+    match unsafe { CreateDirectoryW(wide(path).as_ptr(), 0) } {
+        0 => Err(error("crear", path)),
+        _ => Ok(()),
+    }
+}
+
+pub fn exists(path: &str) -> bool {
+    // SAFETY: el puntero es válido durante la llamada.
+    unsafe { GetFileAttributesW(wide(path).as_ptr()) != u32::MAX }
+}
+
+pub fn delete_file(path: &str) -> Result {
+    // SAFETY: el puntero es válido durante la llamada.
+    match unsafe { DeleteFileW(wide(path).as_ptr()) } {
+        0 => Err(error("borrar", path)),
+        _ => Ok(()),
+    }
+}
+
+/// Nombre y si es una carpeta de verdad (no un enlace a otra).
+fn list(folder: &str) -> Vec<(String, bool)> {
+    const FOLDER: u32 = 0x10;
+    const LINK: u32 = 0x400;
+    let mut names = Vec::new();
+    // SAFETY: es una estructura de enteros, y los punteros son válidos.
+    unsafe {
+        let mut found: Found = core::mem::zeroed();
+        let pattern = wide(&alloc::format!("{folder}\\*"));
+        let search = FindFirstFileW(pattern.as_ptr(), &mut found);
+        if search == INVALID {
+            return names;
+        }
+        loop {
+            let end = found.name.iter().position(|&c| c == 0).unwrap_or(260);
+            let name = String::from_utf16_lossy(&found.name[..end]);
+            if name != "." && name != ".." {
+                names.push((name, found.attributes & (FOLDER | LINK) == FOLDER));
+            }
+            if FindNextFileW(search, &mut found) == 0 {
+                break;
+            }
+        }
+        FindClose(search);
+    }
+    names
+}
+
+/// Borra una carpeta con todo lo que tenga.
+pub fn delete_folder(path: &str) -> Result {
+    for (name, is_folder) in list(path) {
+        let inner = alloc::format!("{path}\\{name}");
+        match is_folder {
+            true => delete_folder(&inner)?,
+            false => delete_file(&inner)?,
+        }
+    }
+    // SAFETY: el puntero es válido durante la llamada.
+    match unsafe { RemoveDirectoryW(wide(path).as_ptr()) } {
+        0 => Err(error("borrar", path)),
+        _ => Ok(()),
+    }
+}
+
+/// Bytes libres en el disco de esa carpeta, que debe existir.
+pub fn free_space(folder: &str) -> Result<u64> {
+    let (mut available, mut total, mut free) = (0, 0, 0);
+    // SAFETY: los punteros son válidos durante la llamada.
+    let done = unsafe {
+        GetDiskFreeSpaceExW(wide(folder).as_ptr(), &mut available, &mut total, &mut free)
+    };
+    match done {
+        0 => Err(error("consultar el espacio de", folder)),
+        _ => Ok(available),
+    }
+}
+
+/// DLL del sistema. `None` si no existe.
+pub fn library(name: &str) -> Option<u64> {
+    // SAFETY: son DLL del sistema, que se pueden cargar en cualquier momento.
+    Some(unsafe { LoadLibraryW(wide(name).as_ptr()) }).filter(|&module| module != 0)
+}
+
+pub enum Symbol<'a> {
+    Name(&'a str),
+    Number(u16),
+}
+
+pub fn has_symbol(module: u64, symbol: &Symbol) -> bool {
+    let name;
+    let pointer = match symbol {
+        Symbol::Name(text) => {
+            name = alloc::format!("{text}\0");
+            name.as_ptr()
+        }
+        Symbol::Number(number) => ptr::without_provenance(*number as usize),
+    };
+    // SAFETY: el módulo está cargado, y un puntero tan bajo se toma por un número.
+    unsafe { GetProcAddress(module, pointer) != 0 }
+}
+
+/// Ejecuta un programa en esta misma consola y devuelve su código de salida.
+pub fn run(program: &str, arguments: &str) -> Result<u32> {
+    let startup = Startup {
+        size: size_of::<Startup>() as u32,
+        rest: [0; 12],
+    };
+    let mut command = wide(alloc::format!("\"{program}\" {arguments}").trim_end());
+    let mut started = Started::default();
+    // SAFETY: los punteros son válidos durante cada llamada.
+    unsafe {
+        let name = wide(program);
+        let done = CreateProcessW(
+            name.as_ptr(),
+            command.as_mut_ptr(),
+            0,
+            0,
+            1,
+            0,
+            0,
+            ptr::null(),
+            &startup,
+            &mut started,
+        );
+        if done == 0 {
+            return Err(error("ejecutar", program));
+        }
+        let (process, _thread) = (Handle(started.process), Handle(started.thread));
+        let mut code = 0;
+        WaitForSingleObject(process.0, u32::MAX);
+        match GetExitCodeProcess(process.0, &mut code) {
+            0 => Err(error("ejecutar", program)),
+            _ => Ok(code),
+        }
+    }
+}

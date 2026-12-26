@@ -18,6 +18,8 @@ pub const PAGE_SIZE: u64 = 4096;
 pub const HEAP_BASE: u64 = 0xFFFF_C000_0000_0000;
 pub const STACKS_BASE: u64 = 0xFFFF_D000_0000_0000;
 pub const APIC_BASE: u64 = 0xFFFF_E000_0000_0000;
+/// Registros de la tarjeta de red, en la misma zona que los del APIC.
+pub const NETWORK_BASE: u64 = APIC_BASE + (1 << 30);
 /// Para las pruebas de paginación.
 pub const SCRATCH_BASE: u64 = 0xFFFF_F000_0000_0000;
 

@@ -1,0 +1,427 @@
+//! `gestor.exe`: baja apps de sus repositorios oficiales en GitHub, las instala en
+//! `C:\Apps` y las mantiene al día.
+//!
+//! Solo usa `kernel32.dll` y `ws2_32.dll`, así que también funciona en Windows.
+
+#![no_std]
+#![no_main]
+
+extern crate alloc;
+
+mod catalog;
+mod http;
+mod json;
+mod net;
+mod pe;
+mod store;
+mod system;
+mod tls;
+mod zip;
+
+use alloc::string::{String, ToString};
+use alloc::vec::Vec;
+use catalog::App;
+use core::fmt::Write;
+use http::Client;
+use json::Json;
+use sha2::{Digest, Sha256};
+use store::Installed;
+
+/// Un texto para quien usa el gestor.
+pub struct Error(String);
+
+impl<T: core::fmt::Display> From<T> for Error {
+    fn from(error: T) -> Self {
+        Self(error.to_string())
+    }
+}
+
+type Result<T = ()> = core::result::Result<T, Error>;
+
+comun::runtime!();
+
+const USAGE: &str = "\
+Uso: gestor <orden>\r
+\r
+  lista [texto]            apps del catálogo, o las que contengan ese texto\r
+  info <app>               de dónde sale y qué versión hay\r
+  instalar <app>...        baja la última versión; con app@versión, esa\r
+  ejecutar <app> [...]     la ejecuta, y la instala antes si hace falta\r
+  novedades                qué apps instaladas tienen una versión nueva\r
+  actualizar [app]...      pone al día esas apps, o todas las instaladas\r
+  quitar <app>...          la borra del disco\r
+  revisar <app>            qué le falta a este sistema para ejecutarla";
+
+/// Reserva memoria sin detener el programa si no hay bastante.
+fn reserve(size: usize) -> Result<Vec<u8>> {
+    let mut data = Vec::new();
+    data.try_reserve_exact(size)
+        .map_err(|_| "no hay memoria suficiente")?;
+    Ok(data)
+}
+
+/// Separa la primera palabra, que puede ir entre comillas, del resto.
+fn split_word(line: &str) -> (&str, &str) {
+    let line = line.trim_start();
+    let (word, rest) = match line.strip_prefix('"') {
+        Some(quoted) => quoted.split_once('"').unwrap_or((quoted, "")),
+        None => line.split_once([' ', '\t']).unwrap_or((line, "")),
+    };
+    (word, rest.trim_start())
+}
+
+#[unsafe(no_mangle)]
+extern "system" fn inicio() -> ! {
+    system::use_utf8();
+    let line = system::command_line();
+    let (_, line) = split_word(&line);
+    let (order, rest) = split_word(line);
+    let code = match run(order, rest) {
+        Ok(code) => code,
+        Err(error) => {
+            say!("Error: {}", error.0);
+            1
+        }
+    };
+    system::exit(code)
+}
+
+fn run(order: &str, rest: &str) -> Result<u32> {
+    let names: Vec<&str> = rest.split_whitespace().collect();
+    match (order, &names[..]) {
+        ("lista", _) => list(rest.trim()),
+        ("info", [name]) => information(name)?,
+        ("instalar", [_, ..]) => {
+            let client = Client::new()?;
+            each(&names, |name| {
+                let (name, version) = match name.split_once('@') {
+                    Some((name, version)) => (name, Some(version)),
+                    None => (name, None),
+                };
+                install(&client, &find(name)?, version).map(drop)
+            })?;
+        }
+        ("ejecutar", [name, ..]) => {
+            let app = find(name)?;
+            let installed = match store::installed(&app) {
+                Some(installed) => installed,
+                None => install(&Client::new()?, &app, None)?,
+            };
+            return system::run(&installed.program, split_word(rest).1);
+        }
+        ("novedades", []) => news()?,
+        ("actualizar", _) => update(&names)?,
+        ("quitar", [_, ..]) => each(&names, |name| {
+            let app = find(name)?;
+            if !system::exists(&store::folder(&app)) {
+                return Err(alloc::format!("{} no está instalada", app.id).into());
+            }
+            store::remove(&app)?;
+            say!("{}: quitada", app.id);
+            Ok(())
+        })?,
+        ("revisar", [name]) => {
+            let app = find(name)?;
+            let installed = store::installed(&app)
+                .ok_or_else(|| alloc::format!("{} no está instalada", app.id))?;
+            review(&app, &system::read(&installed.program)?);
+        }
+        _ => {
+            say!("{USAGE}");
+            return Ok(1);
+        }
+    }
+    Ok(0)
+}
+
+/// Aplica una acción a varias apps, sin parar en la primera que falle.
+fn each(names: &[&str], mut action: impl FnMut(&str) -> Result) -> Result {
+    let mut failed = Vec::new();
+    for name in names {
+        if let Err(error) = action(name) {
+            say!("{name}: {}", error.0);
+            failed.push(*name);
+        }
+    }
+    match failed.is_empty() {
+        true => Ok(()),
+        false => Err(alloc::format!("no ha podido ser con: {}", failed.join(", ")).into()),
+    }
+}
+
+fn find(name: &str) -> Result<App> {
+    let missing = || {
+        alloc::format!("{name} no está en el catálogo; «gestor lista» muestra lo que hay").into()
+    };
+    catalog::find(name).ok_or_else(missing)
+}
+
+fn list(text: &str) {
+    let text = text.to_lowercase();
+    let mut group = "";
+    let mut count = 0;
+    for app in catalog::apps() {
+        let everything = alloc::format!("{} {} {}", app.id, app.group, app.purpose);
+        if !everything.to_lowercase().contains(&text) {
+            continue;
+        }
+        if group != app.group {
+            group = app.group;
+            say!("\r\n{group}");
+        }
+        count += 1;
+        let state = match (store::installed(&app), app.program) {
+            (Some(installed), _) => alloc::format!(" [instalada {}]", installed.version),
+            (None, Err(reason)) => alloc::format!(" [no instalable: {reason}]"),
+            (None, Ok(_)) => String::new(),
+        };
+        say!("  {:<15} {}{state}", app.id, app.purpose);
+    }
+    if count == 0 {
+        say!("No hay ninguna app con «{text}».");
+    }
+}
+
+/// Una versión publicada, con el archivo que toca bajar.
+struct Release {
+    version: String,
+    date: String,
+    asset: Asset,
+}
+
+struct Asset {
+    name: String,
+    url: String,
+    size: usize,
+    /// SHA-256 en hexadecimal; las versiones antiguas no lo tienen.
+    hash: Option<String>,
+}
+
+fn release(client: &Client, app: &App, version: Option<&str>) -> Result<Release> {
+    app.program
+        .map_err(|reason| alloc::format!("{} no se puede instalar: {reason}", app.id))?;
+    let which = match version {
+        Some(version) => {
+            let valid = |c: char| c.is_ascii_alphanumeric() || "._-+".contains(c);
+            if version.is_empty() || !version.chars().all(valid) {
+                return Err("versión no válida".into());
+            }
+            alloc::format!("tags/{version}")
+        }
+        None => "latest".into(),
+    };
+    let text = client.query(&alloc::format!("repos/{}/releases/{which}", app.repository))?;
+    let json = Json::parse(&text).ok_or("GitHub ha dado una respuesta que no se entiende")?;
+    let field = |json: &Json, name: &str| json.get(name).and_then(Json::text).map(str::to_string);
+    let version = field(&json, "tag_name").ok_or("la versión no tiene nombre")?;
+    let assets = json.get("assets").map(Json::list).unwrap_or_default();
+    let name = |asset: &'_ Json| field(asset, "name").unwrap_or_default();
+    let names: Vec<String> = assets.iter().map(name).collect();
+    let chosen = catalog::choose(app, names.iter().map(String::as_str)).ok_or_else(|| {
+        alloc::format!("la versión {version} no trae un programa para Windows de 64 bits")
+    })?;
+    let chosen = &assets[chosen];
+    let hash = field(chosen, "digest");
+    Ok(Release {
+        version,
+        date: field(&json, "published_at").unwrap_or_default(),
+        asset: Asset {
+            name: name(chosen),
+            url: field(chosen, "browser_download_url").ok_or("el archivo no tiene dirección")?,
+            size: chosen.get("size").and_then(Json::number).unwrap_or(0.0) as usize,
+            hash: hash.and_then(|hash| hash.strip_prefix("sha256:").map(str::to_string)),
+        },
+    })
+}
+
+fn megabytes(size: usize) -> String {
+    let tenths = size.div_ceil(100_000);
+    alloc::format!("{},{} MB", tenths / 10, tenths % 10)
+}
+
+fn information(name: &str) -> Result {
+    let app = find(name)?;
+    say!("{}: {}", app.id, app.purpose);
+    say!("  Origen:    https://github.com/{}", app.repository);
+    say!("  Licencia:  {}", app.license);
+    match store::installed(&app) {
+        Some(Installed {
+            version,
+            asset,
+            hash,
+            program,
+        }) => {
+            say!("  Instalada: {version}, en {program}");
+            say!("  Archivo:   {asset}");
+            say!("  SHA-256:   {hash}");
+        }
+        None => say!("  Instalada: no"),
+    }
+    let last = release(&Client::new()?, &app, None)?;
+    let day = last.date.split('T').next().unwrap_or_default();
+    say!("  Última:    {}, del {day}", last.version);
+    say!(
+        "  Descarga:  {}, {}",
+        last.asset.name,
+        megabytes(last.asset.size)
+    );
+    Ok(())
+}
+
+fn install(client: &Client, app: &App, version: Option<&str>) -> Result<Installed> {
+    if let Some(installed) = store::installed(app) {
+        let wanted = match version {
+            Some(version) => version.to_string(),
+            None => client.latest(app.repository)?,
+        };
+        if installed.version == wanted {
+            say!("{}: ya está la versión {wanted}", app.id);
+            return Ok(installed);
+        }
+    }
+    put(client, app, &release(client, app, version)?)
+}
+
+/// Baja y coloca una versión. Lo que hubiera antes no se toca hasta tenerlo todo
+/// bajado y comprobado.
+fn put(client: &Client, app: &App, release: &Release) -> Result<Installed> {
+    let Release { version, asset, .. } = release;
+    let root = store::root();
+    system::create_folder(&root)?;
+    check_space(&root, asset.size)?;
+
+    print!("{} {version}: bajando {}", app.id, megabytes(asset.size));
+    let data = client.download(&asset.url, asset.size)?;
+    let mut hash = String::new();
+    for byte in Sha256::digest(&data) {
+        let _ = write!(hash, "{byte:02x}");
+    }
+    match &asset.hash {
+        Some(expected) if hash.eq_ignore_ascii_case(expected) => {
+            say!("  Comprobada con su SHA-256")
+        }
+        Some(_) => return Err("la descarga no coincide con su SHA-256: no se instala".into()),
+        None => say!("  Aviso: GitHub no publica el SHA-256 de este archivo"),
+    }
+
+    let name = app.program.unwrap_or_default();
+    let folder = store::folder(app);
+    let (program, content) = if asset.name.to_ascii_lowercase().ends_with(".zip") {
+        let entries = zip::entries(&data)?;
+        let is_main = |entry: &&zip::Entry| {
+            let file = entry.path.rsplit('\\').next().unwrap_or_default();
+            !entry.is_folder && file.eq_ignore_ascii_case(name)
+        };
+        let main = entries.iter().find(is_main);
+        let main = main.ok_or_else(|| alloc::format!("el ZIP no trae {name}"))?;
+        let content = main.extract(&data)?;
+        check_program(&content)?;
+        let used = |entry: &zip::Entry| entry.size.next_multiple_of(4096);
+        check_space(&root, entries.iter().map(used).sum())?;
+
+        store::remove(app)?;
+        for entry in &entries {
+            let path = alloc::format!("{folder}\\{}", entry.path);
+            if entry.is_folder {
+                system::create_folder(&path)?;
+                continue;
+            }
+            if let Some((parent, _)) = path.rsplit_once('\\') {
+                system::create_folder(parent)?;
+            }
+            system::write(&path, &entry.extract(&data)?)?;
+        }
+        (main.path.clone(), content)
+    } else {
+        check_program(&data)?;
+        store::remove(app)?;
+        system::create_folder(&folder)?;
+        system::write(&alloc::format!("{folder}\\{name}"), &data)?;
+        (name.to_string(), data)
+    };
+    store::record(app, version, &asset.name, &hash, &program)?;
+    say!("  Instalada en {folder}");
+    review(app, &content);
+    store::installed(app).ok_or_else(|| "la instalación no ha quedado bien".into())
+}
+
+fn check_program(data: &[u8]) -> Result {
+    match pe::is_program(data) {
+        true => Ok(()),
+        false => Err("lo que se ha bajado no es un programa de Windows de 64 bits".into()),
+    }
+}
+
+fn check_space(folder: &str, needed: usize) -> Result {
+    let free = system::free_space(folder)? as usize;
+    if free < needed {
+        let (needed, free) = (megabytes(needed), megabytes(free));
+        return Err(alloc::format!("no cabe: hacen falta {needed} y quedan {free}").into());
+    }
+    Ok(())
+}
+
+/// Avisa de lo que le falta al sistema para ejecutar un programa.
+fn review(app: &App, program: &[u8]) {
+    const SHOWN: usize = 12;
+    let Some(missing) = pe::missing(program, &store::folder(app)) else {
+        say!("  No se ha podido comprobar si este sistema puede ejecutarla");
+        return;
+    };
+    if missing.is_empty() {
+        say!("  Este sistema tiene todo lo que pide para arrancar");
+        return;
+    }
+    let shown = missing.len().min(SHOWN);
+    say!(
+        "  Aún puede no funcionar: a este sistema le faltan {}:",
+        missing.len()
+    );
+    say!("    {}", missing[..shown].join(", "));
+    if missing.len() > shown {
+        say!("    y {} más", missing.len() - shown);
+    }
+}
+
+fn all_installed() -> Vec<(App, Installed)> {
+    let installed = |app| Some((app, store::installed(&app)?));
+    catalog::apps().filter_map(installed).collect()
+}
+
+fn news() -> Result {
+    let installed = all_installed();
+    if installed.is_empty() {
+        say!("No hay apps instaladas.");
+        return Ok(());
+    }
+    let client = Client::new()?;
+    for (app, current) in installed {
+        match client.latest(app.repository) {
+            Ok(last) if last == current.version => say!("{}: {last}, al día", app.id),
+            Ok(last) => say!("{}: {} -> {last}", app.id, current.version),
+            Err(error) => say!("{}: {}", app.id, error.0),
+        }
+    }
+    Ok(())
+}
+
+fn update(names: &[&str]) -> Result {
+    let everything: Vec<&str> = all_installed().iter().map(|(app, _)| app.id).collect();
+    let names = if names.is_empty() {
+        &everything[..]
+    } else {
+        names
+    };
+    if names.is_empty() {
+        say!("No hay apps instaladas.");
+        return Ok(());
+    }
+    let client = Client::new()?;
+    each(names, |name| {
+        let app = find(name)?;
+        if store::installed(&app).is_none() {
+            return Err("no está instalada".into());
+        }
+        install(&client, &app, None).map(drop)
+    })
+}

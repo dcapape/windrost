@@ -48,6 +48,16 @@ pub mod syscall {
     pub const CONSOLE_CONTROL: u32 = 41;
     pub const SET_INFORMATION_OBJECT: u32 = 42;
     pub const OPEN_OBJECT: u32 = 43;
+
+    // Red. En Windows son órdenes al controlador `afd`.
+    pub const NETWORK_INFORMATION: u32 = 60;
+    pub const CREATE_SOCKET: u32 = 61;
+    pub const BIND_SOCKET: u32 = 62;
+    pub const CONNECT_SOCKET: u32 = 63;
+    pub const SEND_SOCKET: u32 = 64;
+    pub const RECEIVE_SOCKET: u32 = 65;
+    pub const FINISH_SOCKET: u32 = 66;
+    pub const QUERY_SOCKET: u32 = 67;
 }
 
 /// Código `NTSTATUS`.
@@ -111,6 +121,16 @@ impl Status {
     pub const ENTRYPOINT_NOT_FOUND: Self = Self(0xC000_0139);
     pub const DLL_INIT_FAILED: Self = Self(0xC000_0142);
     pub const IO_DEVICE_ERROR: Self = Self(0xC000_0185);
+    pub const IO_TIMEOUT: Self = Self(0xC000_00B5);
+    pub const INVALID_BUFFER_SIZE: Self = Self(0xC000_0206);
+    pub const ADDRESS_ALREADY_EXISTS: Self = Self(0xC000_020A);
+    pub const CONNECTION_DISCONNECTED: Self = Self(0xC000_020C);
+    pub const CONNECTION_RESET: Self = Self(0xC000_020D);
+    pub const CONNECTION_REFUSED: Self = Self(0xC000_0236);
+    pub const CONNECTION_INVALID: Self = Self(0xC000_023A);
+    pub const CONNECTION_ACTIVE: Self = Self(0xC000_023B);
+    pub const NETWORK_UNREACHABLE: Self = Self(0xC000_023C);
+    pub const CONNECTION_ABORTED: Self = Self(0xC000_0241);
     pub const STACK_BUFFER_OVERRUN: Self = Self(0xC000_0409);
 
     /// Éxito o información; los avisos y errores tienen el bit alto a uno.
@@ -134,6 +154,51 @@ pub mod object {
     pub const SEMAPHORE: u32 = 2;
     /// Atributo de `ObjectAttributes`: lo reciben los procesos hijos.
     pub const INHERIT: u32 = 2;
+}
+
+/// Lo que comparten `ws2_32` y el núcleo.
+pub mod network {
+    pub const TCP: u32 = 1;
+    pub const UDP: u32 = 2;
+
+    /// Estado de un socket: se puede leer, o enviar, sin esperar.
+    pub const READABLE: u32 = 1;
+    pub const WRITABLE: u32 = 2;
+
+    /// Opción de lectura: deja los datos donde están.
+    pub const PEEK: u32 = 1;
+}
+
+#[repr(C)]
+#[derive(Clone, Copy, Default)]
+pub struct NetworkInformation {
+    pub address: [u8; 4],
+    pub mask: [u8; 4],
+    pub gateway: [u8; 4],
+    pub dns: [u8; 4],
+    pub mac: [u8; 6],
+    pub reserved: u16,
+}
+
+#[repr(C)]
+#[derive(Clone, Copy, Default)]
+pub struct SocketInformation {
+    pub address: [u8; 4],
+    pub peer_address: [u8; 4],
+    pub port: u16,
+    pub peer_port: u16,
+    pub state: u32,
+    /// `NTSTATUS` por el que ha dejado de servir, o cero.
+    pub error: u32,
+}
+
+/// Extremo de una conexión, con el puerto en el orden de la máquina.
+#[repr(C)]
+#[derive(Clone, Copy, Default)]
+pub struct Endpoint {
+    pub address: [u8; 4],
+    pub port: u16,
+    pub reserved: u16,
 }
 
 /// Seudoidentificador del proceso actual.

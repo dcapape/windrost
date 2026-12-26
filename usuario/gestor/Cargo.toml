@@ -1,0 +1,18 @@
+[package]
+name = "gestor"
+version.workspace = true
+edition.workspace = true
+
+[[bin]]
+name = "gestor"
+path = "src/main.rs"
+test = false
+
+[dependencies]
+comun = { path = "../../comun" }
+getrandom.workspace = true
+miniz_oxide.workspace = true
+rustls.workspace = true
+rustls-rustcrypto.workspace = true
+sha2.workspace = true
+webpki-roots.workspace = true

@@ -699,7 +699,16 @@ fn pattern(length: usize, seed: u64) -> Vec<u8> {
         .collect()
 }
 
+/// Deja sitio en la carpeta raíz: crece al llenarse y ya no se encoge, y eso
+/// parecería espacio perdido.
+fn grow_root() {
+    let names = (0..40).map(|index| alloc::format!("relleno{index}.bin"));
+    names.clone().for_each(|name| drop(create(&name)));
+    names.for_each(|name| delete(&name).unwrap());
+}
+
 fn files() {
+    grow_root();
     let free = fs::free_clusters().unwrap();
     let data = pattern(200_000, 9);
     let opened = create("datos.bin");

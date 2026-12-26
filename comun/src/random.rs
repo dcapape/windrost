@@ -4,7 +4,8 @@ use core::arch::asm;
 use core::arch::x86_64::{__cpuid, _rdtsc};
 use core::sync::atomic::{AtomicU64, Ordering};
 
-fn hardware() -> Option<u64> {
+/// Solo de la CPU: es lo único que sirve para criptografía.
+pub fn hardware() -> Option<u64> {
     if __cpuid(1).ecx & 1 << 30 == 0 {
         return None;
     }

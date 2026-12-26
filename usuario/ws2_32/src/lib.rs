@@ -1,0 +1,221 @@
+//! `ws2_32.dll` de mi-os: Winsock 2 para programas que se conectan a otros
+//! equipos. Solo IPv4, y sin operaciones solapadas ni servidores.
+
+#![no_std]
+#![allow(non_snake_case)]
+// Quien llama responde de los punteros, como en cualquier función de Windows.
+#![allow(clippy::missing_safety_doc)]
+
+extern crate alloc;
+
+mod names;
+mod native;
+mod socket;
+
+use comun::nt::Status;
+
+const SOCKET_ERROR: i32 = -1;
+const AF_UNSPEC: i32 = 0;
+const AF_INET: i32 = 2;
+const AF_INET6: i32 = 23;
+
+/// Códigos de `WSAGetLastError`.
+mod error {
+    pub const FAULT: i32 = 10014;
+    pub const INVALID: i32 = 10022;
+    pub const WOULD_BLOCK: i32 = 10035;
+    pub const NOT_SOCKET: i32 = 10038;
+    pub const MESSAGE_SIZE: i32 = 10040;
+    pub const NO_SUCH_OPTION: i32 = 10042;
+    pub const NO_SUCH_PROTOCOL: i32 = 10043;
+    pub const NOT_SUPPORTED: i32 = 10045;
+    pub const NO_SUCH_FAMILY: i32 = 10047;
+    pub const ADDRESS_IN_USE: i32 = 10048;
+    pub const NETWORK_UNREACHABLE: i32 = 10051;
+    pub const ABORTED: i32 = 10053;
+    pub const RESET: i32 = 10054;
+    pub const NO_BUFFERS: i32 = 10055;
+    pub const IS_CONNECTED: i32 = 10056;
+    pub const NOT_CONNECTED: i32 = 10057;
+    pub const SHUT_DOWN: i32 = 10058;
+    pub const TIMED_OUT: i32 = 10060;
+    pub const REFUSED: i32 = 10061;
+    pub const HOST_NOT_FOUND: i32 = 11001;
+    pub const TRY_AGAIN: i32 = 11002;
+    pub const NO_RECOVERY: i32 = 11003;
+    pub const NO_DATA: i32 = 11004;
+    pub const TYPE_NOT_FOUND: i32 = 10109;
+}
+
+type Result<T = ()> = core::result::Result<T, i32>;
+
+comun::runtime!();
+
+/// Exporta funciones con el número fijo que tienen desde Winsock 1.1, por el que
+/// las buscan muchos programas. `no_mangle` no permite elegirlo, así que se exporta
+/// un salto a cada una.
+macro_rules! numbered {
+    ($($name:ident: $function:path = $number:literal;)*) => { $(
+        core::arch::global_asm!(
+            concat!(".globl numbered_", stringify!($name)),
+            concat!("numbered_", stringify!($name), ": jmp {}"),
+            ".section .drectve,\"yn\"",
+            concat!(".ascii \" -export:", stringify!($name), "=numbered_", stringify!($name),
+                ",@", $number, "\""),
+            ".text",
+            sym $function,
+        );
+    )* };
+}
+
+numbered! {
+    accept: socket::accept = 1;
+    bind: socket::bind = 2;
+    closesocket: socket::closesocket = 3;
+    connect: socket::connect = 4;
+    getpeername: socket::getpeername = 5;
+    getsockname: socket::getsockname = 6;
+    getsockopt: socket::getsockopt = 7;
+    htonl: htonl = 8;
+    htons: htons = 9;
+    ioctlsocket: socket::ioctlsocket = 10;
+    inet_addr: names::inet_addr = 11;
+    inet_ntoa: names::inet_ntoa = 12;
+    listen: socket::listen = 13;
+    ntohl: ntohl = 14;
+    ntohs: ntohs = 15;
+    recv: socket::recv = 16;
+    recvfrom: socket::recvfrom = 17;
+    select: socket::select = 18;
+    send: socket::send = 19;
+    sendto: socket::sendto = 20;
+    setsockopt: socket::setsockopt = 21;
+    shutdown: socket::shutdown = 22;
+    socket: socket::socket = 23;
+    gethostname: names::gethostname = 57;
+    WSAGetLastError: WSAGetLastError = 111;
+    WSASetLastError: WSASetLastError = 112;
+    WSAStartup: WSAStartup = 115;
+    WSACleanup: WSACleanup = 116;
+    __WSAFDIsSet: socket::__WSAFDIsSet = 151;
+}
+
+#[unsafe(no_mangle)]
+pub extern "system" fn inicio_ws2_32(_module: u64, _reason: u32, _reserved: u64) -> i32 {
+    1
+}
+
+/// Código de Winsock para un error del núcleo.
+fn code(status: Status) -> i32 {
+    match status {
+        Status::TIMEOUT => error::WOULD_BLOCK,
+        Status::IO_TIMEOUT => error::TIMED_OUT,
+        Status::INVALID_HANDLE | Status::OBJECT_TYPE_MISMATCH => error::NOT_SOCKET,
+        Status::ACCESS_VIOLATION => error::FAULT,
+        Status::INVALID_BUFFER_SIZE => error::MESSAGE_SIZE,
+        Status::ADDRESS_ALREADY_EXISTS => error::ADDRESS_IN_USE,
+        Status::NETWORK_UNREACHABLE => error::NETWORK_UNREACHABLE,
+        Status::CONNECTION_ABORTED => error::ABORTED,
+        Status::CONNECTION_RESET => error::RESET,
+        Status::CONNECTION_REFUSED => error::REFUSED,
+        Status::CONNECTION_ACTIVE => error::IS_CONNECTED,
+        Status::CONNECTION_INVALID => error::NOT_CONNECTED,
+        Status::CONNECTION_DISCONNECTED => error::SHUT_DOWN,
+        Status::NO_MEMORY => error::NO_BUFFERS,
+        _ => error::INVALID,
+    }
+}
+
+/// Como `Status::ok`, pero un plazo vencido también es un error.
+fn check(status: Status) -> Result {
+    match status {
+        Status::SUCCESS => Ok(()),
+        status => Err(code(status)),
+    }
+}
+
+/// Resultado de las funciones que devuelven cero o `SOCKET_ERROR`.
+fn finish(result: Result) -> i32 {
+    count(result.map(|()| 0))
+}
+
+/// Resultado de las que devuelven una cantidad o `SOCKET_ERROR`.
+fn count(result: Result<u32>) -> i32 {
+    match result {
+        Ok(count) => count as i32,
+        Err(error) => {
+            WSASetLastError(error);
+            SOCKET_ERROR
+        }
+    }
+}
+
+pub extern "system" fn WSAGetLastError() -> i32 {
+    // SAFETY: no tiene requisitos. Es el mismo valor que el de `GetLastError`.
+    unsafe { native::RtlGetLastWin32Error() as i32 }
+}
+
+pub extern "system" fn WSASetLastError(error: i32) {
+    // SAFETY: no tiene requisitos.
+    unsafe { native::RtlSetLastWin32Error(error as u32) };
+}
+
+/// `WSADATA` de 64 bits.
+#[repr(C)]
+pub struct StartupData {
+    version: u16,
+    highest: u16,
+    max_sockets: u16,
+    max_datagram: u16,
+    vendor: *const u8,
+    description: [u8; 257],
+    status: [u8; 129],
+}
+
+pub unsafe extern "system" fn WSAStartup(version: u16, data: *mut StartupData) -> i32 {
+    const VERSION_2_2: u16 = 0x0202;
+    if data.is_null() {
+        return error::FAULT;
+    }
+    let mut result = StartupData {
+        // El byte bajo es el número mayor.
+        version: if version as u8 >= 2 {
+            VERSION_2_2
+        } else {
+            version
+        },
+        highest: VERSION_2_2,
+        max_sockets: 0,
+        max_datagram: 0,
+        vendor: core::ptr::null(),
+        description: [0; 257],
+        status: [0; 129],
+    };
+    let description = b"WinSock 2.0";
+    result.description[..description.len()].copy_from_slice(description);
+    let status = b"Running";
+    result.status[..status.len()].copy_from_slice(status);
+    // SAFETY: lo garantiza quien llama.
+    unsafe { data.write(result) };
+    0
+}
+
+pub extern "system" fn WSACleanup() -> i32 {
+    0
+}
+
+pub extern "system" fn htons(value: u16) -> u16 {
+    value.to_be()
+}
+
+pub extern "system" fn ntohs(value: u16) -> u16 {
+    value.to_be()
+}
+
+pub extern "system" fn htonl(value: u32) -> u32 {
+    value.to_be()
+}
+
+pub extern "system" fn ntohl(value: u32) -> u32 {
+    value.to_be()
+}
