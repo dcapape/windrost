@@ -1,4 +1,4 @@
-use crate::file::{GetFileType, TYPE_CHARACTER, WriteFile};
+use crate::file::{GetFileType, ReadFile, TYPE_CHARACTER, WriteFile};
 use crate::native::parameters;
 use crate::text::CP_UTF8;
 use crate::{Bool, FALSE, TRUE, error, fail};
@@ -142,4 +142,31 @@ pub unsafe extern "system" fn WriteConsoleW(
     let text = unsafe { core::slice::from_raw_parts(text, count as usize) };
     let text = String::from_utf16_lossy(text);
     unsafe { write(console, text.as_bytes(), count, written) }
+}
+
+#[unsafe(no_mangle)]
+pub unsafe extern "system" fn ReadConsoleW(
+    console: u64,
+    target: *mut u16,
+    size: u32,
+    count: *mut u32,
+    _control: u64,
+) -> Bool {
+    if !is_console(console) {
+        return fail(error::INVALID_HANDLE);
+    }
+    let mut bytes = alloc::vec![0_u8; size as usize];
+    let mut read = 0;
+    let buffer = bytes.as_mut_ptr();
+    if unsafe { ReadFile(console, buffer, size, &mut read, ptr::null_mut()) } == FALSE {
+        return FALSE;
+    }
+    let text = String::from_utf8_lossy(&bytes[..read as usize]);
+    let mut length = 0;
+    for c in text.encode_utf16() {
+        unsafe { *target.add(length) = c };
+        length += 1;
+    }
+    unsafe { *count = length as u32 };
+    TRUE
 }

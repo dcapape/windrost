@@ -232,10 +232,16 @@ impl Call<'_> {
     fn create_file(&self) -> Result<Status> {
         let (handle_at, io_status) = (self.arg(0)?, self.arg(3)?);
         let attributes: ObjectAttributes = self.read(self.arg(2)?)?;
+        let mut path = self.read_string(attributes.object_name as u64)?;
         if attributes.root_directory != 0 {
-            return Err(Status::NOT_SUPPORTED);
+            // La ruta es relativa a una carpeta abierta.
+            let folder = self.process.handles.lock().get(attributes.root_directory)?;
+            let Object::File(folder) = folder else {
+                return Err(Status::OBJECT_TYPE_MISMATCH);
+            };
+            let separator = if path.is_empty() { "" } else { "\\" };
+            path = alloc::format!(r"\??\C:{}{separator}{path}", folder.path()?);
         }
-        let path = self.read_string(attributes.object_name as u64)?;
         let is_console = [r"\??\CONIN$", r"\??\CONOUT$"]
             .iter()
             .any(|name| name.eq_ignore_ascii_case(&path));

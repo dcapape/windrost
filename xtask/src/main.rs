@@ -16,17 +16,22 @@ use vbox::{Firmware, Vm};
 type Result<T = ()> = std::result::Result<T, Box<dyn Error + Send + Sync>>;
 
 const WINDOWS: &str = "x86_64-pc-windows-gnu";
-/// Paquetes que se compilan juntos, en orden: cada grupo usa los anteriores.
-const PACKAGES: [&[&str]; 3] = [&["ntdll"], &["kernel32"], &["programas"]];
+/// Paquetes que se compilan, en orden: cada uno usa los anteriores.
+const PACKAGES: [&str; 4] = ["ntdll", "kernel32", "msvcrt", "programas"];
+/// Programas corrientes de Rust, enlazados como en cualquier Windows.
+const EXAMPLES: &str = "ejemplos";
 /// Nombre y carpeta de destino, dentro de `C:\\`.
-const PROGRAMS: [(&str, &str); 7] = [
+const PROGRAMS: [(&str, &str); 10] = [
     ("ntdll.dll", "Windows\\System32\\"),
     ("kernel32.dll", "Windows\\System32\\"),
+    ("msvcrt.dll", "Windows\\System32\\"),
     ("minimo.exe", ""),
     ("hola-nt.exe", ""),
     ("hola.exe", ""),
     ("pruebas.exe", ""),
     ("hilos.exe", ""),
+    ("biblioteca.exe", ""),
+    ("rust.exe", ""),
 ];
 
 /// Línea del núcleo que indica que los programas han terminado.
@@ -34,7 +39,7 @@ const PROGRAMS_DONE: &str = "[ok] programas completados";
 /// En lugar de una línea de órdenes: ejecuta `COMPARED`.
 const COMPARE: &str = "comparar";
 /// Programas que deben dar el mismo resultado en Windows y en mi-os.
-const COMPARED: [&str; 11] = [
+const COMPARED: [&str; 13] = [
     "hola-nt.exe",
     "hola.exe",
     "pruebas.exe uno  \"dos tres\"",
@@ -46,6 +51,8 @@ const COMPARED: [&str; 11] = [
     "pruebas.exe interrupcion",
     "pruebas.exe instruccion",
     "hilos.exe",
+    "biblioteca.exe uno \"dos \\\"tres\" c\\d \\\\ \"\"",
+    "rust.exe uno \"dos tres\"",
 ];
 
 const VM_NAME: &str = "mi-os";
@@ -138,17 +145,23 @@ fn build_programs() -> Result<Vec<Installed>> {
         format!("-L{own}"),
         format!("-L{tools}/lib/self-contained"),
     ];
-    for packages in PACKAGES {
+    let build = |package: &str, flags: &[String], panic: &str| -> Result {
         let status = Command::new(env!("CARGO"))
             .current_dir(root())
             .args(["build", "--profile", "usuario", "--target", WINDOWS])
             .args(["--config", &format!("target.{WINDOWS}.rustflags={flags:?}")])
-            .args(packages.iter().flat_map(|name| ["--package", name]))
+            .args(["--config", &format!("profile.usuario.panic={panic:?}")])
+            .args(["--package", package])
             .status()?;
         if !status.success() {
             return Err("los programas no compilan".into());
         }
+        Ok(())
+    };
+    for package in PACKAGES {
+        build(package, &flags, "abort")?;
     }
+    build(EXAMPLES, &[], "unwind")?;
     let install = |(name, folder): &(&str, &str)| {
         Ok(Installed {
             destination: format!("C:\\{folder}{name}"),

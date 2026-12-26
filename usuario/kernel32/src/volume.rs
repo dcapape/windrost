@@ -91,6 +91,10 @@ const DISPOSITION: u32 = 4;
 const ALLOCATION: u32 = 5;
 const END_OF_FILE: u32 = 6;
 const ATTRIBUTE_TAG: u32 = 9;
+const BOTH_DIRECTORY: u32 = 10;
+const BOTH_DIRECTORY_RESTART: u32 = 11;
+const FULL_DIRECTORY: u32 = 14;
+const FULL_DIRECTORY_RESTART: u32 = 15;
 const IDENTITY: u32 = 18;
 const DISPOSITION_EXTENDED: u32 = 21;
 const RENAME_EXTENDED: u32 = 22;
@@ -140,6 +144,25 @@ pub unsafe extern "system" fn GetFileInformationByHandleEx(
                 Ok(_) => fail(234), // ERROR_MORE_DATA
                 Err(status) => finish(Err(status)),
             },
+            BOTH_DIRECTORY | BOTH_DIRECTORY_RESTART | FULL_DIRECTORY | FULL_DIRECTORY_RESTART => {
+                // De una en una, que es válido aunque quepan más.
+                let gap = if class <= BOTH_DIRECTORY_RESTART {
+                    40
+                } else {
+                    4
+                };
+                match crate::search::next(handle, None, class & 1 != 0) {
+                    Ok(found) => {
+                        let entry = found.to_entry(gap);
+                        if entry.len() > size as usize {
+                            return fail(error::INSUFFICIENT_BUFFER);
+                        }
+                        buffer.copy_from_nonoverlapping(entry.as_ptr(), entry.len());
+                        TRUE
+                    }
+                    Err(status) => finish(Err(status)),
+                }
+            }
             _ => fail(error::INVALID_PARAMETER),
         }
     }
@@ -410,13 +433,26 @@ pub unsafe extern "system" fn CopyFileA(
 pub extern "system" fn CopyFileExW(
     from: *const u16,
     to: *const u16,
-    _progress: u64,
-    _data: u64,
+    progress: Option<Progress>,
+    data: u64,
     _cancel: u64,
     flags: u32,
 ) -> Bool {
-    CopyFileW(from, to, (flags & 1) as Bool)
+    let done = CopyFileW(from, to, (flags & 1) as Bool);
+    if let (TRUE, Some(progress)) = (done, progress) {
+        // Se avisa una sola vez, al terminar.
+        const CHUNK_FINISHED: u32 = 0;
+        // SAFETY: la ruta es válida; lo garantiza quien llama.
+        let size = unsafe { open_existing(to, file::READ_ATTRIBUTES, 0) }
+            .and_then(|file| describe(file.0))
+            .map_or(0, |i| (i.size_high as i64) << 32 | i.size_low as i64);
+        progress(size, size, size, size, 1, CHUNK_FINISHED, 0, 0, data);
+    }
+    done
 }
+
+/// `LPPROGRESS_ROUTINE`.
+type Progress = extern "system" fn(i64, i64, i64, i64, u32, u32, u64, u64, u64) -> u32;
 
 #[unsafe(no_mangle)]
 pub unsafe extern "system" fn GetTempPathW(size: u32, buffer: *mut u16) -> u32 {

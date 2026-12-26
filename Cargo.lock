@@ -7,6 +7,10 @@ name = "comun"
 version = "0.1.0"
 
 [[package]]
+name = "ejemplos"
+version = "0.1.0"
+
+[[package]]
 name = "kernel"
 version = "0.1.0"
 dependencies = [
@@ -15,6 +19,13 @@ dependencies = [
 
 [[package]]
 name = "kernel32"
+version = "0.1.0"
+dependencies = [
+ "comun",
+]
+
+[[package]]
+name = "msvcrt"
 version = "0.1.0"
 dependencies = [
  "comun",

@@ -535,3 +535,8 @@ pub extern "system" fn OpenProcess(_access: u32, _inherit: Bool, id: u32) -> u64
     };
     if check(status) == FALSE { 0 } else { handle }
 }
+
+#[unsafe(no_mangle)]
+pub extern "system" fn CreatePipe(_: u64, _: u64, _: u64, _: u32) -> Bool {
+    fail(120)
+}
