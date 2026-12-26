@@ -30,11 +30,8 @@ VirtualBox (Archivo > Herramientas > Medios).
 
 Los `.exe` de consola de 64 bits cuyas funciones estén en las DLL de mi-os:
 `ntdll.dll`, `kernel32.dll`, `msvcrt.dll`, `ws2_32.dll` y las que estas sustituyen.
-Entre ellos están los programas corrientes de Rust. De las apps del gestor, ripgrep ya
-arranca y da su versión, pero para buscar le faltan funciones de la consola. Si falta
-una DLL o una función, la pantalla dice cuál es.
-
-No hay teclado: leer de la consola devuelve siempre el final de la entrada.
+Entre ellos están los programas corrientes de Rust y, de las apps del gestor, ripgrep.
+Si falta una DLL o una función, la pantalla dice cuál es.
 
 ## Gestor de aplicaciones
 
@@ -52,7 +49,8 @@ gestor quitar <app>...      las borra
 gestor revisar <app>        qué le falta a mi-os para ejecutarla
 ```
 
-Mientras mi-os no tenga teclado, se usa con `cargo xtask gestor <orden>`.
+Mientras mi-os no tenga intérprete de comandos, se usa con
+`cargo xtask gestor <orden>`.
 
 - Solo instala lo que está en `usuario/gestor/catalogo.txt`. Para añadir una app basta
   con una línea.

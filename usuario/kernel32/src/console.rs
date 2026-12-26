@@ -1,16 +1,19 @@
-use crate::file::{GetFileType, ReadFile, TYPE_CHARACTER, WriteFile};
-use crate::native::parameters;
-use crate::text::CP_UTF8;
-use crate::{Bool, FALSE, TRUE, error, fail};
+//! Consola: lo que en Windows es una ventana de texto aquí es la pantalla entera.
+
+use crate::native::{NtConsoleControl, NtWriteFile, parameters};
+use crate::process::ExitProcess;
+use crate::text::{CP_UTF8, to_wide, wide};
+use crate::{Bool, FALSE, TRUE, error, fail, finish};
 use alloc::string::String;
+use alloc::vec::Vec;
+use comun::nt::console::*;
+use comun::nt::{IoStatus, Status};
+use comun::user::Lock;
 use core::ptr;
 
 const STD_INPUT: u32 = -10_i32 as u32;
 const STD_OUTPUT: u32 = -11_i32 as u32;
 const STD_ERROR: u32 = -12_i32 as u32;
-
-/// Proceso de los finales de línea y ajuste al ancho de la pantalla.
-const OUTPUT_MODE: u32 = 3;
 
 fn standard(which: u32) -> Option<&'static mut u64> {
     // SAFETY: los parámetros viven tanto como el proceso, que tiene un solo hilo.
@@ -45,31 +48,6 @@ pub extern "system" fn SetStdHandle(which: u32, new: u64) -> Bool {
     }
 }
 
-fn is_console(handle: u64) -> bool {
-    GetFileType(handle) == TYPE_CHARACTER
-}
-
-#[unsafe(no_mangle)]
-pub unsafe extern "system" fn GetConsoleMode(console: u64, mode: *mut u32) -> Bool {
-    if !is_console(console) {
-        return fail(error::INVALID_HANDLE);
-    }
-    unsafe { *mode = OUTPUT_MODE };
-    TRUE
-}
-
-/// La consola solo tiene un modo: se acepta el actual y se rechazan los demás.
-#[unsafe(no_mangle)]
-pub extern "system" fn SetConsoleMode(console: u64, mode: u32) -> Bool {
-    if !is_console(console) {
-        fail(error::INVALID_HANDLE)
-    } else if mode != OUTPUT_MODE {
-        fail(error::INVALID_PARAMETER)
-    } else {
-        TRUE
-    }
-}
-
 #[unsafe(no_mangle)]
 pub extern "system" fn GetConsoleCP() -> u32 {
     CP_UTF8
@@ -98,19 +76,64 @@ pub extern "system" fn SetConsoleOutputCP(code_page: u32) -> Bool {
     set_code_page(code_page)
 }
 
-unsafe fn write(console: u64, text: &[u8], count: u32, written: *mut u32) -> Bool {
-    if !is_console(console) {
-        return fail(error::INVALID_HANDLE);
+/// Pide una operación al núcleo.
+fn control(operation: u32, console: u64, arguments: [u64; 4]) -> Result<(), Status> {
+    let [a, b, c, d] = arguments;
+    // SAFETY: el núcleo comprueba las direcciones.
+    unsafe { NtConsoleControl(operation, console, a, b, c, d) }
+        .ok()
+        .map(drop)
+        // Para Win32, lo que no es una consola es un identificador no válido.
+        .map_err(|status| match status {
+            Status::OBJECT_TYPE_MISMATCH => Status::INVALID_HANDLE,
+            status => status,
+        })
+}
+
+fn address<T>(value: &mut T) -> u64 {
+    &raw mut *value as u64
+}
+
+#[unsafe(no_mangle)]
+pub unsafe extern "system" fn GetConsoleMode(console: u64, mode: *mut u32) -> Bool {
+    let mut found = 0_u32;
+    let result = control(GET_MODE, console, [address(&mut found), 0, 0, 0]);
+    finish(result.map(|()| unsafe { *mode = found }))
+}
+
+#[unsafe(no_mangle)]
+pub extern "system" fn SetConsoleMode(console: u64, mode: u32) -> Bool {
+    finish(control(SET_MODE, console, [mode as u64, 0, 0, 0]))
+}
+
+// --- Escribir ---
+
+unsafe fn write(console: u64, text: &str, count: u32, written: *mut u32) -> Bool {
+    let mut mode = 0_u32;
+    if let Err(status) = control(GET_MODE, console, [address(&mut mode), 0, 0, 0]) {
+        return finish(Err(status));
     }
-    let mut bytes = 0;
-    let length = text.len() as u32;
-    if unsafe { WriteFile(console, text.as_ptr(), length, &mut bytes, ptr::null_mut()) } == FALSE {
-        return FALSE;
+    let mut io = IoStatus::default();
+    let (data, length) = (text.as_ptr(), text.len() as u32);
+    // SAFETY: los punteros son válidos durante la llamada.
+    let status = unsafe {
+        let none = ptr::null();
+        NtWriteFile(console, 0, 0, 0, &mut io, data, length, none, ptr::null())
+    };
+    finish(status.ok().map(|_| {
+        if !written.is_null() {
+            unsafe { *written = count };
+        }
+    }))
+}
+
+/// Los elementos de una tabla que puede faltar si está vacía.
+unsafe fn slice<'a, T>(data: *const T, count: u32) -> &'a [T] {
+    if data.is_null() || count == 0 {
+        return &[];
     }
-    if !written.is_null() {
-        unsafe { *written = count };
-    }
-    TRUE
+    // SAFETY: lo garantiza quien llama.
+    unsafe { core::slice::from_raw_parts(data, count as usize) }
 }
 
 #[unsafe(no_mangle)]
@@ -121,11 +144,10 @@ pub unsafe extern "system" fn WriteConsoleA(
     written: *mut u32,
     _reserved: u64,
 ) -> Bool {
-    if count == 0 {
-        return unsafe { write(console, &[], 0, written) };
+    unsafe {
+        let text = String::from_utf8_lossy(slice(text, count));
+        write(console, &text, count, written)
     }
-    let text = unsafe { core::slice::from_raw_parts(text, count as usize) };
-    unsafe { write(console, text, count, written) }
 }
 
 #[unsafe(no_mangle)]
@@ -136,12 +158,39 @@ pub unsafe extern "system" fn WriteConsoleW(
     written: *mut u32,
     _reserved: u64,
 ) -> Bool {
-    if count == 0 {
-        return unsafe { write(console, &[], 0, written) };
+    unsafe {
+        let text = String::from_utf16_lossy(slice(text, count));
+        write(console, &text, count, written)
     }
-    let text = unsafe { core::slice::from_raw_parts(text, count as usize) };
-    let text = String::from_utf16_lossy(text);
-    unsafe { write(console, text.as_bytes(), count, written) }
+}
+
+// --- Leer ---
+
+/// `CONSOLE_READCONSOLE_CONTROL`.
+#[repr(C)]
+pub struct ReadOptions {
+    length: u32,
+    initial: u32,
+    wakeup: u32,
+    key_state: u32,
+}
+
+fn read_text(
+    console: u64,
+    target: *mut u16,
+    size: u32,
+    control: ReadControl,
+) -> Result<u32, Status> {
+    let mut control = control;
+    let arguments = [target as u64, size as u64, address(&mut control), 0];
+    match self::control(READ, console, arguments) {
+        // Con Ctrl+C la lectura acaba bien, sin nada leído, y queda este error.
+        Err(Status::CANCELLED) => {
+            finish(Err(Status::CANCELLED));
+            Ok(0)
+        }
+        result => result.map(|()| control.count),
+    }
 }
 
 #[unsafe(no_mangle)]
@@ -150,23 +199,816 @@ pub unsafe extern "system" fn ReadConsoleW(
     target: *mut u16,
     size: u32,
     count: *mut u32,
-    _control: u64,
+    options: *const ReadOptions,
 ) -> Bool {
-    if !is_console(console) {
-        return fail(error::INVALID_HANDLE);
+    let mut control = ReadControl::default();
+    if let Some(options) = unsafe { options.as_ref() } {
+        (control.initial, control.wakeup) = (options.initial, options.wakeup);
     }
-    let mut bytes = alloc::vec![0_u8; size as usize];
-    let mut read = 0;
-    let buffer = bytes.as_mut_ptr();
-    if unsafe { ReadFile(console, buffer, size, &mut read, ptr::null_mut()) } == FALSE {
-        return FALSE;
+    finish(read_text(console, target, size, control).map(|read| unsafe { *count = read }))
+}
+
+#[unsafe(no_mangle)]
+pub unsafe extern "system" fn ReadConsoleA(
+    console: u64,
+    target: *mut u8,
+    size: u32,
+    count: *mut u32,
+    _options: *const ReadOptions,
+) -> Bool {
+    // Un carácter ocupa hasta tres bytes por unidad: así siempre cabe.
+    let mut units = alloc::vec![0_u16; (size as usize / 3).max(1)];
+    let control = ReadControl::default();
+    let read = read_text(console, units.as_mut_ptr(), units.len() as u32, control);
+    finish(read.map(|read| {
+        let text = String::from_utf16_lossy(&units[..read as usize]);
+        let length = text.len().min(size as usize);
+        unsafe {
+            target.copy_from_nonoverlapping(text.as_ptr(), length);
+            *count = length as u32;
+        }
+    }))
+}
+
+unsafe fn read_records(
+    console: u64,
+    target: *mut InputRecord,
+    size: u32,
+    count: *mut u32,
+    flags: u32,
+) -> Bool {
+    let arguments = [target as u64, size as u64, count as u64, flags as u64];
+    finish(control(READ_RECORDS, console, arguments))
+}
+
+/// Las versiones `A` dan cada carácter en un solo byte.
+unsafe fn narrow(records: *mut InputRecord, count: *const u32) {
+    unsafe {
+        for record in core::slice::from_raw_parts_mut(records, *count as usize) {
+            if record.kind == InputRecord::KEY && record.character > 0x7F {
+                record.character = b'?' as u16;
+            }
+        }
     }
-    let text = String::from_utf8_lossy(&bytes[..read as usize]);
-    let mut length = 0;
-    for c in text.encode_utf16() {
-        unsafe { *target.add(length) = c };
-        length += 1;
-    }
-    unsafe { *count = length as u32 };
+}
+
+macro_rules! record_functions {
+    ($($wide:ident $ansi:ident = $flags:expr;)*) => { $(
+        #[unsafe(no_mangle)]
+        pub unsafe extern "system" fn $wide(
+            console: u64,
+            target: *mut InputRecord,
+            size: u32,
+            count: *mut u32,
+        ) -> Bool {
+            unsafe { read_records(console, target, size, count, $flags) }
+        }
+
+        #[unsafe(no_mangle)]
+        pub unsafe extern "system" fn $ansi(
+            console: u64,
+            target: *mut InputRecord,
+            size: u32,
+            count: *mut u32,
+        ) -> Bool {
+            unsafe {
+                let done = read_records(console, target, size, count, $flags);
+                if done != FALSE {
+                    narrow(target, count);
+                }
+                done
+            }
+        }
+    )* };
+}
+
+record_functions! {
+    ReadConsoleInputW ReadConsoleInputA = 0;
+    PeekConsoleInputW PeekConsoleInputA = PEEK | NO_WAIT;
+}
+
+#[unsafe(no_mangle)]
+pub unsafe extern "system" fn ReadConsoleInputExW(
+    console: u64,
+    target: *mut InputRecord,
+    size: u32,
+    count: *mut u32,
+    flags: u16,
+) -> Bool {
+    // CONSOLE_READ_NOREMOVE y CONSOLE_READ_NOWAIT valen lo mismo que los propios.
+    unsafe { read_records(console, target, size, count, flags as u32) }
+}
+
+#[unsafe(no_mangle)]
+pub unsafe extern "system" fn WriteConsoleInputW(
+    console: u64,
+    records: *const InputRecord,
+    count: u32,
+    written: *mut u32,
+) -> Bool {
+    let result = control(WRITE_RECORDS, console, [records as u64, count as u64, 0, 0]);
+    finish(result.map(|()| unsafe { *written = count }))
+}
+
+#[unsafe(no_mangle)]
+pub unsafe extern "system" fn WriteConsoleInputA(
+    console: u64,
+    records: *const InputRecord,
+    count: u32,
+    written: *mut u32,
+) -> Bool {
+    unsafe { WriteConsoleInputW(console, records, count, written) }
+}
+
+#[unsafe(no_mangle)]
+pub unsafe extern "system" fn GetNumberOfConsoleInputEvents(console: u64, count: *mut u32) -> Bool {
+    finish(control(COUNT, console, [count as u64, 0, 0, 0]))
+}
+
+#[unsafe(no_mangle)]
+pub extern "system" fn FlushConsoleInputBuffer(console: u64) -> Bool {
+    finish(control(FLUSH, console, [0; 4]))
+}
+
+#[unsafe(no_mangle)]
+pub unsafe extern "system" fn GetNumberOfConsoleMouseButtons(count: *mut u32) -> Bool {
+    unsafe { *count = 3 };
     TRUE
+}
+
+// --- Pantalla ---
+
+/// `COORD`, que viaja en un solo registro.
+#[repr(C)]
+#[derive(Clone, Copy, Default)]
+pub struct Coordinates {
+    x: i16,
+    y: i16,
+}
+
+#[repr(C)]
+#[derive(Clone, Copy, Default)]
+pub struct SmallRect {
+    left: i16,
+    top: i16,
+    right: i16,
+    bottom: i16,
+}
+
+#[repr(C)]
+#[derive(Clone, Copy, Default)]
+pub struct ScreenBufferInfo {
+    size: Coordinates,
+    cursor: Coordinates,
+    attributes: u16,
+    window: SmallRect,
+    maximum: Coordinates,
+}
+
+fn screen(console: u64) -> Result<ScreenInfo, Status> {
+    let mut info = ScreenInfo::default();
+    control(GET_SCREEN, console, [address(&mut info), 0, 0, 0])?;
+    Ok(info)
+}
+
+fn describe(info: &ScreenInfo) -> ScreenBufferInfo {
+    let size = Coordinates {
+        x: info.columns as i16,
+        y: info.rows as i16,
+    };
+    ScreenBufferInfo {
+        size,
+        cursor: Coordinates {
+            x: info.column as i16,
+            y: info.row as i16,
+        },
+        attributes: info.attribute,
+        window: SmallRect {
+            left: 0,
+            top: 0,
+            right: size.x - 1,
+            bottom: size.y - 1,
+        },
+        maximum: size,
+    }
+}
+
+#[unsafe(no_mangle)]
+pub unsafe extern "system" fn GetConsoleScreenBufferInfo(
+    console: u64,
+    target: *mut ScreenBufferInfo,
+) -> Bool {
+    finish(screen(console).map(|info| unsafe { *target = describe(&info) }))
+}
+
+/// `CONSOLE_SCREEN_BUFFER_INFOEX`.
+#[repr(C)]
+pub struct ScreenBufferInfoEx {
+    length: u32,
+    basic: ScreenBufferInfo,
+    popup_attributes: u16,
+    full_screen: Bool,
+    colors: [u32; 16],
+}
+
+#[unsafe(no_mangle)]
+pub unsafe extern "system" fn GetConsoleScreenBufferInfoEx(
+    console: u64,
+    target: *mut ScreenBufferInfoEx,
+) -> Bool {
+    finish(screen(console).map(|info| unsafe {
+        let target = &mut *target;
+        target.basic = describe(&info);
+        target.popup_attributes = 0xF5;
+        target.full_screen = FALSE;
+        // Los colores clásicos, en el orden rojo, verde y azul de `COLORREF`.
+        for (index, color) in target.colors.iter_mut().enumerate() {
+            let level = if index & 8 != 0 { 0xFF } else { 0x80 };
+            let part = |bit: usize| if index & bit != 0 { level } else { 0 };
+            *color = part(4) | part(2) << 8 | part(1) << 16;
+        }
+    }))
+}
+
+#[unsafe(no_mangle)]
+pub extern "system" fn SetConsoleScreenBufferInfoEx(console: u64, _info: u64) -> Bool {
+    finish(screen(console).map(drop))
+}
+
+#[unsafe(no_mangle)]
+pub extern "system" fn GetLargestConsoleWindowSize(console: u64) -> Coordinates {
+    match screen(console) {
+        Ok(info) => describe(&info).maximum,
+        Err(status) => {
+            finish(Err(status));
+            Coordinates::default()
+        }
+    }
+}
+
+/// La pantalla tiene un tamaño fijo: solo se acepta lo que quepa en ella.
+#[unsafe(no_mangle)]
+pub extern "system" fn SetConsoleScreenBufferSize(console: u64, _size: Coordinates) -> Bool {
+    finish(screen(console).map(drop))
+}
+
+#[unsafe(no_mangle)]
+pub extern "system" fn SetConsoleWindowInfo(console: u64, _absolute: Bool, _window: u64) -> Bool {
+    finish(screen(console).map(drop))
+}
+
+#[unsafe(no_mangle)]
+pub extern "system" fn SetConsoleCursorPosition(console: u64, at: Coordinates) -> Bool {
+    let arguments = [at.x as u16 as u64, at.y as u16 as u64, 0, 0];
+    finish(control(SET_POSITION, console, arguments))
+}
+
+#[unsafe(no_mangle)]
+pub extern "system" fn SetConsoleTextAttribute(console: u64, attribute: u16) -> Bool {
+    finish(control(SET_ATTRIBUTE, console, [attribute as u64, 0, 0, 0]))
+}
+
+/// `CONSOLE_CURSOR_INFO`.
+#[repr(C)]
+#[derive(Clone, Copy)]
+pub struct CursorInfo {
+    size: u32,
+    visible: Bool,
+}
+
+#[unsafe(no_mangle)]
+pub unsafe extern "system" fn GetConsoleCursorInfo(console: u64, target: *mut CursorInfo) -> Bool {
+    finish(screen(console).map(|info| unsafe {
+        *target = CursorInfo {
+            size: info.cursor_size as u32,
+            visible: info.cursor_visible as Bool,
+        }
+    }))
+}
+
+#[unsafe(no_mangle)]
+pub unsafe extern "system" fn SetConsoleCursorInfo(console: u64, new: *const CursorInfo) -> Bool {
+    let CursorInfo { size, visible } = unsafe { *new };
+    let arguments = [size as u64, (visible != FALSE) as u64, 0, 0];
+    finish(control(SET_CURSOR, console, arguments))
+}
+
+fn read_cells(console: u64, at: Coordinates, count: usize) -> Result<Vec<CharInfo>, Status> {
+    let info = screen(console)?;
+    let (x, y) = (at.x as u16, at.y as u16);
+    if x >= info.columns || y >= info.rows {
+        return Err(Status::INVALID_PARAMETER);
+    }
+    let start = y as usize * info.columns as usize + x as usize;
+    let total = info.columns as usize * info.rows as usize;
+    let mut cells = alloc::vec![CharInfo::default(); count.min(total - start)];
+    let target = cells.as_mut_ptr() as u64;
+    let arguments = [target, cells.len() as u64, x as u64, y as u64];
+    control(READ_CELLS, console, arguments)?;
+    Ok(cells)
+}
+
+fn write_cells(console: u64, at: Coordinates, cells: &[CharInfo]) -> Result<(), Status> {
+    let (x, y) = (at.x as u16 as u64, at.y as u16 as u64);
+    let arguments = [cells.as_ptr() as u64, cells.len() as u64, x, y];
+    control(WRITE_CELLS, console, arguments)
+}
+
+/// Cambia celdas seguidas. `edit` recibe el número de cada una.
+fn edit_cells(
+    console: u64,
+    at: Coordinates,
+    count: usize,
+    changed: *mut u32,
+    edit: impl Fn(usize, &mut CharInfo),
+) -> Bool {
+    let result = read_cells(console, at, count).and_then(|mut cells| {
+        cells.iter_mut().enumerate().for_each(|(i, c)| edit(i, c));
+        write_cells(console, at, &cells)?;
+        // SAFETY: lo garantiza quien llama.
+        unsafe { *changed = cells.len() as u32 };
+        Ok(())
+    });
+    finish(result)
+}
+
+#[unsafe(no_mangle)]
+pub unsafe extern "system" fn FillConsoleOutputCharacterW(
+    console: u64,
+    character: u16,
+    count: u32,
+    at: Coordinates,
+    written: *mut u32,
+) -> Bool {
+    edit_cells(console, at, count as usize, written, |_, cell| {
+        cell.character = character
+    })
+}
+
+#[unsafe(no_mangle)]
+pub unsafe extern "system" fn FillConsoleOutputCharacterA(
+    console: u64,
+    character: u8,
+    count: u32,
+    at: Coordinates,
+    written: *mut u32,
+) -> Bool {
+    unsafe { FillConsoleOutputCharacterW(console, character as u16, count, at, written) }
+}
+
+#[unsafe(no_mangle)]
+pub unsafe extern "system" fn FillConsoleOutputAttribute(
+    console: u64,
+    attribute: u16,
+    count: u32,
+    at: Coordinates,
+    written: *mut u32,
+) -> Bool {
+    edit_cells(console, at, count as usize, written, |_, cell| {
+        cell.attribute = attribute
+    })
+}
+
+#[unsafe(no_mangle)]
+pub unsafe extern "system" fn WriteConsoleOutputCharacterW(
+    console: u64,
+    text: *const u16,
+    count: u32,
+    at: Coordinates,
+    written: *mut u32,
+) -> Bool {
+    let text = unsafe { slice(text, count) };
+    edit_cells(console, at, text.len(), written, |i, cell| {
+        cell.character = text[i]
+    })
+}
+
+#[unsafe(no_mangle)]
+pub unsafe extern "system" fn WriteConsoleOutputCharacterA(
+    console: u64,
+    text: *const u8,
+    count: u32,
+    at: Coordinates,
+    written: *mut u32,
+) -> Bool {
+    let text = String::from_utf8_lossy(unsafe { slice(text, count) });
+    let text: Vec<u16> = text.encode_utf16().collect();
+    edit_cells(console, at, text.len(), written, |i, cell| {
+        cell.character = text[i]
+    })
+}
+
+#[unsafe(no_mangle)]
+pub unsafe extern "system" fn WriteConsoleOutputAttribute(
+    console: u64,
+    attributes: *const u16,
+    count: u32,
+    at: Coordinates,
+    written: *mut u32,
+) -> Bool {
+    let attributes = unsafe { slice(attributes, count) };
+    edit_cells(console, at, attributes.len(), written, |i, cell| {
+        cell.attribute = attributes[i]
+    })
+}
+
+#[unsafe(no_mangle)]
+pub unsafe extern "system" fn ReadConsoleOutputCharacterW(
+    console: u64,
+    target: *mut u16,
+    count: u32,
+    at: Coordinates,
+    read: *mut u32,
+) -> Bool {
+    finish(read_cells(console, at, count as usize).map(|cells| unsafe {
+        for (index, cell) in cells.iter().enumerate() {
+            *target.add(index) = cell.character;
+        }
+        *read = cells.len() as u32;
+    }))
+}
+
+#[unsafe(no_mangle)]
+pub unsafe extern "system" fn ReadConsoleOutputCharacterA(
+    console: u64,
+    target: *mut u8,
+    count: u32,
+    at: Coordinates,
+    read: *mut u32,
+) -> Bool {
+    finish(read_cells(console, at, count as usize).map(|cells| unsafe {
+        for (index, cell) in cells.iter().enumerate() {
+            *target.add(index) = u8::try_from(cell.character)
+                .ok()
+                .filter(u8::is_ascii)
+                .unwrap_or(b'?');
+        }
+        *read = cells.len() as u32;
+    }))
+}
+
+#[unsafe(no_mangle)]
+pub unsafe extern "system" fn ReadConsoleOutputAttribute(
+    console: u64,
+    target: *mut u16,
+    count: u32,
+    at: Coordinates,
+    read: *mut u32,
+) -> Bool {
+    finish(read_cells(console, at, count as usize).map(|cells| unsafe {
+        for (index, cell) in cells.iter().enumerate() {
+            *target.add(index) = cell.attribute;
+        }
+        *read = cells.len() as u32;
+    }))
+}
+
+/// Recorta un rectángulo a la pantalla. Devuelve también cuánto se ha quitado por
+/// la izquierda y por arriba.
+fn clip(rect: SmallRect, info: &ScreenInfo) -> (SmallRect, i16, i16) {
+    let clipped = SmallRect {
+        left: rect.left.max(0),
+        top: rect.top.max(0),
+        right: rect.right.min(info.columns as i16 - 1),
+        bottom: rect.bottom.min(info.rows as i16 - 1),
+    };
+    (clipped, clipped.left - rect.left, clipped.top - rect.top)
+}
+
+#[unsafe(no_mangle)]
+pub unsafe extern "system" fn WriteConsoleOutputW(
+    console: u64,
+    cells: *const CharInfo,
+    size: Coordinates,
+    from: Coordinates,
+    region: *mut SmallRect,
+) -> Bool {
+    let result = screen(console).and_then(|info| unsafe {
+        let mut wanted = *region;
+        wanted.right = wanted.right.min(wanted.left + size.x - from.x - 1);
+        wanted.bottom = wanted.bottom.min(wanted.top + size.y - from.y - 1);
+        let (rect, skipped_x, skipped_y) = clip(wanted, &info);
+        *region = rect;
+        if rect.right < rect.left {
+            return Ok(());
+        }
+        let width = (rect.right - rect.left + 1) as usize;
+        for y in rect.top..=rect.bottom {
+            let row = (from.y + skipped_y + y - rect.top) as usize;
+            let start = row * size.x as usize + (from.x + skipped_x) as usize;
+            let line = core::slice::from_raw_parts(cells.add(start), width);
+            write_cells(console, Coordinates { x: rect.left, y }, line)?;
+        }
+        Ok(())
+    });
+    finish(result)
+}
+
+#[unsafe(no_mangle)]
+pub unsafe extern "system" fn WriteConsoleOutputA(
+    console: u64,
+    cells: *const CharInfo,
+    size: Coordinates,
+    from: Coordinates,
+    region: *mut SmallRect,
+) -> Bool {
+    unsafe { WriteConsoleOutputW(console, cells, size, from, region) }
+}
+
+#[unsafe(no_mangle)]
+pub unsafe extern "system" fn ReadConsoleOutputW(
+    console: u64,
+    cells: *mut CharInfo,
+    size: Coordinates,
+    to: Coordinates,
+    region: *mut SmallRect,
+) -> Bool {
+    let result = screen(console).and_then(|info| unsafe {
+        let mut wanted = *region;
+        wanted.right = wanted.right.min(wanted.left + size.x - to.x - 1);
+        wanted.bottom = wanted.bottom.min(wanted.top + size.y - to.y - 1);
+        let (rect, skipped_x, skipped_y) = clip(wanted, &info);
+        *region = rect;
+        if rect.right < rect.left {
+            return Ok(());
+        }
+        let width = (rect.right - rect.left + 1) as usize;
+        for y in rect.top..=rect.bottom {
+            let line = read_cells(console, Coordinates { x: rect.left, y }, width)?;
+            let row = (to.y + skipped_y + y - rect.top) as usize;
+            let start = row * size.x as usize + (to.x + skipped_x) as usize;
+            cells
+                .add(start)
+                .copy_from_nonoverlapping(line.as_ptr(), line.len());
+        }
+        Ok(())
+    });
+    finish(result)
+}
+
+#[unsafe(no_mangle)]
+pub unsafe extern "system" fn ReadConsoleOutputA(
+    console: u64,
+    cells: *mut CharInfo,
+    size: Coordinates,
+    to: Coordinates,
+    region: *mut SmallRect,
+) -> Bool {
+    unsafe { ReadConsoleOutputW(console, cells, size, to, region) }
+}
+
+#[unsafe(no_mangle)]
+pub unsafe extern "system" fn ScrollConsoleScreenBufferW(
+    console: u64,
+    region: *const SmallRect,
+    limits: *const SmallRect,
+    target: Coordinates,
+    fill: *const CharInfo,
+) -> Bool {
+    let result = screen(console).and_then(|info| unsafe {
+        let all = describe(&info).window;
+        let limits = clip(limits.as_ref().copied().unwrap_or(all), &info).0;
+        let (region, skipped_x, skipped_y) = clip(*region, &info);
+        if region.right < region.left || region.bottom < region.top {
+            return Ok(());
+        }
+        let (columns, corner) = (info.columns as usize, Coordinates::default());
+        let old = read_cells(console, corner, columns * info.rows as usize)?;
+        let mut new = old.clone();
+        let inside = |x: i16, y: i16| {
+            (limits.left..=limits.right).contains(&x) && (limits.top..=limits.bottom).contains(&y)
+        };
+        let at = |x: i16, y: i16| y as usize * columns + x as usize;
+        for y in region.top..=region.bottom {
+            for x in region.left..=region.right {
+                if inside(x, y) {
+                    new[at(x, y)] = *fill;
+                }
+            }
+        }
+        for y in region.top..=region.bottom {
+            for x in region.left..=region.right {
+                let to_x = target.x + skipped_x + x - region.left;
+                let to_y = target.y + skipped_y + y - region.top;
+                if inside(to_x, to_y) {
+                    new[at(to_x, to_y)] = old[at(x, y)];
+                }
+            }
+        }
+        write_cells(console, corner, &new)
+    });
+    finish(result)
+}
+
+#[unsafe(no_mangle)]
+pub unsafe extern "system" fn ScrollConsoleScreenBufferA(
+    console: u64,
+    region: *const SmallRect,
+    limits: *const SmallRect,
+    target: Coordinates,
+    fill: *const CharInfo,
+) -> Bool {
+    unsafe { ScrollConsoleScreenBufferW(console, region, limits, target, fill) }
+}
+
+/// Solo hay una pantalla.
+#[unsafe(no_mangle)]
+pub extern "system" fn CreateConsoleScreenBuffer(_: u32, _: u32, _: u64, _: u32, _: u64) -> u64 {
+    fail(error::NOT_SUPPORTED);
+    crate::INVALID_HANDLE
+}
+
+#[unsafe(no_mangle)]
+pub extern "system" fn SetConsoleActiveScreenBuffer(console: u64) -> Bool {
+    finish(screen(console).map(drop))
+}
+
+/// `CONSOLE_FONT_INFOEX`.
+#[repr(C)]
+pub struct FontInfoEx {
+    length: u32,
+    index: u32,
+    size: Coordinates,
+    family: u32,
+    weight: u32,
+    name: [u16; 32],
+}
+
+const FONT_SIZE: Coordinates = Coordinates { x: 8, y: 16 };
+
+#[unsafe(no_mangle)]
+pub unsafe extern "system" fn GetCurrentConsoleFontEx(
+    console: u64,
+    _maximum: Bool,
+    target: *mut FontInfoEx,
+) -> Bool {
+    finish(screen(console).map(|_| unsafe {
+        let target = &mut *target;
+        (target.index, target.size) = (0, FONT_SIZE);
+        (target.family, target.weight) = (0x30, 400);
+        target.name = [0; 32];
+        let name = "Terminal".encode_utf16();
+        target.name.iter_mut().zip(name).for_each(|(to, c)| *to = c);
+    }))
+}
+
+#[unsafe(no_mangle)]
+pub extern "system" fn SetCurrentConsoleFontEx(console: u64, _maximum: Bool, _new: u64) -> Bool {
+    finish(screen(console).map(drop))
+}
+
+#[unsafe(no_mangle)]
+pub extern "system" fn GetConsoleFontSize(_console: u64, _font: u32) -> Coordinates {
+    FONT_SIZE
+}
+
+#[unsafe(no_mangle)]
+pub unsafe extern "system" fn GetConsoleDisplayMode(mode: *mut u32) -> Bool {
+    unsafe { *mode = 1 }; // pantalla completa
+    TRUE
+}
+
+// --- Título ---
+
+fn title() -> Vec<u16> {
+    let mut title = alloc::vec![0_u16; 256];
+    loop {
+        let mut length = 0_u32;
+        let size = title.len() as u64;
+        let arguments = [title.as_mut_ptr() as u64, size, address(&mut length), 0];
+        if control(GET_TITLE, 0, arguments).is_err() {
+            return Vec::new();
+        }
+        let fits = length as usize <= title.len();
+        title.resize(length as usize, 0);
+        if fits {
+            return title;
+        }
+    }
+}
+
+/// Copia lo que quepa y devuelve la longitud entera.
+unsafe fn copy_title<T: Copy + Default>(title: &[T], target: *mut T, size: u32) -> u32 {
+    if size > 0 {
+        let count = title.len().min(size as usize - 1);
+        unsafe {
+            target.copy_from_nonoverlapping(title.as_ptr(), count);
+            *target.add(count) = T::default();
+        }
+    }
+    title.len() as u32
+}
+
+#[unsafe(no_mangle)]
+pub unsafe extern "system" fn GetConsoleTitleW(target: *mut u16, size: u32) -> u32 {
+    unsafe { copy_title(&title(), target, size) }
+}
+
+#[unsafe(no_mangle)]
+pub unsafe extern "system" fn GetConsoleTitleA(target: *mut u8, size: u32) -> u32 {
+    let title = String::from_utf16_lossy(&title());
+    unsafe { copy_title(title.as_bytes(), target, size) }
+}
+
+fn set_title(title: &[u16]) -> Bool {
+    let arguments = [title.as_ptr() as u64, title.len() as u64, 0, 0];
+    finish(control(SET_TITLE, 0, arguments))
+}
+
+#[unsafe(no_mangle)]
+pub unsafe extern "system" fn SetConsoleTitleW(title: *const u16) -> Bool {
+    set_title(unsafe { wide(title) })
+}
+
+#[unsafe(no_mangle)]
+pub unsafe extern "system" fn SetConsoleTitleA(title: *const u8) -> Bool {
+    let title = unsafe { to_wide(title) };
+    set_title(title.strip_suffix(&[0]).unwrap_or(&title))
+}
+
+// --- La consola y sus procesos ---
+
+type Handler = extern "system" fn(u32) -> Bool;
+
+/// Funciones del programa que atienden Ctrl+C: primero, la última en llegar.
+static HANDLERS: Lock<Vec<Handler>> = Lock::new(Vec::new());
+
+/// Da a conocer al núcleo quién atiende los avisos en este proceso.
+pub fn start() {
+    let _ = control(SET_HANDLER, 0, [dispatch as *const () as u64, 0, 0, 0]);
+}
+
+/// Función del hilo que crea el núcleo para dar un aviso.
+extern "system" fn dispatch(event: u64) -> u32 {
+    let handlers = HANDLERS.lock().clone();
+    let handled = |handler: &Handler| handler(event as u32) != FALSE;
+    if !handlers.iter().rev().any(handled) {
+        ExitProcess(Status::CONTROL_C_EXIT.0);
+    }
+    0
+}
+
+#[unsafe(no_mangle)]
+pub extern "system" fn SetConsoleCtrlHandler(handler: Option<Handler>, add: Bool) -> Bool {
+    let Some(handler) = handler else {
+        return finish(control(IGNORE_CONTROL_C, 0, [add as u64, 0, 0, 0]));
+    };
+    let mut handlers = HANDLERS.lock();
+    if add != FALSE {
+        handlers.push(handler);
+        return TRUE;
+    }
+    let same = |&other: &Handler| other as usize == handler as usize;
+    match handlers.iter().rposition(same) {
+        Some(index) => {
+            handlers.remove(index);
+            TRUE
+        }
+        None => fail(error::INVALID_PARAMETER),
+    }
+}
+
+#[unsafe(no_mangle)]
+pub extern "system" fn GenerateConsoleCtrlEvent(event: u32, group: u32) -> Bool {
+    if event > CONTROL_BREAK {
+        return fail(error::INVALID_PARAMETER);
+    }
+    finish(control(SEND_CONTROL, 0, [event as u64, group as u64, 0, 0]))
+}
+
+#[unsafe(no_mangle)]
+pub unsafe extern "system" fn GetConsoleProcessList(target: *mut u32, size: u32) -> u32 {
+    let mut count = 0_u32;
+    let arguments = [target as u64, size as u64, address(&mut count), 0];
+    finish(control(PROCESSES, 0, arguments));
+    count
+}
+
+fn attach(attach: bool) -> Bool {
+    match control(ATTACH, 0, [attach as u64, 0, 0, 0]) {
+        Ok(()) => TRUE,
+        Err(_) if attach => fail(error::ACCESS_DENIED), // ya tiene una
+        Err(status) => finish(Err(status)),
+    }
+}
+
+#[unsafe(no_mangle)]
+pub extern "system" fn AllocConsole() -> Bool {
+    attach(true)
+}
+
+#[unsafe(no_mangle)]
+pub extern "system" fn AttachConsole(_process: u32) -> Bool {
+    attach(true)
+}
+
+#[unsafe(no_mangle)]
+pub extern "system" fn FreeConsole() -> Bool {
+    attach(false)
+}
+
+/// La consola no está en ninguna ventana.
+#[unsafe(no_mangle)]
+pub extern "system" fn GetConsoleWindow() -> u64 {
+    0
 }

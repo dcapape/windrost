@@ -22,6 +22,8 @@ mod module;
 mod national;
 mod native;
 mod other;
+mod overlapped;
+mod pipe;
 mod process;
 mod search;
 mod sync;
@@ -40,6 +42,7 @@ const FALSE: Bool = 0;
 const INVALID_HANDLE: u64 = u64::MAX;
 
 mod error {
+    pub const INVALID_FUNCTION: u32 = 1;
     pub const FILE_NOT_FOUND: u32 = 2;
     pub const PATH_NOT_FOUND: u32 = 3;
     pub const ACCESS_DENIED: u32 = 5;
@@ -54,6 +57,8 @@ mod error {
     pub const NEGATIVE_SEEK: u32 = 131;
     pub const ALREADY_EXISTS: u32 = 183;
     pub const ENVVAR_NOT_FOUND: u32 = 203;
+    pub const IO_INCOMPLETE: u32 = 996;
+    pub const IO_PENDING: u32 = 997;
     pub const DIRECTORY: u32 = 267;
     pub const MORE_DATA: u32 = 234;
     pub const MESSAGE_NOT_FOUND: u32 = 317;
@@ -66,7 +71,11 @@ mod error {
 comun::runtime!();
 
 #[unsafe(no_mangle)]
-pub extern "system" fn inicio_kernel32(_module: u64, _reason: u32, _reserved: u64) -> Bool {
+pub extern "system" fn inicio_kernel32(_module: u64, reason: u32, _reserved: u64) -> Bool {
+    const PROCESS_ATTACH: u32 = 1;
+    if reason == PROCESS_ATTACH {
+        console::start();
+    }
     TRUE
 }
 

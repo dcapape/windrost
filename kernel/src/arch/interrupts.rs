@@ -4,9 +4,9 @@
 //! `TrapFrame`. `dispatch` devuelve el marco con el que hay que continuar: si es
 //! el de otro hilo, eso es el cambio de contexto.
 
-use super::{apic, cpu, gdt};
+use super::{apic, cpu, gdt, pic};
 use crate::memory::user::{AddressSpace, Touch};
-use crate::{console, exception, println, scheduler, stack};
+use crate::{console, exception, input, println, scheduler, stack};
 use comun::nt::{ExceptionRecord, Status};
 use core::arch::{asm, naked_asm};
 use core::mem::size_of;
@@ -171,6 +171,10 @@ pub unsafe fn init() {
     set(TIMER, entry::<TIMER>, 0);
     set(YIELD, entry::<YIELD>, 0);
     set(SPURIOUS, entry::<SPURIOUS>, 0);
+    macro_rules! devices {
+        ($($line:literal)*) => { $( set(pic::FIRST + $line, entry::<{ pic::FIRST + $line }>, 0); )* };
+    }
+    devices!(0 1 2 3 4 5 6 7 8 9 10 11 12 13 14 15);
     set(FAST_FAIL, entry::<FAST_FAIL>, 0);
     for vector in [BREAKPOINT, FAST_FAIL] {
         // Las únicas que puede provocar un programa con la instrucción `int`.
@@ -203,10 +207,16 @@ extern "C" fn dispatch(frame: *mut TrapFrame) -> *mut TrapFrame {
     match trap.vector as u8 {
         TIMER => {
             scheduler::tick();
+            input::poll();
             apic::end_of_interrupt();
             scheduler::switch(frame)
         }
         YIELD => scheduler::switch(frame),
+        vector @ pic::FIRST..=pic::LAST => {
+            input::poll();
+            pic::end_of_interrupt(vector);
+            scheduler::switch(frame)
+        }
         SPURIOUS => frame,
         vector if trap.cs & 3 == 3 => {
             // SAFETY: el marco es de este hilo y `trap` ya no se usa.

@@ -8,6 +8,7 @@
 
 extern crate alloc;
 
+mod conio;
 mod convert;
 mod ctype;
 mod environment;

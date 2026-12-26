@@ -1093,3 +1093,20 @@ fn umask_value() -> i32 {
 pub extern "C" fn _umask(mask: i32) -> i32 {
     core::mem::replace(&mut *UMASK.lock(), mask & 0x180)
 }
+
+/// Cuántos flujos puede haber abiertos: aquí no hay más límite que la memoria.
+static MAXIMUM_STREAMS: core::sync::atomic::AtomicI32 = core::sync::atomic::AtomicI32::new(512);
+
+#[unsafe(no_mangle)]
+pub extern "C" fn _getmaxstdio() -> i32 {
+    MAXIMUM_STREAMS.load(core::sync::atomic::Ordering::Relaxed)
+}
+
+#[unsafe(no_mangle)]
+pub extern "C" fn _setmaxstdio(new: i32) -> i32 {
+    if !(20..=2048).contains(&new) {
+        return -1;
+    }
+    MAXIMUM_STREAMS.store(new, core::sync::atomic::Ordering::Relaxed);
+    new
+}

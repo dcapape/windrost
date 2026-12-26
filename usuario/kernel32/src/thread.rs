@@ -154,7 +154,9 @@ pub extern "system" fn SleepEx(ms: u32, alertable: Bool) -> u32 {
     };
     loop {
         // SAFETY: el puntero es válido durante la llamada.
-        unsafe { NtDelayExecution(alertable as u8, interval) };
+        if unsafe { NtDelayExecution(alertable as u8, interval) } == Status::USER_APC {
+            return Status::USER_APC.0;
+        }
         if timeout.is_some() {
             return 0;
         }

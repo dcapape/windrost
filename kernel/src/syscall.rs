@@ -9,9 +9,10 @@ use crate::memory::user::bytes_of;
 use crate::net::{self, Socket};
 use crate::object::{self, Object};
 use crate::pe::Image;
-use crate::process::{self, Creation, Process, UserThread};
+use crate::pipe::{self, Access, Completion};
+use crate::process::{self, Apc, Creation, Process, UserThread};
 use crate::wait::{self, Event, Mutant, Semaphore};
-use crate::{exception, scheduler, time};
+use crate::{exception, scheduler, terminal, time};
 use alloc::string::String;
 use alloc::sync::Arc;
 use alloc::vec::Vec;
@@ -125,6 +126,13 @@ impl Call<'_> {
             syscall::RECEIVE_SOCKET => self.receive_socket(),
             syscall::FINISH_SOCKET => self.finish_socket(),
             syscall::QUERY_SOCKET => self.query_socket(),
+            syscall::CONSOLE_CONTROL => self.console_control(),
+            syscall::CREATE_PIPE => self.create_pipe(),
+            syscall::QUERY_PIPE => self.query_pipe(),
+            syscall::CREATE_NAMED_PIPE => self.create_named_pipe(),
+            syscall::CANCEL_IO => self.cancel_io(),
+            syscall::QUEUE_APC => self.queue_apc(),
+            syscall::TAKE_APC => self.take_apc(),
             _ => Err(Status::INVALID_SYSTEM_SERVICE),
         }
     }
@@ -246,17 +254,30 @@ impl Call<'_> {
         if attributes.root_directory != 0 {
             // La ruta es relativa a una carpeta abierta.
             let folder = self.process.handles.lock().get(attributes.root_directory)?;
-            let Object::File(folder) = folder else {
-                return Err(Status::OBJECT_TYPE_MISMATCH);
+            let folder = match folder {
+                Object::File(folder) => folder,
+                Object::Pipe(pipe) if path.is_empty() => {
+                    // Sin nombre, abre el otro extremo de esa canalización.
+                    let other = pipe.connect(self.pipe_access(self.arg(8)?)?)?;
+                    let object = Object::Pipe(Arc::new(other));
+                    self.insert(handle_at, object, attributes.attributes)?;
+                    return self.finish_io(io_status, file::OPENED);
+                }
+                _ => return Err(Status::OBJECT_TYPE_MISMATCH),
             };
             let separator = if path.is_empty() { "" } else { "\\" };
             path = alloc::format!(r"\??\C:{}{separator}{path}", folder.path()?);
         }
-        let is_console = [r"\??\CONIN$", r"\??\CONOUT$"]
-            .iter()
-            .any(|name| name.eq_ignore_ascii_case(&path));
-        let (object, information) = if is_console {
-            (Object::Console, file::OPENED)
+        let device = path.strip_prefix(r"\??\").unwrap_or("");
+        let is = |name: &str| name.eq_ignore_ascii_case(device);
+        let (object, information) = if path.eq_ignore_ascii_case(r"\Device\NamedPipe\") {
+            (Object::PipeFolder, file::OPENED)
+        } else if is("CONIN$") {
+            (Object::ConsoleInput, file::OPENED)
+        } else if is("CONOUT$") {
+            (Object::ConsoleOutput, file::OPENED)
+        } else if is("NUL") {
+            (Object::Null, file::OPENED)
         } else {
             let options = OpenOptions {
                 access: self.arg(1)? as u32,
@@ -297,13 +318,22 @@ impl Call<'_> {
     fn write_file(&self) -> Result<Status> {
         let object = self.object(0)?;
         let (io_status, buffer, length) = (self.arg(4)?, self.arg(5)?, self.arg(6)? as u32);
+        if let Object::Pipe(pipe) = &object
+            && pipe.asynchronous
+        {
+            let mut data = alloc::vec![0; length as usize];
+            self.process.space.lock().read(buffer, &mut data)?;
+            return pipe.start_write(self.completion()?, data);
+        }
         let requested = self.offset()?;
         let mut done = 0;
         while done < length as u64 {
             let mut chunk: Vec<u8> = alloc::vec![0; CHUNK.min((length as u64 - done) as usize)];
             self.process.space.lock().read(buffer + done, &mut chunk)?;
             match &object {
-                Object::Console => console::write(&String::from_utf8_lossy(&chunk)),
+                Object::ConsoleOutput => console::write(&String::from_utf8_lossy(&chunk)),
+                Object::Null => {}
+                Object::Pipe(pipe) => pipe.write(self.thread, &chunk)?,
                 Object::File(opened) => {
                     let mut position = opened.position.lock();
                     let at = match requested {
@@ -318,7 +348,7 @@ impl Call<'_> {
             }
             done += chunk.len() as u64;
         }
-        self.finish_io(io_status, done)
+        self.complete_io(io_status, done)
     }
 
     // NtReadFile: los mismos argumentos que NtWriteFile.
@@ -327,8 +357,21 @@ impl Call<'_> {
         let (io_status, buffer, length) = (self.arg(4)?, self.arg(5)?, self.arg(6)? as u32);
         let opened = match object {
             Object::File(opened) => opened,
-            // Todavía no hay controlador de teclado: la entrada está vacía.
-            Object::Console => return Err(Status::END_OF_FILE),
+            Object::Null => return Err(Status::END_OF_FILE),
+            Object::Pipe(pipe) if pipe.asynchronous => {
+                return pipe.start_read(self.completion()?, buffer, length as usize);
+            }
+            Object::ConsoleInput | Object::Pipe(_) => {
+                let data = match &object {
+                    Object::Pipe(pipe) => pipe.read(self.thread, length as usize)?,
+                    _ => terminal::read_bytes(self.thread, length as usize)?,
+                };
+                if data.is_empty() && length > 0 {
+                    return Err(Status::END_OF_FILE);
+                }
+                self.process.space.lock().write(buffer, &data)?;
+                return self.complete_io(io_status, data.len() as u64);
+            }
             _ => return Err(Status::OBJECT_TYPE_MISMATCH),
         };
         let mut position = opened.position.lock();
@@ -353,7 +396,27 @@ impl Call<'_> {
             return Err(Status::END_OF_FILE);
         }
         *position = start + done;
-        self.finish_io(io_status, done)
+        self.complete_io(io_status, done)
+    }
+
+    /// Cómo quiere enterarse de que la operación ha terminado quien ha llamado a
+    /// `NtReadFile` o a `NtWriteFile`.
+    fn completion(&self) -> Result<Completion> {
+        let event = match self.arg(1)? {
+            0 => None,
+            _ => Some(self.object(1)?),
+        };
+        let rest = [self.arg(2)?, self.arg(3)?, self.arg(4)?];
+        Completion::new(self.thread, event, rest)
+    }
+
+    /// Termina una lectura o una escritura que ya se ha hecho entera.
+    fn complete_io(&self, io_status: u64, information: u64) -> Result<Status> {
+        if self.arg(1)? == 0 && self.arg(2)? == 0 {
+            return self.finish_io(io_status, information);
+        }
+        self.completion()?.finish(Status::SUCCESS, information)?;
+        Ok(Status::SUCCESS)
     }
 
     // NtQueryInformationFile(archivo, estado, datos, tamaño, clase)
@@ -499,7 +562,9 @@ impl Call<'_> {
     // NtQueryVolumeInformationFile(archivo, estado, datos, tamaño, clase)
     fn query_volume(&self) -> Result<Status> {
         let device_type = match self.object(0)? {
-            Object::Console => file::DEVICE_CONSOLE,
+            Object::ConsoleInput | Object::ConsoleOutput => file::DEVICE_CONSOLE,
+            Object::Null => file::DEVICE_NULL,
+            Object::Pipe(_) | Object::PipeFolder => file::DEVICE_PIPE,
             Object::File(_) => file::DEVICE_DISK,
             _ => return Err(Status::OBJECT_TYPE_MISMATCH),
         };
@@ -582,12 +647,18 @@ impl Call<'_> {
     // NtDelayExecution(avisable, *plazo): negativo si cuenta desde ahora.
     fn delay(&self) -> Result<Status> {
         let until = self.deadline(self.arg(1)?)?;
-        if until.is_some_and(|until| until <= scheduler::ticks()) {
+        let expired = until.is_some_and(|until| until <= scheduler::ticks());
+        if expired && !self.thread.has_apc() {
             scheduler::yield_now();
-        } else {
-            wait::wait(self.thread, &[], false, until);
+            return Ok(Status::SUCCESS);
         }
-        Ok(Status::SUCCESS)
+        let alertable = self.arg(0)? as u8 != 0;
+        Ok(
+            match wait::wait(self.thread, &[], false, alertable, until) {
+                Status::USER_APC => Status::USER_APC,
+                _ => Status::SUCCESS,
+            },
+        )
     }
 
     fn system_time(&self) -> Result<Status> {
@@ -779,7 +850,7 @@ impl Call<'_> {
             affinity: 1,
             base_priority: 8,
             process_id: process.id,
-            parent_id: 0,
+            parent_id: process.parent(),
         })
     }
 
@@ -805,7 +876,13 @@ impl Call<'_> {
     fn wait_for_one(&self) -> Result<Status> {
         let object = self.object_arg(0)?.waitable()?;
         let until = self.deadline(self.arg(2)?)?;
-        Ok(wait::wait(self.thread, &[object], false, until))
+        Ok(wait::wait(
+            self.thread,
+            &[object],
+            false,
+            self.arg(1)? as u8 != 0,
+            until,
+        ))
     }
 
     // NtWaitForMultipleObjects(cuántos, *objetos, uno solo, avisable, *plazo)
@@ -826,7 +903,13 @@ impl Call<'_> {
         }
         let all = self.arg(2)? as u32 == 0;
         let until = self.deadline(self.arg(4)?)?;
-        Ok(wait::wait(self.thread, &objects, all, until))
+        Ok(wait::wait(
+            self.thread,
+            &objects,
+            all,
+            self.arg(3)? as u8 != 0,
+            until,
+        ))
     }
 
     /// Nombre y atributos de unos `OBJECT_ATTRIBUTES`, que pueden faltar.
@@ -992,6 +1075,205 @@ impl Call<'_> {
         Ok(Status::SUCCESS)
     }
 
+    // Propia de mi-os: (*lectura, *escritura, heredables)
+    fn create_pipe(&self) -> Result<Status> {
+        let attributes = match self.arg(2)? {
+            0 => 0,
+            _ => nt::object::INHERIT,
+        };
+        let (reader, writer) = pipe::create()?;
+        self.insert(self.arg(0)?, Object::Pipe(Arc::new(reader)), attributes)?;
+        self.insert(self.arg(1)?, Object::Pipe(Arc::new(writer)), attributes)?;
+        Ok(Status::SUCCESS)
+    }
+
+    fn pipe_access(&self, options: u64) -> Result<Access> {
+        let access = self.arg(1)? as u32;
+        Ok(Access {
+            reads: access & (file::GENERIC_READ | file::READ_DATA) != 0,
+            writes: access & (file::GENERIC_WRITE | file::WRITE_DATA) != 0,
+            asynchronous: options as u32 & file::SYNCHRONOUS_ANY == 0,
+        })
+    }
+
+    // NtCreateNamedPipeFile(*identificador, acceso, *atributos, *estado, compartir,
+    // disposición, opciones, …). Solo sin nombre.
+    fn create_named_pipe(&self) -> Result<Status> {
+        let attributes: ObjectAttributes = self.read(self.arg(2)?)?;
+        let name = self.read_string(attributes.object_name as u64)?;
+        let folder = self.process.handles.lock().get(attributes.root_directory);
+        if !name.is_empty() || !matches!(folder, Ok(Object::PipeFolder)) {
+            return Err(Status::NOT_SUPPORTED);
+        }
+        let pipe = pipe::listen(self.pipe_access(self.arg(6)?)?);
+        let object = Object::Pipe(Arc::new(pipe));
+        self.insert(self.arg(0)?, object, attributes.attributes)?;
+        self.finish_io(self.arg(3)?, file::CREATED)
+    }
+
+    // Propia de mi-os: (archivo, *estado de la operación o cero para todas)
+    fn cancel_io(&self) -> Result<Status> {
+        let any = match self.object(0)? {
+            Object::Pipe(pipe) => pipe.cancel(self.process, self.arg(1)?),
+            Object::ConsoleInput => terminal::cancel(),
+            Object::File(_) | Object::ConsoleOutput | Object::Null => false,
+            _ => return Err(Status::OBJECT_TYPE_MISMATCH),
+        };
+        match any {
+            true => Ok(Status::SUCCESS),
+            false => Err(Status::NOT_FOUND),
+        }
+    }
+
+    // NtQueueApcThread(hilo, función, tres argumentos)
+    fn queue_apc(&self) -> Result<Status> {
+        self.thread_arg(0)?.queue_apc(Apc {
+            routine: self.arg(1)?,
+            arguments: [self.arg(2)?, self.arg(3)?, self.arg(4)?],
+        });
+        Ok(Status::SUCCESS)
+    }
+
+    // Propia de mi-os: (*función y sus tres argumentos)
+    fn take_apc(&self) -> Result<Status> {
+        let apc = self.thread.take_apc().ok_or(Status::NOT_FOUND)?;
+        let [a, b, c] = apc.arguments;
+        self.write(self.arg(0)?, [apc.routine, a, b, c])?;
+        Ok(Status::SUCCESS)
+    }
+
+    // Propia de mi-os: (canalización, destino, tamaño, *copiados, *disponibles)
+    fn query_pipe(&self) -> Result<Status> {
+        let Object::Pipe(pipe) = self.object(0)? else {
+            return Err(Status::OBJECT_TYPE_MISMATCH);
+        };
+        let (data, available) = pipe.peek(self.arg(2)? as u32 as usize)?;
+        if !data.is_empty() {
+            self.process.space.lock().write(self.arg(1)?, &data)?;
+        }
+        self.write_optional(self.arg(3)?, data.len() as u32)?;
+        self.write_optional(self.arg(4)?, available as u32)?;
+        Ok(Status::SUCCESS)
+    }
+
+    // Propia de mi-os: (operación, consola, cuatro argumentos)
+    fn console_control(&self) -> Result<Status> {
+        use nt::console::*;
+        const MAXIMUM: u64 = 1 << 20;
+        let operation = self.arg(0)? as u32;
+        let (a, b, c, d) = (self.arg(2)?, self.arg(3)?, self.arg(4)?, self.arg(5)?);
+        // Las operaciones del proceso no van con ninguna consola en particular.
+        let input = match operation {
+            GET_TITLE | SET_TITLE | SET_HANDLER | IGNORE_CONTROL_C | SEND_CONTROL | PROCESSES
+            | ATTACH => false,
+            _ => match self.object(1)? {
+                Object::ConsoleInput => true,
+                Object::ConsoleOutput => false,
+                _ => return Err(Status::OBJECT_TYPE_MISMATCH),
+            },
+        };
+        match operation {
+            READ | READ_RECORDS | WRITE_RECORDS | FLUSH | COUNT if !input => {
+                return Err(Status::INVALID_HANDLE);
+            }
+            GET_SCREEN | SET_POSITION | SET_ATTRIBUTE | SET_CURSOR | READ_CELLS | WRITE_CELLS
+                if input =>
+            {
+                return Err(Status::INVALID_HANDLE);
+            }
+            READ | READ_RECORDS | WRITE_RECORDS | READ_CELLS | WRITE_CELLS | GET_TITLE
+            | SET_TITLE | PROCESSES
+                if b as u32 as u64 > MAXIMUM =>
+            {
+                return Err(Status::INVALID_PARAMETER);
+            }
+            _ => {}
+        }
+        let count = b as u32 as usize;
+        match operation {
+            READ => {
+                let mut control: ReadControl = self.read(c)?;
+                let initial = self.read_many(a, (control.initial as usize).min(count))?;
+                let units = terminal::read(self.thread, count, initial, &control)?;
+                self.write_many(a, &units)?;
+                control.count = units.len() as u32;
+                self.write(c, control)?;
+            }
+            READ_RECORDS => {
+                let (peek, wait) = (d as u32 & PEEK != 0, d as u32 & NO_WAIT == 0);
+                let records = terminal::records(self.thread, count, peek, wait)?;
+                self.write_many(a, &records)?;
+                self.write(c, records.len() as u32)?;
+            }
+            WRITE_RECORDS => terminal::add(&self.read_many::<InputRecord>(a, count)?),
+            FLUSH => terminal::flush(),
+            COUNT => self.write(a, terminal::count() as u32)?,
+            GET_MODE if input => self.write(a, terminal::mode())?,
+            GET_MODE => self.write(a, console::mode())?,
+            SET_MODE if input => terminal::set_mode(a as u32),
+            SET_MODE => console::set_mode(a as u32),
+            GET_SCREEN => self.write(a, console::info())?,
+            SET_POSITION => console::set_position(a as u16, b as u16)?,
+            SET_ATTRIBUTE => console::set_attribute(a as u16),
+            SET_CURSOR => console::set_cursor(a as u32 as u16, b as u32 != 0)?,
+            READ_CELLS => {
+                let cells = console::read_cells(c as u16, d as u16, count)?;
+                self.write_many(a, &cells)?;
+            }
+            WRITE_CELLS => {
+                let cells = self.read_many::<CharInfo>(a, count)?;
+                console::write_cells(c as u16, d as u16, &cells)?;
+            }
+            GET_TITLE => {
+                let title = console::title();
+                self.write_many(a, &title[..title.len().min(count)])?;
+                self.write(c, title.len() as u32)?;
+            }
+            SET_TITLE => console::set_title(self.read_many(a, count)?),
+            SET_HANDLER => self.process.set_control_handler(a),
+            IGNORE_CONTROL_C => self.process.ignore_control_c(a as u32 != 0),
+            SEND_CONTROL => {
+                if !process::send_control(a as u32, b as u32 as u64) {
+                    return Err(Status::INVALID_PARAMETER);
+                }
+            }
+            PROCESSES => {
+                let processes = process::on_console();
+                let ids = processes.iter().rev().map(|process| process.id as u32);
+                let ids: Vec<u32> = ids.collect();
+                if ids.len() <= count {
+                    self.write_many(a, &ids)?;
+                }
+                self.write(c, ids.len() as u32)?;
+            }
+            ATTACH => {
+                if self.process.attach_console(a as u32 != 0) == (a as u32 != 0) {
+                    return Err(Status::INVALID_HANDLE);
+                }
+            }
+            _ => return Err(Status::INVALID_PARAMETER),
+        }
+        Ok(Status::SUCCESS)
+    }
+
+    fn read_many<T: Copy + Default>(&self, address: u64, count: usize) -> Result<Vec<T>> {
+        let mut values = alloc::vec![T::default(); count];
+        let space = self.process.space.lock();
+        for (index, value) in values.iter_mut().enumerate() {
+            // SAFETY: solo se usa con enteros y estructuras de enteros.
+            *value = unsafe { space.read_value(address + (index * size_of::<T>()) as u64)? };
+        }
+        Ok(values)
+    }
+
+    fn write_many<T: Copy>(&self, address: u64, values: &[T]) -> Result {
+        let space = self.process.space.lock();
+        for (index, value) in values.iter().enumerate() {
+            space.write_value(address + (index * size_of::<T>()) as u64, value)?;
+        }
+        Ok(())
+    }
+
     // Propia de mi-os: (*NewProcess)
     fn create_process(&self) -> Result<Status> {
         const MAX_ENVIRONMENT: u64 = 32767;
@@ -1029,6 +1311,8 @@ impl Call<'_> {
             handles,
             standard: new.standard,
             suspended: new.suspended != 0,
+            parent: Some(self.process),
+            flags: new.flags,
         })?;
         (new.process_id, new.thread_id) = (process.id, thread.id);
         {

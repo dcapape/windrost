@@ -319,6 +319,10 @@ pub unsafe extern "system" fn CreateProcessW(
     const SUSPENDED: u32 = 0x4;
     const UNICODE_ENVIRONMENT: u32 = 0x400;
     const USE_STANDARD: u32 = 0x100;
+    const NEW_GROUP: u32 = 0x200;
+    /// `DETACHED_PROCESS`, `CREATE_NEW_CONSOLE` y `CREATE_NO_WINDOW`. No hay más
+    /// consolas: el proceso se queda sin ella.
+    const OTHER_CONSOLE: u32 = 0x8 | 0x10 | 0x0800_0000;
     let line = unsafe { wide(line) };
     let path = if program.is_null() {
         program_of(line)
@@ -385,6 +389,15 @@ pub unsafe extern "system" fn CreateProcessW(
         standard,
         inherit: (inherit != FALSE) as u32,
         suspended: (flags & SUSPENDED != 0) as u32,
+        flags: if flags & NEW_GROUP != 0 {
+            NewProcess::NEW_GROUP
+        } else {
+            0
+        } | if flags & OTHER_CONSOLE != 0 {
+            NewProcess::NO_CONSOLE
+        } else {
+            0
+        },
         process: 0,
         thread: 0,
         process_id: 0,
@@ -534,9 +547,4 @@ pub extern "system" fn OpenProcess(_access: u32, _inherit: Bool, id: u32) -> u64
         )
     };
     if check(status) == FALSE { 0 } else { handle }
-}
-
-#[unsafe(no_mangle)]
-pub extern "system" fn CreatePipe(_: u64, _: u64, _: u64, _: u32) -> Bool {
-    fail(120)
 }

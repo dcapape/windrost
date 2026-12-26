@@ -119,7 +119,9 @@ No van dentro de mi-os. `gestor instalar` baja la última versión del repositor
 | [eza](https://github.com/eza-community/eza) | EUPL-1.2 | ls moderno |
 | [lsd](https://github.com/lsd-rs/lsd) | Apache-2.0 | ls con iconos |
 | [hexyl](https://github.com/sharkdp/hexyl) | MIT OR Apache-2.0 | visor hexadecimal |
+| [viu](https://github.com/atanunq/viu) | MIT | ver imágenes en la consola |
 | [dust](https://github.com/bootandy/dust) | Apache-2.0 | qué ocupa el disco |
+| [dfdu](https://github.com/jordond/dfdu) | MIT | mapa del disco, interactivo |
 | [ouch](https://github.com/ouch-org/ouch) | MIT | comprimir y descomprimir |
 | [jaq](https://github.com/01mf02/jaq) | MIT | consultar JSON, como jq |
 | [xan](https://github.com/medialab/xan) | Unlicense OR MIT | tablas CSV |
@@ -155,5 +157,6 @@ No van dentro de mi-os. `gestor instalar` baja la última versión del repositor
 | [arke](https://github.com/Koimsurai/Arke) | AGPL-3.0-only | explorador de archivos |
 | [rustyfiles](https://github.com/gelenmedya/rustyfiles) | MIT | explorador de archivos |
 | [argus](https://github.com/Ray-lea/Argus) | AGPL-3.0-or-later | administrador de tareas |
+| [taskman](https://github.com/aufkrawall/taskman) | MIT | administrador de tareas; dibuja por CPU con TASKMAN_RENDERER=cpu |
 | [lapce](https://github.com/lapce/lapce) | Apache-2.0 | editor de código |
 | [servo](https://github.com/servo/servo) | MPL-2.0 | motor web |

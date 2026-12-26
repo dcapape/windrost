@@ -2,9 +2,10 @@
 //! el archivo entero, y lo cambiado se escribe al quitar la proyección. La memoria
 //! sin archivo solo se comparte dentro del proceso.
 
-use crate::file::{GetFileSizeEx, Overlapped, ReadFile, WriteFile};
+use crate::file::GetFileSizeEx;
 use crate::memory::{VirtualAlloc, VirtualFree};
 use crate::native::{NtClose, NtDuplicateObject};
+use crate::overlapped::{Overlapped, ReadFile, WriteFile};
 use crate::sync::{CreateEventW, Security};
 use crate::text::{pointer, to_wide, wide};
 use crate::{Bool, FALSE, INVALID_HANDLE, SetLastError, TRUE, error, fail};

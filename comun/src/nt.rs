@@ -48,6 +48,12 @@ pub mod syscall {
     pub const CONSOLE_CONTROL: u32 = 41;
     pub const SET_INFORMATION_OBJECT: u32 = 42;
     pub const OPEN_OBJECT: u32 = 43;
+    pub const CREATE_PIPE: u32 = 44;
+    pub const QUERY_PIPE: u32 = 45;
+    pub const CREATE_NAMED_PIPE: u32 = 46;
+    pub const CANCEL_IO: u32 = 47;
+    pub const QUEUE_APC: u32 = 48;
+    pub const TAKE_APC: u32 = 49;
 
     // Red. En Windows son órdenes al controlador `afd`.
     pub const NETWORK_INFORMATION: u32 = 60;
@@ -67,6 +73,8 @@ pub struct Status(pub u32);
 
 impl Status {
     pub const SUCCESS: Self = Self(0);
+    /// Una espera ha terminado para atender llamadas pendientes del hilo.
+    pub const USER_APC: Self = Self(0xC0);
     pub const TIMEOUT: Self = Self(0x102);
     pub const PENDING: Self = Self(0x103);
     pub const OBJECT_NAME_EXISTS: Self = Self(0x4000_0000);
@@ -111,6 +119,10 @@ impl Status {
     pub const PRIVILEGED_INSTRUCTION: Self = Self(0xC000_0096);
     pub const FILE_IS_A_DIRECTORY: Self = Self(0xC000_00BA);
     pub const NOT_SUPPORTED: Self = Self(0xC000_00BB);
+    pub const PIPE_CLOSING: Self = Self(0xC000_00B1);
+    pub const NOT_FOUND: Self = Self(0xC000_0225);
+    pub const CANCELLED: Self = Self(0xC000_0120);
+    pub const PIPE_BROKEN: Self = Self(0xC000_014B);
     pub const CONTROL_C_EXIT: Self = Self(0xC000_013A);
     pub const STACK_OVERFLOW: Self = Self(0xC000_00FD);
     pub const DIRECTORY_NOT_EMPTY: Self = Self(0xC000_0101);
@@ -260,6 +272,8 @@ pub mod file {
 
     pub const DIRECTORY_FILE: u32 = 0x0001;
     pub const SYNCHRONOUS: u32 = 0x0020;
+    /// Cualquiera de las dos formas de pedir operaciones que no queden pendientes.
+    pub const SYNCHRONOUS_ANY: u32 = 0x0030;
     pub const NON_DIRECTORY_FILE: u32 = 0x0040;
     pub const DELETE_ON_CLOSE: u32 = 0x1000;
 
@@ -290,6 +304,7 @@ pub mod file {
 
     pub const DEVICE_DISK: u32 = 0x07;
     pub const DEVICE_PIPE: u32 = 0x11;
+    pub const DEVICE_NULL: u32 = 0x15;
     pub const DEVICE_CONSOLE: u32 = 0x50;
 }
 
@@ -563,11 +578,143 @@ pub struct NewProcess {
     pub standard: [u64; 3],
     pub inherit: u32,
     pub suspended: u32,
+    /// Combinación de `NewProcess::NEW_GROUP` y `NewProcess::NO_CONSOLE`.
+    pub flags: u64,
     /// Resultado.
     pub process: u64,
     pub thread: u64,
     pub process_id: u64,
     pub thread_id: u64,
+}
+
+impl NewProcess {
+    /// Empieza un grupo, que además no hace caso de Ctrl+C.
+    pub const NEW_GROUP: u64 = 1;
+    /// No le llegan los avisos de la consola.
+    pub const NO_CONSOLE: u64 = 2;
+}
+
+/// Consola: operaciones de `CONSOLE_CONTROL`, propias de mi-os, y sus datos, que
+/// son los de Win32.
+pub mod console {
+    /// Lee texto UTF-16: (destino, máximo, *`ReadControl`).
+    pub const READ: u32 = 0;
+    /// Lee sucesos: (destino, máximo, *leídos, `PEEK` y `NO_WAIT`).
+    pub const READ_RECORDS: u32 = 1;
+    /// Añade sucesos: (origen, cuántos).
+    pub const WRITE_RECORDS: u32 = 2;
+    pub const FLUSH: u32 = 3;
+    /// (*cuántos sucesos hay)
+    pub const COUNT: u32 = 4;
+    /// (*modo)
+    pub const GET_MODE: u32 = 5;
+    /// (modo)
+    pub const SET_MODE: u32 = 6;
+    /// (*`ScreenInfo`)
+    pub const GET_SCREEN: u32 = 7;
+    /// (columna, fila)
+    pub const SET_POSITION: u32 = 8;
+    /// (color)
+    pub const SET_ATTRIBUTE: u32 = 9;
+    /// (altura en porcentaje, visible)
+    pub const SET_CURSOR: u32 = 10;
+    /// Lee o escribe celdas: (*`CharInfo`, cuántas, columna, fila).
+    pub const READ_CELLS: u32 = 11;
+    pub const WRITE_CELLS: u32 = 12;
+    /// (destino, máximo, *longitud) y (origen, longitud)
+    pub const GET_TITLE: u32 = 13;
+    pub const SET_TITLE: u32 = 14;
+    /// Función que atiende Ctrl+C en este proceso: (dirección)
+    pub const SET_HANDLER: u32 = 15;
+    /// (sí o no)
+    pub const IGNORE_CONTROL_C: u32 = 16;
+    /// (suceso, grupo)
+    pub const SEND_CONTROL: u32 = 17;
+    /// (destino, máximo, *cuántos)
+    pub const PROCESSES: u32 = 18;
+    /// Une este proceso a la consola o lo separa: (sí o no)
+    pub const ATTACH: u32 = 19;
+
+    pub const PEEK: u32 = 1;
+    pub const NO_WAIT: u32 = 2;
+
+    pub const PROCESSED_INPUT: u32 = 0x1;
+    pub const LINE_INPUT: u32 = 0x2;
+    pub const ECHO_INPUT: u32 = 0x4;
+    /// Las teclas especiales llegan como secuencias de escape.
+    pub const VIRTUAL_INPUT: u32 = 0x200;
+    pub const DEFAULT_INPUT: u32 = 0x1F7;
+
+    pub const PROCESSED_OUTPUT: u32 = 0x1;
+    pub const WRAP_OUTPUT: u32 = 0x2;
+    /// Se entienden las secuencias de escape.
+    pub const VIRTUAL_OUTPUT: u32 = 0x4;
+    pub const NO_AUTO_RETURN: u32 = 0x8;
+    pub const DEFAULT_OUTPUT: u32 = PROCESSED_OUTPUT | WRAP_OUTPUT;
+
+    pub const CONTROL_C: u32 = 0;
+    pub const CONTROL_BREAK: u32 = 1;
+
+    // Estado de las teclas modificadoras.
+    pub const RIGHT_ALT: u32 = 0x1;
+    pub const LEFT_ALT: u32 = 0x2;
+    pub const RIGHT_CONTROL: u32 = 0x4;
+    pub const LEFT_CONTROL: u32 = 0x8;
+    pub const SHIFT: u32 = 0x10;
+    pub const NUM_LOCK: u32 = 0x20;
+    pub const SCROLL_LOCK: u32 = 0x40;
+    pub const CAPS_LOCK: u32 = 0x80;
+    pub const ENHANCED: u32 = 0x100;
+
+    /// `INPUT_RECORD`.
+    #[repr(C)]
+    #[derive(Clone, Copy, Default)]
+    pub struct InputRecord {
+        pub kind: u16,
+        pub padding: u16,
+        pub down: u32,
+        pub repeat: u16,
+        pub key: u16,
+        pub scan: u16,
+        pub character: u16,
+        pub state: u32,
+    }
+
+    impl InputRecord {
+        pub const KEY: u16 = 1;
+    }
+
+    /// Lo que cambia una lectura de texto.
+    #[repr(C)]
+    #[derive(Clone, Copy, Default)]
+    pub struct ReadControl {
+        /// Unidades que ya hay en el destino y en la pantalla.
+        pub initial: u32,
+        /// Caracteres de control que terminan la lectura: un bit por cada uno.
+        pub wakeup: u32,
+        /// Resultado: unidades leídas.
+        pub count: u32,
+    }
+
+    #[repr(C)]
+    #[derive(Clone, Copy, Default)]
+    pub struct ScreenInfo {
+        pub columns: u16,
+        pub rows: u16,
+        pub column: u16,
+        pub row: u16,
+        pub attribute: u16,
+        pub cursor_size: u16,
+        pub cursor_visible: u32,
+    }
+
+    /// `CHAR_INFO`.
+    #[repr(C)]
+    #[derive(Clone, Copy, Default)]
+    pub struct CharInfo {
+        pub character: u16,
+        pub attribute: u16,
+    }
 }
 
 #[repr(C)]

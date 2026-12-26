@@ -98,7 +98,7 @@ unsupported! {
     Process32First Process32FirstW Process32Next Process32NextW
     Thread32First Thread32Next
     SetWaitableTimer SetWaitableTimerEx CancelWaitableTimer
-    CancelIoEx ReadDirectoryChangesW
+    ReadDirectoryChangesW
 }
 
 #[unsafe(no_mangle)]

@@ -14,10 +14,13 @@ const X2APIC_ENABLED: u64 = 1 << 10;
 
 const END_OF_INTERRUPT: u32 = 0xB0;
 const LVT_TIMER: u32 = 0x320;
+const LVT_LINT0: u32 = 0x350;
 const INITIAL_COUNT: u32 = 0x380;
 const CURRENT_COUNT: u32 = 0x390;
 const DIVIDE: u32 = 0x3E0;
 
+/// Las peticiones de LINT0 vienen de los 8259, que ponen el vector.
+const LVT_EXTERNAL: u32 = 0b111 << 8;
 const LVT_MASKED: u32 = 1 << 16;
 const LVT_PERIODIC: u32 = 1 << 17;
 const DIVIDE_BY_16: u32 = 0b0011;
@@ -79,6 +82,7 @@ pub fn init() -> Result<u64, OutOfMemory> {
     samples.sort_unstable();
     let hz = samples[2] as u64 * 1000 / CALIBRATION_MS;
 
+    write(LVT_LINT0, LVT_EXTERNAL);
     write(LVT_TIMER, LVT_PERIODIC | interrupts::TIMER as u32);
     let count = (hz / TICKS_PER_SECOND) as u32;
     TICK_COUNT.store(count, Ordering::Relaxed);

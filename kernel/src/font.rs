@@ -9,6 +9,8 @@ pub fn glyph(c: char) -> [u8; 8] {
         glyph
     };
     const ACUTE: [u8; 2] = [0x30, 0x18];
+    const GRAVE: [u8; 2] = [0x0C, 0x18];
+    const CIRCUMFLEX: [u8; 2] = [0x1C, 0x36];
     match c {
         ' '..='~' => ASCII[c as usize - ' ' as usize],
         'á' => accented('a', ACUTE),
@@ -28,8 +30,126 @@ pub fn glyph(c: char) -> [u8; 8] {
         // Los signos de apertura son los de cierre cabeza abajo.
         '¡' => flipped('!'),
         '¿' => flipped('?'),
+        '\u{2500}'..='\u{257F}' => lines(c),
+        '\u{2800}'..='\u{28FF}' => dots(c as u32 as u8),
+        '█' => [0xFF; 8],
+        '▀' => [0xFF, 0xFF, 0xFF, 0xFF, 0, 0, 0, 0],
+        '▁'..='▇' => {
+            let height = c as usize - '▁' as usize + 1;
+            core::array::from_fn(|row| if row + height >= 8 { 0xFF } else { 0 })
+        }
+        '▌' => [0x0F; 8],
+        '▐' => [0xF0; 8],
+        '░' => [0x11, 0, 0x44, 0, 0x11, 0, 0x44, 0],
+        '▒' => [0x55, 0xAA, 0x55, 0xAA, 0x55, 0xAA, 0x55, 0xAA],
+        '▓' => [0xEE, 0xFF, 0xBB, 0xFF, 0xEE, 0xFF, 0xBB, 0xFF],
+        '■' => [0, 0x7E, 0x7E, 0x7E, 0x7E, 0x7E, 0x7E, 0],
+        '←' => [0, 0x08, 0x0C, 0x7E, 0x0C, 0x08, 0, 0],
+        '→' => [0, 0x10, 0x30, 0x7E, 0x30, 0x10, 0, 0],
+        '↑' => [0x08, 0x1C, 0x3E, 0x08, 0x08, 0x08, 0x08, 0],
+        '↓' => [0x08, 0x08, 0x08, 0x08, 0x3E, 0x1C, 0x08, 0],
+        '•' | '●' => [0, 0, 0x3C, 0x3C, 0x3C, 0x3C, 0, 0],
+        '·' => [0, 0, 0, 0x18, 0x18, 0, 0, 0],
+        '…' => [0, 0, 0, 0, 0, 0, 0x49, 0],
+        '–' | '—' => [0, 0, 0, 0x7F, 0, 0, 0, 0],
+        '‘' | '’' => glyph('\''),
+        '“' | '”' => glyph('"'),
+        '«' => [0, 0x6C, 0x36, 0x1B, 0x36, 0x6C, 0, 0],
+        '»' => [0, 0x1B, 0x36, 0x6C, 0x36, 0x1B, 0, 0],
+        'º' | '°' => [0x1C, 0x36, 0x36, 0x1C, 0, 0, 0, 0],
+        'ª' => [0x3C, 0x36, 0x36, 0x7C, 0, 0, 0, 0],
+        '€' => [0x38, 0x0C, 0x3E, 0x0C, 0x3E, 0x0C, 0x38, 0],
+        '¬' => [0, 0, 0x7E, 0x60, 0x60, 0, 0, 0],
+        '✓' => [0, 0x40, 0x60, 0x33, 0x1E, 0x0C, 0, 0],
+        'ç' => with_bottom('c', 0x0C),
+        'Ç' => with_bottom('C', 0x0C),
+        'à' => accented('a', GRAVE),
+        'è' => accented('e', GRAVE),
+        'ì' => accented('i', GRAVE),
+        'ò' => accented('o', GRAVE),
+        'ù' => accented('u', GRAVE),
+        'â' => accented('a', CIRCUMFLEX),
+        'ê' => accented('e', CIRCUMFLEX),
+        'î' => accented('i', CIRCUMFLEX),
+        'ô' => accented('o', CIRCUMFLEX),
+        'û' => accented('u', CIRCUMFLEX),
+        'ä' => accented('a', [0x33, 0x00]),
+        'ë' => accented('e', [0x33, 0x00]),
+        'ï' => accented('i', [0x33, 0x00]),
+        'ö' => accented('o', [0x33, 0x00]),
+        'ã' => accented('a', [0x6E, 0x3B]),
+        'õ' => accented('o', [0x6E, 0x3B]),
         _ => [0x7F, 0x41, 0x41, 0x41, 0x41, 0x41, 0x7F, 0x00],
     }
+}
+
+/// Una letra con un trazo en la fila de abajo, que está libre.
+fn with_bottom(c: char, row: u8) -> [u8; 8] {
+    let mut glyph = glyph(c);
+    glyph[7] = row;
+    glyph
+}
+
+/// Líneas y esquinas para dibujar recuadros. Las dobles, las gruesas y las curvas
+/// se dibujan como las normales.
+fn lines(c: char) -> [u8; 8] {
+    const UP: u8 = 1;
+    const DOWN: u8 = 2;
+    const LEFT: u8 = 4;
+    const RIGHT: u8 = 8;
+    let arms = match c {
+        '─' | '━' | '═' | '┄' | '┅' | '┈' | '┉' | '╌' | '╍' | '╼' | '╾' => {
+            LEFT | RIGHT
+        }
+        '│' | '┃' | '║' | '┆' | '┇' | '┊' | '┋' | '╎' | '╏' | '╽' | '╿' => {
+            UP | DOWN
+        }
+        '┌'..='┏' | '╒'..='╔' | '╭' => DOWN | RIGHT,
+        '┐'..='┓' | '╕'..='╗' | '╮' => DOWN | LEFT,
+        '└'..='┗' | '╘'..='╚' | '╰' => UP | RIGHT,
+        '┘'..='┛' | '╛'..='╝' | '╯' => UP | LEFT,
+        '├'..='┣' | '╞'..='╠' => UP | DOWN | RIGHT,
+        '┤'..='┫' | '╡'..='╣' => UP | DOWN | LEFT,
+        '┬'..='┳' | '╤'..='╦' => DOWN | LEFT | RIGHT,
+        '┴'..='┻' | '╧'..='╩' => UP | LEFT | RIGHT,
+        '╴' | '╸' => LEFT,
+        '╵' | '╹' => UP,
+        '╶' | '╺' => RIGHT,
+        '╷' | '╻' => DOWN,
+        '╱' => return [0x80, 0x40, 0x20, 0x10, 0x08, 0x04, 0x02, 0x01],
+        '╲' => return [0x01, 0x02, 0x04, 0x08, 0x10, 0x20, 0x40, 0x80],
+        _ => UP | DOWN | LEFT | RIGHT,
+    };
+    let has = |arm: u8| arms & arm != 0;
+    core::array::from_fn(|row| {
+        let vertical = has(UP) && row <= 3 || has(DOWN) && row >= 3;
+        let middle = row == 3;
+        (if vertical { 0x08 } else { 0 })
+            | (if middle && has(LEFT) { 0x0F } else { 0 })
+            | (if middle && has(RIGHT) { 0xF8 } else { 0 })
+    })
+}
+
+/// Los puntos del alfabeto braille, que algunos programas usan para dibujar.
+fn dots(pattern: u8) -> [u8; 8] {
+    // Columna y fila del punto de cada bit.
+    const PLACES: [(u8, usize); 8] = [
+        (0, 0),
+        (0, 1),
+        (0, 2),
+        (1, 0),
+        (1, 1),
+        (1, 2),
+        (0, 3),
+        (1, 3),
+    ];
+    let mut glyph = [0; 8];
+    for (bit, (column, row)) in PLACES.into_iter().enumerate() {
+        if pattern >> bit & 1 != 0 {
+            glyph[row * 2] |= 0x06 << (column * 4);
+        }
+    }
+    glyph
 }
 
 /// Gira el carácter 180 grados.

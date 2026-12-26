@@ -7,10 +7,13 @@ use crate::pe::Image;
 use crate::scheduler::{self, UserEntry};
 use crate::sync::{Mutex, SpinLock};
 use crate::wait::Mutant;
+use alloc::collections::VecDeque;
 use alloc::string::String;
-use alloc::sync::Arc;
+use alloc::sync::{Arc, Weak};
 use alloc::vec::Vec;
-use comun::nt::{Peb, ProcessParameters, STILL_ACTIVE, Status, Teb, UnicodeString, memory};
+use comun::nt::{
+    NewProcess, Peb, ProcessParameters, STILL_ACTIVE, Status, Teb, UnicodeString, memory,
+};
 use core::mem::size_of;
 use core::sync::atomic::{AtomicBool, AtomicU32, AtomicU64, Ordering};
 
@@ -24,6 +27,13 @@ pub struct Process {
     pub peb: u64,
     /// Funciones de `ntdll` a las que entra el núcleo. Cero si no está cargada.
     pub entry_points: EntryPoints,
+    /// Procesos a los que se avisa a la vez de un Ctrl+Interrumpir.
+    group: u64,
+    /// Función que atiende los avisos de la consola, o cero.
+    control_handler: AtomicU64,
+    ignores_control_c: AtomicBool,
+    on_console: AtomicBool,
+    parent: u64,
     finished: AtomicBool,
     exit_status: AtomicU32,
     /// Hilos que aún no han terminado.
@@ -39,6 +49,13 @@ pub struct EntryPoints {
     pub exception: u64,
 }
 
+/// Una llamada que un hilo atiende cuando espera y lo permite (`APC`).
+#[derive(Clone, Copy)]
+pub struct Apc {
+    pub routine: u64,
+    pub arguments: [u64; 3],
+}
+
 pub struct UserThread {
     pub id: u64,
     pub process: Arc<Process>,
@@ -47,6 +64,8 @@ pub struct UserThread {
     regions: [Option<u64>; 2],
     /// Exclusiones mutuas que tiene tomadas.
     pub mutants: SpinLock<Vec<Arc<Mutant>>>,
+    apcs: SpinLock<VecDeque<Apc>>,
+    apc_count: AtomicU32,
     suspended: AtomicBool,
     doomed: AtomicBool,
     exited: AtomicBool,
@@ -61,14 +80,20 @@ fn next_id() -> u64 {
 
 impl Process {
     pub fn new(name: &str, space: AddressSpace) -> Self {
+        let id = next_id();
         Self {
-            id: next_id(),
+            id,
             name: name.into(),
             root: space.root(),
             space: Mutex::new(space),
-            handles: Mutex::new(HandleTable::with_console()),
+            handles: Mutex::new(HandleTable::with_console(true)),
             peb: 0,
             entry_points: EntryPoints::default(),
+            group: id,
+            control_handler: AtomicU64::new(0),
+            ignores_control_c: AtomicBool::new(false),
+            on_console: AtomicBool::new(true),
+            parent: 0,
             finished: AtomicBool::new(false),
             exit_status: AtomicU32::new(STILL_ACTIVE.0),
             live: AtomicU32::new(0),
@@ -91,6 +116,8 @@ impl Process {
             teb,
             regions,
             mutants: SpinLock::new(Vec::new()),
+            apcs: SpinLock::new(VecDeque::new()),
+            apc_count: AtomicU32::new(0),
             suspended: AtomicBool::new(suspended),
             doomed: AtomicBool::new(false),
             exited: AtomicBool::new(false),
@@ -170,6 +197,22 @@ impl Process {
         self.finished.load(Ordering::Relaxed)
     }
 
+    pub fn parent(&self) -> u64 {
+        self.parent
+    }
+
+    pub fn set_control_handler(&self, address: u64) {
+        self.control_handler.store(address, Ordering::Relaxed);
+    }
+
+    pub fn ignore_control_c(&self, ignore: bool) {
+        self.ignores_control_c.store(ignore, Ordering::Relaxed);
+    }
+
+    pub fn attach_console(&self, attach: bool) -> bool {
+        self.on_console.swap(attach, Ordering::Relaxed)
+    }
+
     /// ¿Han terminado ya todos sus hilos?
     pub fn has_ended(&self) -> bool {
         self.ended.load(Ordering::Relaxed)
@@ -198,6 +241,31 @@ impl UserThread {
         }
     }
 
+    /// Deja una llamada para cuando el hilo pueda atenderla.
+    pub fn queue_apc(&self, apc: Apc) {
+        {
+            let mut apcs = self.apcs.lock();
+            apcs.push_back(apc);
+            self.apc_count.store(apcs.len() as u32, Ordering::Relaxed);
+        }
+        scheduler::wake(self.apc_key());
+    }
+
+    pub fn take_apc(&self) -> Option<Apc> {
+        let mut apcs = self.apcs.lock();
+        let apc = apcs.pop_front();
+        self.apc_count.store(apcs.len() as u32, Ordering::Relaxed);
+        apc
+    }
+
+    pub fn has_apc(&self) -> bool {
+        self.apc_count.load(Ordering::Relaxed) > 0
+    }
+
+    pub fn apc_key(&self) -> usize {
+        &raw const self.apc_count as usize
+    }
+
     pub fn has_exited(&self) -> bool {
         self.exited.load(Ordering::Relaxed)
     }
@@ -220,6 +288,48 @@ impl UserThread {
     pub fn exit_status(&self) -> Status {
         Status(self.exit_status.load(Ordering::Relaxed))
     }
+}
+
+/// Todos los procesos, del más antiguo al más nuevo.
+static ALL: Mutex<Vec<Weak<Process>>> = Mutex::new(Vec::new());
+
+/// Procesos en marcha.
+pub fn all() -> Vec<Arc<Process>> {
+    let mut all = ALL.lock();
+    all.retain(|process| process.strong_count() > 0);
+    let running = all.iter().filter_map(Weak::upgrade);
+    running.filter(|process| !process.is_finished()).collect()
+}
+
+/// Procesos unidos a la consola.
+pub fn on_console() -> Vec<Arc<Process>> {
+    let mut found = all();
+    found.retain(|process| process.on_console.load(Ordering::Relaxed));
+    found
+}
+
+/// Avisa a los procesos de la consola, o solo a un grupo, de un Ctrl+C. Quien no
+/// lo atiende, termina.
+pub fn send_control(event: u32, group: u64) -> bool {
+    const STACK: u64 = 64 << 10;
+    let mut processes = on_console();
+    processes.retain(|process| group == 0 || process.group == group);
+    for process in processes.iter().rev() {
+        let ignores = process.ignores_control_c.load(Ordering::Relaxed);
+        if ignores && event == comun::nt::console::CONTROL_C {
+            continue;
+        }
+        let handled = match process.control_handler.load(Ordering::Relaxed) {
+            0 => false,
+            handler => process
+                .create_thread(handler, event as u64, STACK, false)
+                .is_ok(),
+        };
+        if !handled {
+            process.finish(Status::CONTROL_C_EXIT);
+        }
+    }
+    !processes.is_empty()
 }
 
 /// Termina el hilo de usuario actual.
@@ -325,10 +435,13 @@ pub struct Creation<'a> {
     pub handles: HandleTable,
     pub standard: [u64; 3],
     pub suspended: bool,
+    pub parent: Option<&'a Process>,
+    /// Los de `NewProcess::flags`.
+    pub flags: u64,
 }
 
 /// Ejecuta un `.exe` en la consola y espera a que termine.
-pub fn run(path: &str, arguments: &str) -> Result<Status, Status> {
+pub fn run(path: &str, arguments: &str, interactive: bool) -> Result<Status, Status> {
     let command_line = if arguments.is_empty() {
         alloc::format!("\"{path}\"")
     } else {
@@ -341,9 +454,11 @@ pub fn run(path: &str, arguments: &str) -> Result<Status, Status> {
         command_line: &command_line,
         directory: r"C:\",
         environment: &environment,
-        handles: HandleTable::with_console(),
+        handles: HandleTable::with_console(interactive),
         standard: crate::object::STANDARD,
         suspended: false,
+        parent: None,
+        flags: 0,
     })?;
     Ok(wait(&process))
 }
@@ -433,7 +548,25 @@ pub fn create(new: Creation) -> Result<(Arc<Process>, Arc<UserThread>), Status> 
         thread: library.base + thread_start,
         exception: library.base + exception,
     };
+    const GRAPHICAL: u32 = 2;
+    let no_console = subsystem == GRAPHICAL || new.flags & NewProcess::NO_CONSOLE != 0;
+    process.on_console = AtomicBool::new(!no_console);
+    let new_group = new.flags & NewProcess::NEW_GROUP != 0;
+    if let Some(parent) = new.parent {
+        process.parent = parent.id;
+        if !new_group {
+            process.group = parent.group;
+        }
+        let ignores = new_group || parent.ignores_control_c.load(Ordering::Relaxed);
+        process.ignores_control_c = AtomicBool::new(ignores);
+    }
     let process = Arc::new(process);
+    {
+        // Una referencia débil conserva la memoria de un proceso ya terminado.
+        let mut all = ALL.lock();
+        all.retain(|process| process.strong_count() > 0);
+        all.push(Arc::downgrade(&process));
+    }
     let id = next_id();
     let teb = create_teb(
         &mut process.space.lock(),

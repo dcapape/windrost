@@ -1,11 +1,10 @@
 //! Copiar, mover y describir archivos, y datos del disco.
 
-use crate::file::{
-    CloseHandle, CreateFileW, Overlapped, ReadFile, Request, open, open_existing, query, set,
-};
+use crate::file::{CloseHandle, CreateFileW, Request, open, open_existing, query, set};
 use crate::native::*;
+use crate::overlapped::{Overlapped, ReadFile};
 use crate::text::{copy_text, pointer, to_wide, wide};
-use crate::{Bool, FALSE, INVALID_HANDLE, TRUE, check, error, fail, finish};
+use crate::{Bool, FALSE, INVALID_HANDLE, TRUE, error, fail, finish};
 use alloc::string::String;
 use alloc::vec::Vec;
 use comun::nt::{
@@ -618,18 +617,6 @@ pub extern "system" fn UnlockFile(_: u64, _: u32, _: u32, _: u32, _: u32) -> Boo
 #[unsafe(no_mangle)]
 pub extern "system" fn UnlockFileEx(_: u64, _: u32, _: u32, _: u32, _: u64) -> Bool {
     TRUE
-}
-
-/// Toda operación acaba antes de volver, así que el resultado ya está.
-#[unsafe(no_mangle)]
-pub unsafe extern "system" fn GetOverlappedResult(
-    _handle: u64,
-    overlapped: *const u64,
-    transferred: *mut u32,
-    _wait: Bool,
-) -> Bool {
-    unsafe { *transferred = *overlapped.add(1) as u32 };
-    check(Status::SUCCESS)
 }
 
 #[unsafe(no_mangle)]

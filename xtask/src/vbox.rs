@@ -65,6 +65,51 @@ pub fn create_disk(path: &Path, megabytes: u32) -> Result {
     .map(drop)
 }
 
+/// Códigos de una tecla al pulsarla y al soltarla.
+fn scancodes(key: &str) -> Option<Vec<u8>> {
+    const SHIFT: u8 = 0x2A;
+    const CONTROL: u8 = 0x1D;
+    let press = |code: u8| vec![code, code | 0x80];
+    let extended = |code: u8| vec![0xE0, code, 0xE0, code | 0x80];
+    let with = |modifier: u8, code: u8| vec![modifier, code, code | 0x80, modifier | 0x80];
+    let alt_gr = |code: u8| vec![0xE0, 0x38, code, code | 0x80, 0xE0, 0xB8];
+    let letter = |c: char| {
+        const ROWS: [(&str, u8); 3] = [
+            ("qwertyuiop", 0x10),
+            ("asdfghjklñ", 0x1E),
+            ("zxcvbnm", 0x2C),
+        ];
+        let place =
+            |(row, first): (&str, u8)| Some(first + row.chars().position(|k| k == c)? as u8);
+        ROWS.into_iter().find_map(place)
+    };
+    Some(match key {
+        "<intro>" => press(0x1C),
+        "<atrás>" => press(0x0E),
+        "<f1>" => press(0x3B),
+        "<arriba>" => extended(0x48),
+        "<izquierda>" => extended(0x4B),
+        "<inicio>" => extended(0x47),
+        "<fin>" => extended(0x4F),
+        "<supr>" => extended(0x53),
+        "<ctrl+c>" => with(CONTROL, 0x2E),
+        " " => press(0x39),
+        "." => press(0x34),
+        "´" => press(0x28),
+        "è" => [press(0x1A), press(0x12)].concat(),
+        "!" => with(SHIFT, 0x02),
+        "@" => alt_gr(0x03),
+        "€" => alt_gr(0x12),
+        _ => {
+            let c = key.chars().next()?;
+            match c.is_uppercase() {
+                true => with(SHIFT, letter(c.to_lowercase().next()?)?),
+                false => press(letter(c)?),
+            }
+        }
+    })
+}
+
 impl Vm<'_> {
     pub fn exists(&self) -> Result<bool> {
         let quoted = format!("\"{}\" ", self.name);
@@ -200,6 +245,25 @@ impl Vm<'_> {
 
     pub fn power_off(&self) -> Result {
         manage(&["controlvm", self.name, "poweroff"]).map(drop)
+    }
+
+    /// Teclea un texto con la distribución española. Las teclas sin carácter van
+    /// entre ángulos.
+    pub fn type_keys(&self, text: &str) -> Result {
+        let mut rest = text;
+        while let Some(c) = rest.chars().next() {
+            let key = match rest.split_once('>') {
+                Some((name, _)) if c == '<' => &rest[..name.len() + 1],
+                _ => &rest[..c.len_utf8()],
+            };
+            rest = &rest[key.len()..];
+            let codes = scancodes(key).ok_or_else(|| format!("no sé teclear {key}"))?;
+            let codes: Vec<String> = codes.iter().map(|code| format!("{code:02x}")).collect();
+            let mut args = vec!["controlvm", self.name, "keyboardputscancode"];
+            args.extend(codes.iter().map(String::as_str));
+            manage(&args)?;
+        }
+        Ok(())
     }
 
     pub fn screenshot(&self, png: &Path) -> Result {
