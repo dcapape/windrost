@@ -74,6 +74,8 @@ unsafe extern "system" {
         source_y: i32,
         rop: u32,
     ) -> i32;
+    pub fn GetPixel(context: u64, x: i32, y: i32) -> u32;
+    pub fn SetPixelV(context: u64, x: i32, y: i32, color: u32) -> i32;
     pub fn SetTextColor(context: u64, color: u32) -> u32;
     pub fn SetBkColor(context: u64, color: u32) -> u32;
     pub fn SetBkMode(context: u64, mode: i32) -> i32;
@@ -117,6 +119,8 @@ unsafe extern "system" {
     ) -> u64;
 }
 
+/// Lo que da `GetPixel` donde no se puede dibujar.
+pub const INVALID_COLOR: u32 = u32::MAX;
 pub const SRCCOPY: u32 = 0x00CC_0020;
 pub const PATCOPY: u32 = 0x00F0_0021;
 pub const PATINVERT: u32 = 0x005A_0049;

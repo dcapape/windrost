@@ -128,7 +128,8 @@ conserva entre arranques. Al principio está vacío, salvo las claves `Software`
 `Software\Classes`, que los programas dan por hechas.
 
 Se guarda en `C:\Windows\System32\config`, en `registro.0` o `registro.1`: es un diario, y
-si una escritura se corta a medias solo se pierde ese cambio. Para vaciarlo, borra esos
+si una escritura se corta a medias solo se pierde ese cambio. Si se va la corriente se puede
+perder el último segundo, salvo lo asegurado con `RegFlushKey`. Para vaciarlo, borra esos
 archivos sin ningún programa abierto. `usuario/kernel32/src/registry/store.rs` explica el
 formato.
 

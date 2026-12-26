@@ -114,8 +114,9 @@ const SHELL: &str = r"C:\Apps\brush\brush.exe";
 const STARTUP: &str = "arranque";
 /// Línea del núcleo que indica que los programas han terminado.
 const PROGRAMS_DONE: &str = "[ok] programas completados";
-/// Prueba en la que se corta la corriente mientras se escribe en el disco.
-const POWER_CUTS: &str = "cortes";
+/// Pruebas en las que se corta la corriente mientras se escribe: en el disco, donde además
+/// se simulan muchos más cortes, y en el registro.
+const POWER_CUTS: [&str; 2] = ["cortes", "cortes-registro"];
 /// Cuántas veces.
 const CUTS: u64 = 5;
 /// En lugar de una línea de órdenes: ejecuta `COMPARED`.
@@ -542,7 +543,7 @@ struct Scenario<'a> {
     expected: &'static [&'static str],
 }
 
-const SCENARIOS: [Scenario<'static>; 25] = [
+const SCENARIOS: [Scenario<'static>; 26] = [
     Scenario {
         name: "normal",
         firmware: Firmware::Bios,
@@ -948,9 +949,18 @@ const SCENARIOS: [Scenario<'static>; 25] = [
         expected: &["[ok] pruebas completadas"],
     },
     Scenario {
-        name: POWER_CUTS,
+        name: POWER_CUTS[0],
         firmware: Firmware::Bios,
         command_line: "prueba=corte",
+        disk: true,
+        network: false,
+        keys: &[],
+        expected: &["recuperada: ", "asegurada: "],
+    },
+    Scenario {
+        name: POWER_CUTS[1],
+        firmware: Firmware::Bios,
+        command_line: r"ejecutar=C:\Pruebas\registro.exe corte",
         disk: true,
         network: false,
         keys: &[],
@@ -1108,10 +1118,9 @@ fn cut_power(vm: &Vm, scenario: &Scenario) -> Result {
     let last = |what: &str| -> Result<Option<u64>> {
         let log = read(vm.serial_log)?;
         let log = String::from_utf8_lossy(&log);
-        let number = log
-            .rsplit_once(what)
-            .and_then(|(_, rest)| rest.split_once('.'));
-        Ok(number.and_then(|(number, _)| number.trim().parse().ok()))
+        // El corte puede haber dejado a medias la última línea: vale la anterior.
+        let mut numbers = log.rsplit(what).filter_map(|rest| rest.split_once('.'));
+        Ok(numbers.find_map(|(number, _)| number.trim().parse().ok()))
     };
     for cut in 0..CUTS {
         thread::sleep(Duration::from_millis(cut * 397 % 1500));
@@ -1132,7 +1141,7 @@ fn cut_power(vm: &Vm, scenario: &Scenario) -> Result {
 }
 
 fn test_scenario(scenario: &Scenario, build: &Build, folder: &Path) -> Result {
-    if scenario.name == POWER_CUTS {
+    if scenario.name == POWER_CUTS[0] {
         // Primero en este Windows, con muchos más cortes y también dentro del disco.
         let output = Command::new(env!("CARGO"))
             .current_dir(root())
@@ -1168,7 +1177,7 @@ fn test_scenario(scenario: &Scenario, build: &Build, folder: &Path) -> Result {
         None,
         |vm| {
             wait_output(vm, scenario)?;
-            if scenario.name == POWER_CUTS {
+            if POWER_CUTS.contains(&scenario.name) {
                 return cut_power(vm, scenario);
             }
             if SHUTDOWN.contains(&scenario.name) {

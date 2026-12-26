@@ -3,7 +3,8 @@
 //! poder borrarla aunque falle.
 //!
 //! Con `reinicio`, solo en mi-os, comprueba en tres arranques que el registro se conserva
-//! y que una escritura cortada no lo estropea.
+//! y que una escritura cortada no lo estropea. Con `corte`, también solo en mi-os, escribe
+//! sin parar hasta que `cargo xtask test` corta la corriente.
 
 use std::collections::HashSet;
 use std::process::{Command, ExitCode};
@@ -1182,6 +1183,54 @@ fn after_cut() -> u32 {
     set(root, "tras el corte", SZ, &stored("se puede seguir"))
 }
 
+/// Lo que contiene la versión `number` del valor de `power_cuts`.
+fn version(number: u64) -> Vec<u8> {
+    let mut data = number.to_le_bytes().to_vec();
+    data.extend((0..3000 + number * 7 % 1000).map(|at| (at * 31 + number) as u8));
+    data
+}
+
+/// Un valor de cualquier tamaño. `None` si no existe.
+fn whole_value(key: u64, name: &str) -> Option<Vec<u8>> {
+    let (code, _, mut size, _) = query(key, name, None);
+    if code != 0 {
+        return None;
+    }
+    let (name, mut data) = (wide(name), vec![0; size as usize]);
+    // SAFETY: los punteros son válidos durante la llamada, y el tamaño es el del búfer.
+    let code = unsafe {
+        let (name, data, nothing) = (name.as_ptr(), data.as_mut_ptr(), null_mut());
+        RegQueryValueExW(key, name, nothing, null_mut(), data, &mut size)
+    };
+    assert_eq!(code, 0);
+    Some(data)
+}
+
+/// Cambia un valor sin parar, y el archivo del registro cada pocas veces. Al volver a
+/// encender, el valor tiene que estar entero y no ser anterior al último asegurado.
+fn power_cuts() -> ! {
+    let (code, root, _) = create(CURRENT_USER, ROOT, 0, ALL_ACCESS);
+    assert_eq!(code, 0);
+    let mut number = match whole_value(root, "valor") {
+        Some(data) => {
+            let number = u64::from_le_bytes(data[..8].try_into().unwrap());
+            assert!(data == version(number), "versión {number} a medias");
+            number
+        }
+        None => 0,
+    };
+    println!("recuperada: {number}.");
+    loop {
+        number += 1;
+        assert_eq!(set(root, "valor", BINARY, &version(number)), 0);
+        if number.is_multiple_of(5) {
+            // SAFETY: no recibe punteros.
+            assert_eq!(unsafe { RegFlushKey(root) }, 0);
+            println!("asegurada: {number}.");
+        }
+    }
+}
+
 fn main() -> ExitCode {
     let arguments: Vec<String> = env::args().skip(1).collect();
     let arguments: Vec<&str> = arguments.iter().map(String::as_str).collect();
@@ -1196,6 +1245,7 @@ fn main() -> ExitCode {
             reboot_test().expect("no se puede usar el disco");
             0
         }
+        ["corte"] if is_mios() => power_cuts(),
         ["tras el corte"] if is_mios() => after_cut(),
         ["leer" | "escribir"] => child(arguments[0]),
         ["muchos", number] => child(number),

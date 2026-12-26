@@ -17,15 +17,21 @@
 //! más viejo, no cuadran, y ahí se da por terminado el diario. Por eso una escritura
 //! cortada solo pierde lo que se estaba escribiendo.
 //!
+//! El núcleo asegura en el disco lo escrito cada segundo, y en orden: las carpetas y los
+//! tamaños nunca llegan antes que el contenido. Un corte de corriente puede perder ese
+//! último segundo, salvo lo que se asegure con `RegFlushKey`.
+//!
 //! Cuando el diario crece demasiado se empieza otro, con una copia al día, en
-//! `registro.1`, y al siguiente se vuelve a `registro.0`. El viejo no se borra hasta que
-//! el nuevo está entero en el disco. Si quedan los dos, vale el que esté bien y tenga la
+//! `registro.1`, y al siguiente se vuelve a `registro.0`. El viejo se borra después de
+//! escribir entero el nuevo, así que siempre hay uno que vale. Si quedan los dos, vale el que esté bien y tenga la
 //! generación más alta.
 //!
 //! Sin archivos, el registro está vacío; el primero lo crea la primera escritura.
 
 use super::tree::{Change, Tree, decode};
-use crate::file::{CreateDirectoryW, DeleteFileW, Handle, Request, open, query, set};
+use crate::file::{
+    CreateDirectoryW, DeleteFileW, FlushFileBuffers, Handle, Request, open, query, set,
+};
 use crate::native::RtlNtStatusToDosError;
 use crate::overlapped::{Overlapped, ReadFile, WriteFile};
 use crate::sync::{
@@ -392,8 +398,6 @@ impl Store {
             let size = end.next_multiple_of(STEP) as i64;
             set(handle.0, file::END_OF_FILE_INFORMATION, size).map_err(to_error)?;
         }
-        // El núcleo lo lleva al disco antes de que vuelva la llamada o, como mucho, al
-        // cerrar el archivo.
         write(&handle, self.position.end, &block)?;
         (self.position.end, self.position.sum) = (end, check);
         Ok(())
@@ -417,8 +421,8 @@ impl Store {
         }
         let handle = open_to_write(index, file::OVERWRITE_IF)?;
         write(&handle, 0, &data)?;
-        // Al cerrarlo queda entero en el disco.
         drop(handle);
+        // El núcleo no asegura este borrado antes que lo que se acaba de escribir.
         delete(1 - index);
         self.position = Position {
             file: index,
@@ -428,6 +432,15 @@ impl Store {
             base: end,
         };
         Ok(())
+    }
+
+    /// Espera a que todo lo escrito esté en el disco.
+    pub fn flush(&self) -> Result {
+        if self.position.generation == 0 {
+            return Ok(());
+        }
+        let handle = open_to_write(self.position.file, file::OPEN)?;
+        last_error(FlushFileBuffers(handle.0), ())
     }
 
     /// Suceso que se activa con el siguiente cambio, sea de lo que sea.

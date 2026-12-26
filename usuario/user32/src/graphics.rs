@@ -211,14 +211,55 @@ pub fn push_button(context: u64, area: &Rect, pressed: bool, highlighted: bool) 
     frame(context, area, border);
 }
 
+/// Botón redondo, con los bordes suavizados sobre lo que haya debajo.
+fn round_mark(context: u64, area: &Rect, checked: bool) {
+    const BACK: u32 = 0xFF_FFFF;
+    const INK: u32 = 0x33_3333;
+    /// En cada píxel se miran 4 × 4 puntos. Las distancias van en octavos de píxel, así
+    /// que cada punto cae en un número impar.
+    const POINTS: i32 = 4;
+    const PIXEL: i32 = 2 * POINTS;
+    let size = area.width().min(area.height());
+    let radius = size * PIXEL / 2;
+    let line = radius - PIXEL;
+    let dot = (radius - 7 * PIXEL / 2).max(0);
+    let left = area.left + (area.width() - size) / 2;
+    let top = area.top + (area.height() - size) / 2;
+    for (x, y) in (0..size).flat_map(|y| (0..size).map(move |x| (x, y))) {
+        let under = unsafe { GetPixel(context, left + x, top + y) };
+        if under == INVALID_COLOR {
+            // Fuera de lo que se puede dibujar.
+            continue;
+        }
+        let mut total = [0; 3];
+        for (i, j) in (0..POINTS).flat_map(|j| (0..POINTS).map(move |i| (i, j))) {
+            let across = x * PIXEL + 2 * i + 1 - radius;
+            let down = y * PIXEL + 2 * j + 1 - radius;
+            let far = across * across + down * down;
+            let color = if far > radius * radius {
+                under
+            } else if far > line * line || checked && far < dot * dot {
+                INK
+            } else {
+                BACK
+            };
+            for (at, part) in total.iter_mut().enumerate() {
+                *part += color >> (8 * at) & 0xFF;
+            }
+        }
+        let [red, green, blue] = total.map(|part| part / (POINTS * POINTS) as u32);
+        unsafe { SetPixelV(context, left + x, top + y, blue << 16 | green << 8 | red) };
+    }
+}
+
 /// Casilla o botón redondo.
 pub fn mark(context: u64, area: &Rect, round: bool, checked: bool) {
+    if round {
+        return round_mark(context, area, checked);
+    }
     fill(context, area, 0xFF_FFFF);
     frame(context, area, 0x33_3333);
-    if checked && round {
-        let inner = Rect::new(area.left + 4, area.top + 4, area.right - 4, area.bottom - 4);
-        fill(context, &inner, 0x33_3333);
-    } else if checked {
+    if checked {
         let size = area.width().min(area.height());
         for at in 0..size - 4 {
             // Baja un tercio y luego sube.

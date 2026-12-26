@@ -443,10 +443,14 @@ pub extern "system" fn RegCloseKey(key: u64) -> u32 {
     }
 }
 
-/// Lo escrito ya está en el disco cuando vuelve cada función.
+/// Los demás procesos ven lo escrito en el acto, pero el núcleo tarda hasta un segundo en
+/// asegurarlo en el disco. Esto no vuelve hasta que lo está.
 #[unsafe(no_mangle)]
 pub extern "system" fn RegFlushKey(key: u64) -> u32 {
-    finish(with(|store| places(&store.tree, key, 0).map(drop)))
+    finish(with(|store| {
+        places(&store.tree, key, 0)?;
+        store.flush()
+    }))
 }
 
 // --- Leer valores ---
