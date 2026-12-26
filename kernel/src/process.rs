@@ -101,6 +101,13 @@ impl Process {
         }
     }
 
+    /// Pone en marcha los hilos que se crearon parados.
+    pub fn resume(&self) {
+        scheduler::interrupt_if(self, |thread| {
+            thread.suspended.swap(false, Ordering::Relaxed)
+        });
+    }
+
     /// Añade un hilo, que podrá correr desde ese momento salvo que se pida parado.
     pub fn start(
         self: &Arc<Self>,

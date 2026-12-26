@@ -1,0 +1,75 @@
+//! `secur32.dll` de mi-os. Da acceso a los protocolos de seguridad de Windows, como
+//! el TLS de `schannel`, y aquí no hay ninguno: los programas pueden cargarla, y al
+//! pedir uno reciben el error de que no está. Los que traen su propio TLS no la usan.
+
+#![no_std]
+#![allow(non_snake_case)]
+
+use core::ptr;
+
+comun::runtime!();
+
+const SEC_E_SECPKG_NOT_FOUND: u32 = 0x8009_0305;
+
+#[unsafe(no_mangle)]
+pub extern "system" fn inicio_secur32(_module: u64, _reason: u32, _reserved: u64) -> i32 {
+    1
+}
+
+/// Todas dan el mismo error: sin protocolos tampoco hay sesiones que cerrar.
+macro_rules! no_packages {
+    ($($name:ident)*) => { $(
+        #[unsafe(no_mangle)]
+        pub extern "system" fn $name() -> u32 {
+            SEC_E_SECPKG_NOT_FOUND
+        }
+    )* };
+}
+
+no_packages! {
+    AcceptSecurityContext AcquireCredentialsHandleA AcquireCredentialsHandleW
+    ApplyControlToken CompleteAuthToken DecryptMessage DeleteSecurityContext EncryptMessage
+    FreeContextBuffer FreeCredentialsHandle InitializeSecurityContextA
+    InitializeSecurityContextW QueryContextAttributesA QueryContextAttributesW
+    QuerySecurityPackageInfoA QuerySecurityPackageInfoW
+}
+
+/// La lista de protocolos, vacía.
+#[unsafe(no_mangle)]
+pub unsafe extern "system" fn EnumerateSecurityPackagesW(count: *mut u32, list: *mut u64) -> u32 {
+    // SAFETY: lo garantiza quien llama.
+    unsafe {
+        *count = 0;
+        *list = 0;
+    }
+    0
+}
+
+/// `SecurityFunctionTable`: la versión y punteros a las funciones de esta DLL.
+#[repr(C)]
+pub struct Functions {
+    version: u32,
+    list: Function,
+    others: [Function; 31],
+}
+
+type Function = *const ();
+
+// SAFETY: no cambia nunca.
+unsafe impl Sync for Functions {}
+
+static FUNCTIONS: Functions = Functions {
+    version: 1,
+    list: EnumerateSecurityPackagesW as *const (),
+    others: [AcquireCredentialsHandleW as *const (); 31],
+};
+
+#[unsafe(no_mangle)]
+pub extern "system" fn InitSecurityInterfaceW() -> *const Functions {
+    ptr::from_ref(&FUNCTIONS)
+}
+
+#[unsafe(no_mangle)]
+pub extern "system" fn InitSecurityInterfaceA() -> *const Functions {
+    ptr::from_ref(&FUNCTIONS)
+}

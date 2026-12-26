@@ -505,6 +505,8 @@ unsafe fn moving() {
         );
         let name = w("MI_VARIABLE");
         show!("quitarla", SetEnvironmentVariableW(name.ptr(), ptr::null()));
+        let again = SetEnvironmentVariableW(name.ptr(), ptr::null());
+        say!("quitarla otra vez: {again}, error {}", GetLastError());
         show!(
             "leerla",
             GetEnvironmentVariableW(name.ptr(), buffer.as_mut_ptr(), 300)

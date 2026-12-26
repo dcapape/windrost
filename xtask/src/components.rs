@@ -23,13 +23,27 @@ const LIMINE_FILES: [&str; 3] = [
     "limine-bios-cd.bin",
     "limine-uefi-cd.bin",
 ];
+/// Las fuentes, con los archivos que se usan de cada una y su licencia.
+const FONTS: [(&str, &[&str]); 2] = [
+    ("selawik", &["selawk.ttf", "selawkb.ttf", "LICENSE.txt"]),
+    (
+        "cousine",
+        &["Cousine-Regular.ttf", "Cousine-Bold.ttf", "OFL.txt"],
+    ),
+];
+/// Al lado de cada fuente, la versión que se bajó.
+const FONT_VERSION: &str = "version.txt";
+const SELAWIK: &str = "https://github.com/microsoft/Selawik";
+const GOOGLE_FONTS: &str = "https://github.com/google/fonts";
+/// Donde GitHub sirve los archivos sueltos de un repositorio.
+const RAW: &str = "https://raw.githubusercontent.com";
 
 pub const USAGE: &str = "\
 Uso: cargo xtask componentes [orden]
 
   (sin orden)   regenera COMPONENTES.md con todo lo que se usa
   comprobar     falla si COMPONENTES.md no está al día
-  preparar      baja la versión de Limine del inventario, si no está ya
+  preparar      baja Limine y las fuentes del inventario, si no están ya
   novedades     muestra qué componentes tienen una versión nueva
   actualizar [nombre [versión]]
                 cambia ese componente, pasa todas las pruebas y, si alguna falla,
@@ -83,7 +97,8 @@ fn section(name: &str) -> Result<Vec<Vec<String>>> {
         .collect())
 }
 
-fn tools() -> Result<Vec<Tool>> {
+/// Lo que no son bibliotecas de Rust: las secciones «Herramientas» y «Fuentes».
+fn tools(name: &str) -> Result<Vec<Tool>> {
     let tool = |fields: Vec<String>| match <[String; 5]>::try_from(fields) {
         Ok([name, version, origin, license, purpose]) => Ok(Tool {
             name,
@@ -94,7 +109,7 @@ fn tools() -> Result<Vec<Tool>> {
         }),
         Err(fields) => Err(format!("{INVENTORY}: línea incompleta: {fields:?}").into()),
     };
-    section("Herramientas")?.into_iter().map(tool).collect()
+    section(name)?.into_iter().map(tool).collect()
 }
 
 /// Principio de la línea que fija la versión de una biblioteca en `Cargo.toml`.
@@ -189,16 +204,21 @@ fn report() -> Result<String> {
          no lo edites a mano.\n\n\
          - `cargo xtask componentes novedades` dice qué tiene una versión nueva.\n\
          - `cargo xtask componentes actualizar <nombre>` la cambia y pasa las pruebas; si \
-         fallan, lo deja como estaba.\n\n\
-         ## Herramientas\n\n\
-         | Nombre | Versión | Licencia | Para qué |\n|---|---|---|---|\n",
+         fallan, lo deja como estaba.\n",
     );
-    for tool in tools()? {
-        writeln!(
+    for name in ["Herramientas", "Fuentes"] {
+        write!(
             report,
-            "| [{}]({}) | {} | {} | {} |",
-            tool.name, tool.origin, tool.version, tool.license, tool.purpose
+            "\n## {name}\n\n\
+             | Nombre | Versión | Licencia | Para qué |\n|---|---|---|---|\n"
         )?;
+        for tool in tools(name)? {
+            writeln!(
+                report,
+                "| [{}]({}) | {} | {} | {} |",
+                tool.name, tool.origin, tool.version, tool.license, tool.purpose
+            )?;
+        }
     }
 
     let direct = libraries()?;
@@ -206,7 +226,8 @@ fn report() -> Result<String> {
     write!(
         report,
         "\n## Bibliotecas elegidas\n\n\
-         Solo las usa `gestor.exe`. El núcleo y las DLL no dependen de ninguna.\n\n\
+         `fontdue` dibuja las letras: al compilar, las de la consola, y dentro de `gdi32.dll`, \
+         las de las ventanas. Las demás solo las usa `gestor.exe`.\n\n\
          | Nombre | Versión | Licencia | Para qué |\n|---|---|---|---|\n"
     )?;
     let find = |library: &Library| {
@@ -270,6 +291,15 @@ pub fn check() -> Result {
         )
         .into());
     }
+    for (name, _) in FONTS {
+        let version = tool(name)?.version;
+        if !font_is(&font_folder(name), name, &version) {
+            return Err(format!(
+                "third_party/{name} no es la {version}: ejecuta «cargo xtask componentes preparar»"
+            )
+            .into());
+        }
+    }
     let rust = output(Command::new("rustc").arg("--version"))?;
     let installed = rust.split(' ').nth(1).unwrap_or_default();
     let expected = tool("rust")?.version;
@@ -280,7 +310,9 @@ pub fn check() -> Result {
 }
 
 fn tool(name: &str) -> Result<Tool> {
-    let found = tools()?.into_iter().find(|tool| tool.name == name);
+    let mut all = tools("Herramientas")?;
+    all.extend(tools("Fuentes")?);
+    let found = all.into_iter().find(|tool| tool.name == name);
     Ok(found.ok_or_else(|| format!("{name} no está en {INVENTORY}"))?)
 }
 
@@ -291,6 +323,27 @@ fn limine_is(folder: &Path, version: &str) -> Result<bool> {
     Ok(data
         .windows(wanted.len())
         .any(|part| part == wanted.as_bytes()))
+}
+
+fn font_folder(name: &str) -> PathBuf {
+    root().join("third_party").join(name)
+}
+
+/// Una fuente está si tiene todos sus archivos y son de esa versión.
+fn font_is(folder: &Path, name: &str, version: &str) -> bool {
+    let files = FONTS.iter().find(|font| font.0 == name);
+    let installed = fs::read_to_string(folder.join(FONT_VERSION)).unwrap_or_default();
+    installed.trim() == version
+        && files.is_some_and(|font| font.1.iter().all(|file| folder.join(file).exists()))
+}
+
+/// Las fuentes en sí, sin las licencias: nombre y ruta. Van a `C:\\Windows\\Fonts`.
+pub fn font_files() -> Vec<(&'static str, PathBuf)> {
+    let files = |&(name, files): &(&'static str, &'static [&'static str])| {
+        let fonts = files.iter().filter(|file| file.ends_with(".ttf"));
+        fonts.map(move |&file| (file, font_folder(name).join(file)))
+    };
+    FONTS.iter().flat_map(files).collect()
 }
 
 // --- Versiones ---
@@ -380,8 +433,9 @@ fn newest(versions: &[String], current: &str, only_compatible: bool) -> Option<S
         .cloned()
 }
 
-fn latest_limine() -> Result<String> {
-    let page = format!("{LIMINE}/releases/latest");
+/// Etiqueta de la última versión publicada en un repositorio de GitHub.
+fn latest_release(repository: &str) -> Result<String> {
+    let page = format!("{repository}/releases/latest");
     let mut command = Command::new("curl");
     command.args([
         "-sSf",
@@ -395,17 +449,37 @@ fn latest_limine() -> Result<String> {
         &page,
     ]);
     let headers = output(&mut command)?;
-    let version = headers.split_once("/releases/tag/v").map(|(_, rest)| rest);
+    let version = headers.split_once("/releases/tag/").map(|(_, rest)| rest);
     let version = version.and_then(|rest| rest.split_whitespace().next());
     Ok(version
-        .ok_or("no se puede saber la última versión de Limine")?
+        .ok_or_else(|| format!("no se puede saber la última versión de {repository}"))?
         .into())
+}
+
+/// Última versión de una herramienta o una fuente. La de Cousine, que Google
+/// publica sin número, es el principio del último cambio de su carpeta.
+fn latest(name: &str) -> Result<String> {
+    match name {
+        "limine" => Ok(latest_release(LIMINE)?.trim_start_matches('v').into()),
+        "selawik" => latest_release(SELAWIK),
+        "cousine" => {
+            // Esta lista no gasta las consultas por hora de la API de GitHub.
+            let changes = fetch(&format!("{GOOGLE_FONTS}/commits/main/ofl/cousine.atom"))?;
+            let change = changes.split_once("Commit/").map(|(_, rest)| rest);
+            let change = change.and_then(|rest| rest.get(..12));
+            Ok(change
+                .ok_or("GitHub no dice el último cambio de Cousine")?
+                .into())
+        }
+        _ => Err(format!("no se sabe buscar versiones de {name}").into()),
+    }
 }
 
 fn news() -> Result {
     let libraries = libraries()?;
-    let (limine, rust, found) = thread::scope(|s| {
-        let limine = s.spawn(|| latest_limine().map_err(|e| e.to_string()));
+    let (limine, fonts, rust, found) = thread::scope(|s| {
+        let limine = s.spawn(|| latest("limine").map_err(|e| e.to_string()));
+        let fonts = FONTS.map(|(name, _)| s.spawn(move || latest(name).map_err(|e| e.to_string())));
         let rust = s.spawn(|| {
             let mut command = Command::new("rustup");
             command.arg("check");
@@ -418,7 +492,8 @@ fn news() -> Result {
             .map(|library| s.spawn(|| published(&library.name).map_err(|e| e.to_string())))
             .collect();
         let found: Vec<_> = queries.into_iter().map(|q| q.join().unwrap()).collect();
-        (limine.join().unwrap(), rust.join().unwrap(), found)
+        let fonts = fonts.map(|query| query.join().unwrap());
+        (limine.join().unwrap(), fonts, rust.join().unwrap(), found)
     });
 
     let current = tool("limine")?.version;
@@ -433,6 +508,14 @@ fn news() -> Result {
         }
         Ok(_) => println!("limine: {current}, al día"),
         Err(error) => println!("limine: {error}"),
+    }
+    for ((name, _), last) in FONTS.iter().zip(fonts) {
+        let current = tool(name)?.version;
+        match last {
+            Ok(last) if last != current => println!("{name}: {current} -> {last}"),
+            Ok(_) => println!("{name}: {current}, al día"),
+            Err(error) => println!("{name}: {error}"),
+        }
     }
     let used = tool("rust")?.version;
     let rust = rust.unwrap_or_else(|error| error);
@@ -493,7 +576,12 @@ impl Backup {
     fn new() -> Result<Self> {
         let names = ["Cargo.toml", "Cargo.lock", INVENTORY, REPORT];
         let limine = LIMINE_FILES.map(|name| format!("third_party/limine/{name}"));
-        let names = names.map(str::to_owned).into_iter().chain(limine);
+        let fonts = FONTS.iter().flat_map(|(name, files)| {
+            let files = files.iter().chain([&FONT_VERSION]);
+            files.map(move |file| format!("third_party/{name}/{file}"))
+        });
+        let names = names.map(str::to_owned).into_iter();
+        let names = names.chain(limine).chain(fonts);
         let save = |name: String| {
             let path = root().join(name);
             Ok((path.clone(), read(&path)?))
@@ -539,12 +627,12 @@ fn cargo_update(args: &[&str]) -> Result {
 }
 
 fn update(name: &str, version: Option<&str>) -> Result {
-    if name == "limine" {
+    if name == "limine" || FONTS.iter().any(|font| font.0 == name) {
         let version = match version {
             Some(version) => version.to_owned(),
-            None => latest_limine()?,
+            None => latest(name)?,
         };
-        return update_limine(&version);
+        return update_download(name, &version);
     }
     if name == "rust" {
         let text = "Rust es del equipo entero: actualízalo con «rustup update stable», pasa \
@@ -593,76 +681,114 @@ fn update_compatible() -> Result {
     })
 }
 
-/// Pone en `third_party` la versión de Limine del inventario, si no está ya.
+/// Pone en `third_party` las versiones del inventario de Limine y de las fuentes,
+/// si no están ya.
 fn prepare() -> Result {
-    let version = tool("limine")?.version;
-    let folder = root().join("third_party/limine");
-    if folder.join(LIMINE_FILES[0]).exists() && limine_is(&folder, &version)? {
-        println!("limine: ya está la {version}");
-        return Ok(());
-    }
-    println!("limine: bajando la {version}");
-    copy_limine(&download_limine(&version)?)
-}
-
-fn copy_limine(from: &Path) -> Result {
-    let folder = root().join("third_party/limine");
-    fs::create_dir_all(&folder)?;
-    for name in LIMINE_FILES {
-        fs::write(folder.join(name), read(&from.join(name))?)?;
+    for name in ["limine"].into_iter().chain(FONTS.map(|font| font.0)) {
+        let version = tool(name)?.version;
+        let folder = root().join("third_party").join(name);
+        let ready = match name {
+            "limine" => folder.join(LIMINE_FILES[0]).exists() && limine_is(&folder, &version)?,
+            _ => font_is(&folder, name, &version),
+        };
+        if ready {
+            println!("{name}: ya está la {version}");
+            continue;
+        }
+        println!("{name}: bajando la {version}");
+        install(name, &download(name, &version)?)?;
     }
     Ok(())
 }
 
-fn update_limine(version: &str) -> Result {
-    let current = tool("limine")?.version;
+/// Copia a `third_party` lo que ha bajado `download`.
+fn install(name: &str, from: &Path) -> Result {
+    let folder = root().join("third_party").join(name);
+    fs::create_dir_all(&folder)?;
+    let font = FONTS.iter().find(|font| font.0 == name);
+    let files = font.map_or(&LIMINE_FILES[..], |font| font.1);
+    // La versión, lo último: si algo falla antes, se vuelve a bajar.
+    for file in files.iter().chain(font.map(|_| &FONT_VERSION)) {
+        fs::write(folder.join(file), read(&from.join(file))?)?;
+    }
+    Ok(())
+}
+
+fn update_download(name: &str, version: &str) -> Result {
+    let current = tool(name)?.version;
     if version == current {
-        println!("limine: ya es la {current}");
+        println!("{name}: ya es la {current}");
         return Ok(());
     }
-    println!("limine: {current} -> {version}");
-    let folder = download_limine(version)?;
+    println!("{name}: {current} -> {version}");
+    let folder = download(name, version)?;
     attempt(|| {
-        copy_limine(&folder)?;
-        let old = format!("limine | {current} |");
+        install(name, &folder)?;
+        let old = format!("{name} | {current} |");
         let inventory = text(INVENTORY)?;
         if !inventory.contains(&old) {
             return Err(format!("no encuentro «{old}» en {INVENTORY}").into());
         }
-        let inventory = inventory.replacen(&old, &format!("limine | {version} |"), 1);
+        let inventory = inventory.replacen(&old, &format!("{name} | {version} |"), 1);
         Ok(fs::write(root().join(INVENTORY), inventory)?)
     })
 }
 
 /// Baja una versión y devuelve la carpeta donde están sus archivos.
-fn download_limine(version: &str) -> Result<PathBuf> {
-    let valid = |c: char| c.is_ascii_digit() || c == '.';
+fn download(name: &str, version: &str) -> Result<PathBuf> {
+    let valid = |c: char| c.is_ascii_alphanumeric() || c == '.';
     if version.is_empty() || !version.chars().all(valid) {
-        return Err("versión de Limine no válida".into());
+        return Err(format!("versión de {name} no válida").into());
     }
-    let folder = root().join("target").join(format!("limine-{version}"));
+    let folder = root().join("target").join(format!("{name}-{version}"));
     fs::create_dir_all(&folder)?;
-    let archive = folder.join("limine-binary.zip");
-    let url = format!("{LIMINE}/releases/download/v{version}/limine-binary.zip");
+    match name {
+        "limine" => {
+            let url = format!("{LIMINE}/releases/download/v{version}/limine-binary.zip");
+            save(&url, &folder.join("limine-binary.zip"))?;
+            extract(&folder.join("limine-binary.zip"), &folder)?;
+            let inner = folder.join("limine-binary");
+            let folder = if inner.is_dir() { inner } else { folder };
+            if !limine_is(&folder, version)? {
+                return Err(format!("lo que se ha bajado no es Limine {version}").into());
+            }
+            return Ok(folder);
+        }
+        "selawik" => {
+            let archive = folder.join("Selawik_Release.zip");
+            let url = format!("{SELAWIK}/releases/download/{version}/Selawik_Release.zip");
+            save(&url, &archive)?;
+            extract(&archive, &folder)?;
+            // El ZIP no lleva la licencia.
+            let url = format!("{RAW}/microsoft/Selawik/{version}/LICENSE.txt");
+            save(&url, &folder.join("LICENSE.txt"))?;
+        }
+        "cousine" => {
+            for (_, files) in FONTS.iter().filter(|font| font.0 == name) {
+                for file in *files {
+                    let url = format!("{RAW}/google/fonts/{version}/ofl/cousine/{file}");
+                    save(&url, &folder.join(file))?;
+                }
+            }
+        }
+        _ => return Err(format!("no se sabe bajar {name}").into()),
+    }
+    fs::write(folder.join(FONT_VERSION), version)?;
+    Ok(folder)
+}
+
+fn save(url: &str, path: &Path) -> Result {
     let mut command = Command::new("curl");
     command.args(["-sSfL", "-m", "300", "-A", "xtask/1.0", "-o"]);
-    output(command.arg(&archive).arg(url))?;
+    output(command.arg(path).arg(url)).map(drop)
+}
+
+fn extract(archive: &Path, folder: &Path) -> Result {
     // El `tar` de Windows también abre ZIP; el de Git, no.
     let system = std::env::var_os("SystemRoot").unwrap_or_else(|| r"C:\Windows".into());
-    let tar = Path::new(&system).join(r"System32\tar.exe");
-    output(
-        Command::new(tar)
-            .arg("-xf")
-            .arg(&archive)
-            .arg("-C")
-            .arg(&folder),
-    )?;
-    let inner = folder.join("limine-binary");
-    let folder = if inner.is_dir() { inner } else { folder };
-    if !limine_is(&folder, version)? {
-        return Err(format!("lo que se ha bajado no es Limine {version}").into());
-    }
-    Ok(folder)
+    let mut command = Command::new(Path::new(&system).join(r"System32\tar.exe"));
+    command.arg("-xf").arg(archive).arg("-C").arg(folder);
+    output(&mut command).map(drop)
 }
 
 #[cfg(test)]

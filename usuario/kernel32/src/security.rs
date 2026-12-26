@@ -534,3 +534,43 @@ pub unsafe extern "system" fn SetSecurityDescriptorDacl(
     }
     TRUE
 }
+
+/// Como `GetNamedSecurityInfoW`, en un solo bloque que da el programa: en vez de
+/// punteros lleva posiciones.
+#[unsafe(no_mangle)]
+pub unsafe extern "system" fn GetFileSecurityW(
+    name: *const u16,
+    wanted: u32,
+    target: *mut u8,
+    size: u32,
+    needed: *mut u32,
+) -> Bool {
+    const SELF_RELATIVE: u16 = 0x8000;
+    const START: u32 = 20;
+    if unsafe { GetFileAttributesW(name) } == u32::MAX {
+        return FALSE;
+    }
+    let asked = |flag| if wanted & flag != 0 { START } else { 0 };
+    let mut data = alloc::vec![1, 0];
+    data.extend((SELF_RELATIVE | LIST_PRESENT).to_le_bytes());
+    for position in [asked(OWNER), asked(GROUP), 0, 0] {
+        data.extend(position.to_le_bytes());
+    }
+    data.extend(EVERYONE);
+    unsafe {
+        *needed = size;
+        give(&data, target, needed)
+    }
+}
+
+#[unsafe(no_mangle)]
+pub unsafe extern "system" fn DuplicateTokenEx(
+    _token: u64,
+    _access: u32,
+    _security: u64,
+    _level: u32,
+    _kind: u32,
+    copy: *mut u64,
+) -> Bool {
+    unsafe { new_token(copy) }
+}

@@ -16,6 +16,7 @@ mod bitmap;
 mod blit;
 mod context;
 mod draw;
+mod face;
 mod objects;
 mod region;
 mod text;

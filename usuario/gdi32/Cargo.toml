@@ -5,6 +5,7 @@ edition.workspace = true
 
 [dependencies]
 comun = { path = "../../comun" }
+fontdue = { workspace = true, features = ["hashbrown", "simd"] }
 
 [lib]
 crate-type = ["cdylib"]

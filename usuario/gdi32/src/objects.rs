@@ -110,8 +110,8 @@ fn stock_object(index: usize) -> Option<Object> {
         6 => pen(0, 0xFF_FFFF, false),
         7 => pen(0, 0, false),
         8 => pen(Pen::NULL, 0, false),
-        10 | 11 | 16 => Some(Object::Font(Font::new(LogFont::stock(12, "Courier New")))),
-        12..=14 | 17 => Some(Object::Font(Font::new(LogFont::stock(16, "Segoe UI")))),
+        10 | 11 | 16 => Some(Object::Font(Font::new(LogFont::stock(-13, "Courier New")))),
+        12..=14 | 17 => Some(Object::Font(Font::new(LogFont::stock(-12, "Segoe UI")))),
         stock::DC_BRUSH => Some(Object::Brush(Arc::new(Brush {
             kind: BrushKind::Context,
             ..Brush::solid(0xFF_FFFF)

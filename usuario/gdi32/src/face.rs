@@ -1,0 +1,250 @@
+//! Las letras de los archivos de `C:\Windows\Fonts`. Las que no están en ninguno
+//! se dibujan ampliando las de la consola (`comun::font`).
+
+use alloc::boxed::Box;
+use alloc::vec::Vec;
+use comun::font::glyph;
+use comun::user::Lock;
+use core::ptr;
+
+/// Un archivo, con las medidas que `fontdue` no da, en unidades de la fuente.
+pub struct Face {
+    file: &'static str,
+    /// Lo que sube y baja una línea desde la base de las letras.
+    pub ascent: i32,
+    pub descent: i32,
+    pub average: i32,
+    pub widest: i32,
+}
+
+/// Unidades del tamaño de la letra en todas ellas.
+pub const UNITS: i32 = 2048;
+/// Los de ancho fijo van detrás, y cada negrita detrás de su normal.
+const FIXED: usize = 2;
+const BOLD: usize = 1;
+const COUNT: usize = 4;
+
+static FACES: [Face; COUNT] = [
+    Face::selawik("selawk.ttf", 1103, 2478),
+    Face::selawik("selawkb.ttf", 1208, 2573),
+    Face::cousine("Cousine-Regular.ttf"),
+    Face::cousine("Cousine-Bold.ttf"),
+];
+
+impl Face {
+    const fn selawik(file: &'static str, average: i32, widest: i32) -> Self {
+        Self {
+            file,
+            ascent: 2210,
+            descent: 514,
+            average,
+            widest,
+        }
+    }
+
+    const fn cousine(file: &'static str) -> Self {
+        Self {
+            file,
+            ascent: 1705,
+            descent: 615,
+            average: 1229,
+            widest: 1229,
+        }
+    }
+}
+
+/// Una letra dibujada, colocada respecto a la pluma y a la base de la línea.
+pub struct Shape {
+    pub left: i32,
+    pub top: i32,
+    pub width: i32,
+    pub height: i32,
+    /// Cuánto tapa cada píxel, de 0 a 255.
+    pub pixels: Vec<u8>,
+}
+
+/// Una de las cuatro fuentes, a un tamaño.
+#[derive(Clone, Copy)]
+pub struct Sized {
+    face: usize,
+    /// El tamaño de la letra en píxeles.
+    pub size: i32,
+}
+
+impl Sized {
+    /// Con `height` negativa, el tamaño de la letra; positiva, el de la línea.
+    pub fn new(fixed: bool, bold: bool, height: i32) -> Self {
+        let face = fixed as usize * FIXED + bold as usize * BOLD;
+        let Face {
+            ascent, descent, ..
+        } = FACES[face];
+        let size = match height {
+            0 => 16,
+            1.. => (height as i64 * UNITS as i64 / (ascent + descent) as i64) as i32,
+            _ => height.saturating_neg(),
+        };
+        Self {
+            face,
+            size: size.clamp(1, 1000),
+        }
+    }
+
+    pub fn face(&self) -> &'static Face {
+        &FACES[self.face]
+    }
+
+    pub fn is_fixed(&self) -> bool {
+        self.face >= FIXED
+    }
+
+    pub fn is_bold(&self) -> bool {
+        self.face & BOLD != 0
+    }
+
+    pub fn height(&self) -> i32 {
+        let face = self.face();
+        ((face.ascent + face.descent) * self.size / UNITS).max(1)
+    }
+
+    pub fn ascent(&self) -> i32 {
+        self.height() - self.face().descent * self.size / UNITS
+    }
+
+    /// Dónde está una letra: en la fuente o, si no la tiene, en la de ancho fijo.
+    fn find(&self, c: char) -> Option<(&'static fontdue::Font, u16)> {
+        // Los recuadros y bloques tienen que tocarse con los de al lado: esos los
+        // dibuja `comun::font`.
+        if matches!(c, '\u{2500}'..='\u{259F}') {
+            return None;
+        }
+        [self.face, self.face | FIXED].into_iter().find_map(|face| {
+            let font = load(face)?;
+            match font.lookup_glyph_index(c) {
+                0 => None,
+                index => Some((font, index)),
+            }
+        })
+    }
+
+    pub fn advance(&self, c: char) -> i32 {
+        match self.find(c) {
+            Some((font, index)) => {
+                let advance = font.metrics_indexed(index, self.size as f32).advance_width;
+                (advance + 0.5) as i32
+            }
+            None if self.is_fixed() && c != '0' => self.advance('0'),
+            None => (self.height() / 2).max(1),
+        }
+    }
+
+    pub fn shape(&self, c: char) -> Shape {
+        if let Some((font, index)) = self.find(c) {
+            let (metrics, pixels) = font.rasterize_indexed(index, self.size as f32);
+            return Shape {
+                left: metrics.xmin,
+                top: -metrics.ymin - metrics.height as i32,
+                width: metrics.width as i32,
+                height: metrics.height as i32,
+                pixels,
+            };
+        }
+        let (width, height) = (self.advance(c), self.height());
+        let rows = glyph(c);
+        let mut pixels = Vec::with_capacity((width * height) as usize);
+        for y in 0..height {
+            for x in 0..width {
+                // Mira cuatro puntos de cada píxel.
+                let covered = [(0, 0), (1, 0), (0, 1), (1, 1)].map(|(right, down)| {
+                    let column = (x * 2 + right) * 8 / (width * 2);
+                    let row = (y * 2 + down) * 8 / (height * 2);
+                    (rows[row as usize] >> column & 1) as u32
+                });
+                pixels.push((covered.iter().sum::<u32>() * 255 / 4) as u8);
+            }
+        }
+        Shape {
+            left: 0,
+            top: -self.ascent(),
+            width,
+            height,
+            pixels,
+        }
+    }
+}
+
+/// Lo que se sabe de cada archivo.
+#[derive(Clone, Copy)]
+enum State {
+    Pending,
+    Missing,
+    Ready(&'static fontdue::Font),
+}
+
+/// Se lee la primera vez que un programa la necesita, y ya no se suelta.
+fn load(face: usize) -> Option<&'static fontdue::Font> {
+    static LOADED: Lock<[State; COUNT]> = Lock::new([State::Pending; COUNT]);
+    let state = &mut LOADED.lock()[face];
+    if let State::Pending = state {
+        let font = read(FACES[face].file).and_then(|data| {
+            let settings = fontdue::FontSettings {
+                // Solo sirven para juntar varias letras en una.
+                load_substitutions: false,
+                ..Default::default()
+            };
+            fontdue::Font::from_bytes(data, settings).ok()
+        });
+        *state = match font {
+            Some(font) => State::Ready(Box::leak(Box::new(font))),
+            None => State::Missing,
+        };
+    }
+    match *state {
+        State::Ready(font) => Some(font),
+        _ => None,
+    }
+}
+
+#[link(name = "kernel32")]
+unsafe extern "system" {
+    fn CreateFileW(
+        path: *const u16,
+        access: u32,
+        share: u32,
+        security: *const u8,
+        creation: u32,
+        flags: u32,
+        template: u64,
+    ) -> u64;
+    fn GetFileSizeEx(file: u64, size: *mut i64) -> i32;
+    fn ReadFile(file: u64, data: *mut u8, length: u32, read: *mut u32, overlapped: u64) -> i32;
+    fn CloseHandle(handle: u64) -> i32;
+}
+
+fn read(name: &str) -> Option<Vec<u8>> {
+    const GENERIC_READ: u32 = 0x8000_0000;
+    const SHARE_READ: u32 = 1;
+    const OPEN_EXISTING: u32 = 3;
+    let path = ["C:\\Windows\\Fonts\\", name, "\0"].concat();
+    let path: Vec<u16> = path.encode_utf16().collect();
+    // SAFETY: la ruta acaba en cero y `data` tiene el tamaño que se pide leer.
+    unsafe {
+        let file = CreateFileW(
+            path.as_ptr(),
+            GENERIC_READ,
+            SHARE_READ,
+            ptr::null(),
+            OPEN_EXISTING,
+            0,
+            0,
+        );
+        if file == u64::MAX {
+            return None;
+        }
+        let (mut size, mut done) = (0, 0);
+        GetFileSizeEx(file, &mut size);
+        let mut data = alloc::vec![0; size as usize];
+        let result = ReadFile(file, data.as_mut_ptr(), size as u32, &mut done, 0);
+        CloseHandle(file);
+        (result != 0 && done as i64 == size).then_some(data)
+    }
+}

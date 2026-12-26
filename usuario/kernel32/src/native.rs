@@ -1,8 +1,8 @@
 //! Lo que se usa de `ntdll.dll`.
 
 use comun::nt::{
-    ExceptionRecord, IoStatus, NewProcess, ObjectAttributes, Peb, ProcessParameters, Status,
-    UnicodeString,
+    CompletionPacket, ExceptionRecord, IoStatus, NewProcess, ObjectAttributes, Peb,
+    ProcessParameters, Status, UnicodeString,
 };
 
 #[repr(C)]
@@ -201,6 +201,27 @@ unsafe extern "system" {
         available: *mut u32,
     ) -> Status;
     pub fn NtCancelIoFileEx(file: u64, operation: *const IoStatus, io: *mut IoStatus) -> Status;
+    pub fn NtCreateIoCompletion(
+        port: *mut u64,
+        access: u32,
+        attributes: *const ObjectAttributes,
+        threads: u32,
+    ) -> Status;
+    pub fn NtSetIoCompletion(
+        port: u64,
+        key: u64,
+        context: u64,
+        status: u32,
+        information: u64,
+    ) -> Status;
+    pub fn NtRemoveIoCompletionEx(
+        port: u64,
+        packets: *mut CompletionPacket,
+        maximum: u32,
+        taken: *mut u32,
+        timeout: *const i64,
+        alertable: u8,
+    ) -> Status;
     pub fn NtQueueApcThread(thread: u64, routine: u64, a: u64, b: u64, c: u64) -> Status;
     pub fn NtConsoleControl(operation: u32, console: u64, a: u64, b: u64, c: u64, d: u64)
     -> Status;

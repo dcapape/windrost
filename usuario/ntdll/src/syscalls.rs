@@ -1,6 +1,6 @@
 use comun::nt::{
-    Context, Endpoint, ExceptionRecord, IoStatus, NetworkInformation, NewProcess, ObjectAttributes,
-    SocketInformation, Status, UnicodeString, file, syscall,
+    CompletionPacket, Context, Endpoint, ExceptionRecord, IoStatus, NetworkInformation, NewProcess,
+    ObjectAttributes, SocketInformation, Status, UnicodeString, file, syscall,
 };
 use core::arch::naked_asm;
 
@@ -65,6 +65,7 @@ system_calls! {
         process: u64, start: u64, argument: u64, flags: u32, zero_bits: u64, stack: u64,
         maximum_stack: u64, list: u64) = CREATE_THREAD;
     #[unsafe(no_mangle)] NtTerminateThread(thread: u64, status: u32) = TERMINATE_THREAD;
+    #[unsafe(no_mangle)] NtResumeProcess(process: u64) = RESUME_PROCESS;
     #[unsafe(no_mangle)] NtResumeThread(thread: u64, suspended: *mut u32) = RESUME_THREAD;
     #[unsafe(no_mangle)] NtQueryInformationThread(thread: u64, class: u32, buffer: *mut u8, length: u32,
         written: *mut u32) = QUERY_INFORMATION_THREAD;
@@ -100,6 +101,10 @@ system_calls! {
         completion: u32, instances: u32, incoming: u32, outgoing: u32, timeout: *const i64)
         = CREATE_NAMED_PIPE;
     #[unsafe(no_mangle)] NtCancelIoFileEx(file: u64, operation: *const IoStatus, io: *mut IoStatus) = CANCEL_IO;
+    #[unsafe(no_mangle)] NtCreateIoCompletion(port: *mut u64, access: u32, attributes: *const ObjectAttributes,
+        threads: u32) = CREATE_IO_COMPLETION;
+    #[unsafe(no_mangle)] NtSetIoCompletion(port: u64, key: u64, context: u64, status: u32, information: u64)
+        = SET_IO_COMPLETION;
     #[unsafe(no_mangle)] NtQueueApcThread(thread: u64, routine: u64, a: u64, b: u64, c: u64) = QUEUE_APC;
     #[unsafe(no_mangle)] NtConsoleControl(operation: u32, console: u64, a: u64, b: u64, c: u64, d: u64)
         = CONSOLE_CONTROL;
@@ -124,6 +129,8 @@ system_calls! {
     wait_for_many(count: u32, objects: *const u64, any: u32, alertable: u8,
         timeout: *const i64) = WAIT_FOR_MULTIPLE_OBJECTS;
     take_apc(target: *mut [u64; 4]) = TAKE_APC;
+    take_packets(port: u64, packets: *mut CompletionPacket, maximum: u32, taken: *mut u32,
+        timeout: *const i64, alertable: u8) = REMOVE_IO_COMPLETION;
 }
 
 /// Atiende las llamadas pendientes si la espera ha terminado por ellas.
@@ -165,6 +172,18 @@ pub unsafe extern "system" fn NtWaitForMultipleObjects(
     timeout: *const i64,
 ) -> Status {
     deliver(unsafe { wait_for_many(count, objects, any, alertable, timeout) })
+}
+
+#[unsafe(no_mangle)]
+pub unsafe extern "system" fn NtRemoveIoCompletionEx(
+    port: u64,
+    packets: *mut CompletionPacket,
+    maximum: u32,
+    taken: *mut u32,
+    timeout: *const i64,
+    alertable: u8,
+) -> Status {
+    deliver(unsafe { take_packets(port, packets, maximum, taken, timeout, alertable) })
 }
 
 #[unsafe(no_mangle)]

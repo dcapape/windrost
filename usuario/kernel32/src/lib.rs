@@ -24,6 +24,7 @@ mod native;
 mod other;
 mod overlapped;
 mod pipe;
+mod port;
 mod process;
 mod resource;
 mod search;
@@ -34,6 +35,7 @@ mod text;
 mod thread;
 mod time;
 mod volume;
+mod waiter;
 
 use comun::nt::Status;
 

@@ -52,6 +52,11 @@ El núcleo guarda las ventanas, reparte el teclado y el ratón y compone la pant
 `user32.dll` hace lo demás dentro de cada programa: clases, mensajes, marcos, menús,
 botones y `MessageBox`. `gdi32.dll` dibuja en la memoria del programa.
 
+Las letras de las ventanas son Selawik, con las medidas de Segoe UI, y las de ancho fijo
+y la consola, Cousine, con las de Courier New. Están en `C:\Windows\Fonts` y las dibuja
+la biblioteca `fontdue`; las de la consola se dibujan al compilar. `letras.exe` las
+muestra a varios tamaños.
+
 ## Gestor de aplicaciones
 
 `gestor.exe` va incluido en mi-os. Baja apps de sus repositorios oficiales en GitHub y
@@ -120,7 +125,7 @@ exactas: nada cambia sin pedirlo. Para usar una biblioteca nueva hay que fijarla
 ```powershell
 winget install Rustlang.Rustup
 winget install Oracle.VirtualBox
-cargo xtask componentes preparar     # baja Limine, el arrancador
+cargo xtask componentes preparar     # baja Limine, el arrancador, y las fuentes
 ```
 
 Sin las herramientas de C++ de Visual Studio, Rust necesita el entorno GNU:
@@ -128,12 +133,14 @@ Sin las herramientas de C++ de Visual Studio, Rust necesita el entorno GNU:
 
 ## Estructura
 
-- `kernel/`: el núcleo, sin dependencias externas.
+- `kernel/`: el núcleo, sin bibliotecas externas dentro.
+  - `build.rs`, `letters.rs`: las letras de la consola.
   - `arch/`: segmentos, excepciones y temporizador de x86-64.
   - `memory/`: marcos físicos, tablas de páginas y montón.
   - `scheduler.rs`, `stack.rs`, `sync.rs`: hilos, sus pilas y cerrojos.
   - `pe.rs`, `process.rs`: carga de ejecutables y creación de procesos.
-  - `syscall.rs`, `object.rs`: llamadas al sistema y sus objetos.
+  - `syscall.rs`, `object.rs`, `port.rs`: llamadas al sistema, sus objetos y los puertos
+    de finalización.
   - `window.rs`, `desktop.rs`, `input.rs`: ventanas, pantalla, teclado y ratón.
   - `fs/`: disco IDE, FAT32 y archivos abiertos.
   - `net/`: tarjeta Intel e1000, IPv4, UDP, TCP y DHCP.
@@ -160,7 +167,10 @@ Sin las herramientas de C++ de Visual Studio, Rust necesita el entorno GNU:
   escritura.
 - No hay zonas horarias, permisos de usuario ni forma de renombrar archivos.
 - Ventanas:
-  - Una sola fuente, de mapa de bits, para todos los textos.
+  - Solo hay dos tipos de letra, cada uno con su negrita: los nombres de ancho fijo dan
+    Cousine y los demás, Selawik. No hay cursiva ni texto girado, y un programa no puede
+    añadir las suyas.
+  - La primera letra de ancho fijo de cada programa tarda entre 0,1 y 0,2 segundos.
   - No hay `Edit`, `ListBox`, `ComboBox` ni diálogos de recursos.
   - Los punteros propios de un programa se ven como la flecha, y los iconos en PNG no
     se ven.

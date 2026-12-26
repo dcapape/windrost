@@ -3,6 +3,7 @@
 //! anuncia con un suceso o con una llamada en el hilo que la pidió.
 
 use crate::object::Object;
+use crate::port::{Link, Port};
 use crate::process::{Apc, Process, UserThread};
 use crate::scheduler;
 use crate::sync::Mutex;
@@ -10,7 +11,7 @@ use crate::wait::Event;
 use alloc::collections::VecDeque;
 use alloc::sync::Arc;
 use alloc::vec::Vec;
-use comun::nt::{IoStatus, Status};
+use comun::nt::{CompletionPacket, IoStatus, Status};
 use core::sync::atomic::{AtomicBool, AtomicUsize, Ordering::Relaxed};
 
 const CAPACITY: usize = 64 * 1024;
@@ -25,12 +26,17 @@ pub struct Completion {
     /// Función que se llama y el dato que recibe. Cero si no hay.
     pub routine: u64,
     pub context: u64,
+    /// Puerto al que se avisa, si no hay función, y con qué clave.
+    port: Option<(Arc<Port>, u64)>,
+    /// No avisar al puerto si termina antes de volver de la llamada.
+    skips: bool,
 }
 
 impl Completion {
     pub fn new(
         thread: &Arc<UserThread>,
         event: Option<Object>,
+        link: Option<&Link>,
         [routine, context, io_status]: [u64; 3],
     ) -> Result<Self, Status> {
         let event = match event {
@@ -45,6 +51,9 @@ impl Completion {
             event,
             routine,
             context,
+            // Sin `OVERLAPPED` no hay de qué avisar.
+            port: link.filter(|_| context != 0).and_then(Link::target),
+            skips: link.is_some_and(Link::skips),
         })
     }
 
@@ -65,6 +74,14 @@ impl Completion {
         self.store(Status::PENDING, 0)
     }
 
+    /// La operación ha terminado bien antes de volver de la llamada.
+    pub fn finish_now(mut self, information: u64) -> Result<(), Status> {
+        if self.skips {
+            self.port = None;
+        }
+        self.finish(Status::SUCCESS, information)
+    }
+
     pub fn finish(&self, status: Status, information: u64) -> Result<(), Status> {
         self.store(status, information)?;
         if let Some(event) = &self.event {
@@ -74,6 +91,13 @@ impl Completion {
             self.thread.queue_apc(Apc {
                 routine: self.routine,
                 arguments: [self.context, self.io_status, 0],
+            });
+        } else if let Some((port, key)) = &self.port {
+            port.post(CompletionPacket {
+                key: *key,
+                context: self.context,
+                status: status.0 as u64,
+                information,
             });
         }
         Ok(())
@@ -125,6 +149,7 @@ pub struct PipeEnd {
     reads: bool,
     writes: bool,
     pub asynchronous: bool,
+    pub link: Link,
 }
 
 /// Lo que se puede hacer con un extremo.
@@ -155,6 +180,7 @@ pub fn listen(access: Access) -> PipeEnd {
         reads: access.reads,
         writes: access.writes,
         asynchronous: access.asynchronous,
+        link: Link::new(),
     }
 }
 
@@ -229,6 +255,7 @@ impl PipeEnd {
             reads: access.reads,
             writes: access.writes,
             asynchronous: access.asynchronous,
+            link: Link::new(),
         })
     }
 
@@ -291,7 +318,7 @@ impl PipeEnd {
             let count = length.min(contents.bytes.len());
             let taken: Vec<u8> = contents.bytes.drain(..count).collect();
             completion.process.space.lock().write(buffer, &taken)?;
-            completion.finish(Status::SUCCESS, count as u64)?;
+            completion.finish_now(count as u64)?;
             channel.advance(&mut contents);
             return Ok(Status::SUCCESS);
         }
@@ -354,6 +381,8 @@ impl PipeEnd {
             return Err(Status::PIPE_CLOSING);
         }
         completion.start()?;
+        // Aunque se escriba ya, se avisa al puerto: no se puede dar por terminada.
+        let announced = completion.port.is_some() && completion.skips;
         let length = data.len();
         contents.writers.push_back(Request {
             completion,
@@ -363,7 +392,7 @@ impl PipeEnd {
             data,
         });
         channel.advance(&mut contents);
-        Ok(match contents.writers.is_empty() {
+        Ok(match contents.writers.is_empty() && !announced {
             true => Status::SUCCESS,
             false => Status::PENDING,
         })

@@ -4,7 +4,7 @@ use crate::{Bool, FALSE, SetLastError, TRUE, check, error, fail};
 use comun::nt::{ObjectAttributes, Status, UnicodeString, object};
 use core::ptr;
 
-const INFINITE: u32 = u32::MAX;
+pub const INFINITE: u32 = u32::MAX;
 const WAIT_FAILED: u32 = u32::MAX;
 const UNITS_PER_MS: i64 = 10_000;
 

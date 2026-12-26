@@ -1,5 +1,5 @@
 //! `shell32.dll` de mi-os: dónde están las carpetas del usuario y cómo se reparte
-//! una línea de órdenes.
+//! una línea de órdenes. También hace de `shlwapi.dll`.
 
 #![no_std]
 #![allow(non_snake_case)]
@@ -444,4 +444,39 @@ pub unsafe extern "system" fn SHGetKnownFolderItem(
 ) -> i32 {
     unsafe { *item = 0 };
     E_NOTIMPL
+}
+
+// --- `shlwapi`: rutas y textos ---
+
+/// ¿Es la de un equipo de la red (`\\equipo\carpeta`)? Las que empiezan por `\\?\`
+/// o `\\.\` son de este.
+#[unsafe(no_mangle)]
+pub unsafe extern "system" fn PathIsNetworkPathW(path: *const u16) -> i32 {
+    if path.is_null() {
+        return 0;
+    }
+    let path = unsafe { slice::from_raw_parts(path, lstrlenW(path) as usize) };
+    let special = |c: &u16| *c == b'?' as u16 || *c == b'.' as u16;
+    match path {
+        [BACKSLASH, BACKSLASH, rest @ ..] => !rest.first().is_some_and(special) as i32,
+        _ => 0,
+    }
+}
+
+#[unsafe(no_mangle)]
+pub unsafe extern "system" fn SHStrDupW(text: *const u16, copy: *mut *mut u16) -> i32 {
+    unsafe {
+        *copy = ptr::null_mut();
+        if text.is_null() {
+            return E_INVALIDARG;
+        }
+        let units = lstrlenW(text) as usize + 1;
+        let block: *mut u16 = CoTaskMemAlloc(units * 2).cast();
+        if block.is_null() {
+            return E_OUTOFMEMORY;
+        }
+        block.copy_from_nonoverlapping(text, units);
+        *copy = block;
+    }
+    S_OK
 }

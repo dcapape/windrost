@@ -276,6 +276,10 @@ fn real_name(name: &[u16]) -> Option<&'static str> {
     let is = |other: &str| same_name(name, &other.encode_utf16().collect::<Vec<_>>());
     if starts("api-ms-win-core-winrt-") || starts("api-ms-win-core-com-") || is("ole32.dll") {
         Some("combase.dll")
+    } else if is("shlwapi.dll") {
+        Some("shell32.dll")
+    } else if is("sspicli.dll") || is("security.dll") {
+        Some("secur32.dll")
     } else if starts("api-ms-win-crt-") || is("ucrtbase.dll") || is("vcruntime140.dll") {
         Some("msvcrt.dll")
     } else if starts("api-ms-win-")
