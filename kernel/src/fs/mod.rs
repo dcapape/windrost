@@ -2,9 +2,11 @@
 
 mod ata;
 mod fat;
+mod journal;
 
 use crate::port::Link;
 use crate::println;
+use crate::scheduler;
 use crate::sync::Mutex;
 use alloc::string::String;
 use alloc::vec::Vec;
@@ -19,6 +21,9 @@ const READ_ACCESS: u32 = file::READ_DATA;
 const WRITE_ACCESS: u32 = file::WRITE_DATA | file::APPEND_DATA;
 /// Permisos que se tienen en cuenta al compartir un archivo.
 const SHARED_ACCESS: u32 = READ_ACCESS | WRITE_ACCESS | file::DELETE;
+
+/// Cada cuánto se guarda en el disco lo que haya cambiado.
+const SAVE_EVERY_MS: u64 = 1000;
 
 static FILES: Mutex<Option<Files>> = Mutex::new(None);
 
@@ -90,7 +95,33 @@ pub fn init() -> Result<u64> {
         volume,
         open: Vec::new(),
     });
+    scheduler::spawn("disco", scheduler::NORMAL, keep_saving).map_err(|_| Status::NO_MEMORY)?;
     Ok(capacity)
+}
+
+/// Lo que cambia se guarda de una vez cada poco, y no en cada operación.
+fn keep_saving() {
+    let mut failing = false;
+    loop {
+        scheduler::sleep_ms(SAVE_EVERY_MS);
+        let result = with_files(|files| files.volume.tick());
+        if let Err(error) = result
+            && !failing
+        {
+            println!("C: error {:#x} al guardar", error.0);
+        }
+        failing = result.is_err();
+    }
+}
+
+/// Guarda ya todo lo que haya cambiado. Cuando vuelve, no se pierde ni con un corte.
+pub fn flush() -> Result {
+    with_files(|files| files.volume.flush())
+}
+
+/// Lo que esté mal en el disco, para las pruebas.
+pub fn check() -> Result<Vec<String>> {
+    with_files(|files| files.volume.check())
 }
 
 /// Vuelve a leerlo todo del disco, como al reiniciar.
@@ -98,7 +129,7 @@ pub fn remount() -> Result {
     let mut files = FILES.lock();
     let old = files.take().ok_or(Status::NO_SUCH_FILE)?;
     assert!(old.open.is_empty(), "quedan archivos abiertos");
-    let volume = Volume::mount(old.volume.unmount())?;
+    let volume = Volume::mount(old.volume.unmount()?)?;
     *files = Some(Files {
         volume,
         open: Vec::new(),
@@ -114,7 +145,7 @@ pub fn shut_down() -> Result {
     if let Some(files) = guard.as_mut() {
         files.volume.flush()?;
         files.remove_pending();
-        files.volume.flush()?;
+        files.volume.finish()?;
     }
     core::mem::forget(guard);
     Ok(())
@@ -267,7 +298,7 @@ impl Files {
 
         let mut entry = entry;
         if truncate {
-            self.volume.set_size(&mut entry, 0, 0)?;
+            self.volume.set_size(&mut entry, 0)?;
             if let Some(index) = position {
                 self.open[index].entry = entry.clone();
             }
@@ -335,6 +366,7 @@ impl Files {
             }
         }
         let mut path = found.path;
+        let mut replaced = None;
         if let Some(existing) = found.existing {
             // Puede ser el mismo archivo, con otras mayúsculas.
             path.truncate(path.len() - existing.name.len());
@@ -350,14 +382,16 @@ impl Files {
                 {
                     return Err(Status::ACCESS_DENIED);
                 }
-                self.volume.remove(&existing)?;
+                replaced = Some(existing);
             }
         }
-        let renamed = self.volume.rename(&entry, &found.parent, name)?;
+        let renamed = self
+            .volume
+            .rename(&entry, &found.parent, name, replaced.as_ref())?;
         let shared = self.shared(id)?;
         shared.entry = renamed;
         shared.path = path;
-        self.volume.flush()
+        Ok(())
     }
 
     fn register(&mut self, entry: Entry, path: String, access: u32, request: &OpenOptions) -> u64 {
@@ -419,7 +453,7 @@ impl Files {
             } else {
                 Ok(())
             };
-            if let Err(error) = result.and_then(|()| self.volume.flush()) {
+            if let Err(error) = result {
                 println!("C: error {:#x} al cerrar {}", error.0, shared.entry.name);
             }
         }
@@ -495,9 +529,15 @@ impl OpenFile {
         })
     }
 
+    /// Espera a que lo escrito esté en el disco.
+    pub fn flush(&self) -> Result {
+        self.require(WRITE_ACCESS)?;
+        flush()
+    }
+
     pub fn set_size(&self, size: u64) -> Result {
         self.require(file::WRITE_DATA)?;
-        self.modify(|volume, entry| volume.set_size(entry, size, size))
+        self.modify(|volume, entry| volume.set_size(entry, size))
     }
 
     fn modify<T>(&self, action: impl FnOnce(&mut Volume, &mut Entry) -> Result<T>) -> Result<T> {
@@ -731,6 +771,7 @@ pub fn install(files: impl Iterator<Item = (&'static str, &'static [u8])>) -> Re
         open(&nt_path, &options)?.0.write(Some(0), data)?;
         written += 1;
     }
+    flush()?;
     Ok(written)
 }
 

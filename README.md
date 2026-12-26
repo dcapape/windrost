@@ -46,6 +46,27 @@ Dentro de `C:` cada cosa tiene su carpeta:
 programas de prueba y el gestor estaban en la raíz: el núcleo los borra de ahí la primera
 vez que arranca con un disco de entonces.
 
+### Si se corta la corriente
+
+El disco no se estropea. mi-os junta los cambios y los guarda de una vez cada segundo:
+primero los apunta en un **diario** y después los lleva a su sitio. Si se corta a medias,
+al encender termina lo que estaba apuntado o se queda como antes. En la práctica:
+
+- Se puede perder lo del último segundo, salvo lo que un programa haya pedido asegurar con
+  `FlushFileBuffers`.
+- Un archivo que sustituye a otro, que es como guardan muchos programas, queda entero: el de
+  antes o el nuevo.
+- Si un programa cambia un archivo sin sustituirlo, puede quedar parte de lo viejo y parte
+  de lo nuevo. En Windows pasa lo mismo.
+
+El diario va en el hueco que hay delante de la partición, así que el disco sigue siendo un
+FAT32 corriente. En uno que no haya preparado mi-os no se usa. Para que también valga si se
+va la luz en este equipo, `cargo xtask` configura VirtualBox para que no deje en la caché de
+Windows lo que mi-os pide asegurar.
+
+`cargo xtask test cortes` lo comprueba: simula miles de cortes con el mismo código del
+núcleo, y después apaga de golpe varias veces una máquina que está escribiendo.
+
 ## Apagar y reiniciar
 
 Desde brush o cualquier programa:
@@ -269,7 +290,7 @@ Sin las herramientas de C++ de Visual Studio, Rust necesita el entorno GNU:
     de finalización.
   - `window.rs`, `desktop.rs`, `input.rs`: ventanas, pantalla, teclado y ratón.
   - `power.rs`: apagar y reiniciar, por ACPI.
-  - `fs/`: disco IDE, FAT32 y archivos abiertos.
+  - `fs/`: disco IDE, FAT32, su diario y archivos abiertos.
   - `net/`: tarjeta Intel e1000, IPv4, UDP, TCP, DHCP y las esperas de `\Device\Afd`,
     que usa `tokio`.
   - `tests.rs`: pruebas que se ejecutan dentro del núcleo.
@@ -287,6 +308,7 @@ Sin las herramientas de C++ de Visual Studio, Rust necesita el entorno GNU:
 - `programas/` y `ejemplos/`: programas de prueba; los segundos, enlazados como
   cualquier programa de Rust. `cargo xtask test comparar` los ejecuta en Windows y en
   mi-os, y exige la misma salida y el mismo código. Para el dibujo compara cada píxel.
+- `cortes/`: simula cortes de corriente sobre un disco en memoria.
 - `xtask/`: genera la ISO de arranque y maneja VirtualBox.
 - `limine.conf`: configuración del arrancador.
 
@@ -300,8 +322,7 @@ Sin las herramientas de C++ de Visual Studio, Rust necesita el entorno GNU:
 - Las pruebas `red` y `gestor` necesitan Internet.
 - `\Device\Afd` solo admite esperar por un socket en cada petición, que es como lo usa
   `mio`.
-- El disco se usa sin DMA ni interrupciones, aunque mueve muchos sectores por espera, y
-  FAT32 no resiste un corte a media escritura.
+- El disco se usa sin DMA ni interrupciones, aunque mueve muchos sectores por espera.
 - No hay zonas horarias ni permisos de usuario.
 - Ventanas:
   - Solo hay dos tipos de letra, cada uno con su negrita: los nombres de ancho fijo dan

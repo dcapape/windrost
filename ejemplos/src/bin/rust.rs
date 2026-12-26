@@ -153,6 +153,9 @@ fn files() -> io::Result<()> {
         .collect::<io::Result<Vec<_>>>()?;
     names.sort();
     println!("{names:?}");
+    let copy = folder.join("dos.txt");
+    let saved = File::options().append(true).open(&copy)?.sync_all();
+    println!("{saved:?} {:?}", File::open(&copy)?.sync_all());
     let missing = File::open(&path).unwrap_err();
     println!("{:?} {:?}", missing.kind(), missing.raw_os_error());
     let exists = fs::create_dir(&folder).unwrap_err();

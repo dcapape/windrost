@@ -162,6 +162,7 @@ unsafe extern "system" {
         length: u64,
         read: *mut u64,
     ) -> Status;
+    pub fn NtFlushBuffersFile(file: u64, io_status: *mut IoStatus) -> Status;
     pub fn NtWaitForSingleObject(object: u64, alertable: u8, timeout: *const i64) -> Status;
     pub fn NtWaitForMultipleObjects(
         count: u32,

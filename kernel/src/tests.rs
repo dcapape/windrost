@@ -28,6 +28,7 @@ pub fn run(command: &str) {
         "prueba=nucleo" => run_all(&KERNEL),
         "prueba=usuario" => run_all(&USER),
         "prueba=disco" => run_all(&DISK),
+        "prueba=corte" => power_cuts(),
         "prueba=fallo-pagina" => bad_write(),
         "prueba=desbordamiento" => {
             let thread = spawn("recursivo", NORMAL, || {
@@ -613,6 +614,8 @@ fn programs() {
         ] {
             assert_eq!(run_patched(from, to), expected);
         }
+        // Lo que falta por guardar en el disco también ocupa memoria.
+        fs::flush().unwrap();
         scheduler::sleep_ms(20);
     };
     round();
@@ -978,6 +981,61 @@ fn full_disk() {
     assert_eq!(fs::free_clusters().unwrap(), free, "se pierde espacio");
 }
 
+/// Lo que contiene la versión `number` del archivo de `power_cuts`.
+fn version(number: u64) -> Vec<u8> {
+    let mut data = number.to_le_bytes().to_vec();
+    data.extend(pattern(1000 + number as usize * 777 % 60_000, number + 1));
+    data
+}
+
+/// Escribe sin parar hasta que `cargo xtask test` corta la corriente. Al volver a
+/// encender, el disco debe estar sano y el archivo que se sustituye, entero.
+fn power_cuts() {
+    const CURRENT: &str = r"Corte\actual.dat";
+    let problems = fs::check().unwrap();
+    assert!(problems.is_empty(), "disco dañado: {problems:?}");
+    let folder = file::DIRECTORY_FILE;
+    open("Corte", READ_WRITE, SHARE_ALL, file::OPEN_IF, folder).unwrap();
+    let mut number = match fs::read_file(&alloc::format!(r"C:\{CURRENT}")) {
+        Ok(data) => {
+            let number = u64::from_le_bytes(data[..8].try_into().unwrap());
+            assert!(data == version(number), "versión {number} a medias");
+            number
+        }
+        Err(error) => {
+            assert_eq!(error, Status::OBJECT_NAME_NOT_FOUND);
+            0
+        }
+    };
+    println!("recuperada: {number}.");
+    loop {
+        number += 1;
+        // Como guardan muchos programas: en otro archivo, que después ocupa su sitio.
+        let new = open(
+            r"Corte\nuevo.tmp",
+            READ_WRITE | file::DELETE,
+            SHARE_ALL,
+            file::OVERWRITE_IF,
+            0,
+        );
+        let new = new.unwrap();
+        new.write(Some(0), &version(number)).unwrap();
+        new.rename(&alloc::format!(r"\??\C:\{CURRENT}"), true)
+            .unwrap();
+        // Y movimiento en la carpeta, para que crezca y se reutilicen huecos.
+        let name = |number| alloc::format!(r"Corte\otro archivo más, el {number}.txt");
+        create(&name(number)).write(Some(0), b"otro").unwrap();
+        if number > 50 {
+            // El primero puede faltar, si un corte lo dejó sin crear.
+            let _ = delete(&name(number - 50));
+        }
+        if number.is_multiple_of(5) {
+            fs::flush().unwrap();
+            println!("asegurada: {number}.");
+        }
+    }
+}
+
 /// Operaciones al azar sobre varios archivos, comparadas con copias en memoria.
 fn random_files() {
     let free = fs::free_clusters().unwrap();
@@ -1038,4 +1096,6 @@ fn random_files() {
     }
     delete("Azar").unwrap();
     assert_eq!(fs::free_clusters().unwrap(), free, "se pierde espacio");
+    let problems = fs::check().unwrap();
+    assert!(problems.is_empty(), "disco dañado: {problems:?}");
 }

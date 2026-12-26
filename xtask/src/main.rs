@@ -113,6 +113,10 @@ const SHELL: &str = r"C:\Apps\brush\brush.exe";
 const STARTUP: &str = "arranque";
 /// Línea del núcleo que indica que los programas han terminado.
 const PROGRAMS_DONE: &str = "[ok] programas completados";
+/// Prueba en la que se corta la corriente mientras se escribe en el disco.
+const POWER_CUTS: &str = "cortes";
+/// Cuántas veces.
+const CUTS: u64 = 5;
 /// En lugar de una línea de órdenes: ejecuta `COMPARED`.
 const COMPARE: &str = "comparar";
 /// Programas que deben dar el mismo resultado en Windows y en mi-os.
@@ -464,8 +468,8 @@ fn start(firmware: Firmware, build: impl FnOnce() -> Result<PathBuf>) -> Result 
     if !vm.exists()? {
         vm.create()?;
     } else if vm.is_on()? {
-        // Encendida tiene bloqueada la ISO. El núcleo no deja escrituras a medias
-        // más allá de la operación en curso.
+        // Encendida tiene bloqueada la ISO. El disco aguanta el corte: como mucho se
+        // pierde lo del último segundo.
         vm.power_off()?;
         wait_off(&vm)?;
     }
@@ -536,7 +540,7 @@ struct Scenario<'a> {
     expected: &'static [&'static str],
 }
 
-const SCENARIOS: [Scenario<'static>; 23] = [
+const SCENARIOS: [Scenario<'static>; 24] = [
     Scenario {
         name: "normal",
         firmware: Firmware::Bios,
@@ -867,6 +871,15 @@ const SCENARIOS: [Scenario<'static>; 23] = [
         expected: &["[ok] pruebas completadas"],
     },
     Scenario {
+        name: POWER_CUTS,
+        firmware: Firmware::Bios,
+        command_line: "prueba=corte",
+        disk: true,
+        network: false,
+        keys: &[],
+        expected: &["recuperada: ", "asegurada: "],
+    },
+    Scenario {
         name: "fallo-pagina",
         firmware: Firmware::Bios,
         command_line: "prueba=fallo-pagina",
@@ -1012,7 +1025,47 @@ impl Drop for LocalServer {
     }
 }
 
+/// Corta la corriente en momentos distintos y vuelve a encender. La máquina ya está
+/// escribiendo.
+fn cut_power(vm: &Vm, scenario: &Scenario) -> Result {
+    let last = |what: &str| -> Result<Option<u64>> {
+        let log = read(vm.serial_log)?;
+        let log = String::from_utf8_lossy(&log);
+        let number = log
+            .rsplit_once(what)
+            .and_then(|(_, rest)| rest.split_once('.'));
+        Ok(number.and_then(|(number, _)| number.trim().parse().ok()))
+    };
+    for cut in 0..CUTS {
+        thread::sleep(Duration::from_millis(cut * 397 % 1500));
+        vm.power_off()?;
+        wait_off(vm)?;
+        let saved = last("asegurada: ")?;
+        fs::remove_file(vm.serial_log)?;
+        vm.start("headless")?;
+        wait_output(vm, scenario)?;
+        let found = last("recuperada: ")?;
+        if saved.is_none() || found < saved {
+            return Err(
+                format!("se había asegurado {saved:?} y tras el corte hay {found:?}").into(),
+            );
+        }
+    }
+    Ok(())
+}
+
 fn test_scenario(scenario: &Scenario, build: &Build, folder: &Path) -> Result {
+    if scenario.name == POWER_CUTS {
+        // Primero en este Windows, con muchos más cortes y también dentro del disco.
+        let output = Command::new(env!("CARGO"))
+            .current_dir(root())
+            .args(["run", "--quiet", "--release", "--package", "cortes"])
+            .output()?;
+        if !output.status.success() {
+            let text = [output.stdout, output.stderr].concat();
+            return Err(format!("simulados:\n{}", String::from_utf8_lossy(&text)).into());
+        }
+    }
     if scenario.command_line == COMPARE {
         return test_compared(scenario, build, folder);
     }
@@ -1038,6 +1091,9 @@ fn test_scenario(scenario: &Scenario, build: &Build, folder: &Path) -> Result {
         None,
         |vm| {
             wait_output(vm, scenario)?;
+            if scenario.name == POWER_CUTS {
+                return cut_power(vm, scenario);
+            }
             if SHUTDOWN.contains(&scenario.name) {
                 wait_off(vm)?;
             }

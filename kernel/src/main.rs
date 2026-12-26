@@ -118,6 +118,12 @@ extern "C" fn kmain() -> ! {
                 println!("  cargo xtask run");
             }
         }
+        // Quien espera la línea que sigue puede cortar la corriente al verla.
+        if let Err(error) = fs::flush()
+            && error != Status::OBJECT_PATH_NOT_FOUND
+        {
+            println!("Disco: error {:#x} al guardar", error.0);
+        }
         // `cargo xtask test` espera esta línea para dar el arranque por bueno.
         println!("[ok] programas completados");
     }
