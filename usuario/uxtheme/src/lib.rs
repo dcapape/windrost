@@ -10,6 +10,10 @@
 // Quien llama responde de los punteros, como en cualquier función de Windows.
 #![allow(clippy::missing_safety_doc)]
 
+extern crate alloc;
+
+use alloc::vec::Vec;
+
 comun::runtime!();
 
 const S_OK: i32 = 0;
@@ -49,6 +53,7 @@ unsafe extern "system" {
     fn IsWindow(window: u64) -> i32;
     fn MapWindowPoints(from: u64, to: u64, points: *mut [i32; 2], count: u32) -> i32;
     fn SendMessageW(window: u64, message: u32, wparam: u64, lparam: u64) -> u64;
+    fn SetPropW(window: u64, name: *const u16, value: u64) -> i32;
 }
 
 #[unsafe(no_mangle)]
@@ -99,14 +104,22 @@ pub extern "system" fn SetWindowTheme(
     S_OK
 }
 
-/// Si el fondo de un diálogo sigue al tema, cuando lo hay.
+/// Un diálogo que va dentro de una pestaña tiene su mismo fondo: lo pinta `user32.dll`.
 #[unsafe(no_mangle)]
-pub extern "system" fn EnableThemeDialogTexture(window: u64, _flags: u32) -> i32 {
-    // SAFETY: no tiene requisitos.
-    match unsafe { IsWindow(window) } {
-        0 => INVALID_WINDOW,
-        _ => S_OK,
+pub extern "system" fn EnableThemeDialogTexture(window: u64, flags: u32) -> i32 {
+    const DISABLE: u32 = 1;
+    const LIKE_A_TAB: u32 = 4;
+    let name = "mi-os: en una pestaña".encode_utf16().chain([0]);
+    let name: Vec<u16> = name.collect();
+    let is_page = flags & LIKE_A_TAB != 0 && flags & DISABLE == 0;
+    // SAFETY: el nombre acaba en nulo.
+    unsafe {
+        if IsWindow(window) == 0 {
+            return INVALID_WINDOW;
+        }
+        SetPropW(window, name.as_ptr(), is_page as u64);
     }
+    S_OK
 }
 
 /// Funciones sobre un tema abierto. Como no se abre ninguno, el que se les da no vale.

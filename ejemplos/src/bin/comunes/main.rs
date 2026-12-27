@@ -6,6 +6,7 @@
 //! junto a este programa un `comunes.exe.manifest`.
 
 mod bars;
+mod hooks;
 mod images;
 mod lists;
 mod tabs;
@@ -498,6 +499,7 @@ fn main() {
         ("pestañas", tabs::compare),
         ("barras", bars::compare),
         ("imágenes", images::compare),
+        ("ganchos", hooks::compare),
     ] {
         if only.is_none_or(|only| only == name) {
             println!("== {name}");

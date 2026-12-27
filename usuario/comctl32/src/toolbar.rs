@@ -129,6 +129,8 @@ pub struct Bar {
     images: [Vec<(u32, u64)>; 4],
     /// Las que se añaden con `TB_ADDBITMAP`.
     bitmaps: u64,
+    /// Los que se han añadido con `TB_ADDBITMAP`, aunque alguno no se pudiera leer.
+    bitmap_count: i32,
     bitmap_size: Point,
     is_wide: bool,
     font: u64,
@@ -1170,6 +1172,7 @@ impl Control for Bar {
             strings: Vec::new(),
             images: Default::default(),
             bitmaps: 0,
+            bitmap_count: 0,
             bitmap_size: Point { x: 16, y: 16 },
             is_wide: wants_wide(window, creation.parent),
             font: 0,

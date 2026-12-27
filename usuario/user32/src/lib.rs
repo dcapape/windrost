@@ -18,6 +18,7 @@ mod dialog;
 mod edit;
 mod frame;
 mod graphics;
+mod hooks;
 mod icon;
 mod input;
 mod listbox;

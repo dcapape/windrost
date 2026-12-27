@@ -2,7 +2,7 @@
 
 use crate::native::*;
 use crate::window::with;
-use crate::{Bool, FALSE, Procedure, TRUE, frame, input, narrow, notice, window};
+use crate::{Bool, FALSE, Procedure, TRUE, frame, hooks, input, narrow, notice, window};
 use alloc::collections::BTreeMap;
 use alloc::vec::Vec;
 use comun::nt::Status;
@@ -37,6 +37,15 @@ fn deliver(window: u64, message: u32, wparam: u64, lparam: u64) -> u64 {
     call(procedure, window, message, wparam, lparam)
 }
 
+/// Entrega un mensaje mandado, no recogido de la cola: también lo ven los ganchos.
+fn deliver_sent(window: u64, message: u32, wparam: u64, lparam: u64, is_foreign: bool) -> u64 {
+    let go = || deliver(window, message, wparam, lparam);
+    match message {
+        notice::PLACE => go(),
+        _ => hooks::sent(window, (message, wparam, lparam), is_foreign, go),
+    }
+}
+
 /// Atiende lo que mandan otros hilos.
 fn answer(retrieved: &Retrieved) {
     let Message {
@@ -46,7 +55,7 @@ fn answer(retrieved: &Retrieved) {
         lparam,
         ..
     } = retrieved.message;
-    let result = deliver(window, message, wparam, lparam);
+    let result = deliver_sent(window, message, wparam, lparam, true);
     let _ = request(operation::REPLY, 0, [retrieved.reply, result, 0, 0]);
 }
 
@@ -60,7 +69,7 @@ fn send_within(
 ) -> Result<u64, Status> {
     let thread = with(window, |window| window.thread);
     if thread == Some(thread_id()) {
-        return Ok(deliver(window, message, wparam, lparam));
+        return Ok(deliver_sent(window, message, wparam, lparam, false));
     }
     let Some(info) = info(window) else {
         return Err(Status::INVALID_HANDLE);
@@ -277,6 +286,16 @@ fn next(window: u64, (first, last): (u32, u32), flags: u32) -> Result<Option<Mes
             }
             _ => retrieved.message,
         };
+        if hooks::discards(&message, retrieved.kind == Retrieved::MOUSE, keep) {
+            if keep {
+                let kind = retrieved.message.message as u64;
+                let window = retrieved.message.window;
+                request(operation::GET_MESSAGE, window, [target, kind, kind, 0])?;
+            }
+            continue;
+        }
+        let mut message = message;
+        hooks::retrieved(&mut message, keep);
         let position = pack(message.x, message.y);
         LAST.lock().insert(thread_id(), (message.time, position, 0));
         return Ok(Some(message));

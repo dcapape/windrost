@@ -672,7 +672,11 @@ pub unsafe fn handle(window: u64, message: u32, w: u64, l: u64) -> u64 {
             tb::SET_HOT_IMAGES => set_images(window, 1, w as u32, l),
             tb::SET_DISABLED_IMAGES => set_images(window, 2, w as u32, l),
             tb::SET_PRESSED_IMAGES => set_images(window, 3, w as u32, l),
-            tb::IMAGES => images_of(found, 0, w),
+            tb::IMAGES => match images_of(found, 0, w) {
+                // La de los dibujos añadidos uno a uno.
+                0 if w == 0 => found.bitmaps,
+                images => images,
+            },
             tb::HOT_IMAGES => images_of(found, 1, w),
             tb::DISABLED_IMAGES => images_of(found, 2, w),
             tb::PRESSED_IMAGES => images_of(found, 3, w),
@@ -697,6 +701,15 @@ pub unsafe fn handle(window: u64, message: u32, w: u64, l: u64) -> u64 {
                     0 => added.id,
                     module => LoadImageW(module, added.id, 0, 0, 0, 0),
                 };
+                let number = found.bitmap_count;
+                if bitmap == 0 && added.instance != COMMON {
+                    // Así lo hace Windows: solo cuenta si es el primero.
+                    if number == 0 {
+                        found.bitmap_count = w as i32;
+                    }
+                    return 0;
+                }
+                found.bitmap_count += w as i32;
                 if bitmap != 0 {
                     crate::images::ImageList_AddMasked(found.bitmaps, bitmap, theme::GRAY);
                 }
@@ -709,7 +722,7 @@ pub unsafe fn handle(window: u64, message: u32, w: u64, l: u64) -> u64 {
                     DeleteObject(bitmap);
                 }
                 redraw(window);
-                first as u64
+                number as u64
             }
             tb::LOAD_IMAGES => 0,
 

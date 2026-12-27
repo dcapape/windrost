@@ -20,6 +20,7 @@ pub fn compare() {
     progress(parent);
     status(parent);
     toolbar(parent);
+    bitmaps(parent);
     arrows(parent);
     slider(parent);
     bands(parent);
@@ -215,6 +216,32 @@ fn button_rects(bar: &Control) -> Vec<Rect> {
             area
         })
         .collect()
+}
+
+/// Los dibujos que se añaden uno a uno, y qué pasa si falta alguno.
+fn bitmaps(parent: Handle) {
+    const ADD_BITMAP: u32 = 0x413;
+    const SET_BITMAP_SIZE: u32 = 0x420;
+    const IMAGES: u32 = 0x431;
+    println!("dibujos");
+    let bar = Control::new("ToolbarWindow32", 0x800, [0, 0, 0, 0], parent, 9);
+    bar.send(SET_BITMAP_SIZE, 0, 16 << 16 | 16);
+    let add = |bitmap: Handle, count: u64| {
+        let added = [0u64, bitmap];
+        let first = bar.send(ADD_BITMAP, count, added.as_ptr() as u64);
+        let images = bar.send(IMAGES, 0, 0) as Handle;
+        // SAFETY: es la lista de la barra, o cero.
+        let total = unsafe { images::ImageList_GetImageCount(images) };
+        println!("  {first} de {total}");
+    };
+    add(0, 1);
+    add(images::picture(16, 1), 1);
+    add(0, 1);
+    add(images::picture(16, 2), 2);
+    add(images::picture(16, 1), 1);
+    add(images::picture(16, 2), 1);
+    add(images::picture(16, 1), 3);
+    add(images::picture(16, 1), 1);
 }
 
 fn toolbar(parent: Handle) {

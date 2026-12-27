@@ -18,7 +18,7 @@ type Added = unsafe extern "system" fn(Handle, u32, u64, u64, u64, u64) -> u64;
 unsafe extern "system" {
     pub fn ImageList_Create(w: i32, h: i32, flags: u32, first: i32, grow: i32) -> Handle;
     pub fn ImageList_Destroy(list: Handle) -> i32;
-    fn ImageList_GetImageCount(list: Handle) -> i32;
+    pub fn ImageList_GetImageCount(list: Handle) -> i32;
     fn ImageList_SetImageCount(list: Handle, count: u32) -> i32;
     fn ImageList_GetIconSize(list: Handle, w: *mut i32, h: *mut i32) -> i32;
     fn ImageList_SetIconSize(list: Handle, w: i32, h: i32) -> i32;
@@ -39,7 +39,7 @@ unsafe extern "system" {
 }
 
 /// Un cuadro liso con el fondo rosa, que será transparente.
-fn picture(size: i32, count: i32) -> Handle {
+pub fn picture(size: i32, count: i32) -> Handle {
     const COLORS: [u32; 3] = [0x0000C0, 0x00A000, 0xC00000];
     // SAFETY: todo se crea aquí.
     unsafe {

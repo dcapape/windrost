@@ -314,6 +314,8 @@ fn draw_button(window: u64, context: u64, area: &Rect) {
     }
     const ONE_LINE: u32 = 0x24;
     const CENTER: u32 = 1;
+    /// `BS_MULTILINE`.
+    const MULTIPLE_LINES: u32 = 0x2000;
     match style & 0xF {
         CHECK | AUTO_CHECK | RADIO | THREE_STATES | AUTO_THREE_STATES | AUTO_RADIO => {
             const SIZE: i32 = 13;
@@ -343,7 +345,16 @@ fn draw_button(window: u64, context: u64, area: &Rect) {
         kind => {
             let pressed = get(window, PRESSED) != 0;
             push_button(context, area, pressed, focused || kind == DEFAULT);
-            draw_text(context, &text, area, ONE_LINE | CENTER);
+            if style & MULTIPLE_LINES != 0 {
+                const WRAP: u32 = 0x10;
+                const MEASURE: u32 = 0x400;
+                let mut label = Rect::new(area.left + 4, area.top, area.right - 4, area.bottom);
+                let height = draw_text(context, &text, &label, WRAP | MEASURE).y;
+                label.top += ((area.height() - height) / 2).max(0);
+                draw_text(context, &text, &label, WRAP | CENTER);
+            } else {
+                draw_text(context, &text, area, ONE_LINE | CENTER);
+            }
             if focused {
                 let inner = Rect::new(area.left + 3, area.top + 3, area.right - 3, area.bottom - 3);
                 unsafe { graphics::DrawFocusRect(context, &inner) };

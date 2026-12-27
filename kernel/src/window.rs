@@ -981,10 +981,18 @@ impl Desktop {
     }
 }
 
+/// ¿Son de la misma tecla estos dos `lParam`, aunque uno sea una repetición?
+fn same_key(one: u64, other: u64) -> bool {
+    const REPEAT: u64 = 1 << 30;
+    (one ^ other) & !REPEAT == 0
+}
+
 impl Queue {
     /// Lleva al estado del teclado del hilo la entrada que recibe.
     fn deliver(&mut self, message: &Message, character: u16) {
         const REMEMBERED: usize = 32;
+        /// Antes van los botones del ratón.
+        const FIRST_KEY: usize = 0x08;
         let (key, down) = match message.message {
             message::KEY_DOWN | message::SYSTEM_KEY_DOWN => (message.wparam as usize, true),
             message::KEY_UP | message::SYSTEM_KEY_UP => (message.wparam as usize, false),
@@ -1013,6 +1021,11 @@ impl Queue {
                 true => *state,
                 false => *state & 1,
             };
+        }
+        if down && key >= FIRST_KEY {
+            // La de antes que nadie pidió, como la de un atajo, ya no vale.
+            self.characters
+                .retain(|&(other, _)| !same_key(other, message.lparam));
         }
         if character != 0 && down {
             if self.characters.len() >= REMEMBERED {
@@ -1659,10 +1672,9 @@ pub fn signal(thread: &UserThread) -> Arc<Signal> {
 }
 
 pub fn character(thread: &UserThread, lparam: u64) -> u16 {
-    const REPEAT: u64 = 1 << 30;
     let mut desktop = DESKTOP.lock();
     let characters = &mut desktop.queue(thread.id).characters;
-    let same = |&(other, _): &(u64, u16)| (other ^ lparam) & !REPEAT == 0;
+    let same = |&(other, _): &(u64, u16)| same_key(other, lparam);
     let at = characters.iter().position(same);
     at.and_then(|at| characters.remove(at)).map_or(0, |c| c.1)
 }

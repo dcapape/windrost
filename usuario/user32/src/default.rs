@@ -301,6 +301,11 @@ fn default(window: u64, message: u32, wparam: u64, lparam: u64, narrow: bool) ->
             let kind = (wparam == 1) as usize;
             with(window, |window| window.icons[kind]).unwrap_or(0)
         }
+        wm::CONTROL_COLOR_BUTTON | wm::CONTROL_COLOR_DIALOG | wm::CONTROL_COLOR_STATIC
+            if window::is_page(window) =>
+        {
+            crate::graphics::control_color(wm::CONTROL_COLOR_LIST, wparam)
+        }
         wm::CONTROL_COLOR_FIRST..=wm::CONTROL_COLOR_STATIC => {
             crate::graphics::control_color(message, wparam)
         }

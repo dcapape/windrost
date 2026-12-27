@@ -470,22 +470,6 @@ pub extern "system" fn RegisterRawInputDevices(_: u64, _: u32, _: u32) -> Bool {
     FALSE
 }
 
-#[unsafe(no_mangle)]
-pub extern "system" fn SetWindowsHookExW(_: i32, _: u64, _: u64, _: u32) -> u64 {
-    set_error(error::INVALID_PARAMETER);
-    0
-}
-
-#[unsafe(no_mangle)]
-pub extern "system" fn UnhookWindowsHookEx(_: u64) -> Bool {
-    FALSE
-}
-
-#[unsafe(no_mangle)]
-pub extern "system" fn CallNextHookEx(_: u64, _: i32, _: u64, _: u64) -> u64 {
-    0
-}
-
 /// Veces que se ha pedido ver el puntero menos las que se ha pedido esconderlo.
 static SHOWN: AtomicU32 = AtomicU32::new(0);
 static CURRENT: AtomicU64 = AtomicU64::new(crate::icon::cursor(cursor::ARROW));
