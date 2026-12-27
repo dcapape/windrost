@@ -23,6 +23,7 @@ mod exception;
 mod fiber;
 mod file;
 mod hash;
+mod link;
 mod machine;
 mod mapping;
 mod memory;

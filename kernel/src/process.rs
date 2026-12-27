@@ -644,14 +644,18 @@ pub fn wait(process: &Process) -> Status {
 const SYSTEM_DLL: &str = r"C:\Windows\System32\ntdll.dll";
 /// El de Windows y `HOME`, que `ssh` y otros programas nacidos en Unix buscan sin mirar
 /// `USERPROFILE`. Sin `DXVK_LOG_LEVEL`, cada programa con Direct3D dejaría un archivo con sus
-/// avisos en la carpeta actual. Y a los programas hechos con GPUI hay que decirles que pongan la
-/// imagen en la ventana directamente, porque no hay `dcomp.dll`.
+/// avisos en la carpeta actual. A los programas hechos con GPUI hay que decirles que pongan la
+/// imagen en la ventana directamente, porque no hay `dcomp.dll`. `PINGET_SOURCE_MODE` evita que
+/// Pinget, que aquí es `winget`, le pregunte sus fuentes al `winget` del sistema: se llamaría a
+/// sí mismo sin fin. En la última carpeta del `PATH` están las órdenes de lo que instala.
 pub const DEFAULT_ENVIRONMENT: &str = "ComSpec=C:\\Windows\\System32\\cmd.exe\0\
     DXVK_LOG_LEVEL=none\0\
     GPUI_DISABLE_DIRECT_COMPOSITION=1\0\
     HOME=C:\\Users\\usuario\0HOMEDRIVE=C:\0HOMEPATH=\\Users\\usuario\0OS=Windows_NT\0\
-    PATH=C:\\Windows\\System32;C:\\Apps\\bin;C:\\Pruebas;C:\\Windows\\Unix\0\
-    PATHEXT=.COM;.EXE;.BAT;.CMD\0PROCESSOR_ARCHITECTURE=AMD64\0SystemDrive=C:\0\
+    PATH=C:\\Windows\\System32;C:\\Apps\\bin;C:\\Pruebas;C:\\Windows\\Unix;\
+    C:\\Users\\usuario\\AppData\\Local\\Microsoft\\WinGet\\Links\0\
+    PATHEXT=.COM;.EXE;.BAT;.CMD\0PINGET_SOURCE_MODE=private\0\
+    PROCESSOR_ARCHITECTURE=AMD64\0SystemDrive=C:\0\
     SystemRoot=C:\\Windows\0TEMP=C:\\Temp\0TMP=C:\\Temp\0\
     USERPROFILE=C:\\Users\\usuario\0\
     windir=C:\\Windows\0\0";

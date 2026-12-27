@@ -54,7 +54,10 @@ impl FindData<u16> {
         }
         entry.extend(self.attributes.to_le_bytes());
         entry.extend((length as u32 * 2).to_le_bytes());
-        entry.resize(entry.len() + gap, 0);
+        let rest = entry.len() + gap;
+        // Donde iría el tamaño de los atributos extendidos.
+        entry.extend(self.reserved[0].to_le_bytes());
+        entry.resize(rest, 0);
         entry.extend(self.name[..length].iter().flat_map(|c| c.to_le_bytes()));
         entry
     }
@@ -105,7 +108,7 @@ pub fn next(
         written: halves(header.last_write_time),
         size_high: (header.end_of_file >> 32) as u32,
         size_low: header.end_of_file as u32,
-        reserved: [0; 2],
+        reserved: [crate::link::tag(header.attributes), 0],
         name: [0; MAX_PATH],
         short_name: [0; 14],
     };

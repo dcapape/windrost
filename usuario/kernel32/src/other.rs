@@ -146,6 +146,27 @@ pub unsafe extern "system" fn IsWow64Process(_process: u64, result: *mut Bool) -
     TRUE
 }
 
+/// El equipo es siempre x86-64, y sus programas también: ninguno corre traducido.
+#[unsafe(no_mangle)]
+pub unsafe extern "system" fn IsWow64Process2(
+    _process: u64,
+    translated: *mut u16,
+    native: *mut u16,
+) -> Bool {
+    const NOT_TRANSLATED: u16 = 0;
+    const AMD64: u16 = 0x8664;
+    if translated.is_null() {
+        return fail(error::INVALID_PARAMETER);
+    }
+    unsafe {
+        *translated = NOT_TRANSLATED;
+        if !native.is_null() {
+            *native = AMD64;
+        }
+    }
+    TRUE
+}
+
 /// Lo mismo que en Windows: el núcleo lo deja en el límite de un segmento, que se puede
 /// leer sin llamarlo. Puede cambiar en cualquier momento.
 #[unsafe(no_mangle)]
@@ -280,6 +301,17 @@ pub unsafe extern "system" fn GetDiskFreeSpaceExA(
     free: *mut u64,
 ) -> Bool {
     unsafe { crate::volume::GetDiskFreeSpaceExW(ptr::null(), available, total, free) }
+}
+
+#[unsafe(no_mangle)]
+pub unsafe extern "system" fn GetDiskFreeSpaceA(
+    _root: *const u8,
+    sectors_per_unit: *mut u32,
+    sector: *mut u32,
+    free: *mut u32,
+    total: *mut u32,
+) -> Bool {
+    unsafe { crate::volume::GetDiskFreeSpaceW(ptr::null(), sectors_per_unit, sector, free, total) }
 }
 
 /// `number * numerator / denominator` sin desbordarse por el camino, redondeado.

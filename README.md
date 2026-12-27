@@ -126,7 +126,7 @@ carpeta. Admiten las opciones de Windows más usadas y terminan con sus mismos c
 | `md`, `rd` | crea y borra carpetas; `rd /s /q` borra lo que tengan |
 | `type`, `where`, `ver` | enseña un archivo, busca un programa y dice la versión |
 | `tasklist`, `taskkill` | lista y cierra procesos: `/fo`, `/fi`, `/im`, `/pid`, `/t` |
-| `winget` | el gestor de aplicaciones: `install`, `uninstall`, `upgrade`, `list`, `search` |
+| `winget` | instala programas del catálogo de Windows, con [Pinget](https://github.com/Devolutions/pinget) (ver más abajo) |
 | `notepad` | abre el bloc de notas, `notepad0`, que viene con mi-os |
 | `taskmgr` | abre el administrador de tareas, `taskman`, que viene con mi-os |
 
@@ -165,7 +165,7 @@ de Windows, y exigen el mismo resultado. Lo que falta:
 `ls`, `cp`, `cat`, `rm`, `sort` y las demás de coreutils también vienen con mi-os. Son las
 de [uutils](https://github.com/uutils/coreutils), hechas en Rust: un solo programa,
 `C:\Windows\System32\coreutils.exe`, con un acceso por cada orden en `C:\Windows\Unix`. Esa
-carpeta es la última del `PATH`, así que si instalas otra versión con
+carpeta va en el `PATH` detrás de las del gestor, así que si instalas otra versión con
 `gestor instalar coreutils` se usa la tuya, y al quitarla vuelve la de mi-os.
 
 Lo mismo pasa con el bloc de notas, [notepad0](https://github.com/claudehenchoz/notepad0).
@@ -257,7 +257,8 @@ programas que las piden al arrancar. No hay impresoras: `StartDoc` siempre falla
 Los programas pueden leer y escribir en `HKEY_LOCAL_MACHINE`, `HKEY_CURRENT_USER`,
 `HKEY_CLASSES_ROOT` y `HKEY_USERS`. Lo que escribe uno lo ven los demás en el acto, y se
 conserva entre arranques. Al principio está vacío, salvo las claves `Software` y
-`Software\Classes`, que los programas dan por hechas, y la zona horaria.
+`Software\Classes`, que los programas dan por hechas, la zona horaria y una entrada que
+dice a `winget` que el paquete de Visual C++ ya está.
 
 Se guarda en `C:\Windows\System32\config`, en `registro.0` o `registro.1`: es un diario, y
 si una escritura se corta a medias solo se pierde ese cambio. Si se va la corriente se puede
@@ -391,9 +392,9 @@ cargo xtask run
 una, teclear en ella y comprobar lo que escribe. De los editores y demás programas
 interactivos guarda una captura en `target/apps`, que hay que mirar.
 
-De las 47 probadas, a 27 de diciembre de 2026:
+De las 48 probadas, a 27 de diciembre de 2026:
 
-- Hacen su trabajo (36): coreutils, ripgrep, grep, fd, findutils, sd, sed, diffutils, bat,
+- Hacen su trabajo (37): pinget, coreutils, ripgrep, grep, fd, findutils, sd, sed, diffutils, bat,
   eza, lsd, hexyl, dust, ouch, jaq, xan, choose, fend, hyperfine, difftastic, typst,
   nushell, brush, zoxide, starship, turso, xh, procs, viu, dfdu, just, rage, skim, boa,
   wasmi y resvg.
@@ -423,6 +424,29 @@ en cada disco.
 
 También funciona en Windows, con la variable `GESTOR_CARPETA` para elegir dónde
 instala.
+
+## `winget`
+
+Para lo que no está en el catálogo del gestor, `winget` busca e instala programas del
+catálogo de Windows. Es [Pinget](https://github.com/Devolutions/pinget), una versión hecha en
+Rust que entiende sus órdenes. Viene con mi-os, en `C:\Windows\Pinget`, con su licencia. Si
+instalas otra versión con `gestor instalar pinget`, `winget` usa la tuya.
+
+```
+winget search hexyl
+winget install --id sharkdp.hexyl --exact
+hexyl archivo.bin
+winget uninstall --id sharkdp.hexyl --exact
+```
+
+- Instala los programas que vienen en un `.zip` o sueltos en un `.exe` (los «portables»). Los
+  `.msi` y los `.msix` no: harían falta `msi.dll` y PowerShell. Tampoco los instaladores
+  `.exe` de 32 bits, que son muchos; de los de 64 no se ha probado ninguno.
+- Que un programa esté en el catálogo no quiere decir que funcione en mi-os.
+- Muchos piden el paquete de Visual C++, y mi-os le dice que ya está, porque lleva
+  `VCRUNTIME140.dll`. Los de C++ que además necesiten `MSVCP140.dll` no funcionarán.
+- Los programas van a `AppData\Local\Microsoft\WinGet`, y sus órdenes son enlaces en la
+  carpeta `Links`, la última del `PATH`.
 
 ## Copiar archivos por SSH
 
@@ -461,7 +485,7 @@ exactas: nada cambia sin pedirlo. Para usar una biblioteca nueva hay que fijarla
 ```powershell
 winget install Rustlang.Rustup
 winget install Oracle.VirtualBox
-cargo xtask componentes preparar     # baja Limine, el arrancador, las fuentes, coreutils, notepad0, taskman, Mesa, lavapipe y DXVK
+cargo xtask componentes preparar     # baja Limine, el arrancador, las fuentes, coreutils, notepad0, taskman, Pinget, Mesa, lavapipe y DXVK
 ```
 
 Sin las herramientas de C++ de Visual Studio, Rust necesita el entorno GNU:
@@ -536,6 +560,9 @@ Sin las herramientas de C++ de Visual Studio, Rust necesita el entorno GNU:
   `mio`.
 - Las tuberías con nombre solo comunican programas del mismo equipo, no se pueden listar
   con `FindFirstFile` y su servidor no puede hacerse pasar por el cliente.
+- Los enlaces simbólicos (`CreateSymbolicLink`) solo se crean a archivos, no a carpetas, y no
+  hay enlaces duros. FAT no los tiene: si se abre el disco desde otro sistema, se ven como
+  archivos corrientes.
 - El disco atiende una sola petición cada vez. Usa DMA e interrupciones; si el controlador
   no lo admite o falla, pasa a mover los datos con la CPU, que mientras tanto no hace nada
   más.

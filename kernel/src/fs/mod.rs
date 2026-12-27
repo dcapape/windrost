@@ -11,11 +11,11 @@ use crate::scheduler;
 use crate::sync::Mutex;
 use alloc::string::String;
 use alloc::vec::Vec;
-use comun::nt::{DiskInformation, Status, file};
+use comun::nt::{DiskInformation, Status, file, link};
 use core::sync::atomic::{AtomicU64, Ordering};
 pub use dma::{interrupt, is_busy};
-pub use fat::Entry;
 use fat::Volume;
+pub use fat::{Entry, LINK};
 
 type Result<T = ()> = core::result::Result<T, Status>;
 
@@ -228,11 +228,67 @@ fn split_path(path: &str) -> Result<(Vec<&str>, bool)> {
     Ok((parts, needs_directory))
 }
 
+/// A dónde lleva un enlace, si lo que tiene dentro está bien.
+fn link_target(data: &[u8]) -> Result<String> {
+    let invalid = Status::REPARSE_DATA_INVALID;
+    let (header, texts) = data.split_at_checked(link::HEADER).ok_or(invalid)?;
+    let short = |at: usize| u16::from_le_bytes([header[at], header[at + 1]]) as usize;
+    if short(0) | short(2) << 16 != link::TAG as usize || short(4) + link::START != data.len() {
+        return Err(invalid);
+    }
+    let (start, length) = (short(8), short(10));
+    let target = texts.get(start..start + length).ok_or(invalid)?;
+    let units = target.as_chunks::<2>().0.iter();
+    let units: Vec<u16> = units.map(|&pair| u16::from_le_bytes(pair)).collect();
+    match String::from_utf16(&units) {
+        Ok(target) if !target.is_empty() => Ok(target),
+        _ => Err(invalid),
+    }
+}
+
+/// La ruta que queda al seguir un enlace que está en `folder`, con lo que hubiera detrás.
+fn redirect(folder: &str, target: &str, rest: &[&str], slash: bool) -> String {
+    let mut path = String::from(target);
+    if !target.starts_with(r"\??\") {
+        // Desde la raíz, o desde la carpeta del enlace.
+        let folder = if target.starts_with('\\') { "" } else { folder };
+        let mut parts: Vec<&str> = Vec::new();
+        for part in folder.split('\\').chain(target.split('\\')) {
+            match part {
+                "" | "." => {}
+                ".." => drop(parts.pop()),
+                part => parts.push(part),
+            }
+        }
+        path = alloc::format!(r"\??\C:\{}", parts.join("\\"));
+    }
+    for part in rest {
+        if !path.ends_with('\\') {
+            path.push('\\');
+        }
+        path += part;
+    }
+    if slash && !path.ends_with('\\') {
+        path.push('\\');
+    }
+    path
+}
+
 /// Resultado de recorrer una ruta.
 struct Found {
     parent: Entry,
     existing: Option<Entry>,
     path: String,
+    /// La última parte, como se ha pedido. Vacía si es la raíz.
+    name: String,
+    /// La ruta acaba en barra: tiene que ser una carpeta.
+    slash: bool,
+}
+
+enum Step {
+    Found(Found),
+    /// Hay un enlace por el camino, y hay que seguir por esta otra ruta.
+    Elsewhere(String),
 }
 
 impl Files {
@@ -245,7 +301,6 @@ impl Files {
 
     /// Devuelve el identificador interno y qué ha pasado: abierto, creado…
     fn open(&mut self, path: &str, access: u32, request: &OpenOptions) -> Result<(u64, u64)> {
-        let (parts, slash) = split_path(path)?;
         let wants_directory = request.options & file::DIRECTORY_FILE != 0;
         if wants_directory && request.options & file::NON_DIRECTORY_FILE != 0 {
             return Err(Status::INVALID_PARAMETER);
@@ -259,7 +314,9 @@ impl Files {
             parent,
             existing,
             path,
-        } = self.look_up(&parts)?;
+            name,
+            slash,
+        } = self.look_up(path, request.options & file::OPEN_REPARSE_POINT == 0)?;
         let Some(entry) = existing else {
             return match request.disposition {
                 file::OPEN | file::OVERWRITE => Err(Status::OBJECT_NAME_NOT_FOUND),
@@ -271,8 +328,7 @@ impl Files {
                         fat::ARCHIVE
                     };
                     let read_only = request.attributes as u8 & fat::READ_ONLY;
-                    let name = parts[parts.len() - 1];
-                    let entry = self.volume.create(&parent, name, kind | read_only)?;
+                    let entry = self.volume.create(&parent, &name, kind | read_only)?;
                     Ok((self.register(entry, path, access, request), file::CREATED))
                 }
             };
@@ -315,6 +371,9 @@ impl Files {
         if read_only && !entry.is_directory() && (access & WRITE_ACCESS != 0 || truncate) {
             return Err(Status::ACCESS_DENIED);
         }
+        if truncate && entry.is_link() {
+            return Err(Status::ACCESS_DENIED);
+        }
         if read_only && delete {
             return Err(Status::CANNOT_DELETE);
         }
@@ -335,8 +394,29 @@ impl Files {
         Ok((id, information))
     }
 
-    /// Recorre una ruta. Si solo falta la última parte, `existing` queda vacío.
-    fn look_up(&mut self, parts: &[&str]) -> Result<Found> {
+    /// Recorre una ruta siguiendo los enlaces; el de la última parte, solo si se pide. Si solo
+    /// falta la última parte, `existing` queda vacío.
+    fn look_up(&mut self, path: &str, follow: bool) -> Result<Found> {
+        /// Los que sigue Windows. Si hay más, es que dan vueltas.
+        const MAX_LINKS: usize = 63;
+        let mut elsewhere = String::new();
+        for _ in 0..=MAX_LINKS {
+            let path = if elsewhere.is_empty() {
+                path
+            } else {
+                &elsewhere
+            };
+            match self.walk(path, follow)? {
+                Step::Found(found) => return Ok(found),
+                Step::Elsewhere(path) => elsewhere = path,
+            }
+        }
+        Err(Status::REPARSE_POINT_NOT_RESOLVED)
+    }
+
+    /// Recorre una ruta hasta el primer enlace que haya que seguir.
+    fn walk(&mut self, path: &str, follow: bool) -> Result<Step> {
+        let (parts, slash) = split_path(path)?;
         let mut parent = self.volume.root();
         let mut existing = Some(parent.clone());
         let mut path = String::new();
@@ -354,23 +434,42 @@ impl Files {
             if existing.is_none() && index + 1 < parts.len() {
                 return Err(Status::OBJECT_PATH_NOT_FOUND);
             }
+            let last = index + 1 == parts.len();
+            if let Some(entry) = &existing
+                && entry.is_link()
+                && (follow || !last || slash)
+            {
+                let target = link_target(&self.link_data(&entry.clone())?)?;
+                let rest = &parts[index + 1..];
+                return Ok(Step::Elsewhere(redirect(&path, &target, rest, slash)));
+            }
             path.push('\\');
             path += existing.as_ref().map_or(name, |entry| entry.name.as_str());
         }
         if parts.is_empty() {
             path.push('\\');
         }
-        Ok(Found {
+        Ok(Step::Found(Found {
             parent,
             existing,
             path,
-        })
+            name: parts.last().copied().unwrap_or_default().into(),
+            slash,
+        }))
+    }
+
+    fn link_data(&mut self, entry: &Entry) -> Result<Vec<u8>> {
+        if !entry.is_link() {
+            return Err(Status::NOT_A_REPARSE_POINT);
+        }
+        let mut data = alloc::vec![0; (entry.size as usize).min(link::MAX_SIZE)];
+        let count = self.volume.read(entry, 0, &mut data)?;
+        data.truncate(count);
+        Ok(data)
     }
 
     /// Cambia de sitio un archivo abierto.
     fn rename(&mut self, id: u64, target: &str, replace: bool) -> Result {
-        let (parts, _) = split_path(target)?;
-        let name = *parts.last().ok_or(Status::OBJECT_NAME_INVALID)?;
         let shared = self.shared(id)?;
         let (entry, old_path) = (shared.entry.clone(), shared.path.clone());
         if Volume::is_root(&entry) {
@@ -381,7 +480,11 @@ impl Files {
         if entry.is_directory() && self.open.iter().any(|s| s.path.starts_with(&inside)) {
             return Err(Status::ACCESS_DENIED);
         }
-        let found = self.look_up(&parts)?;
+        let found = self.look_up(target, false)?;
+        let name = found.name.as_str();
+        if name.is_empty() {
+            return Err(Status::OBJECT_NAME_INVALID);
+        }
         if entry.is_directory() && alloc::format!("{}\\", found.path).starts_with(&inside) {
             // Dentro de sí misma, o su mismo nombre.
             if found.path != old_path {
@@ -483,6 +586,20 @@ impl Files {
     }
 }
 
+/// Suelta el ejecutable que haya en una ruta, si está en uso, porque va a cambiar. De una
+/// carpeta, los de dentro, pero solo si puede irse ella: crear algo en ella no los cambia.
+fn detach_images(path: &str, follow: bool, with_folders: bool) {
+    let Ok(found) = with_files(|files| files.look_up(path, follow)) else {
+        return;
+    };
+    if let Some(entry) = found.existing
+        && !Volume::is_root(&entry)
+        && (with_folders || !entry.is_directory())
+    {
+        crate::pe::detach(&found.path);
+    }
+}
+
 /// Abre un archivo. El número indica qué ha pasado: abierto, creado…
 pub fn open(path: &str, options: &OpenOptions) -> Result<(OpenFile, u64)> {
     let access = expand_access(options.access);
@@ -491,8 +608,9 @@ pub fn open(path: &str, options: &OpenOptions) -> Result<(OpenFile, u64)> {
             options.disposition,
             file::OPEN | file::OPEN_IF | file::CREATE
         );
-    if changes && let Some(path) = path.strip_prefix(r"\??\C:") {
-        crate::pe::detach(path);
+    if changes {
+        let follow = options.options & file::OPEN_REPARSE_POINT == 0;
+        detach_images(path, follow, access & file::DELETE != 0);
     }
     let (id, information) = with_files(|files| files.open(path, access, options))?;
     let opened = OpenFile {
@@ -519,8 +637,8 @@ impl OpenFile {
     /// Cambia el nombre o la carpeta. `target` es una ruta de NT.
     pub fn rename(&self, target: &str, replace: bool) -> Result {
         self.require(file::DELETE)?;
-        if replace && let Some(path) = target.strip_prefix(r"\??\C:") {
-            crate::pe::detach(path);
+        if replace {
+            detach_images(target, false, false);
         }
         with_files(|files| files.rename(self.id, target, replace))
     }
@@ -543,6 +661,9 @@ impl OpenFile {
             let entry = files.shared(self.id)?.entry.clone();
             if entry.is_directory() {
                 return Err(Status::INVALID_PARAMETER);
+            }
+            if entry.is_link() {
+                return Ok(0);
             }
             files.volume.read(&entry, offset, buffer)
         })
@@ -577,10 +698,40 @@ impl OpenFile {
     fn modify<T>(&self, action: impl FnOnce(&mut Volume, &mut Entry) -> Result<T>) -> Result<T> {
         with_files(|files| {
             let mut entry = files.shared(self.id)?.entry.clone();
-            if entry.is_directory() {
+            if entry.is_directory() || entry.is_link() {
                 return Err(Status::INVALID_PARAMETER);
             }
             let result = action(&mut files.volume, &mut entry);
+            files.shared(self.id)?.entry = entry;
+            result
+        })
+    }
+
+    /// Lo que guarda el enlace, tal como se le dio.
+    pub fn link_data(&self) -> Result<Vec<u8>> {
+        with_files(|files| {
+            let entry = files.shared(self.id)?.entry.clone();
+            files.link_data(&entry)
+        })
+    }
+
+    /// Convierte un archivo vacío en un enlace.
+    pub fn set_link(&self, data: &[u8]) -> Result {
+        self.require(file::WRITE_DATA | file::WRITE_ATTRIBUTES)?;
+        link_target(data)?;
+        with_files(|files| {
+            let mut entry = files.shared(self.id)?.entry.clone();
+            if entry.is_directory() || entry.size != 0 {
+                return Err(Status::NOT_SUPPORTED);
+            }
+            let result = files.volume.write(&mut entry, 0, data).and_then(|()| {
+                entry.attributes |= fat::LINK;
+                files.volume.update(&entry)
+            });
+            if result.is_err() {
+                entry.attributes &= !fat::LINK;
+                files.volume.set_size(&mut entry, 0)?;
+            }
             files.shared(self.id)?.entry = entry;
             result
         })
@@ -594,7 +745,7 @@ impl OpenFile {
             let mut entry = files.shared(self.id)?.entry.clone();
             if attributes != 0 {
                 entry.attributes =
-                    (attributes & SETTABLE) as u8 | entry.attributes & fat::DIRECTORY;
+                    (attributes & SETTABLE) as u8 | entry.attributes & (fat::DIRECTORY | fat::LINK);
             }
             if created > 0 {
                 entry.created = created;

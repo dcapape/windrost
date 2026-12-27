@@ -166,6 +166,9 @@ impl Status {
     pub const CONTROL_C_EXIT: Self = Self(0xC000_013A);
     pub const STACK_OVERFLOW: Self = Self(0xC000_00FD);
     pub const DIRECTORY_NOT_EMPTY: Self = Self(0xC000_0101);
+    pub const NOT_A_REPARSE_POINT: Self = Self(0xC000_0275);
+    pub const REPARSE_DATA_INVALID: Self = Self(0xC000_0278);
+    pub const REPARSE_POINT_NOT_RESOLVED: Self = Self(0xC000_0280);
     pub const FILE_CORRUPT: Self = Self(0xC000_0102);
     pub const NOT_A_DIRECTORY: Self = Self(0xC000_0103);
     pub const CANNOT_DELETE: Self = Self(0xC000_0121);
@@ -376,11 +379,14 @@ pub mod file {
     pub const SYNCHRONOUS_ANY: u32 = 0x0030;
     pub const NON_DIRECTORY_FILE: u32 = 0x0040;
     pub const DELETE_ON_CLOSE: u32 = 0x1000;
+    /// Si es un enlace, abre el propio enlace y no a lo que lleva.
+    pub const OPEN_REPARSE_POINT: u32 = 0x0020_0000;
 
     pub const ATTRIBUTE_READ_ONLY: u32 = 0x01;
     pub const ATTRIBUTE_DIRECTORY: u32 = 0x10;
     pub const ATTRIBUTE_ARCHIVE: u32 = 0x20;
     pub const ATTRIBUTE_NORMAL: u32 = 0x80;
+    pub const ATTRIBUTE_REPARSE_POINT: u32 = 0x400;
 
     // Clases de información.
     pub const DIRECTORY_INFORMATION: u32 = 1;
@@ -417,6 +423,25 @@ pub mod file {
     pub const DEVICE_PIPE: u32 = 0x11;
     pub const DEVICE_NULL: u32 = 0x15;
     pub const DEVICE_CONSOLE: u32 = 0x50;
+}
+
+/// Enlaces a archivos: lo que en Windows es un punto de reanálisis de los simbólicos.
+pub mod link {
+    // Órdenes de `NtFsControlFile`.
+    pub const SET: u32 = 0x9_00A4;
+    pub const GET: u32 = 0x9_00A8;
+
+    /// `IO_REPARSE_TAG_SYMLINK`.
+    pub const TAG: u32 = 0xA000_000C;
+    /// El destino es relativo a la carpeta del enlace.
+    pub const RELATIVE: u16 = 1;
+    /// Lo que hay antes de los textos. De `REPARSE_DATA_BUFFER`, en números de 16 bits: la
+    /// etiqueta (dos), la longitud, un hueco, dónde está el destino y cuánto ocupa, lo mismo
+    /// del que se enseña a la gente, y las opciones (dos).
+    pub const HEADER: usize = 20;
+    /// El principio, que no cuenta en su longitud.
+    pub const START: usize = 8;
+    pub const MAX_SIZE: usize = 16 << 10;
 }
 
 /// Tuberías con nombre.

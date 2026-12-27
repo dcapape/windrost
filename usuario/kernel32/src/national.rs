@@ -7,6 +7,7 @@ use alloc::string::String;
 use alloc::vec::Vec;
 use core::cmp::Ordering;
 use core::slice;
+use unicode_normalization::UnicodeNormalization;
 
 const LESS: i32 = 1;
 const EQUAL: i32 = 2;
@@ -311,6 +312,59 @@ pub unsafe extern "system" fn LCMapStringEx(
     _parameter: u64,
 ) -> i32 {
     unsafe { LCMapStringW(0, flags, source, length, target, size) }
+}
+
+/// Junta o separa las letras de sus acentos y, si se pide, cambia los caracteres de
+/// compatibilidad por los corrientes. Con tamaño cero, dice cuánto ocupará; si no cabe, lo
+/// mismo en negativo.
+#[unsafe(no_mangle)]
+pub unsafe extern "system" fn NormalizeString(
+    form: i32,
+    source: *const u16,
+    length: i32,
+    target: *mut u16,
+    size: i32,
+) -> i32 {
+    if source.is_null() || length < -1 || size < 0 || (target.is_null() && size > 0) {
+        return fail(error::INVALID_PARAMETER);
+    }
+    let units = unsafe { text(source, length) };
+    let mut valid = String::with_capacity(units.len());
+    let mut at = 0;
+    for c in char::decode_utf16(units.iter().copied()) {
+        let c = match c {
+            Ok(c) => c,
+            // Para medir da igual que esté mal.
+            Err(_) if size == 0 => char::REPLACEMENT_CHARACTER,
+            Err(error) => {
+                // Dónde está lo que no es un carácter: si es media pareja, donde debería ir
+                // la otra media.
+                let half = (0xD800..0xDC00).contains(&error.unpaired_surrogate());
+                let followed = at + 1 < units.len() || length < 0;
+                SetLastError(error::NO_UNICODE_TRANSLATION);
+                return -((at + (half && followed) as usize) as i32);
+            }
+        };
+        at += c.len_utf16();
+        valid.push(c);
+    }
+    let mut result: Vec<u16> = Vec::with_capacity(units.len() + 1);
+    let mut add = |c: char| result.extend_from_slice(c.encode_utf16(&mut [0; 2]));
+    match form {
+        1 => valid.nfc().for_each(&mut add),
+        2 => valid.nfd().for_each(&mut add),
+        5 => valid.nfkc().for_each(&mut add),
+        6 => valid.nfkd().for_each(&mut add),
+        _ => return fail(error::INVALID_PARAMETER),
+    }
+    if length < 0 {
+        result.push(0);
+    }
+    SetLastError(0);
+    match unsafe { deliver(&result, target, size) } {
+        0 if !result.is_empty() => -(result.len() as i32),
+        written => written,
+    }
 }
 
 /// Tipos de `GetStringType` con la clase 1, los mismos de `ctype.h`.
