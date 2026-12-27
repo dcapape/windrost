@@ -233,6 +233,9 @@ pub fn class_command(class: &[u16]) -> Option<Vec<u16>> {
 pub fn associated(extension: &[u16]) -> Option<Vec<u16>> {
     let of_class = class_text(extension).and_then(|class| class_command(&class));
     of_class.or_else(|| class_command(extension)).or_else(|| {
+        if same(extension, &wide(".reg")) {
+            return Some(wide(r#""C:\Windows\regedit.exe" "%1""#));
+        }
         let texts = [".txt", ".log", ".ini"];
         let is_text = texts.iter().any(|kind| same(extension, &wide(kind)));
         let notepad = is_text.then(notepad).flatten()?;

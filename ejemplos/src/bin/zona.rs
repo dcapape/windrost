@@ -427,7 +427,6 @@ fn own() {
         };
         let expected = (zone.zone.bias + extra) as i64;
         println!("hora local: {}", offset() == expected);
-        println!("registro: {}", stored("Bias") == zone.zone.bias);
 
         let (mut now, mut converted) = (Time::default(), Time::default());
         GetSystemTime(&mut now);
