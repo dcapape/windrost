@@ -2,7 +2,7 @@
 
 use crate::class::{self, Class};
 use crate::dialog::Dialog;
-use crate::message::{SendMessageA, SendMessageW, call, send};
+use crate::message::{SendMessageA, SendMessageW, call, post, send};
 use crate::narrow;
 use crate::native::*;
 use crate::scroll::Bar;
@@ -610,6 +610,24 @@ pub fn set_styles(window: u64, style: u32, ex_style: u32) {
     );
 }
 
+/// Pide al hilo dueño que coloque una ventana, como en Windows.
+fn ask_to_place(window: u64, after: u64, area: [i32; 4], flags: u32) -> Bool {
+    let short = |value: i32| value.clamp(i16::MIN.into(), i16::MAX.into()) as i16 as u16;
+    let area = area
+        .iter()
+        .rev()
+        .fold(0, |all, &value| all << 16 | short(value) as u64);
+    send(window, notice::PLACE, after << 32 | flags as u64, area) as Bool
+}
+
+/// Hace lo que pide `ask_to_place`.
+pub fn place_packed(window: u64, order: u64, area: u64) -> Bool {
+    let [x, y, width, height] = [0, 16, 32, 48].map(|at| (area >> at) as i16 as i32);
+    // Con su signo: algunos sitios son números negativos.
+    let after = (order as i64 >> 32) as u64;
+    SetWindowPos(window, after, x, y, width, height, order as u32)
+}
+
 #[unsafe(no_mangle)]
 pub extern "system" fn SetWindowPos(
     window: u64,
@@ -623,22 +641,12 @@ pub extern "system" fn SetWindowPos(
     let Some(before) = info(window) else {
         return FALSE;
     };
-    let Some((class, thread)) = with(window, |w| (w.class.clone(), w.thread)) else {
+    if before.thread != thread_id() {
+        return ask_to_place(window, after, [x, y, width, height], flags);
+    }
+    let Some(class) = with(window, |w| w.class.clone()) else {
         return FALSE;
     };
-    if thread != thread_id() {
-        // Lo hace el hilo dueño, como en Windows.
-        let position = Position {
-            window,
-            after,
-            x,
-            y,
-            width,
-            height,
-            flags,
-        };
-        return send(window, notice::PLACE, 0, &raw const position as u64) as Bool;
-    }
     let old = relative_frame(&before);
     let mut position = Position {
         window,
@@ -863,6 +871,9 @@ pub extern "system" fn ShowWindow(window: u64, command: i32) -> Bool {
     let Some(before) = info(window) else {
         return FALSE;
     };
+    if before.thread != thread_id() {
+        return send(window, notice::SHOW, command as u64, 0) as Bool;
+    }
     let was_visible = before.style & style::VISIBLE != 0;
     let (keep_place, keep_active) = (swp::NO_SIZE | swp::NO_MOVE, swp::NO_ACTIVATE);
     let set = |after: u64, area: Rect, flags: u32| {
@@ -959,7 +970,15 @@ pub extern "system" fn ShowWindow(window: u64, command: i32) -> Bool {
 
 #[unsafe(no_mangle)]
 pub extern "system" fn ShowWindowAsync(window: u64, command: i32) -> Bool {
-    ShowWindow(window, command)
+    let Some(info) = info(window) else {
+        return FALSE;
+    };
+    if info.thread == thread_id() {
+        return ShowWindow(window, command);
+    }
+    // Sin esperar, por si el otro hilo está atascado.
+    post(window, notice::SHOW, command as u64, 0);
+    (info.style & style::VISIBLE != 0) as Bool
 }
 
 #[unsafe(no_mangle)]

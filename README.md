@@ -314,7 +314,10 @@ hacen usar los programas de mi-os y le quitan lo que preguntaba a Internet sin p
 - La **tecla Windows** abre el menú Inicio. En él salen los accesos directos y los programas
   con ventanas que se instalen con el gestor.
 - «Terminal» abre `brush` si está instalado, y si no, `cmd`.
+- Vienen anclados Archivos, Terminal, el bloc de notas, Rustyard y el editor del registro.
 - El explorador de archivos es arke, que no viene con mi-os: `gestor instalar arke`.
+- Al pulsar en la barra el programa que está delante, se minimiza. El borde derecho enseña el
+  escritorio.
 - El tiempo solo se consulta, en `wttr.in`, si se elige una ciudad.
 - Los ajustes de Windows (pantalla, red, sonido…) no existen, y al pedirlos lo dice.
 - No hay vistas en miniatura de las ventanas al pasar por la barra.
@@ -495,8 +498,8 @@ con ventana (`rustyard`) y con órdenes (`rustyard install hexyl`). Viene con mi
 `C:\Windows\Rustyard`; si instalas otra versión con `gestor instalar rustyard`, se usa la tuya.
 Los programas los baja de GitHub y los pone en `AppData\Local\rustyard\bin`, que está en el
 `PATH`; con `rustyard install-with winget` los pide a `winget`. Su botón «Install» lo copia a
-`AppData\Local` y deja un acceso directo en la carpeta del menú Inicio, aunque mi-os no tiene
-menú Inicio que lo enseñe. No se ha probado a que se actualice él solo.
+`AppData\Local` y deja un acceso directo en el menú Inicio. No se ha probado a que se actualice
+él solo.
 
 Para ver qué hay en marcha sirven `procs`, que hace una lista, y `btm` (bottom), que se
 actualiza solo y enseña también el procesador, la memoria, el disco y la red. `procs` se

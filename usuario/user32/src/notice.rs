@@ -5,9 +5,11 @@ use crate::native::*;
 use crate::window::{self, IsChild, root, with};
 use crate::{Bool, FALSE, TRUE};
 
-/// Mensaje propio: que el hilo dueño coloque la ventana. Está fuera de los de
-/// Windows y de los que reparte `RegisterWindowMessage`.
+/// Mensajes propios: que el hilo dueño coloque la ventana, o la muestre como diga `wparam`.
+/// Están fuera de los de Windows y de los que reparte `RegisterWindowMessage`. No llevan
+/// punteros, para que valgan también entre procesos. `LOW_KEY` y `LOW_MOUSE` van entre los dos.
 pub const PLACE: u32 = 0x0001_0001;
+pub const SHOW: u32 = 0x0001_0004;
 
 /// Avisa de dónde está ahora la zona de dibujo.
 pub fn moved(window: u64) {
