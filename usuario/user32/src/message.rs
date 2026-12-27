@@ -154,12 +154,17 @@ pub unsafe extern "system" fn SendMessageTimeoutW(
     message: u32,
     wparam: u64,
     lparam: u64,
-    _: u32,
+    flags: u32,
     ms: u32,
     result: *mut u64,
 ) -> u64 {
+    const ABORT_IF_HUNG: u32 = 2;
     if window == BROADCAST {
         return SendMessageW(window, message, wparam, lparam);
+    }
+    if flags & ABORT_IF_HUNG != 0 && crate::system::IsHungAppWindow(window) != FALSE {
+        set_error(error::TIMEOUT);
+        return 0;
     }
     match send_within(window, message, wparam, lparam, ms) {
         Ok(answer) => {

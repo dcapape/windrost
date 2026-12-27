@@ -15,10 +15,12 @@ use alloc::sync::{Arc, Weak};
 use alloc::vec::Vec;
 use comun::nt::{
     IoCounters, NewProcess, Peb, ProcessParameters, ProcessTimes, STILL_ACTIVE, Status, Teb,
-    UnicodeString, memory,
+    UnicodeString, memory, priority, thread,
 };
 use core::mem::size_of;
-use core::sync::atomic::{AtomicBool, AtomicI64, AtomicU32, AtomicU64, Ordering};
+use core::sync::atomic::{
+    AtomicBool, AtomicI32, AtomicI64, AtomicU8, AtomicU32, AtomicU64, Ordering,
+};
 
 pub struct Process {
     pub id: u64,
@@ -43,6 +45,8 @@ pub struct Process {
     parent: u64,
     /// Procesadores en los que pueden correr sus hilos.
     affinity: AtomicU64,
+    /// Clase de prioridad, una de `comun::nt::priority`.
+    priority_class: AtomicU8,
     ending: Ending,
     /// Uno de sus hilos espera a que acaben los demás: no debe quedar ninguno nuevo.
     closing: AtomicBool,
@@ -184,7 +188,11 @@ pub struct UserThread {
     pub mutants: SpinLock<Vec<Arc<Mutant>>>,
     apcs: SpinLock<VecDeque<Apc>>,
     apc_count: AtomicU32,
-    suspended: AtomicBool,
+    /// Veces que se le ha mandado parar. Solo se para fuera del núcleo, donde no puede
+    /// tener cerrojos.
+    suspended: AtomicU32,
+    /// Cuánto se aparta su prioridad de la de su proceso.
+    relative_priority: AtomicI32,
     ending: Ending,
     exited: AtomicBool,
 }
@@ -216,6 +224,7 @@ impl Process {
             on_console: AtomicBool::new(true),
             parent: 0,
             affinity: AtomicU64::new(u64::MAX),
+            priority_class: AtomicU8::new(priority::NORMAL),
             ending: Ending::new(),
             closing: AtomicBool::new(false),
             live: AtomicU32::new(0),
@@ -223,11 +232,42 @@ impl Process {
         }
     }
 
-    /// Pone en marcha los hilos que se crearon parados.
+    /// Pone en marcha los hilos parados, si no se han parado más veces.
     pub fn resume(&self) {
-        scheduler::interrupt_if(self, |thread| {
-            thread.suspended.swap(false, Ordering::Relaxed)
-        });
+        scheduler::interrupt_if(self, |thread| thread.release().is_some());
+    }
+
+    /// Para todos sus hilos. Hay que ponerlos en marcha tantas veces como se paren.
+    pub fn suspend(&self) {
+        scheduler::interrupt_if(self, |thread| thread.hold().is_ok());
+    }
+
+    pub fn priority_class(&self) -> u8 {
+        self.priority_class.load(Ordering::Relaxed)
+    }
+
+    /// Prioridad de sus hilos que no pidan otra.
+    pub fn base_priority(&self) -> u8 {
+        match self.priority_class() {
+            priority::IDLE => 4,
+            priority::BELOW_NORMAL => 6,
+            priority::ABOVE_NORMAL => 10,
+            priority::HIGH => 13,
+            _ => scheduler::NORMAL,
+        }
+    }
+
+    /// Cambia la clase de prioridad. Ningún programa puede estar por encima del teclado, así
+    /// que la de tiempo real se queda en alta, como en Windows sin permiso para ella.
+    pub fn set_priority_class(&self, class: u8) -> Result<(), Status> {
+        let class = match class {
+            priority::REAL_TIME => priority::HIGH,
+            priority::IDLE..=priority::ABOVE_NORMAL => class,
+            _ => return Err(Status::INVALID_PARAMETER),
+        };
+        self.priority_class.store(class, Ordering::Relaxed);
+        scheduler::update_priority(self, |_| true);
+        Ok(())
     }
 
     /// Añade un hilo, que podrá correr desde ese momento salvo que se pida parado.
@@ -249,7 +289,8 @@ impl Process {
             mutants: SpinLock::new(Vec::new()),
             apcs: SpinLock::new(VecDeque::new()),
             apc_count: AtomicU32::new(0),
-            suspended: AtomicBool::new(suspended),
+            suspended: AtomicU32::new(suspended as u32),
+            relative_priority: AtomicI32::new(0),
             ending: Ending::new(),
             exited: AtomicBool::new(false),
         });
@@ -430,14 +471,77 @@ impl UserThread {
     }
 
     pub fn is_suspended(&self) -> bool {
-        self.suspended.load(Ordering::Relaxed)
+        self.suspended.load(Ordering::Relaxed) > 0
     }
 
-    /// Pone en marcha un hilo creado parado. Devuelve si lo estaba.
-    pub fn resume(&self) -> bool {
-        let suspended = self.suspended.swap(false, Ordering::Relaxed);
+    /// Si no debe volver al programa hasta que lo pongan en marcha.
+    pub fn is_held(&self) -> bool {
+        self.is_suspended() && !self.is_doomed()
+    }
+
+    /// Apunta que debe parar. Devuelve cuántas veces estaba ya parado.
+    fn hold(&self) -> Result<u32, Status> {
+        const MAXIMUM: u32 = 127;
+        let add = |count: u32| (count < MAXIMUM).then_some(count + 1);
+        self.suspended
+            .try_update(Ordering::Relaxed, Ordering::Relaxed, add)
+            .map_err(|_| Status::SUSPEND_COUNT_EXCEEDED)
+    }
+
+    /// Lo contrario. Si no estaba parado, `None`.
+    fn release(&self) -> Option<u32> {
+        let subtract = |count: u32| count.checked_sub(1);
+        self.suspended
+            .try_update(Ordering::Relaxed, Ordering::Relaxed, subtract)
+            .ok()
+    }
+
+    /// Lo para en cuanto salga del núcleo. Devuelve cuántas veces lo estaba.
+    pub fn suspend(&self) -> Result<u32, Status> {
+        if self.is_doomed() {
+            return Err(Status::THREAD_IS_TERMINATING);
+        }
+        let before = self.hold()?;
+        scheduler::interrupt_if(&self.process, |other| other.id == self.id);
+        Ok(before)
+    }
+
+    /// Lo pone en marcha si no se ha parado más veces. Devuelve cuántas lo estaba.
+    pub fn resume(&self) -> u32 {
+        let before = self.release().unwrap_or(0);
         scheduler::wake(self.suspend_key());
-        suspended
+        before
+    }
+
+    /// Espera, el propio hilo y a punto de volver al programa, a que lo pongan en marcha.
+    pub fn park(&self) {
+        while self.is_held() {
+            scheduler::block_while(self.suspend_key(), || self.is_held());
+        }
+    }
+
+    pub fn relative_priority(&self) -> i32 {
+        self.relative_priority.load(Ordering::Relaxed)
+    }
+
+    pub fn priority(&self) -> u8 {
+        /// La mayor de un programa que no es de tiempo real.
+        const HIGHEST: i32 = 15;
+        match self.relative_priority() {
+            thread::LOWEST_PRIORITY => 1,
+            thread::HIGHEST_PRIORITY => HIGHEST as u8,
+            relative => (self.process.base_priority() as i32 + relative).clamp(1, HIGHEST) as u8,
+        }
+    }
+
+    pub fn set_relative_priority(&self, relative: i32) -> Result<(), Status> {
+        let extremes = [thread::LOWEST_PRIORITY, thread::HIGHEST_PRIORITY];
+        if !(-2..=2).contains(&relative) && !extremes.contains(&relative) {
+            return Err(Status::INVALID_PARAMETER);
+        }
+        self.relative_priority.store(relative, Ordering::Relaxed);
+        scheduler::update_priority(&self.process, |other| other.id == self.id);
+        Ok(())
     }
 
     pub fn exit_status(&self) -> Status {
@@ -728,10 +832,19 @@ pub fn create(new: Creation) -> Result<(Arc<Process>, Arc<UserThread>), Status> 
         if !new_group {
             process.group = parent.group;
         }
+        // Lo que abre un programa de poca prioridad tampoco debe estorbar.
+        let class = parent.priority_class();
+        if matches!(class, priority::IDLE | priority::BELOW_NORMAL) {
+            process.priority_class = AtomicU8::new(class);
+        }
         let ignores = new_group || parent.ignores_control_c.load(Ordering::Relaxed);
         process.ignores_control_c = AtomicBool::new(ignores);
     }
     let process = Arc::new(process);
+    match (new.flags >> NewProcess::PRIORITY) as u8 {
+        0 => {}
+        class => process.set_priority_class(class)?,
+    }
     {
         // Una referencia débil conserva la memoria de un proceso ya terminado.
         let mut all = ALL.lock();

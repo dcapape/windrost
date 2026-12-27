@@ -134,7 +134,7 @@ pub fn image_path(process: u64) -> Result<Vec<u16>> {
     Ok(units(unsafe { &*answer.as_ptr().cast() }))
 }
 
-fn read_bytes(process: u64, address: u64, target: &mut [u8]) -> Result {
+pub fn read_bytes(process: u64, address: u64, target: &mut [u8]) -> Result {
     let (buffer, size) = (target.as_mut_ptr(), target.len() as u64);
     // SAFETY: el tamaño es el del búfer.
     let status = unsafe { NtReadVirtualMemory(process, address, buffer, size, ptr::null_mut()) };
@@ -146,7 +146,7 @@ fn read_bytes(process: u64, address: u64, target: &mut [u8]) -> Result {
 
 /// # Safety
 /// Cualquier combinación de bytes debe ser un `T` válido.
-unsafe fn read<T: Copy>(process: u64, address: u64) -> Result<T> {
+pub unsafe fn read<T: Copy>(process: u64, address: u64) -> Result<T> {
     let mut value = core::mem::MaybeUninit::<T>::zeroed();
     // SAFETY: los bytes son los del valor, y lo demás lo garantiza quien llama.
     unsafe {
@@ -157,11 +157,11 @@ unsafe fn read<T: Copy>(process: u64, address: u64) -> Result<T> {
 }
 
 #[derive(Clone)]
-struct Module {
-    base: u64,
+pub struct Module {
+    pub base: u64,
     entry: u64,
-    size: u32,
-    path: Vec<u16>,
+    pub size: u32,
+    pub path: Vec<u16>,
 }
 
 impl Module {
@@ -175,7 +175,7 @@ impl Module {
 
 /// Los módulos de un proceso, el programa el primero. Están en su memoria, en la lista
 /// que mantiene su `ntdll`.
-fn modules(process: u64) -> Result<Vec<Module>> {
+pub fn modules(process: u64) -> Result<Vec<Module>> {
     /// Desde `PEB_LDR_DATA`, la lista en orden de carga.
     const LOAD_ORDER: u64 = 0x10;
     /// Por si la lista está a medio cambiar.
@@ -227,17 +227,33 @@ fn open(access: u32, inherit: Bool, id: u32) -> Result<u64> {
         process: id as u64,
         thread: 0,
     };
-    let attributes = ObjectAttributes {
+    let attributes = inheritable(inherit);
+    // SAFETY: los punteros son válidos durante la llamada.
+    unsafe { NtOpenProcess(&mut handle, access, &attributes, &who) }.ok()?;
+    Ok(handle)
+}
+
+pub fn open_thread(access: u32, inherit: Bool, id: u32) -> Result<u64> {
+    let mut handle = 0;
+    let who = ClientId {
+        process: 0,
+        thread: id as u64,
+    };
+    let attributes = inheritable(inherit);
+    // SAFETY: los punteros son válidos durante la llamada.
+    unsafe { NtOpenThread(&mut handle, access, &attributes, &who) }.ok()?;
+    Ok(handle)
+}
+
+fn inheritable(inherit: Bool) -> ObjectAttributes {
+    ObjectAttributes {
         length: size_of::<ObjectAttributes>() as u32,
         root_directory: 0,
         object_name: ptr::null(),
         attributes: if inherit != 0 { object::INHERIT } else { 0 },
         security_descriptor: 0,
         security_quality_of_service: 0,
-    };
-    // SAFETY: los punteros son válidos durante la llamada.
-    unsafe { NtOpenProcess(&mut handle, access, &attributes, &who) }.ok()?;
-    Ok(handle)
+    }
 }
 
 #[unsafe(no_mangle)]

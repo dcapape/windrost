@@ -9,7 +9,7 @@
 extern crate alloc;
 
 use alloc::vec::Vec;
-use comun::nt::{NetworkInformation, Status, Traffic};
+use comun::nt::{ConnectionInformation, NetworkInformation, Status, Traffic, network, system};
 use core::alloc::Layout;
 use core::mem::offset_of;
 use core::ptr;
@@ -35,6 +35,8 @@ const TYPE_LOOPBACK: u32 = 24;
 #[link(name = "ntdll")]
 unsafe extern "system" {
     fn NtQueryNetwork(information: *mut NetworkInformation, timeout: *const i64) -> Status;
+    fn NtQuerySystemInformation(class: u32, buffer: *mut u8, size: u32, needed: *mut u32)
+    -> Status;
 }
 
 #[link(name = "kernel32")]
@@ -537,44 +539,165 @@ pub unsafe extern "system" fn FreeMibTable(table: *mut Table) {
     }
 }
 
-/// Las conexiones de cada proceso. El núcleo aún no apunta de quién son, así que las
-/// tablas salen vacías.
-unsafe fn empty_table(target: *mut u32, size: *mut u32) -> u32 {
+// --- Las conexiones de cada proceso ---
+
+/// Lo que se cuenta de cada conexión en una tabla.
+#[derive(Clone, Copy, PartialEq)]
+enum Detail {
+    Basic,
+    /// Y de quién es.
+    Owner,
+    /// Y desde cuándo.
+    Module,
+}
+
+/// Todas las de un tipo, por puerto.
+fn connections(kind: u32) -> Vec<ConnectionInformation> {
+    const SIZE: usize = size_of::<ConnectionInformation>();
+    let mut needed = 0;
+    let mut list: Vec<ConnectionInformation> = Vec::new();
+    loop {
+        let (buffer, room) = (list.as_mut_ptr(), (list.len() * SIZE) as u32);
+        // SAFETY: el tamaño es el de la lista.
+        let status = unsafe {
+            NtQuerySystemInformation(system::CONNECTIONS, buffer.cast(), room, &mut needed)
+        };
+        match status {
+            // Entre una pregunta y otra puede haber alguna más.
+            Status::INFO_LENGTH_MISMATCH => {
+                list.resize(needed as usize / SIZE + 8, ConnectionInformation::default())
+            }
+            Status::SUCCESS => break,
+            _ => return Vec::new(),
+        }
+    }
+    list.truncate(needed as usize / SIZE);
+    list.retain(|connection| connection.kind == kind);
+    list.sort_by_key(|c| (c.address, c.port, c.peer_address, c.peer_port));
+    list
+}
+
+/// Los puertos van en el orden de la red, y en la mitad baja.
+fn network_order(port: u16) -> u32 {
+    port.to_be() as u32
+}
+
+/// Da una tabla, que empieza por cuántas filas tiene.
+unsafe fn give_table(rows: &[Vec<u8>], alignment: usize, target: *mut u32, size: *mut u32) -> u32 {
+    let mut table = (rows.len() as u32).to_le_bytes().to_vec();
+    table.resize(alignment, 0);
+    rows.iter().for_each(|row| table.extend(row));
     // SAFETY: lo garantiza quien llama, que dice cuánto le cabe.
     unsafe {
-        if target.is_null() || ptr::replace(size, 4) < 4 {
-            *size = 4;
+        let room = ptr::replace(size, table.len() as u32) as usize;
+        if target.is_null() || room < table.len() {
             return error::INSUFFICIENT_BUFFER;
         }
-        *target = 0;
+        target.cast::<u8>().copy_from(table.as_ptr(), table.len());
     }
     0
 }
 
+/// Lo que va detrás del dueño si se pide el módulo, que no se sabe.
+fn add_module(row: &mut Vec<u8>, connection: &ConnectionInformation, size: usize) {
+    row.resize(row.len().next_multiple_of(8), 0);
+    row.extend(connection.created.to_le_bytes());
+    row.resize(size, 0);
+}
+
+fn tcp_row(connection: &ConnectionInformation, detail: Detail) -> Vec<u8> {
+    let mut row = Vec::new();
+    row.extend(connection.state.to_le_bytes());
+    row.extend(connection.address);
+    row.extend(network_order(connection.port).to_le_bytes());
+    row.extend(connection.peer_address);
+    row.extend(network_order(connection.peer_port).to_le_bytes());
+    if detail != Detail::Basic {
+        row.extend((connection.process as u32).to_le_bytes());
+    }
+    if detail == Detail::Module {
+        add_module(&mut row, connection, 160);
+    }
+    row
+}
+
+fn udp_row(connection: &ConnectionInformation, detail: Detail) -> Vec<u8> {
+    let mut row = Vec::new();
+    row.extend(connection.address);
+    row.extend(network_order(connection.port).to_le_bytes());
+    if detail != Detail::Basic {
+        row.extend((connection.process as u32).to_le_bytes());
+    }
+    if detail == Detail::Module {
+        add_module(&mut row, connection, 160);
+    }
+    row
+}
+
+fn alignment(detail: Detail) -> usize {
+    if detail == Detail::Module { 8 } else { 4 }
+}
+
+#[unsafe(no_mangle)]
+pub unsafe extern "system" fn GetTcpTable(target: *mut u32, size: *mut u32, _sorted: i32) -> u32 {
+    let rows = connections(network::TCP);
+    let rows: Vec<_> = rows.iter().map(|c| tcp_row(c, Detail::Basic)).collect();
+    // SAFETY: lo garantiza quien llama.
+    unsafe { give_table(&rows, 4, target, size) }
+}
+
+#[unsafe(no_mangle)]
+pub unsafe extern "system" fn GetUdpTable(target: *mut u32, size: *mut u32, _sorted: i32) -> u32 {
+    let rows = connections(network::UDP);
+    let rows: Vec<_> = rows.iter().map(|c| udp_row(c, Detail::Basic)).collect();
+    // SAFETY: lo garantiza quien llama.
+    unsafe { give_table(&rows, 4, target, size) }
+}
+
+/// Como la del dueño, y además si la tarjeta se ocupa de ella, que nunca.
 #[unsafe(no_mangle)]
 pub unsafe extern "system" fn GetTcpTable2(target: *mut u32, size: *mut u32, _sorted: i32) -> u32 {
-    // SAFETY: igual que arriba.
-    unsafe { empty_table(target, size) }
+    let rows = connections(network::TCP);
+    let row = |connection| [tcp_row(connection, Detail::Owner), [0; 4].to_vec()].concat();
+    let rows: Vec<_> = rows.iter().map(row).collect();
+    // SAFETY: lo garantiza quien llama.
+    unsafe { give_table(&rows, 4, target, size) }
 }
 
+/// No hay IPv6.
 #[unsafe(no_mangle)]
 pub unsafe extern "system" fn GetTcp6Table2(target: *mut u32, size: *mut u32, _sorted: i32) -> u32 {
-    // SAFETY: igual que arriba.
-    unsafe { empty_table(target, size) }
+    // SAFETY: lo garantiza quien llama.
+    unsafe { give_table(&[], 4, target, size) }
 }
 
-/// La cuenta va delante en todas las clases de tabla.
 #[unsafe(no_mangle)]
 pub unsafe extern "system" fn GetExtendedTcpTable(
     target: *mut u32,
     size: *mut u32,
     _sorted: i32,
-    _family: u32,
-    _class: u32,
+    family: u32,
+    class: u32,
     _reserved: u32,
 ) -> u32 {
-    // SAFETY: igual que arriba.
-    unsafe { empty_table(target, size) }
+    // De cada detalle hay tres clases seguidas: quien escucha, lo conectado y todo.
+    const LISTENING: u32 = 0;
+    let detail = match class / 3 {
+        0 => Detail::Basic,
+        1 => Detail::Owner,
+        2 => Detail::Module,
+        _ => return error::INVALID_PARAMETER,
+    };
+    let rows = match family {
+        // Nadie escucha: solo hay conexiones salientes.
+        _ if class % 3 == LISTENING => Vec::new(),
+        family if family == AF_INET as u32 => connections(network::TCP),
+        AF_INET6 => Vec::new(),
+        _ => return error::INVALID_PARAMETER,
+    };
+    let rows: Vec<_> = rows.iter().map(|c| tcp_row(c, detail)).collect();
+    // SAFETY: lo garantiza quien llama.
+    unsafe { give_table(&rows, alignment(detail), target, size) }
 }
 
 #[unsafe(no_mangle)]
@@ -582,12 +705,24 @@ pub unsafe extern "system" fn GetExtendedUdpTable(
     target: *mut u32,
     size: *mut u32,
     _sorted: i32,
-    _family: u32,
-    _class: u32,
+    family: u32,
+    class: u32,
     _reserved: u32,
 ) -> u32 {
-    // SAFETY: igual que arriba.
-    unsafe { empty_table(target, size) }
+    let detail = match class {
+        0 => Detail::Basic,
+        1 => Detail::Owner,
+        2 => Detail::Module,
+        _ => return error::INVALID_PARAMETER,
+    };
+    let rows = match family {
+        family if family == AF_INET as u32 => connections(network::UDP),
+        AF_INET6 => Vec::new(),
+        _ => return error::INVALID_PARAMETER,
+    };
+    let rows: Vec<_> = rows.iter().map(|c| udp_row(c, detail)).collect();
+    // SAFETY: lo garantiza quien llama.
+    unsafe { give_table(&rows, alignment(detail), target, size) }
 }
 
 // --- `wlanapi.dll` ---

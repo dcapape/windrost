@@ -97,7 +97,7 @@ pub unsafe extern "system" fn GetUserProfileDirectoryW(
     unsafe { copy_sized(&path.encode_utf16().collect::<Vec<_>>(), buffer, size) }
 }
 
-/// Avisos de cambios, temporizadores y otras.
+/// Avisos de cambios y otras.
 macro_rules! unsupported {
     ($($name:ident)*) => { $(
         #[unsafe(no_mangle)]
@@ -108,12 +108,11 @@ macro_rules! unsupported {
 }
 
 unsupported! {
-    SetWaitableTimer SetWaitableTimerEx CancelWaitableTimer
     ReadDirectoryChangesW
     SetSystemTime SetLocalTime SetComputerNameExW ReOpenFile GetLogicalProcessorInformationEx
     GetSystemFirmwareTable
-    OpenThread QueryThreadCycleTime
-    GetProcessInformation GetProcessDEPPolicy GetProcessMitigationPolicy MiniDumpWriteDump
+    QueryThreadCycleTime
+    GetProcessInformation GetProcessDEPPolicy GetProcessMitigationPolicy
     SetTokenInformation ImpersonateAnonymousToken
 }
 

@@ -9,7 +9,7 @@ use alloc::string::String;
 use alloc::vec::Vec;
 use comun::nt::{
     FileBasicInformation, FileRenameInformation, FileStandardInformation, IoStatus, Status,
-    UnicodeString, VolumeSizeInformation, file,
+    UnicodeString, VOLUME_DEVICE, VolumeSizeInformation, file,
 };
 use core::ptr;
 
@@ -526,6 +526,27 @@ pub unsafe extern "system" fn GetTempFileNameW(
         return number;
     }
     fail(error::FILE_EXISTS) as u32
+}
+
+/// Cómo se llama el dispositivo de una unidad o, sin nombre, qué unidades hay. Son listas de
+/// textos.
+#[unsafe(no_mangle)]
+pub unsafe extern "system" fn QueryDosDeviceW(
+    name: *const u16,
+    target: *mut u16,
+    size: u32,
+) -> u32 {
+    let text = match unsafe { wide(name) } {
+        [] => "C:",
+        [0x43 | 0x63, 0x3A] => VOLUME_DEVICE,
+        _ => return fail(error::FILE_NOT_FOUND) as u32,
+    };
+    let list: Vec<u16> = text.encode_utf16().chain([0, 0]).collect();
+    if target.is_null() || (size as usize) < list.len() {
+        return fail(error::INSUFFICIENT_BUFFER) as u32;
+    }
+    unsafe { target.copy_from(list.as_ptr(), list.len()) };
+    list.len() as u32
 }
 
 #[unsafe(no_mangle)]

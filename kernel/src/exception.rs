@@ -43,7 +43,7 @@ fn deliver(
     }
     let size = size_of::<ExceptionFrame>() as u64;
     let address = frame.rsp.wrapping_sub(size + 0x80) & !63;
-    let state = ExceptionFrame::new(capture(frame), *record);
+    let state = ExceptionFrame::new(current_context(frame), *record);
     process.space.lock().write_value(address, &state)?;
     frame.rsp = address;
     frame.rip = dispatcher;
@@ -51,11 +51,16 @@ fn deliver(
     Ok(())
 }
 
-fn capture(frame: &TrapFrame) -> Context {
-    // Los registros de coma flotante siguen siendo los del programa: el núcleo no
-    // los usa, y al cambiar de hilo se guardan y se recuperan.
+/// Los registros del programa que ha entrado en el núcleo con ese marco.
+pub fn current_context(frame: &TrapFrame) -> Context {
+    // Los de coma flotante siguen siendo los suyos: el núcleo no los usa, y al cambiar de
+    // hilo se guardan y se recuperan.
     let mut float = FpuState::new();
     float.save();
+    context(frame, float)
+}
+
+pub fn context(frame: &TrapFrame, float: FpuState) -> Context {
     Context {
         home: [0; 6],
         flags: Context::FULL,

@@ -10,13 +10,16 @@
 //! cerrojo no se suelta en `switch`, sino en `arrived`, cuando el procesador está ya en la
 //! pila del hilo siguiente.
 //!
-//! No hay herencia de prioridad: un hilo de prioridad intermedia puede retrasar
-//! a otro mayor que espere un `Mutex` de un hilo menor.
+//! No hay herencia de prioridad: un hilo de prioridad intermedia puede retrasar a otro
+//! mayor que espere un `Mutex` de un hilo menor. Para que el retraso no pase de un momento,
+//! los hilos de los programas no bajan de la normal mientras están dentro del núcleo, y al
+//! que lleva demasiado sin que le toque se le deja correr un tic.
 
 use crate::arch::cpu::FpuState;
 use crate::arch::interrupts::{self, TrapFrame};
 use crate::arch::{apic, cpu, gdt, processor};
 use crate::console;
+use crate::exception;
 use crate::fs;
 use crate::memory::{OutOfMemory, paging};
 use crate::process::{self, Process, UserThread};
@@ -27,7 +30,7 @@ use alloc::boxed::Box;
 use alloc::sync::Arc;
 use alloc::vec::Vec;
 use comun::nt::{
-    ClientId, IDLE_PROCESS, ProcessorPerformanceInformation, SYSTEM_PROCESS,
+    ClientId, Context, IDLE_PROCESS, ProcessorPerformanceInformation, SYSTEM_PROCESS, Status,
     SystemThreadInformation,
 };
 use core::ptr;
@@ -37,6 +40,10 @@ pub const TICKS_PER_SECOND: u64 = 100;
 pub const NORMAL: u8 = 8;
 const HIGHEST: u8 = 31;
 const IDLE: u8 = 0;
+/// Lo que puede llevar listo y sin correr el hilo de un programa, y la prioridad que se le
+/// da entonces: la mayor que puede tener otro.
+const PATIENCE_TICKS: u64 = TICKS_PER_SECOND;
+const RESCUE: u8 = 15;
 
 const RFLAGS_INTERRUPTS: u64 = 1 << 9 | 1 << 1; // el bit 1 siempre vale uno
 
@@ -100,6 +107,8 @@ struct Thread {
     switches: u32,
     /// Puesto en la cola: entre los de igual prioridad corre el que tenga el menor.
     position: u64,
+    /// Tic desde el que está listo, si lo está.
+    ready_since: u64,
 }
 
 struct UserState {
@@ -194,7 +203,7 @@ impl Scheduler {
         if thread.running {
             return false; // aún no ha llegado a soltar el suyo
         }
-        let (priority, affinity, last) = (thread.priority, thread.affinity, thread.processor);
+        let (priority, affinity, last) = (thread.level(), thread.affinity, thread.processor);
         let this = processor::index();
         // Lo que corre, o va a correr, en cada uno. Entre iguales se prefiere el último en
         // el que estuvo, y después este, que no hace falta avisarlo.
@@ -287,7 +296,7 @@ impl Scheduler {
                 && matches!(thread.state, State::Blocked { .. })
                 && choose(thread)
             {
-                thread.state = State::Ready;
+                thread.set_ready();
                 preempt |= self.place(index);
             }
         }
@@ -316,6 +325,31 @@ impl Thread {
             time: 0,
             switches: 0,
             position: 0,
+            ready_since: ticks(),
+        }
+    }
+
+    fn set_ready(&mut self) {
+        self.state = State::Ready;
+        self.ready_since = ticks();
+    }
+
+    /// Si al continuar volvería al programa. No debe estar en marcha.
+    fn is_outside_kernel(&self) -> bool {
+        // SAFETY: es el marco guardado de un hilo parado, en su propia pila.
+        self.user.is_some() && unsafe { (*self.frame).cs } & 3 == 3
+    }
+
+    /// Prioridad con la que se le busca sitio estando listo. No debe estar en marcha.
+    fn level(&self) -> u8 {
+        if self.user.is_none() {
+            self.priority
+        } else if ticks() - self.ready_since >= PATIENCE_TICKS {
+            RESCUE.max(self.priority)
+        } else if self.is_outside_kernel() {
+            self.priority
+        } else {
+            NORMAL.max(self.priority)
         }
     }
 
@@ -454,8 +488,9 @@ fn start(mut thread: Thread, registers: TrapFrame, stack: KernelStack) -> Thread
     let (id, preempt) = {
         let mut scheduler = SCHEDULER.lock();
         if let Some(user) = &thread.user {
-            // Con el cerrojo: quien la cambie después ya encontrará este hilo en la tabla.
+            // Con el cerrojo: quien las cambie después ya encontrará este hilo en la tabla.
             thread.affinity = user.thread.process.affinity();
+            thread.priority = user.thread.priority();
         }
         let id = ThreadId(scheduler.next_id);
         let index = scheduler.add(thread);
@@ -650,7 +685,7 @@ pub fn switch(frame: *mut TrapFrame) -> *mut TrapFrame {
     current.running = false;
     current.position = position;
     if matches!(current.state, State::Running) {
-        current.state = State::Ready;
+        current.set_ready();
     }
     if let Some(user) = &mut current.user {
         user.fpu.save();
@@ -667,15 +702,31 @@ pub fn switch(frame: *mut TrapFrame) -> *mut TrapFrame {
             continue;
         };
         if matches!(thread.state, State::Blocked { until: Some(until), .. } if until <= now) {
-            thread.state = State::Ready;
+            thread.set_ready();
             expired = true;
+        }
+        // Uno al que se ha mandado parar se queda donde está si iba a volver al programa. Si
+        // está dentro del núcleo, se para él mismo al salir.
+        if matches!(thread.state, State::Ready)
+            && !thread.running
+            && let Some(user) = &thread.user
+            && user.thread.is_held()
+            && thread.is_outside_kernel()
+        {
+            thread.state = State::Blocked {
+                on: Some(WaitFor::Key(user.thread.suspend_key())),
+                until: None,
+            };
         }
         let eligible = matches!(thread.state, State::Ready)
             && !thread.running
             && thread.affinity >> this & 1 != 0;
-        let (priority, position) = (thread.priority, thread.position);
+        if !eligible {
+            continue;
+        }
+        let (priority, position) = (thread.level(), thread.position);
         let wins = |(_, p, o)| priority > p || priority == p && position < o;
-        if eligible && best.is_none_or(wins) {
+        if best.is_none_or(wins) {
             best = Some((index, priority, position));
         }
     }
@@ -799,6 +850,89 @@ pub fn set_affinity(process: &Process, choose: impl Fn(&UserThread) -> bool, aff
         }
     }
     preempt_if(preempt);
+}
+
+/// Vuelve a mirar la prioridad de los hilos de un proceso que elija la función.
+pub fn update_priority(process: &Process, choose: impl Fn(&UserThread) -> bool) {
+    let mut preempt = false;
+    {
+        let mut scheduler = SCHEDULER.lock();
+        let this = processor::index();
+        for index in 0..scheduler.threads.len() {
+            let Some(thread) = &mut scheduler.threads[index] else {
+                continue;
+            };
+            if !thread.belongs_to(process, &choose) {
+                continue;
+            }
+            if let Some(user) = &thread.user {
+                thread.priority = user.thread.priority();
+            }
+            if !thread.running {
+                if matches!(thread.state, State::Ready) {
+                    preempt |= scheduler.place(index);
+                }
+            } else {
+                // Puede que ahora le toque a otro.
+                match thread.processor {
+                    at if at == this => preempt = true,
+                    at => processor::notify(at),
+                }
+            }
+        }
+    }
+    preempt_if(preempt);
+}
+
+/// El hilo de un programa con ese identificador, si no ha terminado.
+pub fn find(id: u64) -> Option<Arc<UserThread>> {
+    let scheduler = SCHEDULER.lock();
+    let users = scheduler
+        .threads
+        .iter()
+        .flatten()
+        .filter_map(|t| t.user.as_ref());
+    let mut threads = users.map(|user| &user.thread);
+    let found = threads.find(|thread| thread.id == id && !thread.has_exited());
+    found.cloned()
+}
+
+/// Los registros con los que volverá a su programa un hilo que no es el actual. `None` si
+/// está en marcha.
+pub fn context(target: &UserThread) -> Result<Option<Context>, Status> {
+    let scheduler = SCHEDULER.lock();
+    let is_target = |thread: &UserThread| ptr::eq(thread, target);
+    let mut threads = scheduler.threads.iter().flatten();
+    let thread = threads.find(|thread| thread.belongs_to(&target.process, is_target));
+    let (Some(thread), false) = (thread, target.has_exited()) else {
+        return Err(Status::THREAD_IS_TERMINATING);
+    };
+    let (Some(user), Some(stack), false) = (&thread.user, &thread.stack, thread.running) else {
+        return Ok(None);
+    };
+    let frame = match thread.is_outside_kernel() {
+        true => thread.frame,
+        // Al entrar en el núcleo se guardan siempre al principio de su pila.
+        false => (stack.top() - size_of::<TrapFrame>() as u64) as *mut TrapFrame,
+    };
+    // SAFETY: está parado, así que nadie cambia su pila.
+    Ok(Some(exception::context(
+        unsafe { &*frame },
+        user.fpu.as_ref().clone(),
+    )))
+}
+
+/// Si el hilo está bloqueado esperando algo con esa clave.
+pub fn is_waiting(id: u64, key: usize) -> bool {
+    let scheduler = SCHEDULER.lock();
+    let mut threads = scheduler.threads.iter().flatten();
+    threads.any(|thread| {
+        thread.waits_for(WaitFor::Key(key))
+            && thread
+                .user
+                .as_ref()
+                .is_some_and(|user| user.thread.id == id)
+    })
 }
 
 /// Procesadores en los que puede correr un hilo de un programa.

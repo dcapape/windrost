@@ -574,6 +574,100 @@ pub unsafe extern "system" fn ToAscii(
     }
 }
 
+/// `INPUT`: un movimiento del ratón o una tecla que se fingen.
+#[repr(C)]
+pub struct Input {
+    kind: u32,
+    _reserved: u32,
+    /// En el ratón, dónde y la rueda; en el teclado, la tecla y su código en el primero y las
+    /// opciones en el segundo.
+    values: [i32; 3],
+    flags: u32,
+    time: u32,
+    extra: u64,
+}
+
+const _: () = assert!(size_of::<Input>() == 40);
+
+/// Código en el teclado de una tecla virtual, y si es de las ampliadas.
+fn scan_of(key: u16) -> Option<(u32, bool)> {
+    Some(match key {
+        0x21..=0x28 | 0x2D | 0x2E => (MapVirtualKeyW(key as u32, 0), true),
+        0x5B..=0x5D => (key as u32, true),
+        0x6F => (0x35, true),
+        0x2C => (0x37, true),
+        0xA3 => (0x1D, true),
+        0xA5 => (0x38, true),
+        0x60..=0x69 => {
+            const DIGITS: [u8; 10] = [0x52, 0x4F, 0x50, 0x51, 0x4B, 0x4C, 0x4D, 0x47, 0x48, 0x49];
+            (DIGITS[key as usize - 0x60] as u32, false)
+        }
+        0x6E => (0x53, false),
+        _ => match MapVirtualKeyW(key as u32, 0) {
+            0 => return None,
+            scan => (scan, false),
+        },
+    })
+}
+
+/// Finge una tecla. Devuelve si el teclado que se imita la tiene.
+fn press(key: u16, scan: u16, flags: u32) -> bool {
+    use pretended::{CHARACTER, EXTENDED, SCAN};
+    let mut flags = flags;
+    let (scan, character) = if flags & CHARACTER != 0 {
+        (0, scan)
+    } else if flags & SCAN != 0 {
+        (scan as u32 & 0x7F, 0)
+    } else {
+        let Some((scan, extended)) = scan_of(key) else {
+            return false;
+        };
+        flags |= if extended { EXTENDED } else { 0 };
+        (scan, 0)
+    };
+    let asked = [scan as u64, character as u64, flags as u64, 0];
+    request(operation::KEY, 0, asked).is_ok()
+}
+
+/// Finge teclas y movimientos del ratón. Devuelve cuántos se han aceptado.
+#[unsafe(no_mangle)]
+pub unsafe extern "system" fn SendInput(count: u32, inputs: *const Input, size: i32) -> u32 {
+    const MOUSE: u32 = 0;
+    const KEYBOARD: u32 = 1;
+    if inputs.is_null() || size as usize != size_of::<Input>() {
+        set_error(error::INVALID_PARAMETER);
+        return 0;
+    }
+    let mut accepted = 0;
+    // SAFETY: lo garantiza quien llama.
+    for input in unsafe { core::slice::from_raw_parts(inputs, count as usize) } {
+        let [first, second, third] = input.values;
+        accepted += match input.kind {
+            MOUSE => {
+                mouse_event(input.flags, first, second, third, 0);
+                1
+            }
+            // La estructura del teclado es más corta: las opciones van detrás de la tecla.
+            KEYBOARD => press(first as u16, (first >> 16) as u16, second as u32) as u32,
+            _ => 0,
+        };
+    }
+    if accepted < count {
+        set_error(error::INVALID_PARAMETER);
+    }
+    accepted
+}
+
+/// La forma antigua de fingir una tecla.
+#[unsafe(no_mangle)]
+pub extern "system" fn keybd_event(key: u8, scan: u8, flags: u32, _extra: u64) {
+    press(
+        key as u16,
+        scan as u16,
+        flags & (pretended::EXTENDED | pretended::UP),
+    );
+}
+
 /// Hace como si se hubiera movido o pulsado el ratón. No lleva la cuenta de `_extra`.
 #[unsafe(no_mangle)]
 pub extern "system" fn mouse_event(flags: u32, x: i32, y: i32, data: i32, _extra: u64) {

@@ -229,7 +229,6 @@ macro_rules! unsupported {
 unsupported! {
     UnhookWinEvent RegisterShellHookWindow DeregisterShellHookWindow
     GetTouchInputInfo CloseTouchInputHandle
-    SendInput
 }
 
 /// Estas devuelven el error en vez de anotarlo. El monitor que hay ya lo cuentan las
@@ -252,10 +251,13 @@ pub extern "system" fn GetRawInputData(_: u64, _: u32, _: u64, _: u64, _: u32) -
     u32::MAX
 }
 
-/// Aún no se mira si una ventana ha dejado de atender sus mensajes.
+/// Si el programa de la ventana lleva cinco segundos sin mirar sus mensajes ni esperarlos.
 #[unsafe(no_mangle)]
-pub extern "system" fn IsHungAppWindow(_window: u64) -> Bool {
-    FALSE
+pub extern "system" fn IsHungAppWindow(window: u64) -> Bool {
+    let mut hung = 0u32;
+    let asked = [address(&mut hung), 0, 0, 0];
+    let _ = request(operation::IS_HUNG, window, asked);
+    (hung != 0) as Bool
 }
 
 #[unsafe(no_mangle)]

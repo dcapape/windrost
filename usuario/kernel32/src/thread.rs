@@ -2,7 +2,8 @@ use crate::native::*;
 use crate::sync::{Security, inherits, timeout, timeout_pointer};
 use crate::{Bool, FALSE, SetLastError, TRUE, check, error, fail};
 use comun::nt::{
-    CURRENT_PROCESS, CURRENT_THREAD, ObjectAttributes, Status, Teb, ThreadBasicInformation, object,
+    self, CURRENT_PROCESS, CURRENT_THREAD, Context, ObjectAttributes, Status, Teb,
+    ThreadBasicInformation, object,
 };
 use core::arch::asm;
 use core::ptr;
@@ -124,14 +125,29 @@ pub extern "system" fn ResumeThread(thread: u64) -> u32 {
     before
 }
 
-/// Solo se puede parar un hilo al crearlo.
+/// Como `ResumeThread`, al revés.
 #[unsafe(no_mangle)]
-pub extern "system" fn SuspendThread(_thread: u64) -> u32 {
-    fail(error::NOT_SUPPORTED);
-    u32::MAX
+pub extern "system" fn SuspendThread(thread: u64) -> u32 {
+    let mut before = 0;
+    // SAFETY: el puntero es válido durante la llamada.
+    if check(unsafe { NtSuspendThread(thread, &mut before) }) == FALSE {
+        return u32::MAX;
+    }
+    before
 }
 
-fn information(thread: u64) -> Result<ThreadBasicInformation, Status> {
+#[unsafe(no_mangle)]
+pub extern "system" fn OpenThread(access: u32, inherit: Bool, id: u32) -> u64 {
+    crate::processes::open_thread(access, inherit, id).unwrap_or_else(|error| check(error) as u64)
+}
+
+/// Da siempre todos los registros, aunque se pidan menos.
+#[unsafe(no_mangle)]
+pub unsafe extern "system" fn GetThreadContext(thread: u64, context: *mut Context) -> Bool {
+    check(unsafe { NtGetContextThread(thread, context) })
+}
+
+pub fn information(thread: u64) -> Result<ThreadBasicInformation, Status> {
     let mut information = ThreadBasicInformation::default();
     let size = size_of::<ThreadBasicInformation>() as u32;
     let buffer = (&raw mut information).cast();
@@ -206,15 +222,46 @@ pub extern "system" fn Sleep(ms: u32) {
     SleepEx(ms, FALSE);
 }
 
-// Las prioridades se aceptan, pero todos los hilos de los programas se turnan.
+/// `THREAD_PRIORITY_TIME_CRITICAL` y `THREAD_PRIORITY_IDLE`, que el núcleo cuenta de otra
+/// manera.
+const EXTREMES: [(i32, i32); 2] = [
+    (15, nt::thread::HIGHEST_PRIORITY),
+    (-15, nt::thread::LOWEST_PRIORITY),
+];
+
 #[unsafe(no_mangle)]
-pub extern "system" fn SetThreadPriority(_thread: u64, _priority: i32) -> Bool {
-    TRUE
+pub extern "system" fn SetThreadPriority(thread: u64, priority: i32) -> Bool {
+    /// `THREAD_MODE_BACKGROUND_BEGIN` y `END`: cambian también el orden en el disco, que
+    /// aquí es el de llegada.
+    const BACKGROUND: [i32; 2] = [0x1_0000, 0x2_0000];
+    const SIZE: u32 = size_of::<i32>() as u32;
+    if BACKGROUND.contains(&priority) {
+        return TRUE;
+    }
+    let extreme = EXTREMES.iter().find(|(own, _)| *own == priority);
+    let asked = extreme.map_or(priority, |&(_, native)| native);
+    if extreme.is_none() && !(-2..=2).contains(&priority) {
+        return fail(error::INVALID_PARAMETER);
+    }
+    let class = nt::thread::BASE_PRIORITY;
+    // SAFETY: el puntero es válido durante la llamada.
+    check(unsafe { NtSetInformationThread(thread, class, (&raw const asked).cast(), SIZE) })
 }
 
 #[unsafe(no_mangle)]
-pub extern "system" fn GetThreadPriority(_thread: u64) -> i32 {
-    0
+pub extern "system" fn GetThreadPriority(thread: u64) -> i32 {
+    const ERROR: i32 = i32::MAX;
+    match information(thread) {
+        Ok(found) => {
+            let native = found.base_priority;
+            let extreme = EXTREMES.iter().find(|(_, other)| *other == native);
+            extreme.map_or(native, |&(own, _)| own)
+        }
+        Err(status) => {
+            check(status);
+            ERROR
+        }
+    }
 }
 
 #[unsafe(no_mangle)]

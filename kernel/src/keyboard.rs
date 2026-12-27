@@ -159,7 +159,11 @@ impl Keyboard {
             _ => {}
         }
         let extended = core::mem::take(&mut self.extended);
-        let (down, scan) = (code & 0x80 == 0, code & 0x7F);
+        self.press(code & 0x7F, extended, code & 0x80 == 0)
+    }
+
+    /// Lo mismo, con una tecla ya entera.
+    pub fn press(&mut self, scan: u8, extended: bool, down: bool) -> Option<InputRecord> {
         if extended && matches!(scan, 0x2A | 0x36) {
             return None; // mayúsculas ficticias alrededor de las teclas de edición
         }
@@ -307,6 +311,18 @@ impl Keyboard {
     /// Letra que va detrás de un acento que no se combina con ella.
     pub fn take_left_over(&mut self) -> Option<char> {
         self.left_over.take()
+    }
+}
+
+/// Una tecla que no está en el teclado y solo escribe un carácter (`VK_PACKET`).
+pub fn packet(character: u16, down: bool) -> InputRecord {
+    InputRecord {
+        kind: InputRecord::KEY,
+        down: down as u32,
+        repeat: 1,
+        key: 0xE7,
+        character,
+        ..InputRecord::default()
     }
 }
 

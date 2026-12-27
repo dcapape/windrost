@@ -13,7 +13,7 @@ use crate::pe::Image;
 use crate::pipe::{self, Access, Completion, Operation, PipeEnd};
 use crate::port::{Link, Port};
 use crate::process::{self, Apc, Creation, Process, UserThread};
-use crate::wait::{self, Event, Mutant, Semaphore};
+use crate::wait::{self, Event, Mutant, Semaphore, Timer};
 use crate::{exception, information, power, scheduler, terminal, time};
 use alloc::string::String;
 use alloc::sync::Arc;
@@ -69,6 +69,7 @@ pub fn dispatch(frame: &mut TrapFrame) {
             let status = call.run().unwrap_or_else(|error| error);
             frame.rax = status.0 as u64;
         }
+        thread.park();
         thread.is_doomed()
     };
     // Aquí ya no queda nada por liberar en la pila de este hilo.
@@ -152,6 +153,13 @@ impl Call<'_> {
             syscall::FLUSH_BUFFERS_FILE => self.flush_file(),
             syscall::SET_INFORMATION_THREAD => self.set_thread(),
             syscall::SET_INFORMATION_PROCESS => self.set_process(),
+            syscall::OPEN_THREAD => self.open_thread(),
+            syscall::SUSPEND_THREAD => self.suspend_thread(),
+            syscall::SUSPEND_PROCESS => self.suspend_process(),
+            syscall::GET_CONTEXT_THREAD => self.thread_context(),
+            syscall::CREATE_TIMER => self.create_timer(),
+            syscall::SET_TIMER => self.set_timer(),
+            syscall::CANCEL_TIMER => self.cancel_timer(),
             _ => Err(Status::INVALID_SYSTEM_SERVICE),
         }
     }
@@ -873,10 +881,55 @@ impl Call<'_> {
         Ok(Status::SUCCESS)
     }
 
+    // NtOpenThread(*hilo, acceso, *atributos, *quién)
+    fn open_thread(&self) -> Result<Status> {
+        let attributes = match self.arg(2)? {
+            0 => 0,
+            address => self.read::<ObjectAttributes>(address)?.attributes,
+        };
+        let who: ClientId = self.read(self.arg(3)?)?;
+        let thread = scheduler::find(who.thread)
+            .filter(|thread| who.process == 0 || who.process == thread.process.id)
+            .ok_or(Status::INVALID_CID)?;
+        self.insert(self.arg(0)?, Object::Thread(thread), attributes)?;
+        Ok(Status::SUCCESS)
+    }
+
     // NtQuerySystemInformation(clase, datos, tamaño, *escrito)
     fn query_system(&self) -> Result<Status> {
-        let answer = information::system(self.arg(0)? as u32, self.arg(1)?)?;
+        let class = self.arg(0)? as u32;
+        if class == nt::system::PROCESS_IMAGE_NAME {
+            return self.query_image_name();
+        }
+        let answer = information::system(class, self.arg(1)?)?;
         self.give(1, &answer)
+    }
+
+    /// Quien pregunta trae el sitio para el texto, que se da sin su nulo. Si no le cabe, se le
+    /// dice cuánto ocupa.
+    fn query_image_name(&self) -> Result<Status> {
+        const SIZE: usize = size_of::<nt::ProcessImageName>();
+        if self.arg(2)? as u32 as usize != SIZE {
+            return Err(Status::INFO_LENGTH_MISMATCH);
+        }
+        let mut answer: nt::ProcessImageName = self.read(self.arg(1)?)?;
+        let process = process::find(answer.process).ok_or(Status::INVALID_CID)?;
+        let path = process.path.strip_prefix("C:").unwrap_or(&process.path);
+        let units = nt::VOLUME_DEVICE.encode_utf16().chain(path.encode_utf16());
+        let text: Vec<u8> = units.chain([0]).flat_map(u16::to_le_bytes).collect();
+        let fits = answer.name.maximum_length as usize >= text.len();
+        if fits {
+            let target = answer.name.buffer as u64;
+            self.process.space.lock().write(target, &text)?;
+            answer.name.length = text.len() as u16 - 2;
+        }
+        answer.name.maximum_length = text.len() as u16;
+        self.write(self.arg(1)?, answer)?;
+        self.write_optional(self.arg(3)?, SIZE as u32)?;
+        match fits {
+            true => Ok(Status::SUCCESS),
+            false => Err(Status::INFO_LENGTH_MISMATCH),
+        }
     }
 
     /// Escribe una respuesta de cualquier tamaño en los argumentos (…, datos, tamaño,
@@ -948,8 +1001,45 @@ impl Call<'_> {
 
     // NtResumeThread(hilo, *veces que estaba parado)
     fn resume_thread(&self) -> Result<Status> {
-        let suspended = self.thread_arg(0)?.resume();
-        self.write_optional(self.arg(1)?, suspended as u32)?;
+        let before = self.thread_arg(0)?.resume();
+        self.write_optional(self.arg(1)?, before)?;
+        Ok(Status::SUCCESS)
+    }
+
+    // NtSuspendThread(hilo, *veces que estaba parado)
+    fn suspend_thread(&self) -> Result<Status> {
+        let before = self.thread_arg(0)?.suspend()?;
+        self.write_optional(self.arg(1)?, before)?;
+        Ok(Status::SUCCESS)
+    }
+
+    // NtSuspendProcess(proceso)
+    fn suspend_process(&self) -> Result<Status> {
+        self.process_arg(0)?.suspend();
+        Ok(Status::SUCCESS)
+    }
+
+    // NtGetContextThread(hilo, *registros). Se dan siempre todos.
+    fn thread_context(&self) -> Result<Status> {
+        let thread = self.thread_arg(0)?;
+        if thread.id == self.thread.id {
+            self.write(self.arg(1)?, exception::current_context(self.frame))?;
+            return Ok(Status::SUCCESS);
+        }
+        // Uno que esté en marcha no da tiempo a mirarlo.
+        let stopped = thread.suspend().is_ok();
+        let context = loop {
+            match scheduler::context(&thread) {
+                Ok(None) if self.thread.is_doomed() => break Err(Status::THREAD_IS_TERMINATING),
+                Ok(None) => scheduler::sleep_ms(1),
+                Ok(Some(context)) => break Ok(context),
+                Err(error) => break Err(error),
+            }
+        };
+        if stopped {
+            thread.resume();
+        }
+        self.write(self.arg(1)?, context?)?;
         Ok(Status::SUCCESS)
     }
 
@@ -974,7 +1064,8 @@ impl Call<'_> {
             process_id: thread.process.id,
             thread_id: thread.id,
             affinity: scheduler::affinity(&thread) & processor::all(),
-            priority: 8,
+            priority: thread.priority() as i32,
+            base_priority: thread.relative_priority(),
         })
     }
 
@@ -994,21 +1085,36 @@ impl Call<'_> {
     // NtSetInformationThread(hilo, clase, datos, tamaño)
     fn set_thread(&self) -> Result<Status> {
         let thread = self.thread_arg(0)?;
-        if self.arg(1)? as u32 != nt::thread::AFFINITY {
-            return Err(Status::INVALID_INFO_CLASS);
+        match self.arg(1)? as u32 {
+            nt::thread::AFFINITY => {
+                let affinity = self.affinity_arg(thread.process.affinity())?;
+                scheduler::set_affinity(&thread.process, |other| other.id == thread.id, affinity);
+            }
+            nt::thread::BASE_PRIORITY => {
+                if self.arg(3)? as u32 as usize != size_of::<i32>() {
+                    return Err(Status::INFO_LENGTH_MISMATCH);
+                }
+                thread.set_relative_priority(self.read(self.arg(2)?)?)?;
+            }
+            _ => return Err(Status::INVALID_INFO_CLASS),
         }
-        let affinity = self.affinity_arg(thread.process.affinity())?;
-        scheduler::set_affinity(&thread.process, |other| other.id == thread.id, affinity);
         Ok(Status::SUCCESS)
     }
 
     // NtSetInformationProcess(proceso, clase, datos, tamaño)
     fn set_process(&self) -> Result<Status> {
         let process = self.process_arg(0)?;
-        if self.arg(1)? as u32 != nt::process::AFFINITY {
-            return Err(Status::INVALID_INFO_CLASS);
+        match self.arg(1)? as u32 {
+            nt::process::AFFINITY => process.set_affinity(self.affinity_arg(u64::MAX)?),
+            nt::process::PRIORITY_CLASS => {
+                if self.arg(3)? as u32 as usize != size_of::<[u8; 2]>() {
+                    return Err(Status::INFO_LENGTH_MISMATCH);
+                }
+                let [_, class]: [u8; 2] = self.read(self.arg(2)?)?;
+                process.set_priority_class(class)?;
+            }
+            _ => return Err(Status::INVALID_INFO_CLASS),
         }
-        process.set_affinity(self.affinity_arg(u64::MAX)?);
         Ok(Status::SUCCESS)
     }
 
@@ -1166,6 +1272,44 @@ impl Call<'_> {
         };
         let before = semaphore.release(self.arg(1)? as i32)?;
         self.write_optional(self.arg(2)?, before)?;
+        Ok(Status::SUCCESS)
+    }
+
+    // NtCreateTimer(*temporizador, acceso, *atributos, tipo)
+    fn create_timer(&self) -> Result<Status> {
+        let manual = self.arg(3)? as u32 == 0;
+        self.create_object(Object::Timer(Arc::new(Timer::new(manual))))
+    }
+
+    fn timer(&self) -> Result<Arc<Timer>> {
+        match self.object(0)? {
+            Object::Timer(timer) => Ok(timer),
+            _ => Err(Status::OBJECT_TYPE_MISMATCH),
+        }
+    }
+
+    // NtSetTimer(temporizador, *hora, rutina, contexto, despertar el equipo, período en ms,
+    // *si estaba activo)
+    fn set_timer(&self) -> Result<Status> {
+        if self.arg(2)? != 0 {
+            return Err(Status::NOT_SUPPORTED); // aún no llama a nadie: hay que esperarlo
+        }
+        let timer = self.timer()?;
+        let due = self.deadline(self.arg(1)?)?;
+        let due = due.ok_or(Status::INVALID_PARAMETER)?;
+        let period = match self.arg(5)? as i32 {
+            ..0 => return Err(Status::INVALID_PARAMETER),
+            ms => (ms as u64 * scheduler::TICKS_PER_SECOND).div_ceil(1000),
+        };
+        let before = timer.set(due, period);
+        self.write_optional(self.arg(6)?, before as u8)?;
+        Ok(Status::SUCCESS)
+    }
+
+    // NtCancelTimer(temporizador, *si estaba activo)
+    fn cancel_timer(&self) -> Result<Status> {
+        let signaled = self.timer()?.cancel();
+        self.write_optional(self.arg(1)?, signaled as u8)?;
         Ok(Status::SUCCESS)
     }
 
@@ -1552,7 +1696,7 @@ impl Call<'_> {
 
     // (*socket, tipo, heredable)
     fn create_socket(&self) -> Result<Status> {
-        let socket = Socket::open(self.arg(1)? as u32)?;
+        let socket = Socket::open(self.arg(1)? as u32, self.process.id)?;
         let attributes = match self.arg(2)? as u32 {
             0 => 0,
             _ => nt::object::INHERIT,

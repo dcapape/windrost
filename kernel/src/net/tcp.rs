@@ -241,6 +241,22 @@ impl Tcp {
         self.peer
     }
 
+    /// Estado con los números de `MIB_TCP_STATE`, o `None` si ya no hay conexión.
+    pub fn state_number(&self) -> Option<u32> {
+        Some(match self.state {
+            State::Closed => return None,
+            State::Connecting => 3,
+            State::Open => match (self.closing, self.close_confirmed, self.finished) {
+                (false, _, false) => 5,
+                (false, _, true) => 8,
+                (true, false, false) => 6,
+                (true, true, false) => 7,
+                (true, false, true) => 10,
+                (true, true, true) => 11,
+            },
+        })
+    }
+
     /// Si ya se ha conectado, o por qué no puede.
     pub fn is_open(&self) -> Result<bool, Status> {
         match self.error {

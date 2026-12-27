@@ -154,6 +154,7 @@ pub unsafe fn enable_user_features() {
 
 /// Registros x87 y SSE de un hilo de usuario. El núcleo no los usa, así que solo
 /// se guardan al cambiar de hilo.
+#[derive(Clone)]
 #[repr(C, align(16))]
 pub struct FpuState([u8; 512]);
 

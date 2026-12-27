@@ -79,6 +79,16 @@ system_calls! {
         = QUERY_SYSTEM_INFORMATION;
     #[unsafe(no_mangle)] NtOpenProcess(process: *mut u64, access: u32, attributes: *const ObjectAttributes,
         who: *const ClientId) = OPEN_PROCESS;
+    #[unsafe(no_mangle)] NtOpenThread(thread: *mut u64, access: u32, attributes: *const ObjectAttributes,
+        who: *const ClientId) = OPEN_THREAD;
+    #[unsafe(no_mangle)] NtSuspendThread(thread: u64, before: *mut u32) = SUSPEND_THREAD;
+    #[unsafe(no_mangle)] NtSuspendProcess(process: u64) = SUSPEND_PROCESS;
+    #[unsafe(no_mangle)] NtGetContextThread(thread: u64, context: *mut Context) = GET_CONTEXT_THREAD;
+    #[unsafe(no_mangle)] NtCreateTimer(timer: *mut u64, access: u32, attributes: *const ObjectAttributes,
+        kind: u32) = CREATE_TIMER;
+    #[unsafe(no_mangle)] NtSetTimer(timer: u64, due: *const i64, routine: u64, context: u64, resume: u8,
+        period: i32, before: *mut u8) = SET_TIMER;
+    #[unsafe(no_mangle)] NtCancelTimer(timer: u64, signaled: *mut u8) = CANCEL_TIMER;
     #[unsafe(no_mangle)] NtReadVirtualMemory(process: u64, address: u64, buffer: *mut u8, length: u64,
         read: *mut u64) = READ_VIRTUAL_MEMORY;
     #[unsafe(no_mangle)] NtFlushBuffersFile(file: u64, io_status: *mut IoStatus) = FLUSH_BUFFERS_FILE;

@@ -2,7 +2,7 @@
 
 use super::{Call, Result};
 use crate::object::Object;
-use crate::{scheduler, window};
+use crate::{input, scheduler, window};
 use alloc::vec::Vec;
 use comun::nt::Status;
 use comun::window::operation::*;
@@ -132,7 +132,9 @@ impl Call<'_> {
                 let old = window::clipboard_viewer((b as u32 != 0).then_some(window))?;
                 self.write(a, old as u64)?;
             }
-            MOUSE => window::pretend_mouse(a as u32, (b as i32, c as i32), d as i32),
+            MOUSE => input::pretend_mouse(a as u32, (b as i32, c as i32), d as i32),
+            IS_HUNG => self.write(a, window::is_hung(window)? as u32)?,
+            KEY => input::pretend_key(a as u8, b as u16, c as u32),
             QUEUE_STATUS => self.write(a, window::queue_status(thread))?,
             _ => return Err(Status::INVALID_PARAMETER),
         }

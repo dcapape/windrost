@@ -57,6 +57,8 @@ pub extern "system" fn RtlNtStatusToDosError(status: Status) -> u32 {
         Status::ILLEGAL_FUNCTION => 1,
         Status::OBJECT_NAME_NOT_FOUND | Status::NO_SUCH_FILE => 2,
         Status::OBJECT_PATH_NOT_FOUND => 3,
+        Status::THREAD_IS_TERMINATING => 5,
+        Status::SUSPEND_COUNT_EXCEEDED => 156,
         Status::ACCESS_DENIED | Status::FILE_IS_A_DIRECTORY | Status::CANNOT_DELETE => 5,
         Status::DELETE_PENDING => 5,
         Status::INVALID_HANDLE | Status::OBJECT_TYPE_MISMATCH => 6,

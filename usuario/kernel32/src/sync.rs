@@ -431,18 +431,85 @@ pub unsafe extern "system" fn InitOnceComplete(once: u64, flags: u32, context: u
     check(unsafe { RtlRunOnceComplete(once, flags, context) })
 }
 
-// Temporizadores: un hilo no puede esperar por ellos todavía. Los programas que
-// prueban a crear uno saben arreglarse sin él.
+// --- Temporizadores ---
+
+/// No hay más precisión que la de siempre, aunque se pida.
 #[unsafe(no_mangle)]
-pub extern "system" fn CreateWaitableTimerExW(_: u64, _: u64, _: u32, _: u32) -> u64 {
-    fail(error::NOT_SUPPORTED);
-    0
+pub unsafe extern "system" fn CreateWaitableTimerExW(
+    security: *const Security,
+    name: *const u16,
+    flags: u32,
+    access: u32,
+) -> u64 {
+    const MANUAL: u32 = 1;
+    let kind = (flags & MANUAL == 0) as u32;
+    unsafe {
+        named(name, inherits(security), |handle, attributes| {
+            NtCreateTimer(handle, access, attributes, kind)
+        })
+    }
 }
 
 #[unsafe(no_mangle)]
-pub extern "system" fn CreateWaitableTimerW(_: u64, _: Bool, _: u64) -> u64 {
-    fail(error::NOT_SUPPORTED);
-    0
+pub unsafe extern "system" fn CreateWaitableTimerW(
+    security: *const Security,
+    manual: Bool,
+    name: *const u16,
+) -> u64 {
+    unsafe { CreateWaitableTimerExW(security, name, (manual != FALSE) as u32, 0) }
+}
+
+#[unsafe(no_mangle)]
+pub unsafe extern "system" fn CreateWaitableTimerA(
+    security: *const Security,
+    manual: Bool,
+    name: *const u8,
+) -> u64 {
+    unsafe { CreateWaitableTimerW(security, manual, pointer(&to_wide(name))) }
+}
+
+#[unsafe(no_mangle)]
+pub unsafe extern "system" fn OpenWaitableTimerW(
+    _access: u32,
+    inherit: Bool,
+    name: *const u16,
+) -> u64 {
+    unsafe { open(name, inherit, object::TIMER) }
+}
+
+/// La hora es como la de `FILETIME` o, si es negativa, lo que falta. Solo sirve para
+/// esperar: no llama a ninguna función.
+#[unsafe(no_mangle)]
+pub unsafe extern "system" fn SetWaitableTimer(
+    timer: u64,
+    due: *const i64,
+    period: i32,
+    routine: u64,
+    argument: u64,
+    resume: Bool,
+) -> Bool {
+    let before = ptr::null_mut();
+    check(unsafe { NtSetTimer(timer, due, routine, argument, resume as u8, period, before) })
+}
+
+/// Lo que se puede retrasar no se aprovecha para nada.
+#[unsafe(no_mangle)]
+pub unsafe extern "system" fn SetWaitableTimerEx(
+    timer: u64,
+    due: *const i64,
+    period: i32,
+    routine: u64,
+    argument: u64,
+    _reason: u64,
+    _delay: u32,
+) -> Bool {
+    unsafe { SetWaitableTimer(timer, due, period, routine, argument, FALSE) }
+}
+
+#[unsafe(no_mangle)]
+pub extern "system" fn CancelWaitableTimer(timer: u64) -> Bool {
+    // SAFETY: si el identificador no es válido, el núcleo lo rechaza.
+    check(unsafe { NtCancelTimer(timer, ptr::null_mut()) })
 }
 
 /// `SLIST_HEADER`: una pila de elementos enlazados.

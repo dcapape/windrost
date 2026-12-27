@@ -171,10 +171,10 @@ carpeta es la última del `PATH`, así que si instalas otra versión con
 Lo mismo pasa con el bloc de notas, [notepad0](https://github.com/claudehenchoz/notepad0).
 Está en `C:\Windows\Notepad0`, con su licencia, y se abre con `notepad`. Y con el
 administrador de tareas, [taskman](https://github.com/aufkrawall/taskman), que está en
-`C:\Windows\Taskman` y se abre con `taskmgr`: enseña los procesos, los cierra y dibuja lo que
-se usa del procesador, la memoria y la red. No ve la actividad del disco, ni la tarjeta
-gráfica, ni qué programa usa la red, y su lista de servicios sale vacía, porque mi-os no
-tiene.
+`C:\Windows\Taskman` y se abre con `taskmgr`: enseña los procesos, los cierra, los para y
+dibuja lo que se usa del procesador, la memoria, el disco y la red. No ve la tarjeta gráfica,
+ni cuánto usa cada programa el disco o la red, y su lista de servicios sale vacía, porque
+mi-os no tiene.
 
 ## Qué programas funcionan
 
@@ -462,7 +462,15 @@ Sin las herramientas de C++ de Visual Studio, Rust necesita el entorno GNU:
   - Las interrupciones de los dispositivos las atiende siempre la primera.
   - `GetLogicalProcessorInformationEx` no está: responde que no se admite. La otra,
     `GetLogicalProcessorInformation`, sí.
-- El planificador no hereda prioridades al esperar un `Mutex`.
+- Prioridades:
+  - El planificador no las hereda al esperar un `Mutex`. A cambio, un hilo que lleva un
+    segundo sin que le toque corre un momento por delante de los demás.
+  - La clase de tiempo real se queda en alta, y los modos de ahorro y de segundo plano se
+    aceptan sin que hagan nada.
+- Los temporizadores (`SetWaitableTimer`) sirven para esperar, pero no llaman a una función
+  del programa, y su precisión es de 10 ms.
+- Los volcados de memoria (`MiniDumpWriteDump`) llevan los hilos, los módulos, la excepción y,
+  si se piden, la memoria entera y su mapa. Lo demás que se pida no se añade.
 - La red solo admite IPv4 y conexiones salientes: `listen` y `accept` fallan, y no hay
   sockets `RAW` ni operaciones de Winsock con `OVERLAPPED`. La
   tarjeta se consulta cien veces por segundo, sin interrupciones.
@@ -493,11 +501,11 @@ Sin las herramientas de C++ de Visual Studio, Rust necesita el entorno GNU:
     archivos, los filtros del programa (`SetFilter`) e `IFileDialog2`, y todos los cuadros
     de un programa recuerdan la misma carpeta. Los cuadros de color, letra y buscar no
     admiten las plantillas del programa.
-  - Los punteros propios de un programa se ven como la flecha, y los iconos en PNG no
-    se ven.
+  - Los punteros propios de un programa se ven como la flecha.
   - Lo pendiente de dibujar se guarda como un solo rectángulo.
   - Si un programa se cuelga, su ventana no se puede mover.
-  - Los iconos de los archivos son dibujos propios: no se usa el que lleve cada `.exe`.
+  - Los iconos de los archivos son dibujos propios, salvo los de los `.exe` que llevan el
+    suyo y los lanzadores del gestor, que enseñan el del programa que abren.
   - No hay ventanas con forma ni atajos globales. Los ganchos (`SetWindowsHookEx`) solo
     ven los mensajes, el teclado y el ratón de un hilo del propio programa.
 - Se siguen usando las tablas de páginas de Limine y no se recupera su memoria.

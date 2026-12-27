@@ -1,5 +1,5 @@
 //! Cómo se apunta, al final de una copia de `lanzador.exe`, qué tiene que abrir. También
-//! lo usa `xtask`, para los nombres de Windows.
+//! lo usan `xtask`, para los nombres de Windows, y `shell32.dll`, para sus iconos.
 //! Windows y mi-os no hacen caso de lo que haya detrás de un ejecutable.
 
 use alloc::string::{String, ToString};

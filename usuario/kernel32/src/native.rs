@@ -1,8 +1,8 @@
 //! Lo que se usa de `ntdll.dll`.
 
 use comun::nt::{
-    ClientId, CompletionPacket, ExceptionRecord, IoStatus, NewProcess, ObjectAttributes, Peb,
-    ProcessParameters, Status, UnicodeString,
+    ClientId, CompletionPacket, Context, ExceptionRecord, IoStatus, NewProcess, ObjectAttributes,
+    Peb, ProcessParameters, Status, UnicodeString,
 };
 
 #[repr(C)]
@@ -167,6 +167,32 @@ unsafe extern "system" {
         attributes: *const ObjectAttributes,
         who: *const ClientId,
     ) -> Status;
+    pub fn NtOpenThread(
+        thread: *mut u64,
+        access: u32,
+        attributes: *const ObjectAttributes,
+        who: *const ClientId,
+    ) -> Status;
+    pub fn NtSuspendThread(thread: u64, before: *mut u32) -> Status;
+    pub fn NtSuspendProcess(process: u64) -> Status;
+    pub fn NtResumeProcess(process: u64) -> Status;
+    pub fn NtGetContextThread(thread: u64, context: *mut Context) -> Status;
+    pub fn NtCreateTimer(
+        timer: *mut u64,
+        access: u32,
+        attributes: *const ObjectAttributes,
+        kind: u32,
+    ) -> Status;
+    pub fn NtSetTimer(
+        timer: u64,
+        due: *const i64,
+        routine: u64,
+        context: u64,
+        resume: u8,
+        period: i32,
+        before: *mut u8,
+    ) -> Status;
+    pub fn NtCancelTimer(timer: u64, signaled: *mut u8) -> Status;
     pub fn NtReadVirtualMemory(
         process: u64,
         address: u64,

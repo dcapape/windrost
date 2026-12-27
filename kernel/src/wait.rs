@@ -1,5 +1,5 @@
 //! Objetos por los que un hilo puede esperar y la espera en sí, como en NT:
-//! sucesos, exclusiones mutuas, semáforos y el final de hilos y procesos.
+//! sucesos, exclusiones mutuas, semáforos, temporizadores y el final de hilos y procesos.
 
 use crate::process::UserThread;
 use crate::scheduler::{self, WaitFor};
@@ -31,12 +31,26 @@ pub struct Semaphore {
     maximum: i32,
 }
 
+/// Queda activo al llegar su tic. Nadie lo vigila: quien espera por él se despierta solo a
+/// esa hora.
+pub struct Timer {
+    /// Cuándo se activa o desde cuándo lo está. `NEVER` si no está puesto.
+    due: AtomicU64,
+    /// Cada cuántos tics se repite, o cero.
+    period: AtomicU64,
+    /// Sigue activo hasta que se vuelva a poner; si no, lo apaga quien lo espera.
+    manual: bool,
+}
+
+const NEVER: u64 = u64::MAX;
+
 /// Algo por lo que se puede esperar.
 #[derive(Clone)]
 pub enum Waitable {
     Event(Arc<Event>),
     Mutant(Arc<Mutant>),
     Semaphore(Arc<Semaphore>),
+    Timer(Arc<Timer>),
     Thread(Arc<UserThread>),
     Process(Arc<crate::process::Process>),
     ConsoleInput,
@@ -150,13 +164,75 @@ impl Semaphore {
     }
 }
 
+impl Timer {
+    pub fn new(manual: bool) -> Self {
+        Self {
+            due: AtomicU64::new(NEVER),
+            period: AtomicU64::new(0),
+            manual,
+        }
+    }
+
+    fn is_signaled(&self) -> bool {
+        self.due.load(Relaxed) <= scheduler::ticks()
+    }
+
+    /// Lo pone para ese tic y, si no es cero, cada tantos. Devuelve si estaba activo.
+    pub fn set(&self, due: u64, period: u64) -> bool {
+        let before = {
+            let _guard = DISPATCHER.lock();
+            let before = self.is_signaled();
+            self.due.store(due, Relaxed);
+            self.period.store(period, Relaxed);
+            before
+        };
+        // Quien ya lo esperaba tiene apuntada otra hora.
+        scheduler::wake(key_of(self));
+        before
+    }
+
+    /// Lo quita. Si ya estaba activo lo sigue estando. Devuelve si lo estaba.
+    pub fn cancel(&self) -> bool {
+        let _guard = DISPATCHER.lock();
+        let signaled = self.is_signaled();
+        if !signaled {
+            self.due.store(NEVER, Relaxed);
+        }
+        self.period.store(0, Relaxed);
+        signaled
+    }
+
+    /// Una espera ha terminado por él.
+    fn consume(&self) {
+        let next = match self.period.load(Relaxed) {
+            0 => NEVER,
+            period => {
+                let late = scheduler::ticks() - self.due.load(Relaxed);
+                self.due.load(Relaxed) + (late / period + 1) * period
+            }
+        };
+        self.due.store(next, Relaxed);
+    }
+}
+
 impl Waitable {
+    /// A qué hora se activará solo, si es que falta.
+    fn due(&self) -> Option<u64> {
+        match self {
+            Self::Timer(timer) => {
+                Some(timer.due.load(Relaxed)).filter(|&due| due != NEVER && !timer.is_signaled())
+            }
+            _ => None,
+        }
+    }
+
     /// Clave con la que se despierta a quien espera por este objeto.
     fn key(&self) -> usize {
         match self {
             Self::Event(event) => key_of(&**event),
             Self::Mutant(mutant) => key_of(&**mutant),
             Self::Semaphore(semaphore) => key_of(&**semaphore),
+            Self::Timer(timer) => key_of(&**timer),
             Self::Thread(thread) => thread.exit_key(),
             Self::Process(process) => process.exit_key(),
             Self::ConsoleInput => crate::terminal::wait_key(),
@@ -174,6 +250,7 @@ impl Waitable {
                 owner == 0 || owner == thread.id
             }
             Self::Semaphore(semaphore) => semaphore.count.load(Relaxed) > 0,
+            Self::Timer(timer) => timer.is_signaled(),
             Self::Thread(thread) => thread.has_exited(),
             Self::Process(process) => process.has_ended(),
             Self::ConsoleInput => crate::terminal::has_input(),
@@ -188,6 +265,7 @@ impl Waitable {
     fn consume(&self, thread: &Arc<UserThread>) -> bool {
         match self {
             Self::Event(event) if !event.manual => event.signaled.store(false, Relaxed),
+            Self::Timer(timer) if !timer.manual => timer.consume(),
             Self::Mutant(mutant) => {
                 mutant.acquire(thread);
                 return mutant.abandoned.swap(false, Relaxed);
@@ -240,6 +318,11 @@ pub fn wait(
                     &objects[index..=index]
                 };
                 let abandoned = taken.iter().fold(false, |any, o| o.consume(thread) | any);
+                for object in objects {
+                    if let Waitable::Messages(signal) = object {
+                        signal.touch();
+                    }
+                }
                 return Status(index as u32 + if abandoned { ABANDONED } else { 0 });
             }
         }
@@ -252,8 +335,14 @@ pub fn wait(
         if until.is_some_and(|until| scheduler::ticks() >= until) {
             return Status::TIMEOUT;
         }
-        scheduler::block(WaitFor::Any(&raw const *keys), until, || {
-            !ready() && !thread.is_doomed() && !interrupted()
+        let next_timer = || objects.iter().filter_map(Waitable::due).min();
+        let alarm = next_timer();
+        let limit = match (until, alarm) {
+            (Some(until), Some(alarm)) => Some(until.min(alarm)),
+            _ => until.or(alarm),
+        };
+        scheduler::block(WaitFor::Any(&raw const *keys), limit, || {
+            !ready() && !thread.is_doomed() && !interrupted() && next_timer() == alarm
         });
     }
 }

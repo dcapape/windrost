@@ -14,11 +14,12 @@ use crate::memory::OutOfMemory;
 use crate::process::UserThread;
 use crate::scheduler::{self, WaitFor, ticks};
 use crate::sync::Mutex;
+use crate::time;
 pub use afd::Afd;
 use alloc::boxed::Box;
 use alloc::collections::{BTreeMap, VecDeque};
 use alloc::vec::Vec;
-use comun::nt::{NetworkInformation, SocketInformation, Status, network};
+use comun::nt::{ConnectionInformation, NetworkInformation, SocketInformation, Status, network};
 use comun::random;
 use core::net::{Ipv4Addr, SocketAddrV4};
 use core::sync::atomic::{AtomicU64, Ordering};
@@ -30,7 +31,7 @@ use tcp::{Segment, Tcp};
 type Result<T = ()> = core::result::Result<T, Status>;
 
 /// Por encima de los programas: si la tarjeta se llena, se pierden paquetes.
-const PRIORITY: u8 = 12;
+const PRIORITY: u8 = 16;
 /// Puertos que se reparten a quien no pide uno.
 const FIRST_PORT: u16 = 49152;
 /// Mensajes UDP sin leer que se guardan por socket.
@@ -57,6 +58,9 @@ struct Entry {
     kind: Kind,
     /// Cero si aún no tiene.
     port: u16,
+    /// El proceso que lo ha abierto.
+    owner: u64,
+    created: i64,
 }
 
 impl Entry {
@@ -308,8 +312,45 @@ pub fn information(thread: &UserThread, until: Option<u64>) -> Result<NetworkInf
     })
 }
 
+/// Las conexiones TCP y los puertos UDP en uso, y de quién son.
+pub fn connections() -> Vec<ConnectionInformation> {
+    /// El de `MIB_TCP_STATE` cuando aún no han contestado.
+    const CALLING: u32 = 3;
+    let stack = STACK.lock();
+    let Some(stack) = stack.as_ref() else {
+        return Vec::new();
+    };
+    let describe = |(id, entry): (&u64, &Entry)| {
+        let (kind, state, peer) = match &entry.kind {
+            Kind::Idle => return None,
+            Kind::Udp { .. } if entry.port == 0 => return None,
+            Kind::Udp { .. } => (network::UDP, 0, None),
+            Kind::Waiting(peer) => (network::TCP, CALLING, Some(*peer)),
+            Kind::Tcp(tcp) => (network::TCP, tcp.state_number()?, Some(tcp.peer())),
+        };
+        let address = match kind {
+            // Los UDP reciben por todas las direcciones.
+            network::UDP => Ipv4Addr::UNSPECIFIED,
+            _ => stack.link.config.address,
+        };
+        let peer = peer.unwrap_or(SocketAddrV4::new(Ipv4Addr::UNSPECIFIED, 0));
+        Some(ConnectionInformation {
+            process: if id & ORPHAN == 0 { entry.owner } else { 0 },
+            created: entry.created,
+            kind,
+            state,
+            address: address.octets(),
+            peer_address: peer.ip().octets(),
+            port: entry.port,
+            peer_port: peer.port(),
+            reserved: 0,
+        })
+    };
+    stack.sockets.iter().filter_map(describe).collect()
+}
+
 impl Socket {
-    pub fn open(kind: u32) -> Result<Self> {
+    pub fn open(kind: u32, owner: u64) -> Result<Self> {
         let kind = match kind {
             network::TCP => Kind::Idle,
             network::UDP => Kind::Udp {
@@ -322,7 +363,13 @@ impl Socket {
         let stack = stack.as_mut().ok_or(Status::NETWORK_UNREACHABLE)?;
         let id = stack.next_id;
         stack.next_id += 1;
-        stack.sockets.insert(id, Entry { kind, port: 0 });
+        let entry = Entry {
+            kind,
+            port: 0,
+            owner,
+            created: time::now(),
+        };
+        stack.sockets.insert(id, entry);
         Ok(Self(id))
     }
 

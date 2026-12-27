@@ -6,7 +6,7 @@ use crate::pipe::PipeEnd;
 use crate::port::Port;
 use crate::process::{Process, UserThread};
 use crate::sync::Mutex;
-use crate::wait::{Event, Mutant, Semaphore, Waitable};
+use crate::wait::{Event, Mutant, Semaphore, Timer, Waitable};
 use crate::window::Signal;
 use alloc::collections::BTreeMap;
 use alloc::string::String;
@@ -33,6 +33,7 @@ pub enum Object {
     Event(Arc<Event>),
     Mutant(Arc<Mutant>),
     Semaphore(Arc<Semaphore>),
+    Timer(Arc<Timer>),
     Thread(Arc<UserThread>),
     Process(Arc<Process>),
     Socket(Arc<Socket>),
@@ -57,6 +58,7 @@ impl Object {
             Self::Event(event) => Waitable::Event(event.clone()),
             Self::Mutant(mutant) => Waitable::Mutant(mutant.clone()),
             Self::Semaphore(semaphore) => Waitable::Semaphore(semaphore.clone()),
+            Self::Timer(timer) => Waitable::Timer(timer.clone()),
             Self::Thread(thread) => Waitable::Thread(thread.clone()),
             Self::Process(process) => Waitable::Process(process.clone()),
             Self::Port(port) => Waitable::Port(port.clone()),
@@ -70,6 +72,7 @@ impl Object {
             Self::Event(event) => Arc::strong_count(event) > 1,
             Self::Mutant(mutant) => Arc::strong_count(mutant) > 1,
             Self::Semaphore(semaphore) => Arc::strong_count(semaphore) > 1,
+            Self::Timer(timer) => Arc::strong_count(timer) > 1,
             _ => false,
         }
     }
@@ -106,6 +109,7 @@ pub fn find(name: &str, kind: u32) -> Result<Object, Status> {
         Object::Event(_) => kind == comun::nt::object::EVENT,
         Object::Mutant(_) => kind == comun::nt::object::MUTANT,
         Object::Semaphore(_) => kind == comun::nt::object::SEMAPHORE,
+        Object::Timer(_) => kind == comun::nt::object::TIMER,
         _ => false,
     };
     same.then(|| object.clone())

@@ -69,17 +69,45 @@ pub extern "system" fn SetErrorMode(mode: u32) -> u32 {
     MODE.swap(mode, Ordering::Relaxed)
 }
 
+/// Las clases de prioridad de Win32, que sirven también para `CreateProcessW`, y las del
+/// núcleo.
+const PRIORITY_CLASSES: [(u32, u8); 6] = [
+    (0x20, nt::priority::NORMAL),
+    (0x40, nt::priority::IDLE),
+    (0x80, nt::priority::HIGH),
+    (0x100, nt::priority::REAL_TIME),
+    (0x4000, nt::priority::BELOW_NORMAL),
+    (0x8000, nt::priority::ABOVE_NORMAL),
+];
+
 #[unsafe(no_mangle)]
-pub extern "system" fn GetPriorityClass(_process: u64) -> u32 {
-    0x20 // normal
+pub extern "system" fn GetPriorityClass(process: u64) -> u32 {
+    match ask_process::<[u8; 2]>(process, nt::process::PRIORITY_CLASS) {
+        Ok([_, class]) => {
+            let found = PRIORITY_CLASSES.iter().find(|(_, native)| *native == class);
+            found.map_or(0, |&(own, _)| own)
+        }
+        Err(status) => check(status) as u32,
+    }
 }
 
 #[unsafe(no_mangle)]
-pub extern "system" fn SetPriorityClass(_process: u64, _class: u32) -> Bool {
-    TRUE
+pub extern "system" fn SetPriorityClass(process: u64, class: u32) -> Bool {
+    /// `PROCESS_MODE_BACKGROUND_BEGIN` y `END`: cambian también el orden en el disco, que
+    /// aquí es el de llegada.
+    const BACKGROUND: [u32; 2] = [0x10_0000, 0x20_0000];
+    if BACKGROUND.contains(&class) {
+        return TRUE;
+    }
+    let Some(&(_, native)) = PRIORITY_CLASSES.iter().find(|(own, _)| *own == class) else {
+        return fail(error::INVALID_PARAMETER);
+    };
+    let (class, asked) = (nt::process::PRIORITY_CLASS, [0, native]);
+    // SAFETY: el puntero es válido durante la llamada.
+    check(unsafe { NtSetInformationProcess(process, class, asked.as_ptr(), 2) })
 }
 
-/// Se acepta, como la prioridad.
+/// Se acepta, pero no hay modo de ahorro ni otras cosas que cambiar.
 #[unsafe(no_mangle)]
 pub extern "system" fn SetProcessInformation(_process: u64, _: u32, _: u64, _size: u32) -> Bool {
     TRUE
@@ -396,6 +424,9 @@ pub unsafe extern "system" fn CreateProcessW(
             NewProcess::NO_CONSOLE
         } else {
             0
+        } | {
+            let class = PRIORITY_CLASSES.iter().find(|(own, _)| flags & own != 0);
+            class.map_or(0, |&(_, native)| (native as u64) << NewProcess::PRIORITY)
         },
         process: 0,
         thread: 0,

@@ -24,7 +24,7 @@ ash | llamar a Vulkan desde `vulkan.exe`, el programa de prueba
 fontdue | dibujar las letras de las fuentes
 getrandom | punto de entrada de los números aleatorios, que da la CPU
 md-5 | resúmenes MD5 de `CryptCreateHash`, en `kernel32.dll`
-miniz_oxide | descomprimir los ZIP
+miniz_oxide | descomprimir los ZIP y, en `user32.dll`, los iconos en PNG
 puressh | el programa `scp.exe`, para copiar archivos por SSH
 rustls | protocolo TLS 1.3 en el gestor, y sus tipos en `crypt32.dll`
 rustls-rustcrypto | une `rustls` con los algoritmos de RustCrypto

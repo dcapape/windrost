@@ -16,6 +16,7 @@ mod console;
 mod counters;
 mod dates;
 mod descriptor;
+mod dump;
 mod environment;
 mod exception;
 mod fiber;

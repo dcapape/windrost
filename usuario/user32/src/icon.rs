@@ -3,7 +3,7 @@
 use crate::native::*;
 use crate::text::{is_number, units, wide};
 use crate::window::with;
-use crate::{Bool, FALSE, TRUE};
+use crate::{Bool, FALSE, TRUE, png};
 use alloc::sync::Arc;
 use alloc::vec::Vec;
 use comun::user::Lock;
@@ -134,13 +134,24 @@ pub fn shape(cursor: u64) -> u32 {
 /// Interpreta un icono guardado como un BMP sin cabecera de archivo: los colores
 /// y, detrás, una máscara de un bit con lo transparente.
 fn decode(data: &[u8], hot: (i32, i32), is_icon: bool) -> Option<Icon> {
+    // Los grandes suelen ir en PNG.
+    if data.starts_with(&png::SIGNATURE) {
+        let (width, height, pixels) = png::decode(data)?;
+        return Some(Icon {
+            width: width as i32,
+            height: height as i32,
+            pixels: pixels.into_iter().map(multiplied).collect(),
+            hot,
+            is_icon,
+        });
+    }
     let word =
         |at: usize| -> Option<u32> { Some(u32::from_le_bytes(*data.get(at..)?.first_chunk()?)) };
     let size = word(0)? as usize;
     let (width, height) = (word(4)? as usize, word(8)? as usize / 2);
     let depth = (word(12)? >> 16) as usize;
     if size < 40 || !(1..=256).contains(&width) || !(1..=256).contains(&height) {
-        return None; // también los PNG
+        return None;
     }
     let colors = match (depth, word(32)? as usize) {
         (1 | 4 | 8, 0) => 1 << depth,
@@ -207,6 +218,18 @@ unsafe fn load_group(module: u64, name: u64, size: i32, is_icon: bool) -> u64 {
     let Some(group) = (unsafe { resource(module, kind + TO_GROUP, name) }) else {
         return 0;
     };
+    from_group(group, size, is_icon, |number| unsafe {
+        resource(module, kind, number as u64).map(<[u8]>::to_vec)
+    })
+}
+
+/// Lo mismo, con el grupo ya leído y una función que lee cada imagen.
+pub fn from_group(
+    group: &[u8],
+    size: i32,
+    is_icon: bool,
+    load: impl Fn(u16) -> Option<Vec<u8>>,
+) -> u64 {
     let mut choices: Vec<(i32, u16, u16)> = Vec::new();
     for entry in group.get(6..).unwrap_or(&[]).as_chunks::<14>().0 {
         let half = |at: usize| u16::from_le_bytes([entry[at], entry[at + 1]]);
@@ -226,9 +249,10 @@ unsafe fn load_group(module: u64, name: u64, size: i32, is_icon: bool) -> u64 {
         )
     });
     for (_, _, number) in choices {
-        let Some(mut data) = (unsafe { resource(module, kind, number as u64) }) else {
+        let Some(data) = load(number) else {
             continue;
         };
+        let mut data = &data[..];
         let mut hot = (0, 0);
         if !is_icon && let Some((spot, rest)) = data.split_first_chunk::<4>() {
             hot = (
@@ -471,7 +495,7 @@ pub unsafe extern "system" fn LoadImageW(
 }
 
 /// Un archivo `.ico` o `.cur`.
-fn from_file(data: &[u8], size: i32, is_icon: bool) -> u64 {
+pub fn from_file(data: &[u8], size: i32, is_icon: bool) -> u64 {
     let mut choices: Vec<(i32, [u8; 16])> = Vec::new();
     let count = data.get(4).copied().unwrap_or(0) as usize;
     let entries = data.get(6..).unwrap_or(&[]).as_chunks::<16>().0;

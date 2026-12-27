@@ -1312,6 +1312,7 @@ name = "user32"
 version = "0.1.0"
 dependencies = [
  "comun",
+ "miniz_oxide",
 ]
 
 [[package]]

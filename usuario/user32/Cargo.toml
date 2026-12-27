@@ -6,6 +6,7 @@ license.workspace = true
 
 [dependencies]
 comun = { path = "../../comun" }
+miniz_oxide.workspace = true
 
 [lib]
 crate-type = ["cdylib"]

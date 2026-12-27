@@ -2,11 +2,12 @@
 //! desde un hilo propio.
 
 use crate::arch::port::{inb, outb};
-use crate::keyboard::Keyboard;
+use crate::keyboard::{self, Keyboard};
 use crate::scheduler;
 use crate::sync::SpinLock;
 use crate::{terminal, window};
 use comun::nt::console::InputRecord;
+use comun::window::pretended;
 use core::sync::atomic::{AtomicBool, Ordering};
 
 const DATA: u16 = 0x60;
@@ -20,18 +21,46 @@ const FROM_MOUSE: u8 = 1 << 5;
 const PRIORITY: u8 = 20;
 const QUEUE_SIZE: usize = 512;
 
-/// Bytes recibidos y aún sin atender. Si se llena, se pierden los nuevos.
+#[derive(Clone, Copy)]
+enum Item {
+    Mouse(u8),
+    Keyboard(u8),
+    /// Una tecla fingida por un programa: código, si es de las ampliadas y si se pulsa.
+    Pretended(u8, bool, bool),
+    /// Un carácter sin tecla, y si se pulsa.
+    Character(u16, bool),
+    /// El ratón fingido, con lo de `mouse_event`: opciones, dónde y rueda.
+    PretendedMouse(u32, (i32, i32), i32),
+}
+
+/// Lo recibido y aún sin atender. Si se llena, se pierde lo nuevo.
 struct Queue {
-    bytes: [(bool, u8); QUEUE_SIZE],
+    items: [Item; QUEUE_SIZE],
     start: usize,
     length: usize,
+    /// Cuántos han entrado desde el arranque, y cuántos se han atendido del todo.
+    entered: u64,
+    served: u64,
 }
 
 static QUEUE: SpinLock<Queue> = SpinLock::new(Queue {
-    bytes: [(false, 0); QUEUE_SIZE],
+    items: [Item::Mouse(0); QUEUE_SIZE],
     start: 0,
     length: 0,
+    entered: 0,
+    served: 0,
 });
+
+impl Queue {
+    fn push(&mut self, item: Item) {
+        if self.length < QUEUE_SIZE {
+            let end = (self.start + self.length) % QUEUE_SIZE;
+            self.items[end] = item;
+            self.length += 1;
+            self.entered += 1;
+        }
+    }
+}
 
 static READY: AtomicBool = AtomicBool::new(false);
 /// El ratón manda un cuarto byte con lo que gira la rueda.
@@ -159,17 +188,54 @@ pub fn poll() {
             }
             // SAFETY: hay un byte esperando.
             let byte = unsafe { inb(DATA) };
-            if queue.length < QUEUE_SIZE {
-                let end = (queue.start + queue.length) % QUEUE_SIZE;
-                queue.bytes[end] = (status & FROM_MOUSE != 0, byte);
-                queue.length += 1;
-            }
+            queue.push(match status & FROM_MOUSE {
+                0 => Item::Keyboard(byte),
+                _ => Item::Mouse(byte),
+            });
             received = true;
         }
     }
     if received {
         scheduler::wake(key());
     }
+}
+
+/// Una tecla que pide un programa con `SendInput`. Sigue el mismo camino que las del
+/// teclado, detrás de las que ya hubiera.
+pub fn pretend_key(scan: u8, character: u16, flags: u32) {
+    let down = flags & pretended::UP == 0;
+    pretend(match flags & pretended::CHARACTER {
+        0 => Item::Pretended(scan, flags & pretended::EXTENDED != 0, down),
+        _ => Item::Character(character, down),
+    });
+}
+
+/// Un movimiento, un botón o una vuelta de la rueda, por el mismo camino.
+pub fn pretend_mouse(flags: u32, place: (i32, i32), wheel: i32) {
+    pretend(Item::PretendedMouse(flags, place, wheel));
+}
+
+/// Vuelve cuando ya ha tenido efecto: el programa puede preguntar enseguida por el puntero o
+/// por una tecla.
+fn pretend(item: Item) {
+    if !READY.load(Ordering::Relaxed) {
+        return; // nadie lo atendería
+    }
+    let turn = {
+        let mut queue = QUEUE.lock();
+        queue.push(item);
+        queue.entered
+    };
+    scheduler::wake(key());
+    let pending = || QUEUE.lock().served < turn;
+    while pending() {
+        scheduler::block_while(served_key(), pending);
+    }
+}
+
+/// Lo que esperan los que fingen algo.
+fn served_key() -> usize {
+    key() + 1
 }
 
 fn key() -> usize {
@@ -186,30 +252,48 @@ fn push(record: InputRecord) {
 fn serve() {
     let mut keyboard = Keyboard::new();
     let mut mouse = Mouse::default();
+    let mut busy = false;
     loop {
+        if core::mem::take(&mut busy) {
+            QUEUE.lock().served += 1;
+            scheduler::wake(served_key());
+        }
         let next = {
             let mut queue = QUEUE.lock();
             (queue.length > 0).then(|| {
-                let next = queue.bytes[queue.start];
+                let next = queue.items[queue.start];
                 queue.start = (queue.start + 1) % QUEUE_SIZE;
                 queue.length -= 1;
                 next
             })
         };
-        match next {
-            Some((true, byte)) => mouse.feed(byte),
-            Some((false, byte)) => {
-                if let Some(record) = keyboard.feed(byte) {
-                    push(record);
-                    if let Some(c) = keyboard.take_left_over() {
-                        push(InputRecord {
-                            character: c as u32 as u16,
-                            ..record
-                        });
-                    }
-                }
+        busy = next.is_some();
+        let record = match next {
+            Some(Item::Mouse(byte)) => {
+                mouse.feed(byte);
+                None
             }
-            None => scheduler::block_while(key(), || QUEUE.lock().length == 0),
+            Some(Item::Keyboard(byte)) => keyboard.feed(byte),
+            Some(Item::Pretended(scan, extended, down)) => keyboard.press(scan, extended, down),
+            Some(Item::PretendedMouse(flags, place, wheel)) => {
+                window::pretend_mouse(flags, place, wheel);
+                None
+            }
+            Some(Item::Character(character, down)) => Some(keyboard::packet(character, down)),
+            None => {
+                scheduler::block_while(key(), || QUEUE.lock().length == 0);
+                None
+            }
+        };
+        let Some(record) = record else {
+            continue;
+        };
+        push(record);
+        if let Some(c) = keyboard.take_left_over() {
+            push(InputRecord {
+                character: c as u32 as u16,
+                ..record
+            });
         }
     }
 }

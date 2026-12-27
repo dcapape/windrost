@@ -11,7 +11,7 @@ use crate::scheduler;
 use crate::sync::Mutex;
 use alloc::string::String;
 use alloc::vec::Vec;
-use comun::nt::{Status, file};
+use comun::nt::{DiskInformation, Status, file};
 use core::sync::atomic::{AtomicU64, Ordering};
 pub use dma::{interrupt, is_busy};
 pub use fat::Entry;
@@ -23,6 +23,11 @@ const READ_ACCESS: u32 = file::READ_DATA;
 const WRITE_ACCESS: u32 = file::WRITE_DATA | file::APPEND_DATA;
 /// Permisos que se tienen en cuenta al compartir un archivo.
 const SHARED_ACCESS: u32 = READ_ACCESS | WRITE_ACCESS | file::DELETE;
+
+/// Lo que ha trabajado el disco desde el arranque.
+pub fn disk_usage() -> DiskInformation {
+    ata::USAGE.information()
+}
 
 /// Cada cuánto se guarda en el disco lo que haya cambiado.
 const SAVE_EVERY_MS: u64 = 1000;

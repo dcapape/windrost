@@ -18,7 +18,7 @@ use comun::window::{
     WindowInfo, cursor, message, operation, style,
 };
 use core::mem::take;
-use core::sync::atomic::{AtomicBool, Ordering::Relaxed};
+use core::sync::atomic::{AtomicBool, AtomicU64, Ordering::Relaxed};
 
 type Result<T = ()> = core::result::Result<T, Status>;
 
@@ -47,6 +47,8 @@ mod key {
 /// Avisa a un hilo de que tiene algo en su cola.
 pub struct Signal {
     ready: AtomicBool,
+    /// Tic en el que el hilo ha mirado su cola por última vez.
+    seen: AtomicU64,
 }
 
 impl Signal {
@@ -56,6 +58,11 @@ impl Signal {
 
     pub fn is_ready(&self) -> bool {
         self.ready.load(Relaxed)
+    }
+
+    /// El hilo acaba de atender su cola o de esperar por ella.
+    pub fn touch(&self) {
+        self.seen.store(scheduler::ticks(), Relaxed);
     }
 
     fn set(&self) {
@@ -144,6 +151,7 @@ impl Queue {
         Self {
             signal: Arc::new(Signal {
                 ready: AtomicBool::new(false),
+                seen: AtomicU64::new(scheduler::ticks()),
             }),
             sent: VecDeque::new(),
             system: VecDeque::new(),
@@ -1489,6 +1497,7 @@ pub fn get_message(
             let mut desktop = DESKTOP.lock();
             let signal = desktop.queue(thread.id).signal.clone();
             signal.ready.store(false, Relaxed);
+            signal.touch();
             if let Some(found) = desktop.next(thread.id, window, range, flags) {
                 // Puede quedar algo más: quien espere por la cola debe mirarla.
                 signal.ready.store(true, Relaxed);
@@ -1725,6 +1734,24 @@ pub fn children(handle: u32) -> Result<Vec<u32>> {
 
 pub fn from_point(x: i32, y: i32) -> u32 {
     DESKTOP.lock().at(x, y)
+}
+
+/// Si el programa de una ventana ha dejado de atenderla: lleva un rato sin mirar sus
+/// mensajes y tampoco los está esperando.
+pub fn is_hung(handle: u32) -> Result<bool> {
+    const PATIENCE: u64 = 5 * scheduler::TICKS_PER_SECOND;
+    let (thread, signal) = {
+        let mut desktop = DESKTOP.lock();
+        let thread = desktop.window(handle)?.thread;
+        (thread, desktop.queue(thread).signal.clone())
+    };
+    let late = scheduler::ticks().saturating_sub(signal.seen.load(Relaxed)) >= PATIENCE;
+    // Uno al que se ha mandado parar no va a atender nada, aunque estuviera esperando.
+    let attends = || {
+        let suspended = scheduler::find(thread).is_some_and(|thread| thread.is_suspended());
+        !suspended && scheduler::is_waiting(thread, signal.key())
+    };
+    Ok(late && !attends())
 }
 
 pub fn signal(thread: &UserThread) -> Arc<Signal> {

@@ -77,6 +77,13 @@ pub mod syscall {
 
     pub const SET_INFORMATION_THREAD: u32 = 68;
     pub const SET_INFORMATION_PROCESS: u32 = 69;
+    pub const OPEN_THREAD: u32 = 71;
+    pub const SUSPEND_THREAD: u32 = 72;
+    pub const SUSPEND_PROCESS: u32 = 73;
+    pub const GET_CONTEXT_THREAD: u32 = 74;
+    pub const CREATE_TIMER: u32 = 75;
+    pub const SET_TIMER: u32 = 76;
+    pub const CANCEL_TIMER: u32 = 77;
 
     // Ventanas.
     pub const WINDOW_CONTROL: u32 = 70;
@@ -130,6 +137,7 @@ impl Status {
     pub const MUTANT_NOT_OWNED: Self = Self(0xC000_0046);
     pub const PROCESS_IS_TERMINATING: Self = Self(0xC000_010A);
     pub const SEMAPHORE_LIMIT_EXCEEDED: Self = Self(0xC000_0047);
+    pub const SUSPEND_COUNT_EXCEEDED: Self = Self(0xC000_004A);
     pub const THREAD_IS_TERMINATING: Self = Self(0xC000_004B);
     pub const INVALID_IMAGE_FORMAT: Self = Self(0xC000_007B);
     pub const DISK_FULL: Self = Self(0xC000_007F);
@@ -208,6 +216,7 @@ pub mod object {
     pub const EVENT: u32 = 0;
     pub const MUTANT: u32 = 1;
     pub const SEMAPHORE: u32 = 2;
+    pub const TIMER: u32 = 3;
     /// Atributo de `ObjectAttributes`: lo reciben los procesos hijos.
     pub const INHERIT: u32 = 2;
 }
@@ -601,7 +610,9 @@ pub struct ThreadBasicInformation {
     pub process_id: u64,
     pub thread_id: u64,
     pub affinity: u64,
-    pub priority: u64,
+    pub priority: i32,
+    /// Cuánto se aparta de la de su proceso, no una prioridad.
+    pub base_priority: i32,
 }
 
 #[repr(C)]
@@ -635,6 +646,56 @@ pub mod system {
     pub const TIME_OF_DAY: u32 = 3;
     pub const PROCESSES: u32 = 5;
     pub const PROCESSOR_PERFORMANCE: u32 = 8;
+    /// La ruta del programa de un proceso, dado su identificador: `ProcessImageName`.
+    pub const PROCESS_IMAGE_NAME: u32 = 88;
+    // Propias de mi-os: lo que ha trabajado el disco y de quién es cada conexión.
+    pub const DISK: u32 = 1000;
+    pub const CONNECTIONS: u32 = 1001;
+}
+
+/// El nombre que da Windows al volumen de `C:` en las rutas del núcleo.
+pub const VOLUME_DEVICE: &str = r"\Device\HarddiskVolume1";
+
+/// Pregunta y respuesta de `system::PROCESS_IMAGE_NAME`.
+#[repr(C)]
+#[derive(Clone, Copy)]
+pub struct ProcessImageName {
+    pub process: u64,
+    pub name: UnicodeString,
+}
+
+/// Respuesta de `system::DISK`. Los tiempos, en unidades de 100 ns desde el arranque.
+#[repr(C)]
+#[derive(Clone, Copy, Default)]
+pub struct DiskInformation {
+    pub size: u64,
+    pub reads: u64,
+    pub writes: u64,
+    pub read_bytes: u64,
+    pub write_bytes: u64,
+    pub read_time: i64,
+    pub write_time: i64,
+    pub idle_time: i64,
+    /// Desde el arranque hasta la pregunta.
+    pub elapsed: i64,
+}
+
+/// Una de las conexiones de `system::CONNECTIONS`. Los puertos, en el orden de la máquina.
+#[repr(C)]
+#[derive(Clone, Copy, Default)]
+pub struct ConnectionInformation {
+    /// Cero si el programa ya la ha cerrado y solo falta despedirse.
+    pub process: u64,
+    pub created: i64,
+    /// `network::TCP` o `network::UDP`.
+    pub kind: u32,
+    /// El de `MIB_TCP_STATE`; cero en UDP.
+    pub state: u32,
+    pub address: [u8; 4],
+    pub peer_address: [u8; 4],
+    pub port: u16,
+    pub peer_port: u16,
+    pub reserved: u32,
 }
 
 /// Clases de `NtQueryInformationProcess`.
@@ -643,6 +704,8 @@ pub mod process {
     pub const IO_COUNTERS: u32 = 2;
     pub const MEMORY: u32 = 3;
     pub const TIMES: u32 = 4;
+    /// `PROCESS_PRIORITY_CLASS`: dos bytes, el segundo uno de los de `priority`.
+    pub const PRIORITY_CLASS: u32 = 18;
     pub const HANDLE_COUNT: u32 = 20;
     /// Solo para `NtSetInformationProcess`.
     pub const AFFINITY: u32 = 21;
@@ -653,8 +716,22 @@ pub mod process {
     pub const COMMAND_LINE: u32 = 60;
 }
 
+/// Clases de prioridad de un proceso.
+pub mod priority {
+    pub const IDLE: u8 = 1;
+    pub const NORMAL: u8 = 2;
+    pub const HIGH: u8 = 3;
+    pub const REAL_TIME: u8 = 4;
+    pub const BELOW_NORMAL: u8 = 5;
+    pub const ABOVE_NORMAL: u8 = 6;
+}
+
 /// Clases de `NtSetInformationThread`.
 pub mod thread {
+    /// Cuánto se aparta su prioridad de la de su proceso, de -2 a 2, o uno de los extremos.
+    pub const BASE_PRIORITY: u32 = 3;
+    pub const LOWEST_PRIORITY: i32 = -16;
+    pub const HIGHEST_PRIORITY: i32 = 16;
     pub const AFFINITY: u32 = 4;
 }
 
@@ -990,7 +1067,8 @@ pub struct NewProcess {
     pub standard: [u64; 3],
     pub inherit: u32,
     pub suspended: u32,
-    /// Combinación de `NewProcess::NEW_GROUP` y `NewProcess::NO_CONSOLE`.
+    /// Combinación de `NewProcess::NEW_GROUP` y `NewProcess::NO_CONSOLE`, y desde
+    /// `NewProcess::PRIORITY` su clase de prioridad, o cero si no se elige.
     pub flags: u64,
     /// Resultado.
     pub process: u64,
@@ -1004,6 +1082,8 @@ impl NewProcess {
     pub const NEW_GROUP: u64 = 1;
     /// No le llegan los avisos de la consola.
     pub const NO_CONSOLE: u64 = 2;
+    /// Bit en el que empieza la clase de prioridad.
+    pub const PRIORITY: u32 = 8;
 }
 
 /// Consola: operaciones de `CONSOLE_CONTROL`, propias de mi-os, y sus datos, que

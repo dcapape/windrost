@@ -6,6 +6,10 @@ use crate::text::*;
 use crate::{E_FAIL, E_INVALIDARG, S_OK, paths};
 use alloc::vec::Vec;
 
+#[path = "../../gestor/src/shortcut.rs"]
+#[allow(dead_code)]
+mod shortcut;
+
 const DIRECTORY: u32 = 0x10;
 const NORMAL: u32 = 0x80;
 const INVALID_ATTRIBUTES: u32 = u32::MAX;
@@ -64,6 +68,10 @@ fn extension(path: &[u16]) -> &[u16] {
 
 fn is_program(path: &[u16]) -> bool {
     same(extension(path), &wide("exe"))
+}
+
+fn has_own_icon(path: &[u16]) -> bool {
+    is_program(path) || same(extension(path), &wide("ico"))
 }
 
 fn place_attributes(path: &[u16]) -> u32 {
@@ -163,6 +171,41 @@ fn picture(path: &[u16], attributes: u32) -> Picture {
         Picture::Program
     } else {
         Picture::Document
+    }
+}
+
+/// El programa que abre un lanzador de los que hace el gestor, que lo lleva al final.
+fn launched(path: &[u16]) -> Option<Vec<u16>> {
+    const READ: u32 = 0x8000_0000;
+    const SHARE_ALL: u32 = 7;
+    const OPEN_EXISTING: u32 = 3;
+    const FROM_END: u32 = 2;
+    /// Más de lo que ocupan una ruta y una orden.
+    const TAIL: i64 = 4096;
+    let path = terminated(path);
+    let mut tail = [0; TAIL as usize];
+    // SAFETY: el texto acaba en nulo, y la lectura dice cuánto cabe.
+    let read = unsafe {
+        let file = CreateFileW(path.as_ptr(), READ, SHARE_ALL, 0, OPEN_EXISTING, 0, 0);
+        if file == u64::MAX {
+            return None;
+        }
+        let mut read = 0;
+        if SetFilePointerEx(file, -TAIL, core::ptr::null_mut(), FROM_END) != 0 {
+            ReadFile(file, tail.as_mut_ptr(), TAIL as u32, &mut read, 0);
+        }
+        CloseHandle(file);
+        read as usize
+    };
+    let target = shortcut::target(tail.get(..read)?)?;
+    Some(wide(&target.program))
+}
+
+/// Icono que trae un programa, o cero. Un lanzador enseña el del suyo.
+fn own_icon(path: &[u16], small: bool) -> u64 {
+    match icons::own(path, small) {
+        0 => launched(path).map_or(0, |program| icons::own(&program, small)),
+        icon => icon,
     }
 }
 
@@ -286,7 +329,15 @@ pub unsafe extern "system" fn SHGetFileInfoW(
     }
     if flags & ICON != 0 {
         target.index = 0;
-        target.icon = icons::create(picture(&path, found), flags & SMALL != 0);
+        let small = flags & SMALL != 0;
+        // El propio, si el programa trae alguno y existe.
+        target.icon = match flags & PRETEND {
+            0 if name.is_none() && has_own_icon(&path) => own_icon(&path, small),
+            _ => 0,
+        };
+        if target.icon == 0 {
+            target.icon = icons::create(picture(&path, found), small);
+        }
         if target.icon == 0 {
             return 0;
         }

@@ -460,7 +460,6 @@ unsupported! {
     CreateHardLinkW(u64, u64, u64) -> Bool = FALSE;
     CreateSymbolicLinkW(u64, u64, u32) -> u8 = 0;
     DeviceIoControl(u64, u32, u64, u32, u64, u32, u64, u64) -> Bool = FALSE;
-    QueryDosDeviceW(u64, u64, u32) -> u32 = 0;
 }
 
 /// Anota en `mask` con qué operador hay que comparar cada parte de la versión: tres

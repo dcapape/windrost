@@ -299,6 +299,11 @@ pub mod operation {
     pub const MOUSE: u32 = 39;
     /// Un `WM_PAINT` aunque no falte nada por dibujar.
     pub const REPAINT: u32 = 40;
+    /// Si el programa de la ventana ha dejado de atenderla. `(*u32)`
+    pub const IS_HUNG: u32 = 41;
+    /// Una tecla fingida, como en `SendInput`: su código en el teclado o, si no tiene, el
+    /// carácter que escribe. `(código, carácter, opciones)`
+    pub const KEY: u32 = 42;
 
     /// De `GET_MESSAGE`.
     pub const WAIT: u32 = 1;
@@ -351,6 +356,14 @@ pub mod message {
     pub const WHEEL: u32 = 0x020A;
     pub const MOUSE_LAST: u32 = 0x020E;
     pub const MOUSE_LEAVE: u32 = 0x02A3;
+}
+
+/// Opciones de una tecla fingida, las de `KEYBDINPUT`.
+pub mod pretended {
+    pub const EXTENDED: u32 = 1;
+    pub const UP: u32 = 2;
+    pub const CHARACTER: u32 = 4;
+    pub const SCAN: u32 = 8;
 }
 
 /// Formas del puntero.

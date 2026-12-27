@@ -1,9 +1,12 @@
 //! Los iconos del explorador, dibujados aquí. Cada letra es un color, y el punto, nada.
 
 use crate::lazy::lazy;
+use crate::text::terminated;
 use alloc::vec::Vec;
+use core::ptr::null_mut;
 
 lazy! { c"user32.dll":
+    fn PrivateExtractIconsW(name: *const u16, index: i32, width: i32, height: i32, icons: *mut u64, ids: *mut u32, count: u32, flags: u32) -> u32;
     fn CreateIconFromResourceEx(data: *const u8, size: u32, is_icon: i32, version: u32, width: i32, height: i32, flags: u32) -> u64;
 }
 
@@ -180,6 +183,56 @@ const QUESTION: &[u8; SIDE * SIDE] = b"\
 ................";
 
 /// Crea el icono, de 16 píxeles o de 32. El programa lo borra con `DestroyIcon`.
+/// El icono que trae un programa, o cero.
+pub fn own(path: &[u16], small: bool) -> u64 {
+    let side = if small { 16 } else { 32 };
+    let (path, mut icon) = (terminated(path), 0);
+    // SAFETY: el texto acaba en nulo y se pide un solo icono.
+    unsafe {
+        PrivateExtractIconsW(path.as_ptr(), 0, side, side, &mut icon, null_mut(), 1, 0);
+    }
+    icon
+}
+
+/// Saca varios iconos de un archivo, en los dos tamaños. Devuelve cuántos ha dado, o
+/// cuántos hay si no se pide ninguno.
+#[unsafe(no_mangle)]
+pub unsafe extern "system" fn ExtractIconExW(
+    path: *const u16,
+    index: i32,
+    large: *mut u64,
+    small: *mut u64,
+    count: u32,
+) -> u32 {
+    const COUNT_THEM: i32 = -1;
+    unsafe {
+        if index == COUNT_THEM || large.is_null() && small.is_null() {
+            return PrivateExtractIconsW(path, 0, 0, 0, null_mut(), null_mut(), 0, 0);
+        }
+        let mut given = 0;
+        for (target, side) in [(large, 32), (small, 16)] {
+            if !target.is_null() {
+                let found =
+                    PrivateExtractIconsW(path, index, side, side, target, null_mut(), count, 0);
+                given = given.max(found);
+            }
+        }
+        given
+    }
+}
+
+#[unsafe(no_mangle)]
+pub unsafe extern "system" fn ExtractIconW(_module: u64, path: *const u16, index: u32) -> u64 {
+    let mut icon = 0;
+    unsafe {
+        if index == u32::MAX {
+            return ExtractIconExW(path, -1, null_mut(), null_mut(), 0) as u64;
+        }
+        ExtractIconExW(path, index as i32, &mut icon, null_mut(), 1);
+    }
+    icon
+}
+
 pub fn create(picture: Picture, small: bool) -> u64 {
     let picture = match picture {
         Picture::Document => DOCUMENT,

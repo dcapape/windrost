@@ -8,6 +8,7 @@ use crate::memory::user::{GRANULARITY, HIGHEST, Usage, bytes_of};
 use crate::process::{self, Process};
 use crate::scheduler::{self, TICKS_PER_SECOND};
 use crate::time::{self, UNITS_PER_SECOND};
+use crate::{fs, net};
 use alloc::vec::Vec;
 use comun::nt::{
     self, IDLE_PROCESS, IoCounters, Peb, ProcessBasicInformation, ProcessParameters, SESSION,
@@ -38,6 +39,11 @@ pub fn system(class: u32, at: u64) -> Result<Vec<u8>, Status> {
         // Uno detrás de otro.
         system::PROCESSOR_PERFORMANCE => {
             let all = scheduler::processor_usage();
+            all.iter().flat_map(bytes_of).copied().collect()
+        }
+        system::DISK => bytes_of(&fs::disk_usage()).to_vec(),
+        system::CONNECTIONS => {
+            let all = net::connections();
             all.iter().flat_map(bytes_of).copied().collect()
         }
         _ => return Err(Status::INVALID_INFO_CLASS),
@@ -146,7 +152,7 @@ fn processes(at: u64) -> Vec<u8> {
             created: times.created,
             user_time: times.user,
             kernel_time: times.kernel,
-            base_priority: PRIORITY,
+            base_priority: process.base_priority() as u64,
             id: process.id,
             parent: process.parent(),
             handles,
@@ -233,7 +239,7 @@ pub fn process(process: &Process, class: u32, at: u64) -> Result<Vec<u8>, Status
                 exit_status: status.0 as u64,
                 peb: process.peb,
                 affinity: process.affinity() & processor::all(),
-                base_priority: PRIORITY,
+                base_priority: process.base_priority() as u64,
                 process_id: process.id,
                 parent_id: process.parent(),
             })
@@ -242,6 +248,7 @@ pub fn process(process: &Process, class: u32, at: u64) -> Result<Vec<u8>, Status
         class_of::IO_COUNTERS => bytes_of(&process.io.counters()).to_vec(),
         class_of::MEMORY => bytes_of(&memory(process.space.lock().usage())).to_vec(),
         class_of::TIMES => bytes_of(&process.usage.times()).to_vec(),
+        class_of::PRIORITY_CLASS => [0, process.priority_class()].to_vec(),
         class_of::HANDLE_COUNT => (process.handles.lock().count() as u32)
             .to_le_bytes()
             .to_vec(),

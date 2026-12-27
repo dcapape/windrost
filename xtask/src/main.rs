@@ -68,7 +68,7 @@ const SYSTEM: &str = r"C:\Windows\System32";
 const TESTS: &str = r"C:\Pruebas";
 const MANAGER: &str = r"C:\Windows\System32\gestor.exe";
 /// Nombre y carpeta de destino.
-const PROGRAMS: [(&str, &str); 66] = [
+const PROGRAMS: [(&str, &str); 67] = [
     ("ntdll.dll", SYSTEM),
     ("kernel32.dll", SYSTEM),
     ("msvcrt.dll", SYSTEM),
@@ -130,6 +130,7 @@ const PROGRAMS: [(&str, &str); 66] = [
     ("interprete.exe", TESTS),
     ("lotes.exe", TESTS),
     ("sueltas.exe", TESTS),
+    ("vigilancia.exe", TESTS),
     ("tzutil.exe", SYSTEM),
     ("zona.exe", TESTS),
     ("tuberias.exe", TESTS),
@@ -165,6 +166,8 @@ const POWER_CUTS: [&str; 2] = ["cortes", "cortes-registro"];
 const CUTS: u64 = 5;
 /// En lugar de una línea de órdenes: ejecuta `COMPARED`.
 const COMPARE: &str = "comparar";
+/// La otra que habla con este Windows.
+const WATCHING: &str = "vigilancia";
 /// Programas que deben dar el mismo resultado en Windows y en mi-os.
 const COMPARED: [&str; 39] = [
     "hola-nt.exe",
@@ -220,7 +223,8 @@ const MODERN_CONTROLS: &str = r#"<?xml version="1.0" encoding="UTF-8" standalone
   </dependency>
 </assembly>
 "#;
-/// En `COMPARED`, la dirección de un `LocalServer`, que no es la misma en los dos.
+/// En una línea de órdenes, la dirección de un `LocalServer`, que no es la misma desde mi-os
+/// que desde aquí.
 const SERVER: &str = "<servidor>";
 /// Con la que VirtualBox lleva a este Windows.
 const HOST_FROM_VM: &str = "10.0.2.2";
@@ -746,7 +750,7 @@ struct Scenario<'a> {
     expected: &'static [&'static str],
 }
 
-const SCENARIOS: [Scenario<'static>; 38] = [
+const SCENARIOS: [Scenario<'static>; 39] = [
     Scenario {
         name: WITH_COREUTILS,
         firmware: Firmware::Bios,
@@ -1028,6 +1032,32 @@ const SCENARIOS: [Scenario<'static>; 38] = [
             r#"letras: 104 ["Courier New", "Cousine", "Segoe UI", "Selawik"]"#,
             r#"[("Segoe UI", "Normal", 400, 4), ("Segoe UI", "Cursiva", 400, 4), ("Segoe UI", "Negrita", 700, 4)"#,
             "hay red: 1 1",
+            "[código de salida: 0x0]",
+            PROGRAMS_DONE,
+        ],
+    },
+    Scenario {
+        name: WATCHING,
+        firmware: Firmware::Bios,
+        command_line: r"ejecutar=C:\Pruebas\vigilancia.exe <servidor>",
+        disk: true,
+        network: true,
+        keys: &[],
+        // Si algo va mal, termina con otro código.
+        expected: &[
+            "parar: 0 1",
+            "clase de otro: 0x40",
+            "puesto: 1 0x0",
+            "sigue activo: 0 0",
+            "conexión: Some((5, true, true))",
+            r#"discos: ["0 C:", "_Total"]"#,
+            "volcado entero: 1 [7, 15, 3, 5, 4, 16, 9]",
+            r#"escrito: "Hol→жa9""#,
+            "ratón: [5, -7]",
+            "sin atenderla: 1",
+            "mensaje: 0 1460",
+            "PNG roto: 0",
+            "iconos de taskman: 1",
             "[código de salida: 0x0]",
             PROGRAMS_DONE,
         ],
@@ -1629,9 +1659,24 @@ fn test_scenario(scenario: &Scenario, build: &Build, folder: &Path) -> Result {
     if scenario.command_line == COMPARE {
         return test_compared(scenario, build, folder);
     }
+    let server = match scenario.command_line.contains(SERVER) {
+        true => Some(LocalServer::start()?),
+        false => None,
+    };
+    let command_line = match &server {
+        Some(server) => server.fill(scenario.command_line, HOST_FROM_VM),
+        None => scenario.command_line.into(),
+    };
+    let scenario = &Scenario {
+        command_line: &command_line,
+        ..*scenario
+    };
     let mut build = build.clone();
     if scenario.name == WITH_COREUTILS {
         build.files.extend(coreutils()?);
+    }
+    // En la otra, para ver sus iconos.
+    if [WITH_COREUTILS, WATCHING].contains(&scenario.name) {
         build.files.extend(windowed()?);
     }
     if scenario.name == VULKAN {
@@ -1741,7 +1786,7 @@ fn run_temporary(
         }
         let disk = scenario.disk.then_some(disk);
         vm.configure(&iso, disk, scenario.firmware, scenario.network)?;
-        if scenario.name == COMPARE {
+        if scenario.name == COMPARE || scenario.name == WATCHING {
             vm.reach_localhost()?;
         }
         let started = vm.start("headless");

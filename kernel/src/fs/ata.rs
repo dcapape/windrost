@@ -8,9 +8,10 @@
 
 use super::dma::{Dma, Outcome};
 use crate::arch::port::{inb, outb};
-use crate::{println, scheduler};
-use comun::nt::Status;
+use crate::{println, scheduler, time};
+use comun::nt::{DiskInformation, Status};
 use core::arch::asm;
+use core::sync::atomic::{AtomicI64, AtomicU64, Ordering::Relaxed};
 
 pub const SECTOR: usize = 512;
 
@@ -44,6 +45,59 @@ pub const MAX_SECTORS: usize = 256;
 pub const TIMEOUT_TICKS: u64 = 5 * scheduler::TICKS_PER_SECOND;
 
 type Result<T = ()> = core::result::Result<T, Status>;
+
+/// Lo que ha trabajado el disco desde el arranque.
+#[derive(Default)]
+pub struct Usage {
+    size: AtomicU64,
+    reads: AtomicU64,
+    writes: AtomicU64,
+    read_bytes: AtomicU64,
+    write_bytes: AtomicU64,
+    read_time: AtomicI64,
+    write_time: AtomicI64,
+}
+
+pub static USAGE: Usage = Usage {
+    size: AtomicU64::new(0),
+    reads: AtomicU64::new(0),
+    writes: AtomicU64::new(0),
+    read_bytes: AtomicU64::new(0),
+    write_bytes: AtomicU64::new(0),
+    read_time: AtomicI64::new(0),
+    write_time: AtomicI64::new(0),
+};
+
+impl Usage {
+    pub fn information(&self) -> DiskInformation {
+        let elapsed = time::uptime();
+        let (read_time, write_time) = (self.read_time.load(Relaxed), self.write_time.load(Relaxed));
+        DiskInformation {
+            size: self.size.load(Relaxed),
+            reads: self.reads.load(Relaxed),
+            writes: self.writes.load(Relaxed),
+            read_bytes: self.read_bytes.load(Relaxed),
+            write_bytes: self.write_bytes.load(Relaxed),
+            read_time,
+            write_time,
+            // Solo atiende una petición cada vez.
+            idle_time: (elapsed - read_time - write_time).max(0),
+            elapsed,
+        }
+    }
+
+    fn add_read(&self, bytes: usize, start: i64) {
+        self.reads.fetch_add(1, Relaxed);
+        self.read_bytes.fetch_add(bytes as u64, Relaxed);
+        self.read_time.fetch_add(time::uptime() - start, Relaxed);
+    }
+
+    fn add_write(&self, bytes: usize, start: i64) {
+        self.writes.fetch_add(1, Relaxed);
+        self.write_bytes.fetch_add(bytes as u64, Relaxed);
+        self.write_time.fetch_add(time::uptime() - start, Relaxed);
+    }
+}
 
 pub struct Disk {
     pub sectors: u32,
@@ -142,6 +196,7 @@ impl Disk {
         if sectors == 0 {
             return None;
         }
+        USAGE.size.store(sectors as u64 * SECTOR as u64, Relaxed);
         let mut disk = Self {
             sectors,
             block: 1,
@@ -255,11 +310,13 @@ impl Disk {
     /// Lee sectores enteros.
     pub fn read(&mut self, mut sector: u32, buffer: &mut [u8]) -> Result {
         for chunk in buffer.as_chunks_mut().0.chunks_mut(MAX_SECTORS) {
+            let start = time::uptime();
             let moved = self.transfer(READ_DMA, sector, chunk.len())?;
             match &self.dma {
                 Some(dma) if moved => dma.copy_to(chunk.as_flattened_mut()),
                 _ => self.receive(sector, chunk)?,
             }
+            USAGE.add_read(chunk.len() * SECTOR, start);
             sector += chunk.len() as u32;
         }
         Ok(())
@@ -279,12 +336,14 @@ impl Disk {
     /// Escribe sectores enteros.
     pub fn write(&mut self, mut sector: u32, data: &[u8]) -> Result {
         for chunk in data.as_chunks().0.chunks(MAX_SECTORS) {
+            let start = time::uptime();
             if let Some(dma) = &self.dma {
                 dma.fill(chunk.as_flattened());
             }
             if !self.transfer(WRITE_DMA, sector, chunk.len())? {
                 self.send(sector, chunk)?;
             }
+            USAGE.add_write(chunk.len() * SECTOR, start);
             sector += chunk.len() as u32;
         }
         Ok(())
@@ -307,6 +366,7 @@ impl Disk {
 
     /// Espera a que lo escrito esté en el disco y no solo en su caché.
     pub fn flush(&mut self) -> Result {
+        let start = time::uptime();
         wait(0)?;
         if let Some(dma) = &self.dma {
             dma.expect();
@@ -317,6 +377,9 @@ impl Disk {
             // Es lo que más tarda. Si no avisa, se le pregunta abajo.
             dma.wait();
         }
-        wait(0)
+        wait(0)?;
+        // No escribe nada más, pero lo tiene ocupado.
+        USAGE.write_time.fetch_add(time::uptime() - start, Relaxed);
+        Ok(())
     }
 }

@@ -1,5 +1,5 @@
-//! Los contadores de rendimiento de `pdh.dll`: solo los del procesador, la memoria y la
-//! cola del sistema, sin comodines. Un programa abre una consulta, le añade contadores
+//! Los contadores de rendimiento de `pdh.dll`: solo los del procesador, la memoria, la cola
+//! del sistema y el disco, el único que admite comodines. Un programa abre una consulta, le añade contadores
 //! y los recoge cada cierto tiempo; los porcentajes son los del tiempo entre las dos
 //! últimas veces.
 
@@ -8,7 +8,9 @@ use crate::text::wide;
 use alloc::boxed::Box;
 use alloc::string::String;
 use alloc::vec::Vec;
-use comun::nt::{ProcessorPerformanceInformation, SystemPerformanceInformation, system};
+use comun::nt::{
+    DiskInformation, ProcessorPerformanceInformation, SystemPerformanceInformation, system,
+};
 
 const SUCCESS: u32 = 0;
 const NO_INSTANCE: u32 = 0x8000_07D1;
@@ -23,8 +25,23 @@ const INVALID_DATA: u32 = 0xC000_0BC6;
 /// De qué procesador, o de todos.
 type Which = Option<usize>;
 
+/// Lo que se cuenta de un disco, siempre entre las dos últimas veces.
+#[derive(Clone, Copy)]
+enum Disk {
+    /// Parte del tiempo que lo tenía entre manos, o lo contrario.
+    Busy,
+    Idle,
+    /// Bytes o peticiones por segundo.
+    Rate(fn(&DiskInformation) -> u64),
+    /// Segundos que ha tardado cada petición de las que se cuentan.
+    Delay(fn(&DiskInformation) -> i64, fn(&DiskInformation) -> u64),
+    /// Peticiones a la vez, de media.
+    Queue,
+}
+
 #[derive(Clone, Copy)]
 enum Kind {
+    Disk(Disk),
     Idle(Which),
     Busy(Which),
     User(Which),
@@ -41,11 +58,40 @@ pub struct Query {
     counters: Vec<*mut Counter>,
     /// Las dos últimas veces, la más reciente la segunda.
     times: [Vec<ProcessorPerformanceInformation>; 2],
+    disk: [Option<DiskInformation>; 2],
 }
 
 pub struct Counter {
     query: *mut Query,
     kind: Kind,
+}
+
+/// Los casos que hay de un disco. El primero es el único, y el segundo la suma de todos.
+const DISKS: [&str; 2] = ["0 C:", "_Total"];
+
+fn parse_disk(instance: &str, counter: &str) -> Result<Disk, u32> {
+    let known = |name: &&str| instance == "*" || name.eq_ignore_ascii_case(instance);
+    if !DISKS.iter().any(known) && instance != "c:" {
+        return Err(NO_INSTANCE);
+    }
+    let bytes = |disk: &DiskInformation| disk.read_bytes + disk.write_bytes;
+    let requests = |disk: &DiskInformation| disk.reads + disk.writes;
+    let time = |disk: &DiskInformation| disk.read_time + disk.write_time;
+    Ok(match counter {
+        "% disk time" => Disk::Busy,
+        "% idle time" => Disk::Idle,
+        "disk bytes/sec" => Disk::Rate(bytes),
+        "disk read bytes/sec" => Disk::Rate(|disk| disk.read_bytes),
+        "disk write bytes/sec" => Disk::Rate(|disk| disk.write_bytes),
+        "disk transfers/sec" => Disk::Rate(requests),
+        "disk reads/sec" => Disk::Rate(|disk| disk.reads),
+        "disk writes/sec" => Disk::Rate(|disk| disk.writes),
+        "avg. disk sec/transfer" => Disk::Delay(time, requests),
+        "avg. disk sec/read" => Disk::Delay(|disk| disk.read_time, |disk| disk.reads),
+        "avg. disk sec/write" => Disk::Delay(|disk| disk.write_time, |disk| disk.writes),
+        "avg. disk queue length" | "current disk queue length" => Disk::Queue,
+        _ => return Err(NO_COUNTER),
+    })
 }
 
 /// Interpreta `\Objeto(caso)\Contador`.
@@ -79,12 +125,32 @@ fn parse(path: &str) -> Result<Kind, u32> {
                 _ => Err(NO_COUNTER),
             }
         }
+        "physicaldisk" | "logicaldisk" => parse_disk(instance, counter).map(Kind::Disk),
         "system" if counter == "processor queue length" => Ok(Kind::Queue),
         "memory" if counter == "available bytes" => Ok(Kind::AvailableBytes),
         "paging file" if counter == "% usage" => Ok(Kind::Paging),
         "system" | "memory" | "paging file" => Err(NO_COUNTER),
         _ => Err(NO_OBJECT),
     }
+}
+
+fn disk_value(kind: Disk, before: &DiskInformation, now: &DiskInformation) -> Option<f64> {
+    const UNITS_PER_SECOND: f64 = 1e7;
+    let elapsed = (now.elapsed - before.elapsed) as f64;
+    if elapsed <= 0.0 {
+        return None;
+    }
+    let idle = ((now.idle_time - before.idle_time) as f64 / elapsed).clamp(0.0, 1.0);
+    Some(match kind {
+        Disk::Idle => idle * 100.0,
+        Disk::Busy => (1.0 - idle) * 100.0,
+        Disk::Queue => 1.0 - idle,
+        Disk::Rate(get) => (get(now) - get(before)) as f64 * UNITS_PER_SECOND / elapsed,
+        Disk::Delay(time, count) => match count(now) - count(before) {
+            0 => 0.0,
+            count => (time(now) - time(before)) as f64 / UNITS_PER_SECOND / count as f64,
+        },
+    })
 }
 
 impl Counter {
@@ -105,6 +171,11 @@ impl Counter {
             (elapsed > 0).then_some(part as f64 * 100.0 / elapsed as f64)
         };
         match self.kind {
+            Kind::Disk(kind) => {
+                // SAFETY: igual que arriba.
+                let [before, now] = unsafe { (*self.query).disk };
+                disk_value(kind, &before?, &now?)
+            }
             Kind::Idle(which) => share(which, |t| t.idle_time),
             Kind::Busy(which) => share(which, |t| t.idle_time).map(|idle| 100.0 - idle),
             Kind::User(which) => share(which, |t| t.user_time),
@@ -132,6 +203,7 @@ pub unsafe extern "system" fn PdhOpenQueryW(_file: u64, _user: u64, query: *mut 
     let new = Box::new(Query {
         counters: Vec::new(),
         times: [const { Vec::new() }; 2],
+        disk: [None; 2],
     });
     unsafe { *query = Box::into_raw(new) };
     SUCCESS
@@ -196,6 +268,7 @@ pub unsafe extern "system" fn PdhCollectQueryData(query: *mut Query) -> u32 {
     }
     query.times.swap(0, 1);
     query.times[1] = processor_times().unwrap_or_default();
+    query.disk = [query.disk[1], ask_system(system::DISK).ok()];
     SUCCESS
 }
 
@@ -206,6 +279,29 @@ pub struct Value {
     bits: u64,
 }
 
+impl Counter {
+    /// El valor de ahora en uno de los tres formatos. Si aún no hay, lo dice dentro.
+    fn formatted(&self, format: u32) -> Result<Value, u32> {
+        const LONG: u32 = 0x100;
+        const DOUBLE: u32 = 0x200;
+        const LARGE: u32 = 0x400;
+        let value = self.value();
+        let number = value.unwrap_or(0.0);
+        let bits = match format & (LONG | DOUBLE | LARGE) {
+            LONG => number as i32 as u32 as u64,
+            DOUBLE => number.to_bits(),
+            LARGE => number as i64 as u64,
+            _ => return Err(INVALID_ARGUMENT),
+        };
+        let status = if value.is_some() {
+            SUCCESS
+        } else {
+            INVALID_DATA
+        };
+        Ok(Value { status, bits })
+    }
+}
+
 #[unsafe(no_mangle)]
 pub unsafe extern "system" fn PdhGetFormattedCounterValue(
     counter: *const Counter,
@@ -213,44 +309,66 @@ pub unsafe extern "system" fn PdhGetFormattedCounterValue(
     kind: *mut u32,
     target: *mut Value,
 ) -> u32 {
-    const LONG: u32 = 0x100;
-    const DOUBLE: u32 = 0x200;
-    const LARGE: u32 = 0x400;
     const RAW_COUNT: u32 = 0x0001_0000;
-    let value = unsafe { (*counter).value() };
-    let bits = |value: f64| match format & (LONG | DOUBLE | LARGE) {
-        LONG => Some(value as i32 as u32 as u64),
-        DOUBLE => Some(value.to_bits()),
-        LARGE => Some(value as i64 as u64),
-        _ => None,
+    let value = match unsafe { (*counter).formatted(format) } {
+        Ok(value) => value,
+        Err(error) => return error,
     };
-    let (status, bits) = match value {
-        None => (INVALID_DATA, 0),
-        Some(value) => match bits(value) {
-            Some(bits) => (SUCCESS, bits),
-            None => return INVALID_ARGUMENT,
-        },
-    };
+    let status = value.status;
     unsafe {
         if !kind.is_null() {
             *kind = RAW_COUNT;
         }
-        *target = Value { status, bits };
+        *target = value;
     }
     status
 }
 
-/// Es para los contadores con comodines, que no hay.
+/// `PDH_FMT_COUNTERVALUE_ITEM`.
+#[repr(C)]
+pub struct Item {
+    name: *mut u16,
+    value: Value,
+}
+
+/// Todos los casos de un contador con comodines, que solo los hay del disco. Los nombres van
+/// detrás de los valores.
 #[unsafe(no_mangle)]
 pub unsafe extern "system" fn PdhGetFormattedCounterArrayW(
-    _counter: *const Counter,
-    _format: u32,
+    counter: *const Counter,
+    format: u32,
     size: *mut u32,
     count: *mut u32,
-    _items: u64,
+    items: *mut Item,
 ) -> u32 {
-    unsafe { (*size, *count) = (0, 0) };
-    NO_DATA
+    if !matches!(unsafe { &(*counter).kind }, Kind::Disk(_)) {
+        unsafe { (*size, *count) = (0, 0) };
+        return NO_DATA;
+    }
+    let names: usize = DISKS.iter().map(|name| name.len() + 1).sum();
+    let needed = (DISKS.len() * size_of::<Item>() + names * 2) as u32;
+    unsafe {
+        let room = size.replace(needed);
+        *count = DISKS.len() as u32;
+        if items.is_null() || room < needed {
+            return MORE_DATA;
+        }
+        let mut name_at = items.add(DISKS.len()).cast::<u16>();
+        for (index, name) in DISKS.iter().enumerate() {
+            let value = match (*counter).formatted(format) {
+                Ok(value) => value,
+                Err(error) => return error,
+            };
+            let name: Vec<u16> = name.encode_utf16().chain([0]).collect();
+            name_at.copy_from_nonoverlapping(name.as_ptr(), name.len());
+            items.add(index).write(Item {
+                name: name_at,
+                value,
+            });
+            name_at = name_at.add(name.len());
+        }
+    }
+    SUCCESS
 }
 
 #[unsafe(no_mangle)]
@@ -262,7 +380,8 @@ pub unsafe extern "system" fn PdhEnumObjectsW(
     _detail: u32,
     _refresh: i32,
 ) -> u32 {
-    let names: Vec<u16> = "Processor\0Processor Information\0System\0Memory\0Paging File\0\0"
+    let names: Vec<u16> = "Processor\0Processor Information\0System\0Memory\0Paging File\0\
+        PhysicalDisk\0LogicalDisk\0\0"
         .encode_utf16()
         .collect();
     unsafe {
