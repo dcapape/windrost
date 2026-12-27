@@ -1,9 +1,9 @@
-//! Lo que solo tiene el explorador de Windows. Las carpetas como objeto (`IShellFolder`), los
-//! avisos de cambios y las listas de programas todavía no se saben hacer: fallan, y quien las
-//! pide sigue sin ellas.
+//! Lo que solo tiene el explorador de Windows. Los avisos de cambios y algunas cosas más
+//! todavía no se saben hacer: fallan, y quien las pide sigue sin ellas.
 
+use crate::class::{give, keep};
 use crate::lazy::lazy;
-use crate::object::{UNKNOWN, add_reference, guid};
+use crate::object::{Table, UNKNOWN, add_reference, guid};
 use crate::{E_FAIL, E_INVALIDARG, E_NOTIMPL, S_FALSE, S_OK};
 use alloc::boxed::Box;
 use alloc::vec::Vec;
@@ -34,11 +34,8 @@ macro_rules! not_done {
 }
 
 not_done! {
-    SHGetDesktopFolder();
     SHBindToObject(folder, list, context, id);
-    SHBindToParent(list, id);
     SHGetPropertyStoreFromParsingName(name, context, flags, id);
-    SHAssocEnumHandlers(extension, filter);
     SHGetImageList(which, id);
     SHCreateDataObject(folder, count, lists, inner, id);
     SHCreateShellItemArrayFromDataObject(data, id);
@@ -66,10 +63,75 @@ pub extern "system" fn SHOpenFolderAndSelectItems(
     E_NOTIMPL
 }
 
+lazy! { c"comdlg32.dll":
+    fn ChooseProgram(owner: u64, file: *const u16, how: u32) -> i32;
+}
+
+/// Pregunta con qué programa se abre un archivo y espera a que se elija. Lo que se pide son
+/// los números de `IOpenWithLauncher`, y 0x100 para no ofrecer usarlo siempre.
+pub unsafe fn choose_program(owner: u64, file: *const u16, how: u32) -> i32 {
+    unsafe { ChooseProgram(owner, file, how) }
+}
+
+/// `OPENASINFO`.
+#[repr(C)]
+pub struct OpenAs {
+    file: *const u16,
+    class: *const u16,
+    flags: u32,
+}
+
 /// El cuadro de elegir con qué programa se abre algo.
 #[unsafe(no_mangle)]
-pub extern "system" fn SHOpenWithDialog(_owner: u64, _what: u64) -> i32 {
-    E_NOTIMPL
+pub unsafe extern "system" fn SHOpenWithDialog(owner: u64, what: *const OpenAs) -> i32 {
+    const OFFER_ALWAYS: u32 = 1;
+    const OPEN: u32 = 4;
+    const ONLY_DEFAULT: u32 = 4;
+    const ONCE: u32 = 0x100;
+    let Some(what) = (unsafe { what.as_ref() }).filter(|what| !what.file.is_null()) else {
+        return E_INVALIDARG;
+    };
+    let how = match (what.flags & OPEN != 0, what.flags & OFFER_ALWAYS != 0) {
+        (false, _) => ONLY_DEFAULT,
+        (true, false) => ONCE,
+        (true, true) => 0,
+    };
+    unsafe { choose_program(owner, what.file, how) }
+}
+
+/// `IOpenWithLauncher`, sin documentar: lo mismo que `SHOpenWithDialog`, pero ofreciendo
+/// siempre usar el programa a partir de ahora. Lo piden los exploradores.
+static LAUNCHER_TABLE: Table<4> = Table([
+    launcher_ask as *const (),
+    keep as *const (),
+    keep as *const (),
+    choose_program_for as *const (),
+]);
+
+static LAUNCHER: &Table<4> = &LAUNCHER_TABLE;
+
+pub unsafe extern "system" fn launcher_query(_: u64, id: *const u8, target: *mut u64) -> i32 {
+    unsafe { launcher_ask(&raw const LAUNCHER as u64, id, target) }
+}
+
+unsafe extern "system" fn launcher_ask(this: u64, id: *const u8, target: *mut u64) -> i32 {
+    const OPEN_WITH: u128 = 0x6A283FE2_ECFA_4599_91C4_E80957137B26;
+    unsafe {
+        let is_own = matches!(guid(id), UNKNOWN | OPEN_WITH);
+        give(is_own.then_some(this), target)
+    }
+}
+
+unsafe extern "system" fn choose_program_for(
+    _: u64,
+    owner: u64,
+    file: *const u16,
+    how: i32,
+) -> i32 {
+    if file.is_null() {
+        return E_INVALIDARG;
+    }
+    unsafe { choose_program(owner, file, how as u32) }
 }
 
 /// El cuadro de dar formato a un disco.
@@ -183,14 +245,18 @@ pub unsafe extern "system" fn SHDefExtractIconW(
 
 #[link(name = "combase")]
 unsafe extern "system" {
-    fn CreateFormatEnumerator(count: u32, formats: *const u8, target: *mut u64) -> i32;
+    fn CreateFormatEnumerator(
+        count: u32,
+        formats: *const crate::data::Format,
+        target: *mut u64,
+    ) -> i32;
     fn DoDragDrop(data: u64, source: u64, allowed: u32, effect: *mut u32) -> i32;
 }
 
 #[unsafe(no_mangle)]
 pub unsafe extern "system" fn SHCreateStdEnumFmtEtc(
     count: u32,
-    formats: *const u8,
+    formats: *const crate::data::Format,
     target: *mut u64,
 ) -> i32 {
     unsafe { CreateFormatEnumerator(count, formats, target) }

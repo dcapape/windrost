@@ -7,6 +7,8 @@ use std::ptr::null;
 use std::{env, fs};
 
 const KEEP_PROCESS: u32 = 0x40;
+/// Sin esto, si no sabe con qué abrir algo, abre un cuadro para preguntarlo.
+const SILENT: u32 = 0x400;
 const FILE_NOT_FOUND: u32 = 2;
 const NO_ASSOCIATION: u32 = 1155;
 
@@ -71,7 +73,7 @@ fn open(verb: &str, file: &str, arguments: &str, folder: &str) -> Result<u32, u3
     });
     let mut information = Information {
         size: size_of::<Information>() as u32,
-        mask: KEEP_PROCESS,
+        mask: KEEP_PROCESS | SILENT,
         window: 0,
         verb,
         file,

@@ -120,6 +120,7 @@ impl Status {
     pub const NO_SUCH_FILE: Self = Self(0xC000_000F);
     pub const END_OF_FILE: Self = Self(0xC000_0011);
     pub const NO_MEMORY: Self = Self(0xC000_0017);
+    pub const IN_PAGE_ERROR: Self = Self(0xC000_0006);
     pub const CONFLICTING_ADDRESSES: Self = Self(0xC000_0018);
     pub const INVALID_SYSTEM_SERVICE: Self = Self(0xC000_001C);
     pub const INVALID_DEVICE_REQUEST: Self = Self(0xC000_0010);

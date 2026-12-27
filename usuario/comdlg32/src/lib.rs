@@ -20,6 +20,7 @@ mod native;
 #[allow(dead_code)] // tiene también lo que solo usa `combase`
 #[path = "../../combase/src/object.rs"]
 mod object;
+mod open_with;
 mod print;
 
 use core::sync::atomic::{AtomicU64, Ordering};

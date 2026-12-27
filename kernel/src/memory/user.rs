@@ -4,11 +4,18 @@
 //! El núcleo nunca usa directamente un puntero de usuario: `read` y `write`
 //! recorren las tablas de páginas, comprueban los permisos y copian por el mapa
 //! directo. Un puntero malo da un error, no un fallo de página.
+//!
+//! Lo que un programa pide no ocupa memoria hasta que lo toca. Lo que lee de un ejecutable es
+//! la misma memoria para todos los programas que lo usan, y al escribir en ella recibe una
+//! copia.
 
-use super::paging::{self, NO_EXECUTE, USER, WRITE};
+use super::paging::{self, COPY, NO_EXECUTE, PRESENT, SHARED, USER, WRITE};
 use super::{PAGE_SIZE, frames, phys_to_virt};
 use crate::arch::processor;
+use crate::pe::Placement;
 use alloc::collections::BTreeMap;
+use alloc::sync::Arc;
+use alloc::vec::Vec;
 use comun::nt::{MemoryBasicInformation, Status, memory};
 use core::mem::{MaybeUninit, size_of};
 use core::ops::Range;
@@ -21,16 +28,33 @@ const LOWEST: u64 = 0x1_0000;
 /// Se dejan sin usar los últimos 64 KiB: así una instrucción `syscall` nunca
 /// puede volver a una dirección no canónica.
 pub const HIGHEST: u64 = 0x0000_7FFF_FFFF_0000;
-/// Marcos que no se dan a los procesos, para que el núcleo no se quede sin nada.
-const KERNEL_RESERVE: usize = 1024;
+
+/// Páginas que tienen derecho a un marco propio, de todos los procesos.
+static COMMITTED: AtomicU64 = AtomicU64::new(0);
+
+/// Las páginas pedidas entre todos los procesos y cuántas se admiten. Pueden ser más que la
+/// memoria que hay, porque casi ningún programa usa todo lo que pide. Si aun así se acaba, el
+/// que toque una página nueva recibe una excepción.
+pub fn commitment() -> (u64, u64) {
+    (
+        COMMITTED.load(Ordering::Relaxed),
+        2 * frames::stats().1 as u64,
+    )
+}
 
 pub struct AddressSpace {
     root: u64,
     /// Zonas reservadas, por su inicio.
     regions: BTreeMap<u64, Region>,
-    /// Páginas con memoria. También crecen al leer una pila, con `&self`.
-    pages: AtomicU64,
-    peak_pages: AtomicU64,
+    // Cuentas de páginas. También cambian al leer, con `&self`.
+    /// Con un marco propio.
+    private: AtomicU64,
+    /// Con el de una imagen, que pueden usar otros.
+    shared: AtomicU64,
+    /// Con derecho a uno propio, lo tengan ya o no.
+    committed: AtomicU64,
+    peak_used: AtomicU64,
+    peak_committed: AtomicU64,
     /// Bytes de direcciones reservadas.
     reserved: u64,
     peak_reserved: u64,
@@ -39,13 +63,18 @@ pub struct AddressSpace {
 /// Cuánto ocupa un proceso, en bytes.
 #[derive(Clone, Copy, Default)]
 pub struct Usage {
+    /// Lo que está usando, con las partes de sus DLL que quizá usan otros.
     pub memory: u64,
     pub peak_memory: u64,
+    /// De lo anterior, lo que es solo suyo.
+    pub private: u64,
+    /// Lo que ha pedido solo para él, aunque aún no lo use.
+    pub committed: u64,
+    pub peak_committed: u64,
     pub reserved: u64,
     pub peak_reserved: u64,
 }
 
-#[derive(Clone, Copy)]
 struct Region {
     size: u64,
     /// La que se pidió al reservarla, solo para informar de ella.
@@ -53,16 +82,24 @@ struct Region {
     kind: u32,
     /// En una pila, la dirección más baja a la que puede crecer.
     stack_limit: Option<u64>,
+    /// La imagen de la que sale lo que contiene.
+    image: Option<Arc<Placement>>,
 }
 
-/// Qué ha pasado al tocar una página sin memoria.
+/// Qué ha pasado al tocar una página en la que la CPU no ha podido entrar.
 pub enum Touch {
-    /// Era de una pila: ya la tiene.
+    /// Ya puede.
     Done,
     /// La pila ha llegado a su límite.
     Overflow,
+    /// Tiene derecho, pero no hay memoria o no se puede leer el disco.
+    Failed(Status),
     NotMine,
 }
+
+// Lo que da la CPU en un fallo de página.
+const WRITING: u64 = 1 << 1;
+const EXECUTING: u64 = 1 << 4;
 
 /// Parte de la pila que se aparta para poder atender su propio desbordamiento.
 const STACK_RESERVE: u64 = 0x8000;
@@ -83,7 +120,7 @@ fn page_flags(protection: u32) -> Result<u64, Status> {
 fn protection_of(entry: u64) -> u32 {
     match (
         entry & USER != 0,
-        entry & WRITE != 0,
+        entry & (WRITE | COPY) != 0,
         entry & NO_EXECUTE == 0,
     ) {
         (false, ..) => memory::NO_ACCESS,
@@ -112,28 +149,118 @@ impl AddressSpace {
         Ok(Self {
             root: paging::new_root().map_err(|_| Status::NO_MEMORY)?,
             regions: BTreeMap::new(),
-            pages: AtomicU64::new(0),
-            peak_pages: AtomicU64::new(0),
+            private: AtomicU64::new(0),
+            shared: AtomicU64::new(0),
+            committed: AtomicU64::new(0),
+            peak_used: AtomicU64::new(0),
+            peak_committed: AtomicU64::new(0),
             reserved: 0,
             peak_reserved: 0,
         })
     }
 
     pub fn usage(&self) -> Usage {
+        let bytes = |pages: &AtomicU64| pages.load(Ordering::Relaxed) * PAGE_SIZE;
         Usage {
-            memory: self.pages.load(Ordering::Relaxed) * PAGE_SIZE,
-            peak_memory: self.peak_pages.load(Ordering::Relaxed) * PAGE_SIZE,
+            memory: bytes(&self.private) + bytes(&self.shared),
+            peak_memory: bytes(&self.peak_used),
+            private: bytes(&self.private),
+            committed: bytes(&self.committed),
+            peak_committed: bytes(&self.peak_committed),
             reserved: self.reserved,
             peak_reserved: self.peak_reserved,
         }
     }
 
-    /// Da memoria a una página que no la tenía, y la cuenta.
-    fn add_page(&self, page: u64, flags: u64) -> Result<(), Status> {
-        paging::map_new(self.root, page, flags).map_err(|_| Status::NO_MEMORY)?;
-        let pages = self.pages.fetch_add(1, Ordering::Relaxed) + 1;
-        self.peak_pages.fetch_max(pages, Ordering::Relaxed);
+    /// Cuenta páginas pedidas.
+    fn charge(&self, pages: u64) {
+        COMMITTED.fetch_add(pages, Ordering::Relaxed);
+        let committed = self.committed.fetch_add(pages, Ordering::Relaxed) + pages;
+        self.peak_committed.fetch_max(committed, Ordering::Relaxed);
+    }
+
+    fn discharge(&self, pages: u64) {
+        COMMITTED.fetch_sub(pages, Ordering::Relaxed);
+        self.committed.fetch_sub(pages, Ordering::Relaxed);
+    }
+
+    /// Mapea una página que no tenía marco, y la cuenta.
+    fn add_page(&self, page: u64, frame: u64, flags: u64) -> Result<(), Status> {
+        paging::map(self.root, page, frame, flags).map_err(|_| Status::NO_MEMORY)?;
+        let kind = match flags & SHARED {
+            0 => &self.private,
+            _ => &self.shared,
+        };
+        kind.fetch_add(1, Ordering::Relaxed);
+        let used = self.private.load(Ordering::Relaxed) + self.shared.load(Ordering::Relaxed);
+        self.peak_used.fetch_max(used, Ordering::Relaxed);
         Ok(())
+    }
+
+    /// Mapea un marco nuevo, con una copia de otro si se indica.
+    fn add_private(&self, page: u64, source: Option<u64>, flags: u64) -> Result<(), Status> {
+        let frame = frames::allocate_spare().map_err(|_| Status::NO_MEMORY)?;
+        if let Some(source) = source {
+            copy_frame(source, frame);
+        }
+        self.add_page(page, frame, flags).inspect_err(|_| {
+            // SAFETY: el marco no ha llegado a mapearse.
+            unsafe { frames::free(frame) };
+        })
+    }
+
+    /// Hace que una página se pueda usar ya, y la devuelve: si no tenía marco se lo da, y
+    /// si va a cambiar y es de todos, hace una copia.
+    fn settle(&self, page: u64, entry: u64, writing: bool) -> Result<u64, Status> {
+        let flags = entry & (USER | WRITE | COPY | NO_EXECUTE);
+        let own = match flags & COPY {
+            0 => flags,
+            _ => flags & !COPY | WRITE,
+        };
+        if entry & PRESENT != 0 {
+            if !writing || entry & SHARED == 0 {
+                return Ok(entry);
+            }
+            let frame = frames::allocate_spare().map_err(|_| Status::NO_MEMORY)?;
+            copy_frame(paging::address_of(entry), frame);
+            paging::replace(self.root, page, frame, own);
+            processor::forget(self.root, page..page + PAGE_SIZE);
+            self.shared.fetch_sub(1, Ordering::Relaxed);
+            self.private.fetch_add(1, Ordering::Relaxed);
+            self.charge(1);
+        } else {
+            let image = self
+                .region(page)
+                .and_then(|(_, region)| region.image.as_ref());
+            match image {
+                Some(image) if !image.is_blank(page) => {
+                    let frame = image.frame(page)?;
+                    if writing {
+                        self.add_private(page, Some(frame), own)?;
+                        self.charge(1);
+                    } else {
+                        let copied = match own & WRITE {
+                            0 => own,
+                            _ => own & !WRITE | COPY,
+                        };
+                        self.add_page(page, frame, copied | SHARED)?;
+                    }
+                }
+                _ => {
+                    self.add_private(page, None, own)?;
+                    if image.is_some() {
+                        self.charge(1);
+                    }
+                }
+            }
+        }
+        paging::entry(self.root, page).ok_or(Status::ACCESS_VIOLATION)
+    }
+
+    /// La reserva en la que está una dirección, y dónde empieza.
+    fn region(&self, address: u64) -> Option<(u64, &Region)> {
+        let (&start, region) = self.regions.range(..=address).next_back()?;
+        (address < start + region.size).then_some((start, region))
     }
 
     pub fn root(&self) -> u64 {
@@ -178,6 +305,7 @@ impl AddressSpace {
             protection: memory::READ_WRITE,
             kind: memory::PRIVATE,
             stack_limit: None,
+            image: None,
         };
         self.regions.insert(start, region);
         self.reserved += end - start;
@@ -190,6 +318,22 @@ impl AddressSpace {
         if let Some(region) = self.regions.get_mut(&base) {
             (region.kind, region.protection) = (kind, protection);
         }
+    }
+
+    /// Llena una reserva con una imagen, que se irá leyendo según se use.
+    pub fn attach(&mut self, base: u64, image: Arc<Placement>) -> Result<(), Status> {
+        // Antes que nada, porque de ello depende qué páginas se cuentan.
+        let region = self.regions.get_mut(&base);
+        region.ok_or(Status::INVALID_PARAMETER)?.image = Some(image.clone());
+        for (range, protection) in image.parts() {
+            let flags = page_flags(protection)?;
+            for page in each_page(&pages(range.start, range.end - range.start)?) {
+                if paging::set_flags(self.root, page, flags).is_none() {
+                    paging::promise(self.root, page, flags).map_err(|_| Status::NO_MEMORY)?;
+                }
+            }
+        }
+        Ok(())
     }
 
     /// Reserva una pila, que recibe memoria según se usa. Devuelve su inicio y su
@@ -210,8 +354,34 @@ impl AddressSpace {
         Ok((base, base + size))
     }
 
+    /// Atiende un fallo de página. `error` es el código que da la CPU.
+    pub fn touch(&mut self, address: u64, error: u64) -> Touch {
+        // Otro hilo del proceso puede haberlo arreglado entre el fallo y ahora.
+        if self.allows(address, error) {
+            return Touch::Done;
+        }
+        if address >= HIGHEST {
+            return Touch::NotMine;
+        }
+        let page = address / PAGE_SIZE * PAGE_SIZE;
+        let Some(entry) = paging::entry(self.root, page) else {
+            return self.touch_stack(address);
+        };
+        let writing = error & WRITING != 0;
+        if entry & USER == 0
+            || writing && entry & (WRITE | COPY) == 0
+            || error & EXECUTING != 0 && entry & NO_EXECUTE != 0
+        {
+            return Touch::NotMine;
+        }
+        match self.settle(page, entry, writing) {
+            Ok(_) => Touch::Done,
+            Err(error) => Touch::Failed(error),
+        }
+    }
+
     /// Da memoria a una página de pila que aún no la tenía.
-    pub fn touch(&mut self, address: u64) -> Touch {
+    fn touch_stack(&mut self, address: u64) -> Touch {
         let Some((&base, region)) = self.regions.range_mut(..=address).next_back() else {
             return Touch::NotMine;
         };
@@ -236,16 +406,14 @@ impl AddressSpace {
         }
     }
 
-    /// Si la memoria admite ahora mismo el acceso que ha fallado. `error` es el código que
-    /// da la CPU en un fallo de página.
-    pub fn allows(&self, address: u64, error: u64) -> bool {
-        const WRITING: u64 = 1 << 1;
-        const EXECUTING: u64 = 1 << 4;
+    /// Si la memoria admite ahora mismo el acceso que ha fallado.
+    fn allows(&self, address: u64, error: u64) -> bool {
         if address >= HIGHEST {
             return false;
         }
         paging::entry(self.root, address).is_some_and(|entry| {
-            entry & USER != 0
+            entry & PRESENT != 0
+                && entry & USER != 0
                 && (error & WRITING == 0 || entry & WRITE != 0)
                 && (error & EXECUTING == 0 || entry & NO_EXECUTE == 0)
         })
@@ -253,14 +421,19 @@ impl AddressSpace {
 
     fn grow(&self, address: u64) -> bool {
         let page = address / PAGE_SIZE * PAGE_SIZE;
-        let region = self.regions.range(..=page).next_back();
-        let is_stack = region.is_some_and(|(&base, region)| {
-            page < base + region.size && region.stack_limit.is_some_and(|limit| page >= limit)
-        });
-        is_stack
+        let is_stack = self
+            .region(page)
+            .and_then(|(_, region)| region.stack_limit)
+            .is_some_and(|limit| page >= limit);
+        let grown = is_stack
             && paging::entry(self.root, page).is_none()
-            && frames::stats().0 > KERNEL_RESERVE
-            && self.add_page(page, USER | WRITE | NO_EXECUTE).is_ok()
+            && self
+                .add_private(page, None, USER | WRITE | NO_EXECUTE)
+                .is_ok();
+        if grown {
+            self.charge(1);
+        }
+        grown
     }
 
     /// Describe las páginas iguales que hay a partir de una dirección.
@@ -269,8 +442,7 @@ impl AddressSpace {
             return Err(Status::INVALID_PARAMETER);
         }
         let page = address / PAGE_SIZE * PAGE_SIZE;
-        let region = self.regions.range(..=page).next_back();
-        let Some((&start, region)) = region.filter(|(start, r)| page < **start + r.size) else {
+        let Some((start, region)) = self.region(page) else {
             let next = self.regions.range(page..).next();
             return Ok(MemoryBasicInformation {
                 base: page,
@@ -316,22 +488,32 @@ impl AddressSpace {
         }
     }
 
-    /// Da memoria llena de ceros a un rango reservado. Las páginas que ya la
-    /// tuvieran conservan su contenido. Devuelve el rango redondeado.
+    /// Da derecho a memoria llena de ceros a un rango reservado: la recibirá al usarla. Las
+    /// páginas que ya lo tuvieran conservan su contenido. Devuelve el rango redondeado.
     pub fn commit(&mut self, base: u64, size: u64, protection: u32) -> Result<Range<u64>, Status> {
         let flags = page_flags(protection)?;
         let range = pages(base, size)?;
         self.check_reserved(&range)?;
         let wanted = ((range.end - range.start) / PAGE_SIZE) as usize;
-        if wanted + KERNEL_RESERVE > frames::stats().0 {
+        let (committed, limit) = commitment();
+        if wanted + frames::KERNEL_RESERVE > frames::stats().0 || committed + wanted as u64 > limit
+        {
             return Err(Status::NO_MEMORY);
         }
+        let is_image = self
+            .region(range.start)
+            .is_some_and(|r| r.1.image.is_some());
         let mut changed = false;
         for page in each_page(&range) {
             match paging::set_flags(self.root, page, flags) {
                 Some(old) => changed |= protection_of(old) != protection,
-                // La comprobación anterior deja margen también para las tablas.
-                None => self.add_page(page, flags)?,
+                None => {
+                    // La comprobación anterior deja margen también para las tablas.
+                    paging::promise(self.root, page, flags).map_err(|_| Status::NO_MEMORY)?;
+                    if !is_image {
+                        self.charge(1);
+                    }
+                }
             }
         }
         if changed {
@@ -345,7 +527,14 @@ impl AddressSpace {
         self.check_reserved(&range)?;
         // SAFETY: son páginas del proceso, y solo él podía estar usándolas.
         let released = unsafe { paging::release(self.root, range.clone()) };
-        self.pages.fetch_sub(released, Ordering::Relaxed);
+        self.private.fetch_sub(released.private, Ordering::Relaxed);
+        self.shared.fetch_sub(released.shared, Ordering::Relaxed);
+        let is_image = self
+            .region(range.start)
+            .is_some_and(|r| r.1.image.is_some());
+        // De una imagen solo cuentan las páginas que ha copiado.
+        let lazy = if is_image { 0 } else { released.lazy };
+        self.discharge(released.private + lazy);
         Ok(range)
     }
 
@@ -359,10 +548,17 @@ impl AddressSpace {
         Ok(range)
     }
 
+    /// Libera todo, cuando ya no quedan hilos que lo usen.
+    pub fn clear(&mut self) {
+        let bases: Vec<u64> = self.regions.keys().copied().collect();
+        for base in bases {
+            let _ = self.release(base);
+        }
+    }
+
     /// Inicio de la reserva que contiene una dirección.
     pub fn region_of(&self, address: u64) -> Option<u64> {
-        let (&start, region) = self.regions.range(..=address).next_back()?;
-        (address < start + region.size).then_some(start)
+        self.region(address).map(|(start, _)| start)
     }
 
     /// Cambia la protección y devuelve la que tenía la primera página.
@@ -391,6 +587,7 @@ impl AddressSpace {
         address: u64,
         length: usize,
         required: u64,
+        writing: bool,
         mut copy: impl FnMut(*mut u8, Range<usize>),
     ) -> Result<(), Status> {
         let end = address.checked_add(length as u64);
@@ -407,9 +604,15 @@ impl AddressSpace {
                         .then(|| paging::entry(self.root, current))?
                 })
                 .ok_or(Status::ACCESS_VIOLATION)?;
-            if entry & required != required {
+            // Lo que está pendiente de copiar también admite escrituras.
+            let granted = match entry & COPY {
+                0 => entry,
+                _ => entry | WRITE,
+            };
+            if granted & required != required {
                 return Err(Status::ACCESS_VIOLATION);
             }
+            let entry = self.settle(current / PAGE_SIZE * PAGE_SIZE, entry, writing)?;
             let offset = current % PAGE_SIZE;
             let count = (length - done).min((PAGE_SIZE - offset) as usize);
             let pointer = phys_to_virt(paging::address_of(entry) + offset);
@@ -421,7 +624,7 @@ impl AddressSpace {
 
     /// Copia de la memoria del proceso, si él mismo podría leerla.
     pub fn read(&self, address: u64, buffer: &mut [u8]) -> Result<(), Status> {
-        self.access(address, buffer.len(), USER, |source, range| {
+        self.access(address, buffer.len(), USER, false, |source, range| {
             let target = &mut buffer[range];
             // SAFETY: `access` da `target.len()` bytes de una página del proceso.
             unsafe { source.copy_to_nonoverlapping(target.as_mut_ptr(), target.len()) };
@@ -439,7 +642,7 @@ impl AddressSpace {
     }
 
     fn store(&self, address: u64, data: &[u8], required: u64) -> Result<(), Status> {
-        self.access(address, data.len(), required, |target, range| {
+        self.access(address, data.len(), required, true, |target, range| {
             let source = &data[range];
             // SAFETY: `access` da `source.len()` bytes de una página del proceso.
             unsafe { target.copy_from_nonoverlapping(source.as_ptr(), source.len()) };
@@ -465,14 +668,21 @@ impl AddressSpace {
     }
 }
 
+fn copy_frame(from: u64, to: u64) {
+    let (from, to) = (phys_to_virt::<u8>(from), phys_to_virt::<u8>(to));
+    // SAFETY: son dos marcos distintos, y el segundo es nuevo.
+    unsafe { to.copy_from_nonoverlapping(from, PAGE_SIZE as usize) };
+}
+
 /// Lee un entero de 1, 2, 4 u 8 bytes del proceso actual sin tomar su cerrojo, para
-/// poder hacerlo con las interrupciones desactivadas.
+/// poder hacerlo con las interrupciones desactivadas. La página tiene que estar en uso.
 pub fn peek(root: u64, address: u64, size: usize) -> Option<u64> {
     if !matches!(size, 1 | 2 | 4 | 8) || !address.is_multiple_of(size as u64) || address >= HIGHEST
     {
         return None;
     }
-    let entry = paging::entry(root, address).filter(|entry| entry & USER != 0)?;
+    const NEEDED: u64 = PRESENT | USER;
+    let entry = paging::entry(root, address).filter(|entry| entry & NEEDED == NEEDED)?;
     let source: *const u8 = phys_to_virt(paging::address_of(entry) + address % PAGE_SIZE);
     let mut bytes = [0; 8];
     // SAFETY: es memoria de una página presente, y el valor alineado cabe en ella.
@@ -488,6 +698,7 @@ pub fn bytes_of<T: Copy>(value: &T) -> &[u8] {
 
 impl Drop for AddressSpace {
     fn drop(&mut self) {
+        self.discharge(self.committed.load(Ordering::Relaxed));
         // SAFETY: el proceso ha terminado y ninguna CPU usa ya estas tablas.
         unsafe { paging::free_root(self.root) };
     }

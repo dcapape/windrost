@@ -23,7 +23,9 @@ static FRAMES: SpinLock<Frames> = SpinLock::new(Frames {
 /// Una sola vez; la memoria que Limine marca como utilizable debe estar sin usar.
 pub(super) unsafe fn init() {
     let usable = || limine::memory_map().filter(|r| r.kind == limine::MEMORY_USABLE);
-    let end = usable()
+    // También los archivos de la ISO, que se liberan más tarde (ver `reclaim`).
+    let end = limine::memory_map()
+        .filter(|r| matches!(r.kind, limine::MEMORY_USABLE | limine::MEMORY_MODULES))
         .map(|r| r.base + r.length)
         .max()
         .expect("no hay memoria utilizable");
@@ -91,6 +93,32 @@ pub fn allocate() -> Result<u64, OutOfMemory> {
     // SAFETY: el marco acaba de quedar reservado y está en el mapa directo.
     unsafe { phys_to_virt::<u8>(phys).write_bytes(0, PAGE_SIZE as usize) };
     Ok(phys)
+}
+
+/// Marcos que no se dan a los programas, para que el núcleo no se quede sin nada.
+pub const KERNEL_RESERVE: usize = 1024;
+
+/// Como `allocate`, pero solo si quedan bastantes para el núcleo.
+pub fn allocate_spare() -> Result<u64, OutOfMemory> {
+    if stats().0 <= KERNEL_RESERVE {
+        return Err(OutOfMemory);
+    }
+    allocate()
+}
+
+/// Añade la memoria de un archivo de los que carga Limine.
+///
+/// # Safety
+/// Nadie puede volver a usarlo.
+pub unsafe fn reclaim(module: &'static [u8]) {
+    let start = module.as_ptr() as u64 - phys_to_virt::<u8>(0) as u64;
+    let end = (start + module.len() as u64).next_multiple_of(PAGE_SIZE);
+    // Limine pone cada uno al principio de una página.
+    for phys in (start.next_multiple_of(PAGE_SIZE)..end).step_by(PAGE_SIZE as usize) {
+        let mut frames = FRAMES.lock();
+        frames.release(phys);
+        frames.total += 1;
+    }
 }
 
 /// # Safety

@@ -486,6 +486,14 @@ impl Files {
 /// Abre un archivo. El número indica qué ha pasado: abierto, creado…
 pub fn open(path: &str, options: &OpenOptions) -> Result<(OpenFile, u64)> {
     let access = expand_access(options.access);
+    let changes = access & (WRITE_ACCESS | file::DELETE) != 0
+        || !matches!(
+            options.disposition,
+            file::OPEN | file::OPEN_IF | file::CREATE
+        );
+    if changes && let Some(path) = path.strip_prefix(r"\??\C:") {
+        crate::pe::detach(path);
+    }
     let (id, information) = with_files(|files| files.open(path, access, options))?;
     let opened = OpenFile {
         id,
@@ -511,6 +519,9 @@ impl OpenFile {
     /// Cambia el nombre o la carpeta. `target` es una ruta de NT.
     pub fn rename(&self, target: &str, replace: bool) -> Result {
         self.require(file::DELETE)?;
+        if replace && let Some(path) = target.strip_prefix(r"\??\C:") {
+            crate::pe::detach(path);
+        }
         with_files(|files| files.rename(self.id, target, replace))
     }
 

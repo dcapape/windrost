@@ -275,8 +275,8 @@ fn vm_name() -> String {
 const DISK_MEGABYTES: u32 = 1024;
 /// El de una de las pruebas, con otro tamaño de grupo y que se puede llenar.
 const SMALL_DISK_MEGABYTES: u32 = 64;
-/// Los programas se cargan enteros, y con ellos las DLL de Direct3D: arke, un explorador de
-/// archivos, se cierra con 512.
+/// Con 512 funciona hasta arke, un explorador de archivos que dibuja con Direct3D, pero al
+/// arrancar tiene que caber la imagen entera.
 const MEMORY_MEGABYTES: u32 = 1024;
 /// En las pruebas, para que quepan varias máquinas a la vez.
 const TEST_MEMORY_MEGABYTES: u32 = 256;
