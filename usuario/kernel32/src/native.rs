@@ -143,6 +143,18 @@ unsafe extern "system" {
         length: u32,
         written: *mut u32,
     ) -> Status;
+    pub fn NtSetInformationThread(
+        thread: u64,
+        class: u32,
+        buffer: *const u8,
+        length: u32,
+    ) -> Status;
+    pub fn NtSetInformationProcess(
+        process: u64,
+        class: u32,
+        buffer: *const u8,
+        length: u32,
+    ) -> Status;
     pub fn NtQuerySystemInformation(
         class: u32,
         buffer: *mut u8,

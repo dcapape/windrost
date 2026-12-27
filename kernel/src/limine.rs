@@ -4,6 +4,7 @@
 use core::cell::UnsafeCell;
 use core::ffi::{CStr, c_char};
 use core::ptr;
+use core::sync::atomic::{AtomicUsize, Ordering};
 
 /// Memoria que el arrancador modifica antes de saltar al núcleo.
 #[repr(transparent)]
@@ -105,6 +106,40 @@ pub struct MemoryRegion {
     pub kind: u64,
 }
 
+#[repr(C)]
+#[derive(Clone, Copy)]
+struct ProcessorsRequest {
+    request: Request<ProcessorsResponse>,
+    flags: u64,
+}
+
+#[repr(C)]
+#[derive(Clone, Copy)]
+struct ProcessorsResponse {
+    revision: u64,
+    flags: u32,
+    first_apic_id: u32,
+    count: u64,
+    processors: *const &'static ProcessorInfo,
+}
+
+/// Un procesador. Los que no arrancan el sistema están parados, mirando `entry`.
+#[repr(C)]
+pub struct ProcessorInfo {
+    id: u32,
+    pub apic_id: u32,
+    reserved: u64,
+    entry: AtomicUsize,
+    argument: u64,
+}
+
+impl ProcessorInfo {
+    /// Hace que siga por esa función, en una pila propia de 64 KiB.
+    pub fn start(&self, entry: unsafe extern "C" fn(*const Self) -> !) {
+        self.entry.store(entry as usize, Ordering::SeqCst);
+    }
+}
+
 pub const MEMORY_USABLE: u64 = 0;
 
 const REVISION: u64 = 6;
@@ -150,6 +185,14 @@ static MEMORY_MAP: BootCell<Request<MemoryMapResponse>> =
 #[unsafe(link_section = ".requests")]
 static ACPI: BootCell<Request<AcpiResponse>> = request(0xc5e77b6b397e7b43, 0x27637845accdcf3c);
 
+/// La única con un campo de más: admite que los APIC locales usen el modo x2APIC.
+#[used]
+#[unsafe(link_section = ".requests")]
+static PROCESSORS: BootCell<ProcessorsRequest> = BootCell(UnsafeCell::new(ProcessorsRequest {
+    request: new_request(0x95a67b819a1b857e, 0xa0b61b723b6a73e0),
+    flags: 1,
+}));
+
 #[used]
 #[unsafe(link_section = ".requests_end")]
 static END_MARKER: [u64; 2] = [0xadc0e0531bb10d03, 0x9572709f31764c62];
@@ -160,11 +203,15 @@ static MODULES: BootCell<Request<ModulesResponse>> =
     request(0x3e7e279702be32af, 0xca1c4f3bd1280cee);
 
 const fn request<R>(id_high: u64, id_low: u64) -> BootCell<Request<R>> {
-    BootCell(UnsafeCell::new(Request {
+    BootCell(UnsafeCell::new(new_request(id_high, id_low)))
+}
+
+const fn new_request<R>(id_high: u64, id_low: u64) -> Request<R> {
+    Request {
         id: [0xc7b1dd30df4c8b88, 0x0a82e883a194f07b, id_high, id_low],
         revision: 0,
         response: ptr::null(),
-    }))
+    }
 }
 
 /// El arrancador pone a cero el tercer valor si admite la revisión pedida.
@@ -227,6 +274,18 @@ pub fn memory_map() -> impl Iterator<Item = &'static MemoryRegion> {
         }
     };
     regions.iter().copied()
+}
+
+/// Todos los procesadores, incluido el que ha arrancado el sistema.
+pub fn processors() -> impl Iterator<Item = &'static ProcessorInfo> {
+    // SAFETY: igual que en `framebuffer`; `count` es la longitud de la lista.
+    let processors = unsafe {
+        match PROCESSORS.read().request.response.as_ref() {
+            Some(r) => core::slice::from_raw_parts(r.processors, r.count as usize),
+            None => &[],
+        }
+    };
+    processors.iter().copied()
 }
 
 /// Archivos que ha cargado Limine: el texto asociado a cada uno y su contenido.

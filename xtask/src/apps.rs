@@ -219,7 +219,7 @@ fn watch(vm: &Vm, app: &App) -> Result {
                 None => Ok(()),
             };
         }
-        if log.contains("PÁNICO") || vm.has_crashed().unwrap_or(false) {
+        if log.contains("PÁNICO") || vm.crash().is_ok_and(|state| state.is_some()) {
             return Err("se cae mi-os".into());
         }
         if start.elapsed() > TIMEOUT || (log.is_empty() && start.elapsed() > BOOT_TIMEOUT) {

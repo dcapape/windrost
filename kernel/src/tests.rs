@@ -3,6 +3,7 @@
 
 use crate::arch::interrupts::BREAKPOINTS;
 use crate::arch::port::{inb, outb};
+use crate::arch::processor;
 use crate::fs::{self, OpenFile, OpenOptions};
 use crate::limine;
 use crate::memory::user::AddressSpace;
@@ -10,7 +11,8 @@ use crate::memory::{PAGE_SIZE, SCRATCH_BASE, frames, heap, paging, phys_to_virt}
 use crate::pe::Image;
 use crate::println;
 use crate::process::Process;
-use crate::scheduler::{self, NORMAL, TICKS_PER_SECOND, UserEntry, spawn};
+use crate::scheduler::{self, NORMAL, TICKS_PER_SECOND, UserEntry, on_first_processor, spawn};
+use crate::stress;
 use crate::sync::Mutex;
 use crate::time::{self, Date};
 use alloc::boxed::Box;
@@ -27,8 +29,17 @@ pub fn run(command: &str) {
     match command {
         "prueba=nucleo" => run_all(&KERNEL),
         "prueba=usuario" => run_all(&USER),
-        "prueba=disco" => run_all(&DISK),
+        "prueba=disco" => {
+            on_first_processor(others_run);
+            run_all(&DISK);
+        }
+        "prueba=disco-sin-dma" => {
+            fs::remount_silenced().unwrap();
+            run_all(&DISK);
+        }
         "prueba=corte" => power_cuts(),
+        "prueba=esfuerzo" => run_all(&stress::TESTS),
+        "prueba=rendimiento" => crate::benchmark::run(),
         "prueba=fallo-pagina" => bad_write(),
         "prueba=desbordamiento" => {
             let thread = spawn("recursivo", NORMAL, || {
@@ -45,7 +56,7 @@ pub fn run(command: &str) {
     }
 }
 
-type Test = (&'static str, fn());
+pub type Test = (&'static str, fn());
 
 // Grupos independientes: cada uno se prueba en una máquina distinta, a la vez.
 const KERNEL: [Test; 11] = [
@@ -56,8 +67,8 @@ const KERNEL: [Test; 11] = [
     ("montón: huecos", heap_reuse),
     ("reloj", clock),
     ("espera", sleep),
-    ("expropiación", preemption),
-    ("prioridades", priorities),
+    ("expropiación", || on_first_processor(preemption)),
+    ("prioridades", || on_first_processor(priorities)),
     ("exclusión mutua", mutual_exclusion),
     ("fin de hilos", thread_cleanup),
 ];
@@ -68,7 +79,7 @@ const USER: [Test; 5] = [
     ("PE dañados", damaged_images),
     ("programas", programs),
 ];
-const DISK: [Test; 7] = [
+const DISK: [Test; 8] = [
     ("fechas", dates),
     ("carpetas del sistema", system_folders),
     ("archivos", files),
@@ -76,6 +87,7 @@ const DISK: [Test; 7] = [
     ("compartir y borrar", sharing),
     ("disco lleno", full_disk),
     ("archivos al azar", random_files),
+    ("archivos a la vez", parallel_files),
 ];
 
 fn run_all(tests: &[Test]) {
@@ -89,12 +101,12 @@ fn run_all(tests: &[Test]) {
 }
 
 /// Marcos libres, contando como libres los que se ha quedado el montón.
-fn available_frames() -> usize {
+pub fn available_frames() -> usize {
     frames::stats().0 + heap::stats().1 / PAGE_SIZE as usize
 }
 
 /// Generador xorshift: siempre da la misma secuencia.
-fn next_random(state: &mut u64) -> u64 {
+pub fn next_random(state: &mut u64) -> u64 {
     *state ^= *state << 13;
     *state ^= *state >> 7;
     *state ^= *state << 17;
@@ -361,7 +373,7 @@ fn recurse(depth: u64) -> u64 {
 }
 
 /// Ejecuta código de máquina en modo usuario, en un proceso propio.
-fn start_code(code: &[u8], argument: u64) -> Arc<Process> {
+pub fn start_code(code: &[u8], argument: u64) -> Arc<Process> {
     let mut space = AddressSpace::new().unwrap();
     let mut allocate = |protection| {
         let (base, size) = space.reserve(None, 0x4000).unwrap();
@@ -393,6 +405,7 @@ fn run_code(code: &[u8], argument: u64) -> Status {
 }
 
 /// Código de máquina de un fragmento de ensamblador.
+#[macro_export]
 macro_rules! code {
     ($($line:tt)*) => {{
         #[unsafe(naked)]
@@ -507,7 +520,11 @@ fn user_registers() {
         "syscall",
         "ud2"
     );
-    let running = [11, 22, 33].map(|value| (value, start_code(spin, value)));
+    // Bastantes para que en cada procesador haya varios.
+    let running: Vec<_> = (0..3 * processor::count() as u64)
+        .map(|index| 11 * (index + 1))
+        .map(|value| (value, start_code(spin, value)))
+        .collect();
     let start = scheduler::ticks();
     for (value, process) in running {
         assert_eq!(crate::process::wait(&process), Status(value as u32));
@@ -624,6 +641,9 @@ fn programs() {
         // Lo que falta por guardar en el disco también ocupa memoria.
         fs::flush().unwrap();
         scheduler::sleep_ms(20);
+        // Olvida los procesos terminados. Si no, se hace al crear otro, y cuántos queden
+        // depende de lo que tarden en liberarse.
+        drop(crate::process::all());
     };
     round();
     let before = (available_frames(), heap::stats().0);
@@ -1041,6 +1061,62 @@ fn power_cuts() {
             println!("asegurada: {number}.");
         }
     }
+}
+
+/// Mientras un hilo espera al disco, otro de menos prioridad debe poder trabajar. Sin
+/// DMA no puede: el primero no suelta la CPU.
+fn others_run() {
+    const PIECE: usize = 1 << 20;
+    static COUNT: AtomicU64 = AtomicU64::new(0);
+    static STOP: AtomicBool = AtomicBool::new(false);
+    let opened = create("espera.dat");
+    let data = pattern(PIECE, 1);
+    let counter = spawn("de fondo", 1, || {
+        while !STOP.load(Ordering::Relaxed) {
+            COUNT.fetch_add(1, Ordering::Relaxed);
+        }
+    });
+    let before = COUNT.load(Ordering::Relaxed);
+    for index in 0..8 {
+        opened.write(Some(index * PIECE as u64), &data).unwrap();
+    }
+    opened.flush().unwrap();
+    let counted = COUNT.load(Ordering::Relaxed) - before;
+    STOP.store(true, Ordering::Relaxed);
+    scheduler::join(counter.unwrap());
+    drop(opened);
+    delete("espera.dat").unwrap();
+    assert!(counted > 1000, "el disco acapara la CPU: {counted}");
+}
+
+/// Varios hilos con el disco a la vez, cada uno con sus archivos.
+fn parallel_files() {
+    const THREADS: u64 = 6;
+    let free = fs::free_clusters().unwrap();
+    let work = |thread: u64| {
+        for round in 0..12 {
+            let name = alloc::format!("a la vez {thread}-{}.dat", round % 3);
+            let length = 1 + ((thread * 31 + round * 17) % 40) as usize * 5003;
+            let data = pattern(length, thread * 100 + round + 1);
+            let opened = create(&name);
+            opened.write(Some(0), &data).unwrap();
+            if round % 4 == 0 {
+                opened.flush().unwrap();
+            }
+            let mut found = alloc::vec![0; length];
+            assert_eq!(opened.read(0, &mut found), Ok(length));
+            assert!(found == data, "{name}, vuelta {round}");
+        }
+        for index in 0..3 {
+            delete(&alloc::format!("a la vez {thread}-{index}.dat")).unwrap();
+        }
+    };
+    let threads: Vec<_> = (0..THREADS)
+        .map(|thread| spawn("con el disco", NORMAL, move || work(thread)).unwrap())
+        .collect();
+    threads.into_iter().for_each(scheduler::join);
+    assert_eq!(fs::free_clusters().unwrap(), free, "se pierde espacio");
+    assert!(fs::check().unwrap().is_empty());
 }
 
 /// Operaciones al azar sobre varios archivos, comparadas con copias en memoria.

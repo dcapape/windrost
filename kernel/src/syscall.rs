@@ -2,6 +2,7 @@
 //! primeros argumentos en R10, RDX, R8 y R9, y los demás en la pila.
 
 use crate::arch::interrupts::TrapFrame;
+use crate::arch::processor;
 use crate::console;
 use crate::fs::{self, OpenFile, OpenOptions};
 use crate::memory::user;
@@ -149,6 +150,8 @@ impl Call<'_> {
             syscall::OPEN_PROCESS => self.open_process(),
             syscall::READ_VIRTUAL_MEMORY => self.read_memory(),
             syscall::FLUSH_BUFFERS_FILE => self.flush_file(),
+            syscall::SET_INFORMATION_THREAD => self.set_thread(),
+            syscall::SET_INFORMATION_PROCESS => self.set_process(),
             _ => Err(Status::INVALID_SYSTEM_SERVICE),
         }
     }
@@ -970,9 +973,43 @@ impl Call<'_> {
             teb: thread.teb,
             process_id: thread.process.id,
             thread_id: thread.id,
-            affinity: 1,
+            affinity: scheduler::affinity(&thread) & processor::all(),
             priority: 8,
         })
+    }
+
+    /// Los procesadores que piden las dos llamadas siguientes: al menos uno, y todos entre
+    /// los permitidos.
+    fn affinity_arg(&self, allowed: u64) -> Result<u64> {
+        if self.arg(3)? as u32 as usize != size_of::<u64>() {
+            return Err(Status::INFO_LENGTH_MISMATCH);
+        }
+        let affinity: u64 = self.read(self.arg(2)?)?;
+        match affinity != 0 && affinity & !(allowed & processor::all()) == 0 {
+            true => Ok(affinity),
+            false => Err(Status::INVALID_PARAMETER),
+        }
+    }
+
+    // NtSetInformationThread(hilo, clase, datos, tamaño)
+    fn set_thread(&self) -> Result<Status> {
+        let thread = self.thread_arg(0)?;
+        if self.arg(1)? as u32 != nt::thread::AFFINITY {
+            return Err(Status::INVALID_INFO_CLASS);
+        }
+        let affinity = self.affinity_arg(thread.process.affinity())?;
+        scheduler::set_affinity(&thread.process, |other| other.id == thread.id, affinity);
+        Ok(Status::SUCCESS)
+    }
+
+    // NtSetInformationProcess(proceso, clase, datos, tamaño)
+    fn set_process(&self) -> Result<Status> {
+        let process = self.process_arg(0)?;
+        if self.arg(1)? as u32 != nt::process::AFFINITY {
+            return Err(Status::INVALID_INFO_CLASS);
+        }
+        process.set_affinity(self.affinity_arg(u64::MAX)?);
+        Ok(Status::SUCCESS)
     }
 
     // NtQueryInformationProcess: los mismos argumentos.

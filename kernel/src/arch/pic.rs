@@ -1,21 +1,24 @@
-//! Los dos 8259, por donde llegan las interrupciones del teclado y del ratón. Sus
-//! peticiones pasan al APIC local por la patilla LINT0, como en un PC antiguo.
+//! Los dos 8259, por donde llegan las interrupciones del teclado, del ratón y del disco.
+//! Sus peticiones pasan al APIC local por la patilla LINT0, como en un PC antiguo.
 
 use super::port::{inb, outb};
 
 /// Vector de la primera de las 16 líneas.
 pub const FIRST: u8 = 0x30;
 pub const LAST: u8 = FIRST + 15;
+/// El del disco.
+pub const DISK: u8 = FIRST + 14;
 
 const MASTER: u16 = 0x20;
 const SLAVE: u16 = 0xA0;
 const CASCADE: u16 = 1 << 2;
 const KEYBOARD: u16 = 1 << 1;
 const MOUSE: u16 = 1 << 12;
+const PRIMARY_IDE: u16 = 1 << 14;
 
-/// Deja pasar solo las líneas del teclado y del ratón.
+/// Deja pasar solo las líneas que se atienden.
 pub fn init() {
-    let enabled = CASCADE | KEYBOARD | MOUSE;
+    let enabled = CASCADE | KEYBOARD | MOUSE | PRIMARY_IDE;
     let sequence = [
         (MASTER, 0x11), // empieza la configuración, en cascada
         (SLAVE, 0x11),
@@ -46,9 +49,11 @@ pub fn end_of_interrupt(vector: u8) {
     let chip = if line < 8 { MASTER } else { SLAVE };
     // SAFETY: son las órdenes normales del 8259.
     unsafe {
-        outb(chip, IN_SERVICE);
         // Las líneas 7 y 15 también se usan para interrupciones espurias.
-        let spurious = line % 8 == 7 && inb(chip) & 0x80 == 0;
+        let spurious = line % 8 == 7 && {
+            outb(chip, IN_SERVICE);
+            inb(chip) & 0x80 == 0
+        };
         if !spurious {
             outb(chip, END);
         }

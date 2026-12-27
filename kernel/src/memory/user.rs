@@ -7,6 +7,7 @@
 
 use super::paging::{self, NO_EXECUTE, USER, WRITE};
 use super::{PAGE_SIZE, frames, phys_to_virt};
+use crate::arch::processor;
 use alloc::collections::BTreeMap;
 use comun::nt::{MemoryBasicInformation, Status, memory};
 use core::mem::{MaybeUninit, size_of};
@@ -235,6 +236,21 @@ impl AddressSpace {
         }
     }
 
+    /// Si la memoria admite ahora mismo el acceso que ha fallado. `error` es el código que
+    /// da la CPU en un fallo de página.
+    pub fn allows(&self, address: u64, error: u64) -> bool {
+        const WRITING: u64 = 1 << 1;
+        const EXECUTING: u64 = 1 << 4;
+        if address >= HIGHEST {
+            return false;
+        }
+        paging::entry(self.root, address).is_some_and(|entry| {
+            entry & USER != 0
+                && (error & WRITING == 0 || entry & WRITE != 0)
+                && (error & EXECUTING == 0 || entry & NO_EXECUTE == 0)
+        })
+    }
+
     fn grow(&self, address: u64) -> bool {
         let page = address / PAGE_SIZE * PAGE_SIZE;
         let region = self.regions.range(..=page).next_back();
@@ -310,11 +326,16 @@ impl AddressSpace {
         if wanted + KERNEL_RESERVE > frames::stats().0 {
             return Err(Status::NO_MEMORY);
         }
+        let mut changed = false;
         for page in each_page(&range) {
-            if paging::set_flags(self.root, page, flags).is_none() {
+            match paging::set_flags(self.root, page, flags) {
+                Some(old) => changed |= protection_of(old) != protection,
                 // La comprobación anterior deja margen también para las tablas.
-                self.add_page(page, flags)?;
+                None => self.add_page(page, flags)?,
             }
+        }
+        if changed {
+            processor::forget(self.root, range.clone());
         }
         Ok(range)
     }
@@ -322,19 +343,9 @@ impl AddressSpace {
     pub fn decommit(&mut self, base: u64, size: u64) -> Result<Range<u64>, Status> {
         let range = pages(base, size)?;
         self.check_reserved(&range)?;
-        let mut page = range.start;
-        while page < range.end {
-            // SAFETY: son páginas del proceso, y solo él podía estar usándolas.
-            unsafe {
-                if let Some(frame) = paging::unmap(self.root, page) {
-                    frames::free(frame);
-                    self.pages.fetch_sub(1, Ordering::Relaxed);
-                }
-            }
-            // Salta de una vez lo que no tenga ni tablas: puede ser enorme.
-            let step = paging::granularity(self.root, page);
-            page = (page / step + 1) * step;
-        }
+        // SAFETY: son páginas del proceso, y solo él podía estar usándolas.
+        let released = unsafe { paging::release(self.root, range.clone()) };
+        self.pages.fetch_sub(released, Ordering::Relaxed);
         Ok(range)
     }
 
@@ -370,6 +381,7 @@ impl AddressSpace {
         for page in each_page(&range) {
             old = old.or(paging::set_flags(self.root, page, flags));
         }
+        processor::forget(self.root, range.clone());
         Ok((range, protection_of(old.unwrap_or_default())))
     }
 

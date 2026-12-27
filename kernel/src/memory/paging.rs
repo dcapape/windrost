@@ -2,8 +2,9 @@
 //! mitad alta de todas apunta a las mismas tablas del núcleo.
 
 use super::{OutOfMemory, PAGE_SIZE, frames, phys_to_virt};
-use crate::arch::cpu;
+use crate::arch::{cpu, processor};
 use crate::sync::SpinLock;
+use core::ops::Range;
 use core::sync::atomic::{AtomicU64, Ordering};
 
 const PRESENT: u64 = 1 << 0;
@@ -148,24 +149,60 @@ pub fn map_new(root: u64, virt: u64, flags: u64) -> Result<(), OutOfMemory> {
 /// # Safety
 /// No puede quedar nadie usando esa memoria.
 pub unsafe fn unmap(root: u64, virt: u64) -> Option<u64> {
+    let phys = remove(root, virt)?;
+    processor::forget(root, virt..virt + PAGE_SIZE);
+    Some(phys)
+}
+
+/// Como `unmap`, pero puede que algún procesador aún recuerde la página: su marco no se
+/// puede tocar hasta llamar a `processor::forget`.
+fn remove(root: u64, virt: u64) -> Option<u64> {
     let _lock = TABLES.lock();
     let (entry, level) = find(root, virt)?;
     assert!(level == 0, "{virt:#x} está dentro de una página grande");
     // SAFETY: `find` devuelve una entrada válida.
-    let phys = unsafe { entry.replace(0) } & ADDRESS;
-    cpu::flush_page(virt);
-    Some(phys)
+    Some(unsafe { entry.replace(0) } & ADDRESS)
 }
 
-/// Cambia los permisos de una página y devuelve su entrada anterior.
+/// Quita las páginas que haya en un rango y libera su memoria. Devuelve cuántas eran.
+/// Avisa a los demás procesadores una vez cada muchas, y no en cada una.
+///
+/// # Safety
+/// No puede quedar nadie usando esa memoria.
+pub unsafe fn release(root: u64, range: Range<u64>) -> u64 {
+    const BATCH: usize = 128;
+    let mut removed = [0; BATCH];
+    let (mut waiting, mut total) = (0, 0);
+    let (mut page, mut first) = (range.start, range.start);
+    while page < range.end {
+        if let Some(frame) = remove(root, page) {
+            removed[waiting] = frame;
+            waiting += 1;
+        }
+        // Salta de una vez lo que no tenga ni tablas: puede ser enorme.
+        let step = granularity(root, page);
+        page = (page / step + 1) * step;
+        if waiting == BATCH || page >= range.end && waiting > 0 {
+            processor::forget(root, first..page.min(range.end));
+            for &frame in &removed[..waiting] {
+                // SAFETY: ya no la recuerda nadie.
+                unsafe { frames::free(frame) };
+            }
+            total += waiting as u64;
+            (waiting, first) = (0, page);
+        }
+    }
+    total
+}
+
+/// Cambia los permisos de una página y devuelve su entrada anterior. Hasta llamar a
+/// `processor::forget`, algún procesador puede seguir con los de antes.
 pub(super) fn set_flags(root: u64, virt: u64, flags: u64) -> Option<u64> {
     let _lock = TABLES.lock();
     let (entry, level) = find(root, virt)?;
     assert!(level == 0, "{virt:#x} está dentro de una página grande");
     // SAFETY: `find` devuelve una entrada válida.
-    let old = unsafe { entry.replace(*entry & ADDRESS | flags | PRESENT) };
-    cpu::flush_page(virt);
-    Some(old)
+    Some(unsafe { entry.replace(*entry & ADDRESS | flags | PRESENT) })
 }
 
 /// Entrada de una página de 4 KiB, si está mapeada.

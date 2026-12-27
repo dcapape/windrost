@@ -51,7 +51,7 @@ fn watch(vm: &Vm, command: &str, steps: &[&str]) -> Result {
     wait(START_PAUSE);
     vm.screenshot(&vm.folder.join("paso-0.png"))?;
     for (index, step) in steps.iter().enumerate() {
-        if log().contains(PROGRAMS_DONE) || vm.has_crashed()? {
+        if log().contains(PROGRAMS_DONE) || vm.crash()?.is_some() {
             break;
         }
         vm.type_keys(step)?;

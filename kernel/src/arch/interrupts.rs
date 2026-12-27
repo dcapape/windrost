@@ -3,10 +3,13 @@
 //! Toda interrupción guarda los registros en la pila del hilo como un
 //! `TrapFrame`. `dispatch` devuelve el marco con el que hay que continuar: si es
 //! el de otro hilo, eso es el cambio de contexto.
+//!
+//! Al venir del modo usuario se hace `swapgs`, para que GS señale los datos del
+//! procesador, y al volver a él se deshace. El núcleo siempre corre con los suyos.
 
-use super::{apic, cpu, gdt, pic};
+use super::{apic, cpu, gdt, pic, processor};
 use crate::memory::user::{AddressSpace, Touch};
-use crate::{console, exception, input, println, scheduler, stack};
+use crate::{console, exception, fs, input, println, scheduler, stack};
 use comun::nt::{ExceptionRecord, Status};
 use core::arch::{asm, naked_asm};
 use core::mem::size_of;
@@ -14,12 +17,17 @@ use core::sync::atomic::{AtomicU64, Ordering};
 
 pub const TIMER: u8 = 0x20;
 pub const YIELD: u8 = 0x21;
+/// Otro procesador pide que se vuelva a elegir hilo.
+pub const WAKE: u8 = 0x22;
+/// Otro procesador ha cambiado las tablas de páginas.
+pub const FORGET: u8 = 0x23;
 /// Limine deja configurado este vector para las interrupciones espurias.
 const SPURIOUS: u8 = 0xFF;
 /// Lo comparten todos los vectores que nadie usa.
 const UNEXPECTED: u8 = 0xFE;
 
 const DEBUG: u8 = 1;
+const NMI: u8 = 2;
 const BREAKPOINT: u8 = 3;
 const DOUBLE_FAULT: u8 = 8;
 const PROTECTION_FAULT: u8 = 13;
@@ -60,20 +68,45 @@ pub struct TrapFrame {
 #[unsafe(naked)]
 extern "C" fn common() {
     // La CPU alinea la pila a 16 bytes y el marco mide 176: `call` queda alineado.
+    //
+    // Al llegar, la pila tiene el vector, el código de error, RIP y CS. Una excepción en
+    // el propio núcleo puede caer entre la entrada y el `swapgs`, o entre el de salida y
+    // `iretq`. Entonces, y solo entonces, la base de GS es una dirección de usuario, que no
+    // tiene el bit más alto. No hace falta recordarlo para la vuelta: no la hay.
     naked_asm!(
+        "test byte ptr [rsp + 24], 3",
+        "jnz 2f",
+        "cmp qword ptr [rsp], 32",
+        "jae 3f",
+        "push rax", "push rcx", "push rdx",
+        "mov ecx, {gs_base}",
+        "rdmsr",
+        "test edx, edx",
+        "pop rdx", "pop rcx", "pop rax",
+        "js 3f",
+        "2:",
+        "swapgs",
+        "3:",
         "push rax", "push rbx", "push rcx", "push rdx", "push rsi", "push rdi",
         "push rbp", "push r8", "push r9", "push r10", "push r11", "push r12",
         "push r13", "push r14", "push r15",
         "cld",
         "mov rdi, rsp",
         "call {dispatch}",
+        // Hasta estar en la pila del hilo que sigue, nadie más puede tomar el que se deja.
+        "cli",
+        "mov rsp, rax",
+        "call {arrived}",
+        "mov rax, rsp",
         "jmp {resume}",
+        gs_base = const cpu::MSR_GS_BASE,
         dispatch = sym dispatch,
+        arrived = sym scheduler::arrived,
         resume = sym resume,
     )
 }
 
-/// Continúa el hilo cuyo marco está en RAX.
+/// Continúa el hilo cuyo marco está en RAX. Con las interrupciones desactivadas.
 #[unsafe(naked)]
 pub(super) extern "C" fn resume() {
     naked_asm!(
@@ -94,6 +127,10 @@ pub(super) extern "C" fn resume() {
         "pop rbx",
         "pop rax",
         "add rsp, 16", // vector y código de error
+        "test byte ptr [rsp + 8], 3",
+        "jz 2f",
+        "swapgs",
+        "2:",
         "iretq",
     )
 }
@@ -170,6 +207,8 @@ pub unsafe fn init() {
 
     set(TIMER, entry::<TIMER>, 0);
     set(YIELD, entry::<YIELD>, 0);
+    set(WAKE, entry::<WAKE>, 0);
+    set(FORGET, entry::<FORGET>, 0);
     set(SPURIOUS, entry::<SPURIOUS>, 0);
     macro_rules! devices {
         ($($line:literal)*) => { $( set(pic::FIRST + $line, entry::<{ pic::FIRST + $line }>, 0); )* };
@@ -182,6 +221,15 @@ pub unsafe fn init() {
         unsafe { IDT[vector as usize].kind |= 3 << 5 };
     }
 
+    // SAFETY: ya está completa.
+    unsafe { load() };
+}
+
+/// Pone la IDT en este procesador. Es la misma para todos.
+///
+/// # Safety
+/// Después de `init`.
+pub unsafe fn load() {
     #[repr(C, packed)]
     struct Pointer {
         limit: u16,
@@ -207,13 +255,30 @@ extern "C" fn dispatch(frame: *mut TrapFrame) -> *mut TrapFrame {
     match trap.vector as u8 {
         TIMER => {
             scheduler::tick();
-            input::poll();
+            // Los dispositivos son cosa del primero.
+            if processor::index() == 0 {
+                input::poll();
+            }
             apic::end_of_interrupt();
             scheduler::switch(frame)
         }
         YIELD => scheduler::switch(frame),
+        WAKE => {
+            apic::end_of_interrupt();
+            scheduler::switch(frame)
+        }
+        FORGET => {
+            processor::serve();
+            apic::end_of_interrupt();
+            frame
+        }
+        // Es como se detiene a los demás cuando falla el núcleo.
+        NMI if console::panicking() => processor::halt(),
         vector @ pic::FIRST..=pic::LAST => {
-            input::poll();
+            match vector {
+                pic::DISK => fs::interrupt(),
+                _ => input::poll(),
+            }
             pic::end_of_interrupt(vector);
             scheduler::switch(frame)
         }
@@ -247,6 +312,10 @@ fn user_exception(vector: u8, frame: &mut TrapFrame) {
                     Touch::Overflow => return exception::raise(frame, Status::STACK_OVERFLOW, &[]),
                     Touch::NotMine => {}
                 }
+            }
+            // Otro hilo del proceso puede haberlo arreglado entre el fallo y ahora.
+            if with_space(|space| space.allows(address, frame.error)) {
+                return;
             }
             let action = match frame.error {
                 e if e & 16 != 0 => 8, // ejecutar
@@ -329,11 +398,9 @@ fn fatal(vector: u8, f: &TrapFrame) -> ! {
     // SAFETY: de aquí no se vuelve.
     unsafe { console::enter_panic() };
     println!("\n*** EXCEPCIÓN {} ***", exception_name(vector));
-    println!(
-        "Hilo: {}   código de error: {:#x}",
-        scheduler::current_name(),
-        f.error
-    );
+    // SAFETY: `enter_panic` ha desactivado las interrupciones.
+    let name = unsafe { scheduler::current_name() };
+    println!("Hilo: {name}   código de error: {:#x}", f.error);
 
     if vector == PAGE_FAULT || vector == DOUBLE_FAULT {
         let address = cpu::cr2();

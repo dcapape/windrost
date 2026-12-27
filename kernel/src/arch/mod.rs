@@ -7,4 +7,5 @@ pub mod interrupts;
 pub mod pci;
 pub mod pic;
 pub mod port;
+pub mod processor;
 pub mod syscall;

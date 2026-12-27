@@ -3,7 +3,7 @@
 //! y los recoge cada cierto tiempo; los porcentajes son los del tiempo entre las dos
 //! últimas veces.
 
-use crate::processes::{all, ask_system};
+use crate::processes::{all, ask_system, processor_times, total_times};
 use crate::text::wide;
 use alloc::boxed::Box;
 use alloc::string::String;
@@ -20,12 +20,15 @@ const INVALID_ARGUMENT: u32 = 0xC000_0BBD;
 const INVALID_PATH: u32 = 0xC000_0BC0;
 const INVALID_DATA: u32 = 0xC000_0BC6;
 
+/// De qué procesador, o de todos.
+type Which = Option<usize>;
+
 #[derive(Clone, Copy)]
 enum Kind {
-    Idle,
-    Busy,
-    User,
-    Privileged,
+    Idle(Which),
+    Busy(Which),
+    User(Which),
+    Privileged(Which),
     /// Hilos que podrían correr y esperan su turno.
     Queue,
     AvailableBytes,
@@ -37,7 +40,7 @@ enum Kind {
 pub struct Query {
     counters: Vec<*mut Counter>,
     /// Las dos últimas veces, la más reciente la segunda.
-    times: [Option<ProcessorPerformanceInformation>; 2],
+    times: [Vec<ProcessorPerformanceInformation>; 2],
 }
 
 pub struct Counter {
@@ -55,16 +58,24 @@ fn parse(path: &str) -> Result<Kind, u32> {
         None => (object, ""),
     };
     match object {
-        // Hay un solo procesador, así que el total es él.
         "processor" | "processor information" => {
-            if !["_total", "0", "0,0", "0,_total"].contains(&instance) {
-                return Err(NO_INSTANCE);
-            }
+            // Solo hay un grupo de procesadores, el cero.
+            let which = match instance.strip_prefix("0,").unwrap_or(instance) {
+                "_total" => None,
+                number => {
+                    let number: usize = number.parse().map_err(|_| NO_INSTANCE)?;
+                    let count = processor_times().map_or(0, |times| times.len());
+                    if number >= count {
+                        return Err(NO_INSTANCE);
+                    }
+                    Some(number)
+                }
+            };
             match counter {
-                "% idle time" => Ok(Kind::Idle),
-                "% processor time" => Ok(Kind::Busy),
-                "% user time" => Ok(Kind::User),
-                "% privileged time" => Ok(Kind::Privileged),
+                "% idle time" => Ok(Kind::Idle(which)),
+                "% processor time" => Ok(Kind::Busy(which)),
+                "% user time" => Ok(Kind::User(which)),
+                "% privileged time" => Ok(Kind::Privileged(which)),
                 _ => Err(NO_COUNTER),
             }
         }
@@ -80,21 +91,24 @@ impl Counter {
     fn value(&self) -> Option<f64> {
         const READY: u32 = 1;
         // SAFETY: la consulta vive más que sus contadores.
-        let times = unsafe { (*self.query).times };
-        let share = |get: fn(&ProcessorPerformanceInformation) -> i64| {
-            let [Some(before), Some(now)] = times else {
-                return None;
+        let times = unsafe { &(*self.query).times };
+        let share = |which: Which, get: fn(&ProcessorPerformanceInformation) -> i64| {
+            let pick = |times: &[ProcessorPerformanceInformation]| match which {
+                _ if times.is_empty() => None,
+                Some(index) => times.get(index).copied(),
+                None => Some(total_times(times)),
             };
+            let (before, now) = (pick(&times[0])?, pick(&times[1])?);
             let whole = |t: &ProcessorPerformanceInformation| t.kernel_time + t.user_time;
             let elapsed = whole(&now) - whole(&before);
             let part = get(&now) - get(&before);
             (elapsed > 0).then_some(part as f64 * 100.0 / elapsed as f64)
         };
         match self.kind {
-            Kind::Idle => share(|t| t.idle_time),
-            Kind::Busy => share(|t| t.idle_time).map(|idle| 100.0 - idle),
-            Kind::User => share(|t| t.user_time),
-            Kind::Privileged => share(|t| t.kernel_time - t.idle_time),
+            Kind::Idle(which) => share(which, |t| t.idle_time),
+            Kind::Busy(which) => share(which, |t| t.idle_time).map(|idle| 100.0 - idle),
+            Kind::User(which) => share(which, |t| t.user_time),
+            Kind::Privileged(which) => share(which, |t| t.kernel_time - t.idle_time),
             Kind::Queue => {
                 let processes = all().ok()?;
                 let threads = processes.iter().filter(|p| p.information.id != 0);
@@ -117,7 +131,7 @@ pub unsafe extern "system" fn PdhOpenQueryW(_file: u64, _user: u64, query: *mut 
     }
     let new = Box::new(Query {
         counters: Vec::new(),
-        times: [None; 2],
+        times: [const { Vec::new() }; 2],
     });
     unsafe { *query = Box::into_raw(new) };
     SUCCESS
@@ -180,10 +194,8 @@ pub unsafe extern "system" fn PdhCollectQueryData(query: *mut Query) -> u32 {
     if query.counters.is_empty() {
         return NO_DATA;
     }
-    query.times = [
-        query.times[1],
-        ask_system(system::PROCESSOR_PERFORMANCE).ok(),
-    ];
+    query.times.swap(0, 1);
+    query.times[1] = processor_times().unwrap_or_default();
     SUCCESS
 }
 

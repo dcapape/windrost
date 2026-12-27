@@ -2,12 +2,13 @@
 
 use crate::processes::{ask_process, ask_system};
 use crate::text::{copy_text, wide};
+use crate::thread::teb;
 use crate::{Bool, FALSE, SetLastError, TRUE, error, fail};
 use alloc::string::String;
 use alloc::vec::Vec;
 use comun::nt::{
-    CURRENT_PROCESS, SystemPerformanceInformation, VmCounters, WINDOWS_VERSION as VERSION, process,
-    system,
+    CURRENT_PROCESS, Peb, SystemPerformanceInformation, VmCounters, WINDOWS_VERSION as VERSION,
+    process, system,
 };
 use core::arch::x86_64::__cpuid;
 
@@ -26,6 +27,17 @@ pub struct SystemInfo {
     revision: u16,
 }
 
+/// Cuántos procesadores hay.
+fn processors() -> u32 {
+    // SAFETY: el bloque del proceso siempre es válido.
+    unsafe { *(((*teb()).peb + Peb::PROCESSORS) as *const u32) }
+}
+
+/// Un bit por cada uno.
+pub fn processor_mask() -> u64 {
+    u64::MAX >> (64 - processors())
+}
+
 #[unsafe(no_mangle)]
 pub unsafe extern "system" fn GetSystemInfo(target: *mut SystemInfo) {
     let info = SystemInfo {
@@ -33,8 +45,8 @@ pub unsafe extern "system" fn GetSystemInfo(target: *mut SystemInfo) {
         page_size: 4096,
         minimum_address: 0x1_0000,
         maximum_address: 0x7FFF_FFFE_FFFF,
-        processor_mask: 1,
-        processors: 1,
+        processor_mask: processor_mask(),
+        processors: processors(),
         processor_type: 8664,
         granularity: 0x1_0000,
         level: 6,
@@ -50,7 +62,7 @@ pub unsafe extern "system" fn GetNativeSystemInfo(target: *mut SystemInfo) {
 
 #[unsafe(no_mangle)]
 pub extern "system" fn GetActiveProcessorCount(_group: u16) -> u32 {
-    1
+    processors()
 }
 
 #[unsafe(no_mangle)]
@@ -539,7 +551,8 @@ pub unsafe extern "system" fn VerifyVersionInfoA(
     unsafe { verify(wanted, 20 + 128, parts, mask) }
 }
 
-/// `SYSTEM_LOGICAL_PROCESSOR_INFORMATION` de la única CPU.
+/// Una `SYSTEM_LOGICAL_PROCESSOR_INFORMATION` por procesador. No se mira si algunos son
+/// del mismo núcleo.
 #[unsafe(no_mangle)]
 pub unsafe extern "system" fn GetLogicalProcessorInformation(
     target: *mut [u64; 4],
@@ -547,11 +560,14 @@ pub unsafe extern "system" fn GetLogicalProcessorInformation(
 ) -> Bool {
     const ENTRY: u32 = 32;
     unsafe {
-        let room = size.replace(ENTRY);
-        if target.is_null() || room < ENTRY {
+        let needed = processors() * ENTRY;
+        let room = size.replace(needed);
+        if target.is_null() || room < needed {
             return fail(error::INSUFFICIENT_BUFFER);
         }
-        *target = [1, 0, 0, 0]; // qué CPU son, y que es un núcleo
+        for index in 0..processors() as usize {
+            *target.add(index) = [1 << index, 0, 0, 0]; // qué CPU son, y que es un núcleo
+        }
     }
     TRUE
 }

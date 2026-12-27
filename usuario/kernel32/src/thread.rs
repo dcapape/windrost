@@ -205,10 +205,21 @@ pub extern "system" fn SetThreadDescription(_thread: u64, _name: *const u16) -> 
     0
 }
 
-/// Solo hay un procesador.
+/// Devuelve los que tenía antes, o cero si falla.
 #[unsafe(no_mangle)]
-pub extern "system" fn SetThreadAffinityMask(_thread: u64, _mask: u64) -> u64 {
-    1
+pub extern "system" fn SetThreadAffinityMask(thread: u64, mask: u64) -> u64 {
+    const SIZE: u32 = size_of::<u64>() as u32;
+    let before = information(thread).map(|found| found.affinity);
+    let result = before.and_then(|before| {
+        let class = comun::nt::thread::AFFINITY;
+        // SAFETY: el puntero es válido durante la llamada.
+        unsafe { NtSetInformationThread(thread, class, (&raw const mask).cast(), SIZE) }.ok()?;
+        Ok(before)
+    });
+    match result {
+        Ok(before) => before,
+        Err(status) => check(status) as u64,
+    }
 }
 
 #[unsafe(no_mangle)]

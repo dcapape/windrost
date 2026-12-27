@@ -1,6 +1,7 @@
 //! Sistema de archivos: la unidad `C:` y los archivos abiertos.
 
 mod ata;
+mod dma;
 mod fat;
 mod journal;
 
@@ -12,6 +13,7 @@ use alloc::string::String;
 use alloc::vec::Vec;
 use comun::nt::{Status, file};
 use core::sync::atomic::{AtomicU64, Ordering};
+pub use dma::{interrupt, is_busy};
 pub use fat::Entry;
 use fat::Volume;
 
@@ -126,10 +128,26 @@ pub fn check() -> Result<Vec<String>> {
 
 /// Vuelve a leerlo todo del disco, como al reiniciar.
 pub fn remount() -> Result {
+    remount_with(|_| {})
+}
+
+/// Como `remount`, y desde entonces la CPU mueve los datos. Para las medidas.
+pub fn remount_without_dma() -> Result {
+    remount_with(ata::Disk::stop_dma)
+}
+
+/// Como `remount`, con un disco que deja de contestar por DMA. Para las pruebas.
+pub fn remount_silenced() -> Result {
+    remount_with(ata::Disk::silence)
+}
+
+fn remount_with(change: impl FnOnce(&mut ata::Disk)) -> Result {
     let mut files = FILES.lock();
     let old = files.take().ok_or(Status::NO_SUCH_FILE)?;
     assert!(old.open.is_empty(), "quedan archivos abiertos");
-    let volume = Volume::mount(old.volume.unmount()?)?;
+    let mut disk = old.volume.unmount()?;
+    change(&mut disk);
+    let volume = Volume::mount(disk)?;
     *files = Some(Files {
         volume,
         open: Vec::new(),

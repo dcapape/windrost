@@ -1,6 +1,8 @@
-//! Segmentos y TSS. Los selectores son los de Windows de 64 bits, porque hay
-//! programas que los dan por hechos. El 0x20 queda libre para código de 32 bits.
+//! Segmentos y TSS, que cada procesador tiene por su cuenta. Los selectores son los de
+//! Windows de 64 bits, porque hay programas que los dan por hechos. El 0x20 queda libre
+//! para código de 32 bits.
 
+use comun::nt::PROCESSOR_SEGMENT;
 use core::arch::asm;
 use core::mem::size_of;
 
@@ -10,6 +12,9 @@ pub const KERNEL_DATA: u16 = 0x18;
 pub const USER_DATA: u16 = 0x28 | 3;
 pub const USER_CODE: u16 = 0x30 | 3;
 const TSS: u16 = 0x40;
+/// El límite de este segmento es el número del procesador: así lo averiguan los programas.
+const PROCESSOR: u16 = PROCESSOR_SEGMENT as u16;
+const ENTRIES: usize = PROCESSOR as usize / 8 + 1;
 
 /// Pilas propias para las excepciones que pueden llegar con la pila rota.
 pub const IST_DOUBLE_FAULT: u8 = 1;
@@ -38,41 +43,72 @@ struct Pointer {
     base: u64,
 }
 
-static mut IST_STACKS: [Stack; 3] = [const { Stack([0; IST_STACK_SIZE]) }; 3];
-static mut TASK: TaskState = TaskState {
-    reserved0: 0,
-    rsp: [0; 3],
-    reserved1: 0,
-    ist: [0; 7],
-    reserved2: 0,
-    reserved3: 0,
-    io_map_base: size_of::<TaskState>() as u16, // sin mapa de puertos
-};
-static mut GDT: [u64; 10] = [0; 10];
+/// La GDT y la TSS de un procesador.
+pub struct Segments {
+    task: TaskState,
+    table: [u64; ENTRIES],
+}
+
+impl Segments {
+    pub const fn new() -> Self {
+        Self {
+            task: TaskState {
+                reserved0: 0,
+                rsp: [0; 3],
+                reserved1: 0,
+                ist: [0; 7],
+                reserved2: 0,
+                reserved3: 0,
+                io_map_base: size_of::<TaskState>() as u16, // sin mapa de puertos
+            },
+            table: [0; ENTRIES],
+        }
+    }
+
+    /// Pilas para `IST_DOUBLE_FAULT` y las siguientes.
+    pub fn set_stacks(&mut self, tops: [u64; 3]) {
+        for (index, top) in tops.into_iter().enumerate() {
+            self.task.ist[index] = top;
+        }
+    }
+
+    /// Pila que usará la CPU al interrumpir código de usuario.
+    pub fn set_kernel_stack(&mut self, top: u64) {
+        self.task.rsp[0] = top;
+    }
+}
+
+/// Pilas para las excepciones del primer procesador, que las necesita cuando aún no hay
+/// de dónde reservarlas.
+pub fn first_stacks() -> [u64; 3] {
+    static mut STACKS: [Stack; 3] = [const { Stack([0; IST_STACK_SIZE]) }; 3];
+    [0, 1, 2].map(|index| (&raw const STACKS) as u64 + (index + 1) * IST_STACK_SIZE as u64)
+}
 
 /// # Safety
-/// Una sola vez, al arrancar y con las interrupciones desactivadas.
-pub unsafe fn init() {
+/// Una sola vez en cada procesador, con las interrupciones desactivadas. Los segmentos
+/// no se pueden mover ni liberar después.
+pub unsafe fn init(segments: &mut Segments, stacks: [u64; 3], processor: usize) {
+    segments.set_stacks(stacks);
+    let base = &raw const segments.task as u64;
+    let limit = size_of::<TaskState>() as u64 - 1;
+    let table = &mut segments.table;
+    table[KERNEL_CODE as usize / 8] = 0x00AF_9A00_0000_FFFF;
+    table[KERNEL_DATA as usize / 8] = 0x00CF_9200_0000_FFFF;
+    table[USER_DATA as usize / 8] = 0x00CF_F200_0000_FFFF;
+    table[USER_CODE as usize / 8] = 0x00AF_FA00_0000_FFFF;
+    // El descriptor de la TSS ocupa dos entradas.
+    table[TSS as usize / 8] =
+        limit | (base & 0xFF_FFFF) << 16 | 0x89 << 40 | (base >> 24 & 0xFF) << 56;
+    table[TSS as usize / 8 + 1] = base >> 32;
+    table[PROCESSOR as usize / 8] = 0x0040_F200_0000_0000 | processor as u64;
+
+    let pointer = Pointer {
+        limit: size_of::<[u64; ENTRIES]>() as u16 - 1,
+        base: table.as_ptr() as u64,
+    };
+    // SAFETY: la tabla está completa, y lo demás lo garantiza quien llama.
     unsafe {
-        for i in 0..3 {
-            TASK.ist[i] = &raw const IST_STACKS[i] as u64 + IST_STACK_SIZE as u64;
-        }
-
-        let base = &raw const TASK as u64;
-        let limit = size_of::<TaskState>() as u64 - 1;
-        GDT[KERNEL_CODE as usize / 8] = 0x00AF_9A00_0000_FFFF;
-        GDT[KERNEL_DATA as usize / 8] = 0x00CF_9200_0000_FFFF;
-        GDT[USER_DATA as usize / 8] = 0x00CF_F200_0000_FFFF;
-        GDT[USER_CODE as usize / 8] = 0x00AF_FA00_0000_FFFF;
-        // El descriptor de la TSS ocupa dos entradas.
-        GDT[TSS as usize / 8] =
-            limit | (base & 0xFF_FFFF) << 16 | 0x89 << 40 | (base >> 24 & 0xFF) << 56;
-        GDT[TSS as usize / 8 + 1] = base >> 32;
-
-        let pointer = Pointer {
-            limit: size_of::<[u64; 10]>() as u16 - 1,
-            base: &raw const GDT as u64,
-        };
         asm!(
             "lgdt [{pointer}]",
             // CS solo se cambia con un salto lejano.
@@ -96,12 +132,4 @@ pub unsafe fn init() {
             tmp = out(reg) _,
         );
     }
-}
-
-/// Pila que usará la CPU al interrumpir código de usuario.
-///
-/// # Safety
-/// Con las interrupciones desactivadas; `top` es la cima de una pila válida.
-pub unsafe fn set_kernel_stack(top: u64) {
-    unsafe { TASK.rsp[0] = top };
 }

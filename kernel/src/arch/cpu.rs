@@ -2,6 +2,7 @@ use core::arch::asm;
 use core::arch::x86_64::{__cpuid, __cpuid_count};
 
 const RFLAGS_IF: u64 = 1 << 9;
+pub const MSR_GS_BASE: u32 = 0xC000_0101;
 
 pub fn interrupts_enabled() -> bool {
     let flags: u64;
@@ -89,11 +90,32 @@ pub unsafe fn set_cr3(root: u64) {
     unsafe { asm!("mov cr3, {}", in(reg) root, options(nostack, preserves_flags)) };
 }
 
-/// Dirección base de GS: en modo usuario, el bloque de entorno del hilo.
-pub fn set_gs_base(base: u64) {
-    const MSR_GS_BASE: u32 = 0xC000_0101;
-    // SAFETY: el núcleo no usa GS.
+/// Olvida todas las traducciones guardadas. Ninguna página está marcada como global, así
+/// que basta con volver a cargar la raíz.
+pub fn flush_all() {
+    // SAFETY: es la raíz que ya estaba activa.
+    unsafe { set_cr3(cr3()) };
+}
+
+/// Dirección base de GS mientras se está en el núcleo.
+///
+/// # Safety
+/// Debe ser la del `Processor` de este procesador.
+pub unsafe fn set_kernel_gs(base: u64) {
     unsafe { write_msr(MSR_GS_BASE, base) };
+}
+
+/// La que tendrá al volver al modo usuario: el bloque de entorno del hilo.
+pub fn set_user_gs(base: u64) {
+    const MSR_KERNEL_GS_BASE: u32 = 0xC000_0102;
+    // SAFETY: el núcleo no usa ese valor; `swapgs` lo pone al salir.
+    unsafe { write_msr(MSR_KERNEL_GS_BASE, base) };
+}
+
+/// Contador que avanza siempre al mismo ritmo.
+pub fn timestamp() -> u64 {
+    // SAFETY: todas las CPU de 64 bits lo tienen.
+    unsafe { core::arch::x86_64::_rdtsc() }
 }
 
 /// Activa SSE, que todo programa de 64 bits da por hecho, y prohíbe al núcleo
