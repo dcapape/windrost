@@ -280,11 +280,6 @@ pub extern "system" fn SetThreadInformation(_thread: u64, _: u32, _: u64, _size:
     TRUE
 }
 
-#[unsafe(no_mangle)]
-pub extern "system" fn SetThreadDescription(_thread: u64, _name: *const u16) -> u32 {
-    0
-}
-
 /// Devuelve los que tenía antes, o cero si falla.
 #[unsafe(no_mangle)]
 pub extern "system" fn SetThreadAffinityMask(thread: u64, mask: u64) -> u64 {

@@ -1,6 +1,7 @@
 //! Qué letras hay, para los programas que las ofrecen.
 
 use crate::text::{AnyLogFont, Font, LogFont, Metrics, metrics};
+use alloc::string::String;
 use alloc::vec::Vec;
 
 /// Los dos nombres de cada una: el de siempre en Windows, que es el que piden los programas,
@@ -92,15 +93,18 @@ fn filled<T: Unit, const N: usize>(text: &str) -> [T; N] {
     target
 }
 
-fn same(first: &str, second: &[u16]) -> bool {
-    let lower = |unit: u16| match u8::try_from(unit) {
+/// En minúsculas, para comparar los nombres. Solo cambia las letras inglesas.
+pub fn lower(name: &[u16]) -> Vec<u16> {
+    let one = |&unit: &u16| match u8::try_from(unit) {
         Ok(byte) => byte.to_ascii_lowercase() as u16,
         Err(_) => unit,
     };
-    first
-        .encode_utf16()
-        .map(lower)
-        .eq(second.iter().copied().map(lower))
+    name.iter().map(one).collect()
+}
+
+fn same(first: &str, second: &[u16]) -> bool {
+    let first: Vec<u16> = first.encode_utf16().collect();
+    lower(&first) == lower(second)
 }
 
 /// Con nombre, cuenta los estilos de esa letra; sin él, uno de cada una.
@@ -108,7 +112,15 @@ unsafe fn tell<T: Unit>(name: &[u16], script: u8, by_script: bool, told: u64, da
     // SAFETY: es la función que da el programa.
     let told: Told = unsafe { core::mem::transmute(told) };
     let mut result = 1;
-    let named = FAMILIES
+    // Las de siempre y las que haya traído el programa.
+    let mut families: Vec<String> = FAMILIES.iter().map(|&family| family.into()).collect();
+    for (family, ..) in crate::face::installed() {
+        let family = String::from_utf16_lossy(&family);
+        if !families.contains(&family) {
+            families.push(family);
+        }
+    }
+    let named = families
         .iter()
         .filter(|family| name.is_empty() || same(family, name));
     for family in named {
@@ -126,7 +138,7 @@ unsafe fn tell<T: Unit>(name: &[u16], script: u8, by_script: bool, told: u64, da
                 let log =
                     LogFont::listed(HEIGHT, family, weight, italic, number).measured(&metrics);
                 let full = match style {
-                    "Normal" => alloc::string::String::from(*family),
+                    "Normal" => family.clone(),
                     _ => alloc::format!("{family} {style}"),
                 };
                 let described = Described::<T> {

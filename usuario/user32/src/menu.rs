@@ -394,9 +394,22 @@ pub struct ItemInfo {
     checked: u64,
     unchecked: u64,
     data: u64,
-    text: u64,
-    count: u32,
+    pub text: u64,
+    pub count: u32,
     bitmap: u64,
+}
+
+impl ItemInfo {
+    /// Lleva un texto que poner.
+    pub fn carries_text(&self) -> bool {
+        let is_text = self.kind & (mf::NOT_TEXT | mf::SEPARATOR) == 0;
+        self.text != 0 && (self.mask & mask::TEXT != 0 || self.mask & mask::TYPE != 0 && is_text)
+    }
+
+    /// Quiere el texto que haya.
+    pub fn asks_text(&self) -> bool {
+        self.mask & (mask::TYPE | mask::TEXT) != 0
+    }
 }
 
 mod mask {
@@ -506,6 +519,51 @@ pub extern "system" fn SetMenuItemBitmaps(
         _ => error::MENU_ITEM_NOT_FOUND,
     });
     FALSE
+}
+
+/// La marca de un elemento mide quince por quince.
+#[unsafe(no_mangle)]
+pub extern "system" fn GetMenuCheckMarkDimensions() -> i32 {
+    15 << 16 | 15
+}
+
+/// Resalta un elemento de la barra o deja de hacerlo. Aquí solo resalta el ratón.
+#[unsafe(no_mangle)]
+pub extern "system" fn HiliteMenuItem(_window: u64, menu: u64, item: u32, flags: u32) -> Bool {
+    with_item(menu, item, flags, |_| ()).is_some() as Bool
+}
+
+/// Dónde está en la pantalla un elemento de la barra de una ventana.
+#[unsafe(no_mangle)]
+pub unsafe extern "system" fn GetMenuItemRect(
+    window: u64,
+    menu: u64,
+    item: u32,
+    target: *mut Rect,
+) -> Bool {
+    let places = bar_of(window)
+        .filter(|&bar| bar == menu)
+        .and(frame::bar_area(window))
+        .map(|area| screen_places(&items(menu), &area));
+    let Some(place) = places.and_then(|places| places.get(item as usize).copied()) else {
+        return FALSE;
+    };
+    // SAFETY: lo garantiza quien llama.
+    unsafe { *target = place };
+    TRUE
+}
+
+#[unsafe(no_mangle)]
+pub extern "system" fn MenuItemFromPoint(window: u64, menu: u64, point: Point) -> i32 {
+    let places = bar_of(window)
+        .filter(|&bar| bar == menu)
+        .and(frame::bar_area(window))
+        .map(|area| screen_places(&items(menu), &area))
+        .unwrap_or_default();
+    let at = places
+        .iter()
+        .position(|place| place.contains(point.x, point.y));
+    at.map_or(-1, |at| at as i32)
 }
 
 // Menús de los recursos.

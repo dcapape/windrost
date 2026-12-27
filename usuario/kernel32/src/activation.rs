@@ -1,0 +1,273 @@
+//! Contextos de activación: qué versión de cada componente pide el manifiesto de un programa.
+//! En mi-os solo hay una versión de cada cosa (los controles, los nuevos), así que se crean,
+//! se ponen y se quitan, pero al buscar en ellos nunca hay nada.
+
+use crate::file::GetFileAttributesW;
+use crate::text::{pointer, to_wide, wide};
+use crate::{Bool, FALSE, INVALID_HANDLE, TRUE, error, fail};
+use alloc::boxed::Box;
+use alloc::vec::Vec;
+use comun::user::Lock;
+use core::sync::atomic::{AtomicU32, AtomicU64, Ordering};
+
+/// `ACTCTX`, igual con textos de los dos tamaños.
+#[repr(C)]
+pub struct Request<T> {
+    size: u32,
+    flags: u32,
+    source: *const T,
+    processor: u16,
+    language: u16,
+    folder: *const T,
+    resource: u64,
+    application: *const T,
+    module: u64,
+}
+
+struct Context {
+    uses: AtomicU32,
+}
+
+const HAS_FOLDER: u32 = 4;
+const HAS_RESOURCE: u32 = 8;
+const HAS_MODULE: u32 = 0x80;
+
+unsafe fn create(request: &Request<u16>) -> u64 {
+    const SMALLEST: u32 = 0x18;
+    let has_source = !request.source.is_null();
+    let is_valid = request.size >= SMALLEST && (has_source || request.flags & HAS_MODULE != 0);
+    if !is_valid {
+        fail(error::INVALID_PARAMETER);
+        return INVALID_HANDLE;
+    }
+    if has_source {
+        // Si es relativo y dice de qué carpeta, es de esa.
+        let folder = match request.flags & HAS_FOLDER {
+            0 => &[],
+            _ => unsafe { wide(request.folder) },
+        };
+        let mut path: Vec<u16> = Vec::new();
+        let source = unsafe { wide(request.source) };
+        let is_absolute = source.get(1) == Some(&(b':' as u16)) || source.starts_with(&[92, 92]);
+        if !folder.is_empty() && !is_absolute {
+            path.extend_from_slice(folder);
+            path.push(b'\\' as u16);
+        }
+        path.extend_from_slice(source);
+        path.push(0);
+        // SAFETY: la ruta acaba en nulo.
+        if unsafe { GetFileAttributesW(path.as_ptr()) } == u32::MAX {
+            return INVALID_HANDLE;
+        }
+    }
+    let context = Context {
+        uses: AtomicU32::new(1),
+    };
+    Box::into_raw(Box::new(context)) as u64
+}
+
+#[unsafe(no_mangle)]
+pub unsafe extern "system" fn CreateActCtxW(request: *const Request<u16>) -> u64 {
+    match unsafe { request.as_ref() } {
+        Some(request) => unsafe { create(request) },
+        None => {
+            fail(error::INVALID_PARAMETER);
+            INVALID_HANDLE
+        }
+    }
+}
+
+#[unsafe(no_mangle)]
+pub unsafe extern "system" fn CreateActCtxA(request: *const Request<u8>) -> u64 {
+    let Some(request) = (unsafe { request.as_ref() }) else {
+        fail(error::INVALID_PARAMETER);
+        return INVALID_HANDLE;
+    };
+    // Solo se miran los que dicen las opciones: los demás pueden no estar puestos.
+    let folder = match request.flags & HAS_FOLDER {
+        0 => Vec::new(),
+        _ => unsafe { to_wide(request.folder) },
+    };
+    let source = unsafe { to_wide(request.source) };
+    let flags = request.flags & (HAS_FOLDER | HAS_RESOURCE | HAS_MODULE);
+    unsafe {
+        create(&Request {
+            size: request.size,
+            flags,
+            source: pointer(&source),
+            processor: 0,
+            language: 0,
+            folder: pointer(&folder),
+            resource: 0,
+            application: core::ptr::null(),
+            module: request.module,
+        })
+    }
+}
+
+unsafe fn context<'a>(handle: u64) -> Option<&'a Context> {
+    let handle = (handle != INVALID_HANDLE).then_some(handle as *const Context)?;
+    unsafe { handle.as_ref() }
+}
+
+#[unsafe(no_mangle)]
+pub unsafe extern "system" fn AddRefActCtx(handle: u64) {
+    if let Some(context) = unsafe { context(handle) } {
+        context.uses.fetch_add(1, Ordering::Relaxed);
+    }
+}
+
+#[unsafe(no_mangle)]
+pub unsafe extern "system" fn ReleaseActCtx(handle: u64) {
+    if let Some(context) = unsafe { context(handle) }
+        && context.uses.fetch_sub(1, Ordering::AcqRel) == 1
+    {
+        // SAFETY: era el último que lo usaba.
+        drop(unsafe { Box::from_raw(handle as *mut Context) });
+    }
+}
+
+#[unsafe(no_mangle)]
+pub extern "system" fn ZombifyActCtx(_handle: u64) -> Bool {
+    TRUE
+}
+
+/// Los puestos: el hilo, el número que se le dio y el contexto.
+static ACTIVE: Lock<Vec<(u32, u64, u64)>> = Lock::new(Vec::new());
+
+/// Da un número con el que luego se quita.
+#[unsafe(no_mangle)]
+pub unsafe extern "system" fn ActivateActCtx(handle: u64, cookie: *mut u64) -> Bool {
+    static NEXT: AtomicU64 = AtomicU64::new(1);
+    if cookie.is_null() || handle == INVALID_HANDLE {
+        return fail(error::INVALID_PARAMETER);
+    }
+    let number = NEXT.fetch_add(1, Ordering::Relaxed);
+    let thread = crate::thread::GetCurrentThreadId();
+    unsafe { AddRefActCtx(handle) };
+    ACTIVE.lock().push((thread, number, handle));
+    unsafe { *cookie = number };
+    TRUE
+}
+
+/// Se quitan también los que se hayan puesto después.
+#[unsafe(no_mangle)]
+pub unsafe extern "system" fn DeactivateActCtx(_flags: u32, cookie: u64) -> Bool {
+    let thread = crate::thread::GetCurrentThreadId();
+    let mut removed = Vec::new();
+    ACTIVE.lock().retain(|&(owner, number, handle)| {
+        let goes = owner == thread && number >= cookie;
+        if goes {
+            removed.push(handle);
+        }
+        !goes
+    });
+    for &handle in &removed {
+        unsafe { ReleaseActCtx(handle) };
+    }
+    match removed.is_empty() {
+        true => fail(error::INVALID_PARAMETER),
+        false => TRUE,
+    }
+}
+
+/// El último que haya puesto este hilo, o ninguno.
+#[unsafe(no_mangle)]
+pub unsafe extern "system" fn GetCurrentActCtx(target: *mut u64) -> Bool {
+    if target.is_null() {
+        return fail(error::INVALID_PARAMETER);
+    }
+    let thread = crate::thread::GetCurrentThreadId();
+    let active = ACTIVE.lock();
+    let mut own = active.iter().rev().filter(|(owner, ..)| *owner == thread);
+    let handle = own.next().map_or(0, |&(_, _, handle)| handle);
+    unsafe {
+        AddRefActCtx(handle);
+        *target = handle;
+    }
+    TRUE
+}
+
+macro_rules! nothing_inside {
+    ($($name:ident)*) => { $(
+        #[unsafe(no_mangle)]
+        pub extern "system" fn $name(
+            _flags: u32,
+            _extension: u64,
+            _section: u32,
+            _wanted: u64,
+            _target: u64,
+        ) -> Bool {
+            const SECTION_NOT_FOUND: u32 = 14000;
+            fail(SECTION_NOT_FOUND)
+        }
+    )* };
+}
+
+nothing_inside! { FindActCtxSectionStringW FindActCtxSectionStringA FindActCtxSectionGuid }
+
+#[unsafe(no_mangle)]
+pub unsafe extern "system" fn QueryActCtxW(
+    flags: u32,
+    handle: u64,
+    _part: u64,
+    class: u32,
+    target: *mut u8,
+    size: usize,
+    written: *mut usize,
+) -> Bool {
+    const USE_ACTIVE: u32 = 4;
+    const BASIC: u32 = 1;
+    const DETAILED: u32 = 2;
+    const RUN_LEVEL: u32 = 5;
+    // Lo que ocupa cada respuesta: el contexto y sus opciones; lo que se sabe de él, con
+    // todo a cero y sin textos; y los permisos que pide, los de quien lo abre.
+    let mut answer = [0; 88];
+    let needed = match class {
+        BASIC => 16,
+        DETAILED => 88,
+        RUN_LEVEL => 12,
+        _ => return fail(error::INVALID_PARAMETER),
+    };
+    if class == BASIC {
+        let mut active = handle;
+        if flags & USE_ACTIVE != 0 {
+            // SAFETY: el puntero es válido durante la llamada.
+            unsafe {
+                GetCurrentActCtx(&mut active);
+                ReleaseActCtx(active);
+            }
+        }
+        answer[..8].copy_from_slice(&active.to_le_bytes());
+    }
+    if class == RUN_LEVEL {
+        const AS_INVOKER: u8 = 1;
+        answer[4] = AS_INVOKER;
+    }
+    unsafe {
+        if !written.is_null() {
+            *written = needed;
+        }
+        if target.is_null() || size < needed {
+            return fail(error::INSUFFICIENT_BUFFER);
+        }
+        target.copy_from_nonoverlapping(answer.as_ptr(), needed);
+    }
+    TRUE
+}
+
+/// Como si no hubiera ninguno puesto.
+#[unsafe(no_mangle)]
+pub extern "system" fn QueryActCtxSettingsW(
+    _flags: u32,
+    _handle: u64,
+    _space: *const u16,
+    _name: *const u16,
+    _target: *mut u16,
+    _size: usize,
+    _written: *mut usize,
+) -> Bool {
+    const KEY_NOT_FOUND: u32 = 14007;
+    fail(KEY_NOT_FOUND);
+    FALSE
+}

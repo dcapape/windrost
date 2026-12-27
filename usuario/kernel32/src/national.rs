@@ -34,7 +34,7 @@ fn change<I: Iterator<Item = char>>(c: u16, action: impl Fn(char) -> I) -> u16 {
 }
 
 /// Texto con su longitud, que si es negativa llega hasta el nulo.
-unsafe fn text<'a>(text: *const u16, length: i32) -> &'a [u16] {
+pub unsafe fn text<'a>(text: *const u16, length: i32) -> &'a [u16] {
     if length < 0 {
         return unsafe { crate::text::wide(text) };
     }
@@ -141,7 +141,7 @@ pub unsafe extern "system" fn CompareStringEx(
 }
 
 /// Sin ninguno de los dos, son iguales; el que falta va delante.
-unsafe fn compare(a: *const u16, b: *const u16, flags: u32) -> i32 {
+pub unsafe fn compare(a: *const u16, b: *const u16, flags: u32) -> i32 {
     match (a.is_null(), b.is_null()) {
         (true, true) => 0,
         (true, false) => -1,
@@ -150,7 +150,7 @@ unsafe fn compare(a: *const u16, b: *const u16, flags: u32) -> i32 {
     }
 }
 
-const IGNORE_CASE: u32 = 1;
+pub const IGNORE_CASE: u32 = 1;
 
 #[unsafe(no_mangle)]
 pub unsafe extern "system" fn lstrcmpW(a: *const u16, b: *const u16) -> i32 {
@@ -212,7 +212,7 @@ fn weights(text: &[u16]) -> impl Iterator<Item = char> {
 const SORT_KEY: u32 = 0x400;
 
 /// Copia el resultado si cabe. Con tamaño cero, solo lo mide.
-unsafe fn deliver<T: Copy>(result: &[T], target: *mut T, size: i32) -> i32 {
+pub unsafe fn deliver<T: Copy>(result: &[T], target: *mut T, size: i32) -> i32 {
     if size == 0 {
         return result.len() as i32;
     }
@@ -256,7 +256,7 @@ pub unsafe extern "system" fn LCMapStringW(
 }
 
 /// Texto de una función acabada en `A`. Hasta el nulo, este también cuenta.
-unsafe fn narrow(source: *const u8, length: i32) -> Vec<u16> {
+pub unsafe fn narrow(source: *const u8, length: i32) -> Vec<u16> {
     let length = match length {
         ..0 => unsafe { crate::text::lstrlenA(source) as usize + 1 },
         length => length as usize,
@@ -537,7 +537,7 @@ pub extern "system" fn IsValidLocale(locale: u32, _flags: u32) -> Bool {
     (locale == ENGLISH) as Bool
 }
 
-/// Los datos más pedidos de un idioma, en su versión estadounidense.
+/// Los datos de un idioma, en su versión estadounidense.
 fn locale_text(kind: u32) -> Option<&'static str> {
     let kind = kind & 0xFFFF;
     // La semana empieza aquí en lunes.
@@ -546,6 +546,11 @@ fn locale_text(kind: u32) -> Option<&'static str> {
         0x01 => "0409",
         0x02 => "English (United States)",
         0x03 => "ENU",
+        0x04 => "English",
+        0x05 | 0x0A => "1", // el prefijo del teléfono
+        0x06 | 0x08 => "United States",
+        0x07 => "USA",
+        0x09 => "0409",
         0x0B => "437",
         0x0C => ",",
         0x0D => "1", // medidas no métricas
@@ -554,31 +559,73 @@ fn locale_text(kind: u32) -> Option<&'static str> {
         0x10 => "3;0",
         0x11 => "2",
         0x12 => "1",
+        0x13 => "0123456789",
         0x14 => "$",
+        0x15 => "USD",
+        0x16 => ".",
+        0x17 => ",",
+        0x18 => "3;0",
+        0x19 | 0x1A => "2", // decimales del dinero
+        0x1B | 0x1C => "0", // el símbolo va delante, y lo que se debe, entre paréntesis
         0x1D => "/",
         0x1E => ":",
         0x1F => "M/d/yyyy",
         0x20 => "dddd, MMMM d, yyyy",
         0x21 | 0x23 => "0", // primero el mes, y 12 horas
-        0x24 => "1",
+        0x22 | 0x24 => "1",
+        0x25..=0x27 => "0", // sin ceros delante
         0x28 => "AM",
         0x29 => "PM",
         0x2A..=0x30 => DAYS[day(kind - 0x2A)],
         0x31..=0x37 => &DAYS[day(kind - 0x31)][..3],
         0x38..=0x43 => MONTHS[kind as usize - 0x38],
         0x44..=0x4F => &MONTHS[kind as usize - 0x44][..3],
+        0x50 => "",
+        0x51 => "-",
+        0x52 => "3",
+        0x53 | 0x55 | 0x57 => "0",
+        0x54 | 0x56 => "1",
         0x59 => "en",
         0x5A => "US",
         0x5B => "244",
         0x5C => "en-US",
-        0x70 => "0", // de izquierda a derecha
+        0x5D => "h:mm:ss",
+        0x60..=0x66 => &DAYS[day(kind - 0x60)][..2],
+        0x67 => "eng",
+        0x68 => "USA",
+        0x69 => "NaN",
+        0x6A => "∞",
+        0x6B => "-∞",
+        0x6C => "Latn;",
+        0x6D => "en",
+        0x6E | 0x7B => "en-US",
+        0x6F => "English",
+        0x70 | 0x71 => "0", // de izquierda a derecha, y de un país
         0x72 | 0x73 => "English (United States)",
+        0x74 | 0x75 => "1",
+        0x76 => "%",
+        0x77 => "‰",
+        0x78 => "MMMM d",
         0x79 => "h:mm tt",
+        0x7A => "ENG ",
+        0x7C => "dddd, MMMM d",
         0x1001 => "English",
         0x1002 => "United States",
         0x1003 => "h:mm:ss tt",
         0x1004 => "65001",
+        0x1005 => "0",
+        0x1006 => "MMMM yyyy",
+        0x1007 | 0x1008 => "US Dollar",
+        0x1009 | 0x100A => "1", // calendario gregoriano y papel de carta
+        0x100B => "0",
         0x100C => "6", // la semana empieza en domingo
+        0x100D => "0", // la primera es la del 1 de enero
+        0x100E | 0x100F => "",
+        0x1010 => "1",
+        0x1011 => "10000",
+        0x1012 => "037",
+        0x1013 => "Default",
+        0x1014 => "1",
         _ => return None,
     })
 }
@@ -643,7 +690,7 @@ pub unsafe extern "system" fn GetLocaleInfoA(
 }
 
 /// Solo está el idioma que hay, el del usuario (nulo) y el neutro.
-unsafe fn known_locale(name: *const u16) -> bool {
+pub unsafe fn known_locale(name: *const u16) -> bool {
     let name = String::from_utf16_lossy(unsafe { crate::text::wide(name) });
     let known = ["", "en-US", "!x-sys-default-locale"];
     known.iter().any(|known| known.eq_ignore_ascii_case(&name))
@@ -692,18 +739,6 @@ pub unsafe extern "system" fn GetLocaleInfoEx(
 #[unsafe(no_mangle)]
 pub unsafe extern "system" fn GetUserDefaultLocaleName(target: *mut u16, size: i32) -> i32 {
     unsafe { GetLocaleInfoW(0, 0x5C, target, size) }
-}
-
-#[unsafe(no_mangle)]
-pub extern "system" fn EnumSystemLocalesA(_callback: u64, _flags: u32) -> Bool {
-    SetLastError(error::NOT_SUPPORTED);
-    FALSE
-}
-
-#[unsafe(no_mangle)]
-pub extern "system" fn EnumSystemLocalesW(_callback: u64, _flags: u32) -> Bool {
-    SetLastError(error::NOT_SUPPORTED);
-    FALSE
 }
 
 /// Lista de un solo idioma, acabada en un texto vacío. El tamaño entra y sale por

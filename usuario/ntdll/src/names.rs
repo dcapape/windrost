@@ -1,0 +1,226 @@
+//! Los objetos con nombre que se abren sin crearlos, las direcciones de Internet escritas y
+//! otras funciones que solo cambian la forma de llamar a algo que ya está.
+
+use crate::syscalls::{NtCancelIoFileEx, NtOpenNamedObject, NtResetEvent};
+use alloc::format;
+use alloc::string::String;
+use comun::nt::{IoStatus, ObjectAttributes, Status, object};
+use core::net::{Ipv4Addr, Ipv6Addr};
+use core::ptr;
+
+macro_rules! open {
+    ($($name:ident: $kind:expr;)*) => { $(
+        #[unsafe(no_mangle)]
+        pub unsafe extern "system" fn $name(
+            handle: *mut u64,
+            access: u32,
+            attributes: *const ObjectAttributes,
+        ) -> Status {
+            unsafe { NtOpenNamedObject(handle, access, attributes, $kind) }
+        }
+    )* };
+}
+
+open! {
+    NtOpenEvent: object::EVENT;
+    NtOpenMutant: object::MUTANT;
+    NtOpenSemaphore: object::SEMAPHORE;
+}
+
+/// Como `NtResetEvent`, sin decir cómo estaba.
+#[unsafe(no_mangle)]
+pub unsafe extern "system" fn NtClearEvent(event: u64) -> Status {
+    unsafe { NtResetEvent(event, ptr::null_mut()) }
+}
+
+/// Lo que hay pendiente en un archivo. No haber nada no es un error.
+#[unsafe(no_mangle)]
+pub unsafe extern "system" fn NtCancelIoFile(file: u64, io: *mut IoStatus) -> Status {
+    match unsafe { NtCancelIoFileEx(file, ptr::null(), io) } {
+        Status::NOT_FOUND => Status::SUCCESS,
+        status => status,
+    }
+}
+
+#[unsafe(no_mangle)]
+pub unsafe extern "system" fn RtlFillMemory(target: *mut u8, size: usize, value: u8) {
+    unsafe { target.write_bytes(value, size) };
+}
+
+/// Un `SID` con sus números como argumentos sueltos.
+#[unsafe(no_mangle)]
+pub unsafe extern "system" fn RtlInitializeSidEx(
+    sid: *mut u8,
+    authority: *const [u8; 6],
+    count: u8,
+    n1: u32,
+    n2: u32,
+    n3: u32,
+    n4: u32,
+    n5: u32,
+    n6: u32,
+    n7: u32,
+    n8: u32,
+    n9: u32,
+    n10: u32,
+    n11: u32,
+    n12: u32,
+    n13: u32,
+    n14: u32,
+    n15: u32,
+) -> Status {
+    // Los que no se han pasado son restos de la pila, y no se copian.
+    let numbers = [
+        n1, n2, n3, n4, n5, n6, n7, n8, n9, n10, n11, n12, n13, n14, n15,
+    ];
+    let Some(numbers) = numbers.get(..count as usize) else {
+        return Status::INVALID_PARAMETER;
+    };
+    unsafe {
+        sid.cast::<[u8; 2]>().write([1, count]);
+        sid.add(2).cast::<[u8; 6]>().write(*authority);
+        let target = sid.add(8).cast::<u32>();
+        for (at, number) in numbers.iter().enumerate() {
+            target.add(at).write_unaligned(*number);
+        }
+    }
+    Status::SUCCESS
+}
+
+/// Los manifiestos no se guardan aquí, sino en `kernel32`.
+#[unsafe(no_mangle)]
+pub extern "system" fn RtlReleaseActivationContext(_context: u64) {}
+
+/// Trazas para otro programa, que nadie recoge.
+#[unsafe(no_mangle)]
+pub extern "system" fn EtwTraceMessage() -> u32 {
+    const INVALID_HANDLE: u32 = 6;
+    INVALID_HANDLE
+}
+
+// --- Direcciones ---
+
+/// `[dirección%ámbito]:puerto`, con lo que haga falta.
+fn show_ipv6(address: Ipv6Addr, scope: u32, port: u16) -> String {
+    let scope = match scope {
+        0 => String::new(),
+        scope => format!("%{scope}"),
+    };
+    match port {
+        0 => format!("{address}{scope}"),
+        port => format!("[{address}{scope}]:{port}"),
+    }
+}
+
+fn show_ipv4(address: Ipv4Addr, port: u16) -> String {
+    match port {
+        0 => format!("{address}"),
+        port => format!("{address}:{port}"),
+    }
+}
+
+/// Copia un texto con su nulo. El tamaño entra y sale por `size`, y lo cuenta.
+unsafe fn give<T: From<u8>>(text: &str, target: *mut T, size: *mut u32) -> Status {
+    if size.is_null() {
+        return Status::INVALID_PARAMETER;
+    }
+    unsafe {
+        let room = size.replace(text.len() as u32 + 1);
+        if target.is_null() || room as usize <= text.len() {
+            return Status::INVALID_PARAMETER;
+        }
+        put(text, target);
+    }
+    Status::SUCCESS
+}
+
+/// Lo copia sin mirar el sitio. Devuelve dónde ha quedado el nulo.
+unsafe fn put<T: From<u8>>(text: &str, target: *mut T) -> *mut T {
+    for (at, byte) in text.bytes().chain([0]).enumerate() {
+        unsafe { target.add(at).write(byte.into()) };
+    }
+    target.wrapping_add(text.len())
+}
+
+macro_rules! addresses {
+    ($($unit:ty: $ipv4:ident $ipv4_port:ident $ipv6:ident $ipv6_port:ident;)*) => { $(
+        #[unsafe(no_mangle)]
+        pub unsafe extern "system" fn $ipv4(address: *const [u8; 4], target: *mut $unit) -> *mut $unit {
+            unsafe { put(&show_ipv4(Ipv4Addr::from(*address), 0), target) }
+        }
+
+        /// El puerto va en el orden de la red.
+        #[unsafe(no_mangle)]
+        pub unsafe extern "system" fn $ipv4_port(
+            address: *const [u8; 4],
+            port: u16,
+            target: *mut $unit,
+            size: *mut u32,
+        ) -> Status {
+            unsafe { give(&show_ipv4(Ipv4Addr::from(*address), port.swap_bytes()), target, size) }
+        }
+
+        #[unsafe(no_mangle)]
+        pub unsafe extern "system" fn $ipv6(address: *const [u8; 16], target: *mut $unit) -> *mut $unit {
+            unsafe { put(&show_ipv6(Ipv6Addr::from(*address), 0, 0), target) }
+        }
+
+        #[unsafe(no_mangle)]
+        pub unsafe extern "system" fn $ipv6_port(
+            address: *const [u8; 16],
+            scope: u32,
+            port: u16,
+            target: *mut $unit,
+            size: *mut u32,
+        ) -> Status {
+            unsafe {
+                give(&show_ipv6(Ipv6Addr::from(*address), scope, port.swap_bytes()), target, size)
+            }
+        }
+    )* };
+}
+
+addresses! {
+    u8: RtlIpv4AddressToStringA RtlIpv4AddressToStringExA RtlIpv6AddressToStringA
+        RtlIpv6AddressToStringExA;
+    u16: RtlIpv4AddressToStringW RtlIpv4AddressToStringExW RtlIpv6AddressToStringW
+        RtlIpv6AddressToStringExW;
+}
+
+// --- Manifiestos: no hay más contexto que el del propio programa ---
+
+#[unsafe(no_mangle)]
+pub extern "system" fn RtlActivateActivationContextUnsafeFast(frame: u64, _context: u64) -> u64 {
+    frame
+}
+
+#[unsafe(no_mangle)]
+pub extern "system" fn RtlDeactivateActivationContextUnsafeFast(frame: u64) -> u64 {
+    frame
+}
+
+/// Qué contexto hay puesto, y sus opciones: el de serie.
+#[unsafe(no_mangle)]
+pub unsafe extern "system" fn RtlQueryInformationActiveActivationContext(
+    class: u32,
+    target: *mut u64,
+    size: usize,
+    returned: *mut usize,
+) -> Status {
+    const BASIC: u32 = 1;
+    const NEEDED: usize = 16;
+    if class != BASIC {
+        return Status::INVALID_PARAMETER;
+    }
+    // SAFETY: lo garantiza quien llama.
+    unsafe {
+        if !returned.is_null() {
+            *returned = NEEDED;
+        }
+        if target.is_null() || size < NEEDED {
+            return Status(0xC000_0023);
+        }
+        target.cast::<[u64; 2]>().write_unaligned([0; 2]);
+    }
+    Status::SUCCESS
+}

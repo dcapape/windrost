@@ -1,6 +1,7 @@
 //! La parte del protocolo de arranque Limine que usa el núcleo.
 //! Especificación: https://github.com/limine-bootloader/limine-protocol
 
+use crate::memory::PAGE_SIZE;
 use core::cell::UnsafeCell;
 use core::ffi::{CStr, c_char};
 use core::ptr;
@@ -290,7 +291,8 @@ pub fn processors() -> impl Iterator<Item = &'static ProcessorInfo> {
     processors.iter().copied()
 }
 
-/// Archivos que ha cargado Limine: el texto asociado a cada uno y su contenido.
+/// Archivos que vienen en la imagen: dónde se instala cada uno y su contenido, que empieza al
+/// principio de una página.
 pub fn modules() -> impl Iterator<Item = (&'static str, &'static [u8])> {
     // SAFETY: igual que en `framebuffer`; `count` es la longitud de la lista.
     let modules = unsafe {
@@ -299,12 +301,27 @@ pub fn modules() -> impl Iterator<Item = (&'static str, &'static [u8])> {
             None => &[],
         }
     };
-    modules.iter().map(|&module| {
+    modules.iter().flat_map(|&module| {
         // SAFETY: Limine garantiza que cada módulo es válido.
-        unsafe {
+        unpack(unsafe {
             let module = &*module;
-            let data = core::slice::from_raw_parts(module.address, module.size as usize);
-            (text(module.text), data)
-        }
+            core::slice::from_raw_parts(module.address, module.size as usize)
+        })
+    })
+}
+
+/// Los archivos que `cargo xtask` ha juntado en un módulo (ver `packs`, en `xtask/src/main.rs`).
+fn unpack(pack: &'static [u8]) -> impl Iterator<Item = (&'static str, &'static [u8])> {
+    const PAGE: usize = PAGE_SIZE as usize;
+    let end = pack.iter().position(|&byte| byte == 0);
+    let end = end.expect("módulo sin lista de archivos");
+    let list = str::from_utf8(&pack[..end]).expect("lista de archivos no válida");
+    let mut next = (end + 1).next_multiple_of(PAGE);
+    list.lines().map(move |line| {
+        let (size, path) = line.split_once(' ').expect("archivo sin tamaño");
+        let size: usize = size.parse().expect("tamaño no válido");
+        let data = &pack[next..][..size];
+        next += size.next_multiple_of(PAGE);
+        (path, data)
     })
 }

@@ -41,6 +41,15 @@ pub unsafe extern "system" fn OemToCharBuffA(
     TRUE
 }
 
+#[unsafe(no_mangle)]
+pub unsafe extern "system" fn CharToOemBuffA(
+    source: *const u8,
+    target: *mut u8,
+    count: u32,
+) -> Bool {
+    unsafe { OemToCharBuffA(source, target, count) }
+}
+
 /// En el sitio cabe un byte por carácter, y en UTF-8 solo son así los de ASCII.
 #[unsafe(no_mangle)]
 pub unsafe extern "system" fn CharToOemBuffW(

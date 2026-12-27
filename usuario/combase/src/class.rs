@@ -23,7 +23,7 @@ const NONE: Guid = Guid {
 };
 
 /// Lee `{xxxxxxxx-xxxx-xxxx-xxxx-xxxxxxxxxxxx}`.
-fn parse(text: &[u16]) -> Option<Guid> {
+pub fn parse(text: &[u16]) -> Option<Guid> {
     const LENGTH: usize = 38;
     const DASHES: [usize; 4] = [9, 14, 19, 24];
     if text.len() != LENGTH || text[0] != b'{' as u16 || text[LENGTH - 1] != b'}' as u16 {
@@ -40,12 +40,7 @@ fn parse(text: &[u16]) -> Option<Guid> {
         let digit = char::from_u32(unit as u32)?.to_digit(16)?;
         value = value << 4 | digit as u128;
     }
-    Some(Guid {
-        first: (value >> 96) as u32,
-        second: (value >> 80) as u16,
-        third: (value >> 64) as u16,
-        rest: (value as u64).to_be_bytes(),
-    })
+    Some(value.into())
 }
 
 /// También admite en Windows el nombre de una clase; aquí no hay ninguna registrada.
@@ -63,6 +58,14 @@ pub unsafe extern "system" fn CLSIDFromString(text: *const u16, target: *mut Gui
     match guid {
         Some(_) => S_OK,
         None => CO_E_CLASSSTRING,
+    }
+}
+
+#[unsafe(no_mangle)]
+pub unsafe extern "system" fn IIDFromString(text: *const u16, target: *mut Guid) -> i32 {
+    match unsafe { CLSIDFromString(text, target) } {
+        CO_E_CLASSSTRING => E_INVALIDARG,
+        status => status,
     }
 }
 

@@ -29,7 +29,7 @@ pub unsafe extern "system" fn FileTimeToDosDateTime(
     // SAFETY: lo garantiza quien llama.
     unsafe {
         *date = (time.year - FIRST_YEAR) << 9 | time.month << 5 | time.day;
-        *hour = time.hour << 11 | time.minute << 5 | time.second / 2;
+        *hour = time.hour << 11 | time.minute << 5 | (time.second / 2);
     }
     TRUE
 }

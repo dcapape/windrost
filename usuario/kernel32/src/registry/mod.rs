@@ -7,7 +7,9 @@
 //! enteras; y no existen `HKEY_CURRENT_CONFIG` ni los datos de rendimiento.
 
 mod former;
+mod more;
 mod notify;
+mod old;
 mod store;
 mod tree;
 mod zone;

@@ -1,6 +1,7 @@
 //! Lo que en Windows hacen la barra de tareas, el explorador y el registro. mi-os no los
 //! tiene: casi todo contesta que no hay.
 
+use crate::lazy::lazy;
 use crate::text::*;
 use crate::{E_FAIL, E_INVALIDARG, E_OUTOFMEMORY, S_OK};
 use alloc::vec::Vec;
@@ -110,21 +111,65 @@ pub unsafe extern "system" fn SHGetPropertyStoreForWindow(
     E_FAIL
 }
 
-/// Un texto que puede estar dentro de una DLL (`@archivo,-número`). Esos no se buscan;
-/// los demás se devuelven como están.
-#[unsafe(no_mangle)]
-pub unsafe extern "system" fn SHLoadIndirectString(
+lazy! { c"user32.dll":
+    fn LoadStringW(module: u64, number: u32, target: *mut u16, size: i32) -> i32;
+}
+
+#[link(name = "kernel32")]
+unsafe extern "system" {
+    fn ExpandEnvironmentStringsW(source: *const u16, target: *mut u16, size: u32) -> u32;
+    fn FreeLibrary(module: u64) -> i32;
+    fn LoadLibraryExW(path: *const u16, file: u64, flags: u32) -> u64;
+}
+
+/// Un texto de una biblioteca. Devuelve lo que mide, o cero si no está.
+unsafe fn load_text(place: &[u16], target: *mut u16, size: u32) -> i32 {
+    const AS_DATA: u32 = 2;
+    let place = alloc::string::String::from_utf16_lossy(place);
+    // Detrás del número puede ir un comentario.
+    let place = place.split(';').next().unwrap_or_default();
+    let Some((file, number)) = place.rsplit_once(",-") else {
+        return 0;
+    };
+    let Ok(number) = number.trim().parse() else {
+        return 0;
+    };
+    let mut path = [0; 1024];
+    let file: Vec<u16> = file.encode_utf16().chain([0]).collect();
+    // SAFETY: los textos acaban en nulo, y el sitio lo garantiza quien llama.
+    unsafe {
+        ExpandEnvironmentStringsW(file.as_ptr(), path.as_mut_ptr(), path.len() as u32);
+        let module = LoadLibraryExW(path.as_ptr(), 0, AS_DATA);
+        if module == 0 {
+            return 0;
+        }
+        let length = LoadStringW(module, number, target, size as i32);
+        FreeLibrary(module);
+        length
+    }
+}
+
+comun::numbered! {
+    SHLoadIndirectString: SHLoadIndirectString = 487;
+}
+
+/// Un texto que puede estar dentro de una DLL, para cada idioma: `@archivo,-número`. Los
+/// demás se devuelven como están.
+unsafe extern "system" fn SHLoadIndirectString(
     source: *const u16,
     target: *mut u16,
     size: u32,
     _reserved: u64,
 ) -> i32 {
     let text = unsafe { units(source) };
-    if text.first() == Some(&(b'@' as u16)) {
-        return E_FAIL;
-    }
     if size == 0 {
         return E_INVALIDARG;
+    }
+    if let Some(place) = text.strip_prefix(&[b'@' as u16]) {
+        return match unsafe { load_text(place, target, size) } {
+            0 => E_FAIL,
+            _ => S_OK,
+        };
     }
     unsafe { put(target, &text[..text.len().min(size as usize - 1)]) };
     S_OK

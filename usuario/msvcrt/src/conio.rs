@@ -185,7 +185,12 @@ pub unsafe extern "C" fn _cputs(text: *const u8) -> i32 {
     };
     // SAFETY: el programa da una cadena acabada en nulo.
     let text = unsafe { core::ffi::CStr::from_ptr(text.cast()) };
-    for chunk in text.to_bytes().utf8_chunks() {
+    show(&console, text.to_bytes());
+    0
+}
+
+fn show(console: &Console, text: &[u8]) {
+    for chunk in text.utf8_chunks() {
         for c in chunk.valid().chars() {
             let (mut units, mut written) = ([0; 2], 0);
             let units = c.encode_utf16(&mut units);
@@ -194,5 +199,23 @@ pub unsafe extern "C" fn _cputs(text: *const u8) -> i32 {
             unsafe { WriteConsoleW(console.0, units.as_ptr(), count, &mut written, 0) };
         }
     }
-    0
+}
+
+/// `_cprintf` por dentro.
+#[unsafe(no_mangle)]
+pub unsafe extern "C" fn __conio_common_vcprintf(
+    options: u64,
+    pattern: *const u8,
+    _locale: u64,
+    list: *const u64,
+) -> i32 {
+    let Some(console) = Console::open(c"CONOUT$") else {
+        return EOF;
+    };
+    // SAFETY: lo garantiza quien llama.
+    let Some(text) = (unsafe { crate::format::text(pattern, list, options) }) else {
+        return EOF;
+    };
+    show(&console, &text);
+    text.len() as i32
 }

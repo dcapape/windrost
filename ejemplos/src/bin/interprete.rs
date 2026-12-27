@@ -427,6 +427,7 @@ const LINES: &[&str] = &[
     "call yo codigo 9",
     "start /b /wait yo codigo 9",
     "start \"\" /b /wait yo argumentos \"a b\"",
+    "start /b /wait \"\" yo argumentos \"a b\"",
     "title Otro",
     "setlocal& echo uno& endlocal",
     "pause <nul >nul",

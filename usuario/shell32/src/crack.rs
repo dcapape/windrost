@@ -1,6 +1,7 @@
-//! `InternetCrackUrlW`, de `wininet.dll`: separa las partes de una dirección.
+//! `InternetCrackUrl`, de `wininet.dll`: separa las partes de una dirección.
 
 use crate::text::{put, units};
+use alloc::string::String;
 use alloc::vec::Vec;
 use core::slice;
 
@@ -235,6 +236,175 @@ pub unsafe extern "system" fn InternetCrackUrlW(
             target.extra.set(parts.extra, decoded)
         }
     })();
+    if let Err(error) = result {
+        // SAFETY: solo cambia el error del hilo.
+        unsafe { SetLastError(error) };
+    }
+    result.is_ok() as i32
+}
+
+/// Una dirección de HTTP con sus partes, para pedirla.
+pub struct Place {
+    pub secure: bool,
+    pub host: String,
+    pub port: u16,
+    pub user: Option<(String, String)>,
+    /// Con lo que vaya detrás del `?`, y sin lo de detrás del `#`.
+    pub path: String,
+}
+
+impl Place {
+    pub fn parse(url: &[u16]) -> Result<Self, u32> {
+        const HTTP: i32 = 3;
+        const HTTPS: i32 = 4;
+        let parts = split(url)?;
+        if !matches!(parts.kind, HTTP | HTTPS) {
+            return Err(UNRECOGNIZED_SCHEME);
+        }
+        let text = |part: &[u16]| String::from_utf16_lossy(part);
+        let extra = parts.extra.unwrap_or_default();
+        let end = extra.iter().position(|&unit| unit == b'#' as u16);
+        let mut path = text(parts.path) + &text(&extra[..end.unwrap_or(extra.len())]);
+        if !path.starts_with('/') {
+            path.insert(0, '/');
+        }
+        Ok(Self {
+            secure: parts.kind == HTTPS,
+            host: text(parts.host.ok_or(INVALID_URL)?),
+            port: parts.port,
+            user: parts
+                .user
+                .map(|user| (text(user), text(parts.password.unwrap_or_default()))),
+            path: path.replace(' ', "%20"),
+        })
+    }
+}
+
+impl<T> Field<T> {
+    /// Con longitud cero, el texto llega hasta su nulo.
+    unsafe fn given(&self) -> Option<&[u16]> {
+        // SAFETY: lo garantiza quien llama.
+        unsafe {
+            match self.length {
+                _ if self.text.is_null() => None,
+                0 => Some(units(self.text)),
+                length => Some(slice::from_raw_parts(self.text, length as usize)),
+            }
+        }
+    }
+}
+
+impl Components {
+    /// La dirección entera. Nada si le falta el esquema.
+    pub unsafe fn join(&self) -> Option<Vec<u16>> {
+        // SAFETY: lo garantiza quien llama.
+        unsafe {
+            let known = SCHEMES.iter().find(|known| known.kind == self.scheme.other);
+            let mut url = match self.scheme.given() {
+                Some(text) => text.to_vec(),
+                None => crate::text::wide(known?.name),
+            };
+            url.push(b':' as u16);
+            if let Some(host) = self.host.given() {
+                url.extend([b'/' as u16; 2]);
+                if let Some(user) = self.user.given() {
+                    url.extend(user);
+                    if let Some(password) = self.password.given() {
+                        url.push(b':' as u16);
+                        url.extend(password);
+                    }
+                    url.push(b'@' as u16);
+                }
+                url.extend(host);
+                let port = self.host.other;
+                if port != 0 && known.is_none_or(|known| known.port != port) {
+                    url.extend(crate::text::wide(&alloc::format!(":{port}")));
+                }
+            }
+            url.extend(self.path.given().unwrap_or_default());
+            url.extend(self.extra.given().unwrap_or_default());
+            Some(url)
+        }
+    }
+}
+
+/// La misma estructura, con los textos de un byte.
+#[unsafe(no_mangle)]
+pub unsafe extern "system" fn InternetCrackUrlA(
+    url: *const u8,
+    length: u32,
+    flags: u32,
+    target: *mut Components,
+) -> i32 {
+    if url.is_null() || target.is_null() {
+        // SAFETY: solo cambia el error del hilo.
+        unsafe { SetLastError(INVALID_PARAMETER) };
+        return 0;
+    }
+    /// Lo que se pide de una parte, y dónde está en la dirección.
+    unsafe fn give<T>(
+        field: &mut Field<T>,
+        part: Option<&[u16]>,
+        start: *const u8,
+        url: &[u16],
+        decoded: bool,
+    ) -> Result<(), u32> {
+        let part = part.unwrap_or_default();
+        let text = String::from_utf16_lossy(part);
+        unsafe {
+            if field.text.is_null() {
+                if field.length != 0 {
+                    let before = match part.is_empty() {
+                        true => 0,
+                        false => part.as_ptr().offset_from(url.as_ptr()) as usize,
+                    };
+                    let before = String::from_utf16_lossy(&url[..before]).len();
+                    field.text = match part.is_empty() {
+                        true => core::ptr::null_mut(),
+                        false => start.add(before).cast_mut().cast(),
+                    };
+                    field.length = text.len() as u32;
+                }
+                return Ok(());
+            }
+            let text = match decoded.then(|| crate::urls::decode(part)).flatten() {
+                Some(plain) => String::from_utf16_lossy(&plain),
+                None => text,
+            };
+            if text.len() >= field.length as usize {
+                return Err(INSUFFICIENT_BUFFER);
+            }
+            let place: *mut u8 = field.text.cast();
+            place.copy_from_nonoverlapping(text.as_ptr(), text.len());
+            *place.add(text.len()) = 0;
+            field.length = text.len() as u32;
+        }
+        Ok(())
+    }
+    const DECODE: u32 = 0x1000_0000;
+    const ESCAPE: u32 = 0x8000_0000;
+    let decoded = flags & (DECODE | ESCAPE) != 0;
+    // SAFETY: lo garantiza quien llama.
+    let result = unsafe {
+        let bytes = match length {
+            0 => core::ffi::CStr::from_ptr(url.cast()).to_bytes(),
+            _ => {
+                let all = slice::from_raw_parts(url, length as usize);
+                all.split(|&byte| byte == 0).next().unwrap_or_default()
+            }
+        };
+        let text = crate::text::wide(&String::from_utf8_lossy(bytes));
+        let target = &mut *target;
+        split(&text).and_then(|parts| {
+            (target.scheme.other, target.host.other) = (parts.kind, parts.port);
+            give(&mut target.scheme, Some(parts.scheme), url, &text, false)?;
+            give(&mut target.host, parts.host, url, &text, false)?;
+            give(&mut target.user, parts.user, url, &text, decoded)?;
+            give(&mut target.password, parts.password, url, &text, decoded)?;
+            give(&mut target.path, Some(parts.path), url, &text, decoded)?;
+            give(&mut target.extra, parts.extra, url, &text, decoded)
+        })
+    };
     if let Err(error) = result {
         // SAFETY: solo cambia el error del hilo.
         unsafe { SetLastError(error) };

@@ -48,17 +48,25 @@ static UNHANDLED: AtomicU64 = AtomicU64::new(0);
 
 #[unsafe(no_mangle)]
 pub extern "system" fn RtlAddVectoredExceptionHandler(first: u32, filter: Filter) -> u64 {
+    add(&VECTORED, first, filter)
+}
+
+#[unsafe(no_mangle)]
+pub extern "system" fn RtlRemoveVectoredExceptionHandler(id: u64) -> u32 {
+    remove(&VECTORED, id)
+}
+
+fn add(list: &Lock<Vec<Vectored>>, first: u32, filter: Filter) -> u64 {
     static NEXT: AtomicU64 = AtomicU64::new(1);
     let id = NEXT.fetch_add(1, Ordering::Relaxed) * 16;
-    let mut handlers = VECTORED.lock();
+    let mut handlers = list.lock();
     let at = if first != 0 { 0 } else { handlers.len() };
     handlers.insert(at, Vectored { id, filter });
     id
 }
 
-#[unsafe(no_mangle)]
-pub extern "system" fn RtlRemoveVectoredExceptionHandler(id: u64) -> u32 {
-    let mut handlers = VECTORED.lock();
+fn remove(list: &Lock<Vec<Vectored>>, id: u64) -> u32 {
+    let mut handlers = list.lock();
     let before = handlers.len();
     handlers.retain(|handler| handler.id != id);
     (handlers.len() < before) as u32
@@ -70,8 +78,21 @@ pub extern "system" fn RtlSetUnhandledExceptionFilter(filter: u64) -> u64 {
     UNHANDLED.swap(filter, Ordering::Relaxed)
 }
 
-fn vectored(pointers: &ExceptionPointers) -> bool {
-    let filters: Vec<Filter> = VECTORED.lock().iter().map(|h| h.filter).collect();
+/// Los que se enteran cuando alguien decide que el programa siga.
+static CONTINUE: Lock<Vec<Vectored>> = Lock::new(Vec::new());
+
+#[unsafe(no_mangle)]
+pub extern "system" fn RtlAddVectoredContinueHandler(first: u32, filter: Filter) -> u64 {
+    add(&CONTINUE, first, filter)
+}
+
+#[unsafe(no_mangle)]
+pub extern "system" fn RtlRemoveVectoredContinueHandler(id: u64) -> u32 {
+    remove(&CONTINUE, id)
+}
+
+fn vectored(list: &Lock<Vec<Vectored>>, pointers: &ExceptionPointers) -> bool {
+    let filters: Vec<Filter> = list.lock().iter().map(|h| h.filter).collect();
     filters
         .into_iter()
         .any(|filter| unsafe { filter(pointers) } == FILTER_CONTINUE_EXECUTION)
@@ -142,9 +163,16 @@ unsafe fn step(context: &mut Context, handler_type: u8) -> Option<Step> {
 /// significa que hay que continuar donde diga `context`.
 unsafe fn dispatch(record: *mut ExceptionRecord, context: *mut Context) -> bool {
     let pointers = ExceptionPointers { record, context };
-    if vectored(&pointers) {
-        return true;
+    let goes_on = vectored(&VECTORED, &pointers) || unsafe { search(&pointers) };
+    if goes_on {
+        vectored(&CONTINUE, &pointers);
     }
+    goes_on
+}
+
+/// Lo mismo, solo en las funciones de la pila y en el filtro final.
+unsafe fn search(pointers: &ExceptionPointers) -> bool {
+    let ExceptionPointers { record, context } = *pointers;
     let mut walk = unsafe { *context };
     while walk.rip != 0 && stack_contains(walk.registers[Context::RSP]) {
         let Some(mut found) = (unsafe { step(&mut walk, EXCEPTION_HANDLER) }) else {
@@ -170,11 +198,18 @@ unsafe fn dispatch(record: *mut ExceptionRecord, context: *mut Context) -> bool 
     }
     // SAFETY: lo registró el programa con esta forma.
     let filter: Filter = unsafe { core::mem::transmute(filter) };
-    match unsafe { filter(&pointers) } {
+    match unsafe { filter(pointers) } {
         FILTER_CONTINUE_EXECUTION => true,
         FILTER_EXECUTE_HANDLER => unsafe { crate::thread::RtlExitUserProcess((*record).code) },
         _ => false,
     }
+}
+
+/// Pasa `context` a quien llamó a su función. `false` si ya no queda nadie.
+pub unsafe fn unwind_one(context: &mut Context) -> bool {
+    const NO_HANDLER: u8 = 0;
+    let is_inside = context.rip != 0 && stack_contains(context.registers[Context::RSP]);
+    is_inside && unsafe { step(context, NO_HANDLER) }.is_some() && context.rip != 0
 }
 
 unsafe extern "system" fn dispatch_and_continue(

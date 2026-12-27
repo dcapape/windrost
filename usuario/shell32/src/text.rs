@@ -25,6 +25,12 @@ unsafe extern "system" {
 #[link(name = "combase")]
 unsafe extern "system" {
     fn CoTaskMemAlloc(size: usize) -> *mut u8;
+    fn CoTaskMemFree(block: *mut u8);
+}
+
+/// Suelta lo que ha dado una función del explorador.
+pub unsafe fn free(block: *mut u8) {
+    unsafe { CoTaskMemFree(block) };
 }
 
 /// El texto sin su nulo. Un puntero nulo vale como uno vacío.

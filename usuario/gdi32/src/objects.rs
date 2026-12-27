@@ -2,6 +2,7 @@
 
 use crate::bitmap::Bitmap;
 use crate::context::Context;
+use crate::metafile::Metafile;
 use crate::region::Region;
 use crate::text::{Font, LogFont};
 use crate::{Bool, FALSE, INVALID_HANDLE, INVALID_PARAMETER, TRUE, fail, swap};
@@ -17,14 +18,16 @@ pub enum Object {
     Pen(Pen),
     Font(Font),
     Region(Region),
+    Palette(Vec<u32>),
+    Metafile(Metafile),
 }
 
 #[derive(Clone)]
 pub struct Brush {
     pub kind: BrushKind,
-    style: u32,
-    color: u32,
-    hatch: u64,
+    pub style: u32,
+    pub color: u32,
+    pub hatch: u64,
 }
 
 #[derive(Clone)]
@@ -45,19 +48,61 @@ pub enum BrushKind {
     },
 }
 
-#[derive(Clone, Copy)]
+#[derive(Clone, Copy, Default)]
 pub struct Pen {
     pub style: u32,
     pub width: i32,
     /// Como píxel. No vale si es la del contexto.
     pub color: u32,
     pub of_context: bool,
+    /// De `ExtCreatePen`, y si su ancho es de verdad (`PS_GEOMETRIC`).
+    pub extended: bool,
+    pub geometric: bool,
+    pub cap: u8,
+    pub join: u8,
+    /// Los tramos de `PS_USERSTYLE`.
+    dashes: [u32; 16],
+    count: u8,
+    /// Cómo es el pincel con el que se pidió.
+    brush: (u32, u64),
 }
 
 impl Pen {
     pub const NULL: u32 = 5;
     /// El borde de las figuras va por dentro.
     pub const INSIDE: u32 = 6;
+    const USER: u32 = 7;
+    const ALTERNATE: u32 = 8;
+
+    /// Los tramos y los huecos que ha dado el programa.
+    pub fn own_dashes(&self) -> &[u32] {
+        &self.dashes[..self.count as usize]
+    }
+
+    /// Los de una línea de un píxel.
+    pub fn thin_dashes(&self) -> &[u32] {
+        match self.style {
+            1 => &[18, 6],
+            2 => &[3, 3],
+            3 => &[9, 6, 3, 6],
+            4 => &[9, 3, 3, 3, 3, 3],
+            Self::USER => self.own_dashes(),
+            Self::ALTERNATE => &[1, 1],
+            _ => &[],
+        }
+    }
+
+    /// El estilo como lo dio el programa.
+    pub fn whole_style(&self) -> u32 {
+        self.style
+            | (self.cap as u32) << 8
+            | (self.join as u32) << 12
+            | (self.geometric as u32) << 16
+    }
+
+    pub fn brush(&self) -> (u32, u64) {
+        self.brush
+    }
 }
 
 pub struct Table {
@@ -90,9 +135,9 @@ fn stock_object(index: usize) -> Option<Object> {
     let pen = |style, color, of_context| {
         Some(Object::Pen(Pen {
             style,
-            width: 0,
             color,
             of_context,
+            ..Pen::default()
         }))
     };
     match index {
@@ -112,6 +157,7 @@ fn stock_object(index: usize) -> Option<Object> {
         8 => pen(Pen::NULL, 0, false),
         10 | 11 | 16 => Some(Object::Font(Font::new(LogFont::stock(-13, "Courier New")))),
         12..=14 | 17 => Some(Object::Font(Font::new(LogFont::stock(-12, "Segoe UI")))),
+        15 => Some(Object::Palette(crate::colors::STOCK.to_vec())),
         stock::DC_BRUSH => Some(Object::Brush(Arc::new(Brush {
             kind: BrushKind::Context,
             ..Brush::solid(0xFF_FFFF)
@@ -139,6 +185,11 @@ const fn handle_of(index: usize, generation: u16) -> u64 {
 
 pub const fn stock_handle(index: usize) -> u64 {
     handle_of(index, 1)
+}
+
+/// El número de uno de los que existen siempre.
+pub fn stock_index(handle: u64) -> Option<usize> {
+    (0..stock::BITMAP).find(|&index| stock_handle(index) == handle)
 }
 
 pub const DEFAULT_BITMAP: u64 = stock_handle(stock::BITMAP);
@@ -237,7 +288,7 @@ impl Table {
 #[unsafe(no_mangle)]
 pub extern "system" fn GetStockObject(index: i32) -> u64 {
     let index = index as usize;
-    if index >= stock::BITMAP || matches!(index, 9 | 15) {
+    if index >= stock::BITMAP || index == 9 {
         return 0;
     }
     drop(table());
@@ -261,10 +312,75 @@ pub extern "system" fn DeleteObject(handle: u64) -> Bool {
             crate::context::DeleteDC(handle)
         }
         Some(Object::Bitmap(_)) if in_use => FALSE,
+        // Los metarchivos tienen su propia función.
+        Some(Object::Metafile(_)) => FALSE,
         Some(_) => {
+            for context in table.contexts() {
+                if let Some(recorder) = &mut context.recorder {
+                    recorder.forget(handle);
+                }
+            }
             table.remove(handle);
             TRUE
         }
+    }
+}
+
+#[unsafe(no_mangle)]
+pub unsafe extern "system" fn EnumObjects(
+    context: u64,
+    kind: i32,
+    told: Option<unsafe extern "system" fn(*mut u8, u64) -> i32>,
+    data: u64,
+) -> i32 {
+    /// Los colores de siempre, de los que hay lápices y pinceles.
+    const COLORS: [u32; 16] = [
+        0x00_0000, 0x00_0080, 0x00_8000, 0x00_8080, 0x80_0000, 0x80_0080, 0x80_8000, 0xC0_C0C0,
+        0x80_8080, 0x00_00FF, 0x00_FF00, 0x00_FFFF, 0xFF_0000, 0xFF_00FF, 0xFF_FF00, 0xFF_FFFF,
+    ];
+    let Some(told) = told.filter(|_| table().context(context).is_some()) else {
+        return -1;
+    };
+    let mut result = 1;
+    let kinds: &[u32] = match kind {
+        1 => &[0, 1, 2, 3, 4], // OBJ_PEN: los estilos
+        2 => &[0],             // OBJ_BRUSH: lisos
+        _ => return -1,
+    };
+    for color in COLORS {
+        for &style in kinds {
+            // SAFETY: las estructuras viven hasta que vuelve la función del programa.
+            result = unsafe {
+                let mut pen = [style, 0, 0, color];
+                let hatch = 0;
+                let mut brush = LogBrush {
+                    style,
+                    color,
+                    hatch,
+                };
+                match kind {
+                    1 => told(pen.as_mut_ptr().cast(), data),
+                    _ => told((&raw mut brush).cast(), data),
+                }
+            };
+            if result == 0 {
+                return 0;
+            }
+        }
+    }
+    result
+}
+
+/// Quita un metarchivo, que ya no vale.
+pub fn take_metafile(handle: u64, enhanced: bool) -> Option<Metafile> {
+    let mut table = table();
+    match table.get(handle)? {
+        Object::Metafile(metafile) if metafile.enhanced == enhanced => {}
+        _ => return None,
+    }
+    match table.remove(handle)? {
+        Object::Metafile(metafile) => Some(metafile),
+        _ => None,
     }
 }
 
@@ -277,6 +393,7 @@ pub fn remove_context(handle: u64) -> bool {
 #[unsafe(no_mangle)]
 pub extern "system" fn SelectObject(context: u64, handle: u64) -> u64 {
     const REGION_ERROR: u64 = 0xFFFF_FFFF;
+    crate::record::select(context, handle);
     let mut table = table();
     let kind = match table.get(handle) {
         None => {
@@ -339,8 +456,9 @@ pub extern "system" fn GetCurrentObject(context: u64, kind: u32) -> u64 {
         return 0;
     };
     match kind {
-        1 => context.state.pen,
+        1 | 11 => context.state.pen,
         2 => context.state.brush,
+        5 => context.state.palette,
         6 => context.state.font,
         7 => context.bitmap,
         _ => 0,
@@ -350,15 +468,28 @@ pub extern "system" fn GetCurrentObject(context: u64, kind: u32) -> u64 {
 #[unsafe(no_mangle)]
 pub extern "system" fn GetObjectType(handle: u64) -> u32 {
     match table().get(handle) {
+        Some(Object::Pen(pen)) if pen.extended => 11,
         Some(Object::Pen(_)) => 1,
         Some(Object::Brush(_)) => 2,
         Some(Object::Context(context)) if context.is_memory() => 10,
+        Some(Object::Context(context)) if context.recorder.is_some() => {
+            context.recorder.as_ref().map_or(0, |r| r.object_type())
+        }
         Some(Object::Context(_)) => 3,
         Some(Object::Font(_)) => 6,
         Some(Object::Bitmap(_)) => 7,
         Some(Object::Region(_)) => 8,
+        Some(Object::Palette(_)) => 5,
+        Some(Object::Metafile(metafile)) => metafile.object_type(),
         None => 0,
     }
+}
+
+#[repr(C)]
+struct LogBrush {
+    style: u32,
+    color: u32,
+    hatch: u64,
 }
 
 /// Copia lo que quepa de una estructura y devuelve cuántos bytes.
@@ -374,12 +505,6 @@ unsafe fn give<T>(value: &T, target: *mut u8, size: i32) -> i32 {
 
 #[unsafe(no_mangle)]
 pub unsafe extern "system" fn GetObjectW(handle: u64, size: i32, target: *mut u8) -> i32 {
-    #[repr(C)]
-    struct LogBrush {
-        style: u32,
-        color: u32,
-        hatch: u64,
-    }
     #[repr(C)]
     struct LogPen {
         style: u32,
@@ -398,6 +523,34 @@ pub unsafe extern "system" fn GetObjectW(handle: u64, size: i32, target: *mut u8
                     hatch: brush.hatch,
                 };
                 give(&log, target, size)
+            }
+            Some(Object::Palette(entries)) => give(&(entries.len() as u16), target, size),
+            Some(Object::Pen(pen)) if pen.extended => {
+                let log = ExtLogPen {
+                    style: pen.whole_style(),
+                    width: pen.width as u32,
+                    brush_style: pen.brush.0,
+                    color: swap(pen.color),
+                    hatch: pen.brush.1,
+                    count: pen.count as u32,
+                };
+                // Los tramos van justo detrás; siempre hay sitio al menos para uno.
+                const FIXED: usize = core::mem::offset_of!(ExtLogPen, count) + 4;
+                let whole = FIXED + 4 * pen.count.max(1) as usize;
+                if target.is_null() {
+                    return whole as i32;
+                }
+                if (size.max(0) as usize) < whole {
+                    return 0;
+                }
+                (&raw const log)
+                    .cast::<u8>()
+                    .copy_to_nonoverlapping(target, FIXED);
+                pen.dashes
+                    .as_ptr()
+                    .cast::<u8>()
+                    .copy_to_nonoverlapping(target.add(FIXED), whole - FIXED);
+                whole as i32
             }
             Some(Object::Pen(pen)) => {
                 let log = LogPen {
@@ -500,7 +653,7 @@ pub extern "system" fn CreatePen(style: i32, width: i32, color: u32) -> u64 {
         style: style as u32 & 0xF,
         width: width.max(0),
         color: swap(color),
-        of_context: false,
+        ..Pen::default()
     }))
 }
 
@@ -510,16 +663,64 @@ pub unsafe extern "system" fn CreatePenIndirect(pen: *const [i32; 4]) -> u64 {
     CreatePen(style, width, color as u32)
 }
 
+/// `EXTLOGPEN`, sin sus tramos.
+#[repr(C)]
+struct ExtLogPen {
+    style: u32,
+    width: u32,
+    brush_style: u32,
+    color: u32,
+    hatch: u64,
+    count: u32,
+}
+
 #[unsafe(no_mangle)]
 pub unsafe extern "system" fn ExtCreatePen(
     style: u32,
     width: u32,
-    brush: *const [u32; 2],
-    _: u32,
-    _: *const u32,
+    brush: *const [u32; 4],
+    count: u32,
+    lengths: *const u32,
 ) -> u64 {
-    let [_, color] = unsafe { brush.read_unaligned() };
-    CreatePen((style & 0xF) as i32, width as i32, color)
+    let geometric = style & 0x1_0000 != 0;
+    let kind = style & 0xF;
+    let own = kind == Pen::USER;
+    // SAFETY: es un `LOGBRUSH`, que no tiene por qué estar alineado.
+    let [brush_style, color, low, high] = unsafe { brush.read_unaligned() };
+    let hatch = low as u64 | (high as u64) << 32;
+    let dash_count = if own { count as usize } else { 0 };
+    // Los que no son de verdad son de un píxel, y solo ellos pueden ir a puntos sueltos.
+    let is_wrong = (own && (lengths.is_null() || !(1..=16).contains(&count)))
+        || (!own && count != 0)
+        || (!geometric && width != 1)
+        || (geometric && kind == Pen::ALTERNATE)
+        || (!geometric && kind == Pen::INSIDE);
+    if is_wrong {
+        return fail(INVALID_PARAMETER) as u64;
+    }
+    let mut dashes = [0; 16];
+    for (index, dash) in dashes.iter_mut().enumerate().take(dash_count) {
+        // SAFETY: quien llama garantiza que hay `count`.
+        *dash = unsafe { lengths.add(index).read_unaligned() };
+    }
+    const HOLLOW: u32 = 1;
+    table().add(Object::Pen(Pen {
+        style: if brush_style == HOLLOW {
+            Pen::NULL
+        } else {
+            kind
+        },
+        width: width.min(i32::MAX as u32) as i32,
+        color: swap(color),
+        of_context: false,
+        extended: true,
+        geometric,
+        cap: (style >> 8 & 0xF) as u8,
+        join: (style >> 12 & 0xF) as u8,
+        dashes,
+        count: dash_count as u8,
+        brush: (brush_style, hatch),
+    }))
 }
 
 #[unsafe(no_mangle)]

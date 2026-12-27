@@ -22,18 +22,26 @@ rustyard | 0.54.0 | https://github.com/rustyardorg/rustyard | MIT | tienda de pr
 # nombre | versión | origen | licencia | para qué
 selawik | 1.01 | https://github.com/microsoft/Selawik | OFL-1.1 | letra de las ventanas, con las medidas de Segoe UI
 cousine | e7c22d9f3e21 | https://github.com/google/fonts/tree/main/ofl/cousine | OFL-1.1 | letra de la consola y la de ancho fijo, con las medidas de Courier New
+notosanssymbols2 | 8b0a1d0f5983 | https://github.com/google/fonts/tree/main/ofl/notosanssymbols2 | OFL-1.1 | signos que no tienen las otras letras, como ★ y ✓
+notosanssymbols | 8b0a1d0f5983 | https://github.com/google/fonts/tree/main/ofl/notosanssymbols | OFL-1.1 | más signos, como ⚙ y ↗
 iconos | b9d852d0c2b4 | https://github.com/microsoft/fluentui-system-icons | MIT | la letra de iconos, con los códigos de «Segoe Fluent Icons»; de ella solo viene lo que hay en `usuario/gestor/iconos.txt`
 
 [Bibliotecas]
 # nombre | para qué
+aes | cifrado AES de `BCryptEncrypt` y `BCryptDecrypt`, en `crypt32.dll`
 ash | llamar a Vulkan desde `vulkan.exe`, el programa de prueba
 compcol | descomprimir los 7z en el gestor
 fontdue | dibujar las letras de las fuentes
 getrandom | punto de entrada de los números aleatorios, que da la CPU
-libm | senos, raíces y redondeos en `gdiplus.dll`
+ghash | comprobar en AES-GCM que los datos no han cambiado, en `crypt32.dll`
+hmac | firmar resúmenes con una clave y sacar claves de otras, en `crypt32.dll`
+libm | senos, raíces y redondeos en `gdi32.dll` y `gdiplus.dll`
 md-5 | resúmenes MD5 de `CryptCreateHash`, en `kernel32.dll`
 miniz_oxide | descomprimir los ZIP, los iconos en PNG de `user32.dll` y las imágenes de `gdiplus.dll`
+p256 | firmas y claves de la curva P-256, en `crypt32.dll`
+p384 | firmas y claves de la curva P-384, en `crypt32.dll`
 puressh | el programa `scp.exe`, para copiar archivos por SSH
+rsa | firmas y cifrado RSA de las funciones `BCrypt`, en `crypt32.dll`
 rustls | protocolo TLS 1.3 en el gestor, y sus tipos en `crypt32.dll`
 rustls-rustcrypto | une `rustls` con los algoritmos de RustCrypto
 rustls-webpki | comprobar los certificados en `crypt32.dll`; es la que usa `rustls`

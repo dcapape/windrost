@@ -96,3 +96,37 @@ pub unsafe extern "system" fn SHBrowseForFolderW(asked: *mut Asked) -> *mut u8 {
         list
     }
 }
+
+/// Lo mismo con los textos en letras de un byte. La estructura mide igual.
+#[unsafe(no_mangle)]
+pub unsafe extern "system" fn SHBrowseForFolderA(asked: *mut Asked) -> *mut u8 {
+    if asked.is_null() {
+        return null_mut();
+    }
+    // SAFETY: lo garantiza quien llama.
+    unsafe {
+        let mut name = [0u16; MAX_PATH];
+        let title = (*asked).title.cast::<u8>();
+        let title = match title.is_null() {
+            true => alloc::vec![0],
+            false => {
+                let text = core::ffi::CStr::from_ptr(title.cast()).to_string_lossy();
+                text.encode_utf16().chain([0]).collect()
+            }
+        };
+        let mut wide = Asked {
+            name: name.as_mut_ptr(),
+            title: title.as_ptr(),
+            ..core::ptr::read(asked)
+        };
+        let list = SHBrowseForFolderW(&mut wide);
+        let target = (*asked).name.cast::<u8>();
+        if !list.is_null() && !target.is_null() {
+            let mut text = alloc::string::String::from_utf16_lossy(units(name.as_ptr()));
+            text.truncate(text.floor_char_boundary(MAX_PATH - 1));
+            target.copy_from_nonoverlapping(text.as_ptr(), text.len());
+            *target.add(text.len()) = 0;
+        }
+        list
+    }
+}

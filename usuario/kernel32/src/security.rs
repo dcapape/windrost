@@ -4,10 +4,12 @@
 
 use crate::file::GetFileAttributesW;
 use crate::memory::{LocalAlloc, LocalFree};
+use crate::process::{CreateProcessW, ProcessInformation, StartupInfo};
 use crate::sync::CreateEventW;
-use crate::text::{copy_text, wide};
+use crate::text::{copy_text, pointer, to_wide, wide};
 use crate::{Bool, FALSE, SetLastError, TRUE, error, fail};
 use alloc::vec::Vec;
+use comun::nt::Status;
 use core::{ptr, slice};
 
 // --- Identificadores (`SID`) ---
@@ -579,18 +581,6 @@ pub unsafe extern "system" fn SetNamedSecurityInfoW(
     crate::GetLastError()
 }
 
-/// Una lista de permisos nueva a partir de otra. Ninguna se podría guardar después.
-#[unsafe(no_mangle)]
-pub unsafe extern "system" fn SetEntriesInAclW(
-    _count: u32,
-    _entries: u64,
-    _old: u64,
-    target: *mut u64,
-) -> u32 {
-    unsafe { *target = 0 };
-    error::NOT_SUPPORTED
-}
-
 #[unsafe(no_mangle)]
 pub unsafe extern "system" fn GetSecurityDescriptorControl(
     descriptor: *const u8,
@@ -620,6 +610,10 @@ pub unsafe extern "system" fn InitializeSecurityDescriptor(
 ) -> Bool {
     /// Sin nuestro añadido.
     const SIZE: usize = 40;
+    const UNKNOWN_REVISION: u32 = 1305;
+    if revision != 1 {
+        return fail(UNKNOWN_REVISION);
+    }
     unsafe {
         descriptor.write_bytes(0, SIZE);
         *descriptor = revision as u8;
@@ -627,38 +621,11 @@ pub unsafe extern "system" fn InitializeSecurityDescriptor(
     TRUE
 }
 
-#[unsafe(no_mangle)]
-pub unsafe extern "system" fn SetSecurityDescriptorDacl(
-    descriptor: *mut u8,
-    present: Bool,
-    list: u64,
-    _by_default: Bool,
-) -> Bool {
-    let descriptor: *mut Descriptor = descriptor.cast();
-    unsafe {
-        (&raw mut (*descriptor).list).write(if present != 0 { list } else { 0 });
-        let control = &raw mut (*descriptor).control;
-        let others = control.read() & !LIST_PRESENT;
-        control.write(others | if present != 0 { LIST_PRESENT } else { 0 });
-    }
-    TRUE
-}
-
-/// Como `GetNamedSecurityInfoW`, en un solo bloque que da el programa: en vez de
-/// punteros lleva posiciones.
-#[unsafe(no_mangle)]
-pub unsafe extern "system" fn GetFileSecurityW(
-    name: *const u16,
-    wanted: u32,
-    target: *mut u8,
-    size: u32,
-    needed: *mut u32,
-) -> Bool {
+/// Como `GetSecurityInfo`, en un solo bloque que da el programa: en vez de punteros lleva
+/// posiciones.
+pub unsafe fn describe(wanted: u32, target: *mut u8, size: u32, needed: *mut u32) -> Bool {
     const SELF_RELATIVE: u16 = 0x8000;
     const START: u32 = 20;
-    if unsafe { GetFileAttributesW(name) } == u32::MAX {
-        return FALSE;
-    }
     let asked = |flag| if wanted & flag != 0 { START } else { 0 };
     let mut data = alloc::vec![1, 0];
     data.extend((SELF_RELATIVE | LIST_PRESENT).to_le_bytes());
@@ -673,6 +640,210 @@ pub unsafe extern "system" fn GetFileSecurityW(
 }
 
 #[unsafe(no_mangle)]
+pub unsafe extern "system" fn GetFileSecurityW(
+    name: *const u16,
+    wanted: u32,
+    target: *mut u8,
+    size: u32,
+    needed: *mut u32,
+) -> Bool {
+    unsafe {
+        if GetFileAttributesW(name) == u32::MAX {
+            return FALSE;
+        }
+        describe(wanted, target, size, needed)
+    }
+}
+
+#[unsafe(no_mangle)]
+pub unsafe extern "system" fn GetFileSecurityA(
+    name: *const u8,
+    wanted: u32,
+    target: *mut u8,
+    size: u32,
+    needed: *mut u32,
+) -> Bool {
+    unsafe {
+        let name = to_wide(name);
+        GetFileSecurityW(pointer(&name), wanted, target, size, needed)
+    }
+}
+
+#[unsafe(no_mangle)]
+pub unsafe extern "system" fn GetKernelObjectSecurity(
+    _object: u64,
+    wanted: u32,
+    target: *mut u8,
+    size: u32,
+    needed: *mut u32,
+) -> Bool {
+    unsafe { describe(wanted, target, size, needed) }
+}
+
+// Tampoco se pueden guardar los de lo demás.
+
+#[unsafe(no_mangle)]
+pub unsafe extern "system" fn SetFileSecurityA(
+    name: *const u8,
+    what: u32,
+    descriptor: u64,
+) -> Bool {
+    unsafe {
+        let name = to_wide(name);
+        SetFileSecurityW(pointer(&name), what, descriptor)
+    }
+}
+
+#[unsafe(no_mangle)]
+pub extern "system" fn SetKernelObjectSecurity(_object: u64, _what: u32, _descriptor: u64) -> Bool {
+    fail(error::NOT_SUPPORTED)
+}
+
+#[unsafe(no_mangle)]
+pub extern "system" fn SetSecurityInfo(
+    _object: u64,
+    _kind: u32,
+    _what: u32,
+    _owner: u64,
+    _group: u64,
+    _list: u64,
+    _audit: u64,
+) -> u32 {
+    error::NOT_SUPPORTED
+}
+
+/// Juntaría unos permisos en un descriptor, que tampoco se podría guardar.
+#[unsafe(no_mangle)]
+pub unsafe extern "system" fn BuildSecurityDescriptorW(
+    _owner: u64,
+    _group: u64,
+    _count: u32,
+    _entries: u64,
+    _audit_count: u32,
+    _audit_entries: u64,
+    _old: u64,
+    size: *mut u32,
+    target: *mut u64,
+) -> u32 {
+    unsafe { (*size, *target) = (0, 0) };
+    error::NOT_SUPPORTED
+}
+
+/// `EXPLICIT_ACCESS_W`: qué permisos, si se dan o se quitan, a qué se extienden y a quién,
+/// que es un `TRUSTEE`.
+#[repr(C)]
+pub struct Access {
+    pub rights: u32,
+    pub mode: u32,
+    pub inheritance: u32,
+    pub trustee: [u64; 4],
+}
+
+/// Con el nombre de quien los recibe.
+#[unsafe(no_mangle)]
+pub unsafe extern "system" fn BuildExplicitAccessWithNameW(
+    target: *mut Access,
+    name: u64,
+    rights: u32,
+    mode: u32,
+    inheritance: u32,
+) {
+    /// Va en la mitad alta: la baja es la operación.
+    const IS_NAME: u64 = 1 << 32;
+    unsafe {
+        *target = Access {
+            rights,
+            mode,
+            inheritance,
+            trustee: [0, IS_NAME, 0, name],
+        };
+    }
+}
+
+/// Copia el resultado en letras de un byte, con el tamaño en `size`.
+unsafe fn give_narrow(text: &[u16], target: *mut u8, size: *mut u32) -> bool {
+    let text = alloc::string::String::from_utf16_lossy(text);
+    unsafe {
+        let room = if target.is_null() { 0 } else { *size };
+        *size = copy_text(text.as_bytes(), target, room);
+        *size < room
+    }
+}
+
+/// Los nombres de aquí son todos más cortos.
+const LONGEST: usize = 64;
+
+#[unsafe(no_mangle)]
+pub unsafe extern "system" fn LookupAccountSidA(
+    _system: *const u8,
+    sid: *const u8,
+    name: *mut u8,
+    name_size: *mut u32,
+    domain: *mut u8,
+    domain_size: *mut u32,
+    kind: *mut u32,
+) -> Bool {
+    let (mut found, mut group) = ([0; LONGEST], [0; LONGEST]);
+    let (mut length, mut group_length) = (LONGEST as u32, LONGEST as u32);
+    unsafe {
+        let (found_at, group_at) = (found.as_mut_ptr(), group.as_mut_ptr());
+        let none = ptr::null();
+        if LookupAccountSidW(
+            none,
+            sid,
+            found_at,
+            &mut length,
+            group_at,
+            &mut group_length,
+            kind,
+        ) == FALSE
+        {
+            return FALSE;
+        }
+        let fits = give_narrow(&found[..length as usize], name, name_size);
+        if !give_narrow(&group[..group_length as usize], domain, domain_size) || !fits {
+            return fail(error::INSUFFICIENT_BUFFER);
+        }
+    }
+    TRUE
+}
+
+#[unsafe(no_mangle)]
+pub unsafe extern "system" fn LookupAccountNameA(
+    _system: *const u8,
+    name: *const u8,
+    sid: *mut u8,
+    size: *mut u32,
+    domain: *mut u8,
+    domain_size: *mut u32,
+    kind: *mut u32,
+) -> Bool {
+    let (mut group, mut length) = ([0; LONGEST], LONGEST as u32);
+    unsafe {
+        let (mut found, mut found_size) = ([0; LONGEST], LONGEST as u32);
+        let name = to_wide(name);
+        let (id, group_at) = (found.as_mut_ptr(), group.as_mut_ptr());
+        if LookupAccountNameW(
+            ptr::null(),
+            pointer(&name),
+            id,
+            &mut found_size,
+            group_at,
+            &mut length,
+            kind,
+        ) == FALSE
+        {
+            return FALSE;
+        }
+        let fits = give_narrow(&group[..length as usize], domain, domain_size);
+        if give(&found[..found_size as usize], sid, size) == FALSE || !fits {
+            return fail(error::INSUFFICIENT_BUFFER);
+        }
+    }
+    TRUE
+}
+
+#[unsafe(no_mangle)]
 pub unsafe extern "system" fn DuplicateTokenEx(
     _token: u64,
     _access: u32,
@@ -682,4 +853,137 @@ pub unsafe extern "system" fn DuplicateTokenEx(
     copy: *mut u64,
 ) -> Bool {
     unsafe { new_token(copy) }
+}
+
+/// Da igual con qué credenciales siga un hilo: todas son del mismo usuario.
+#[unsafe(no_mangle)]
+pub extern "system" fn SetThreadToken(_thread: *const u64, _token: u64) -> Bool {
+    TRUE
+}
+
+#[unsafe(no_mangle)]
+pub extern "system" fn ImpersonateLoggedOnUser(token: u64) -> Bool {
+    match token {
+        0 => fail(error::INVALID_HANDLE),
+        _ => TRUE,
+    }
+}
+
+/// Unas credenciales con las que se pueda hacer menos. Aquí no se le niega nada a nadie, así
+/// que decir que sí sería dar por encerrado a quien no lo está.
+#[unsafe(no_mangle)]
+pub unsafe extern "system" fn CreateRestrictedToken(
+    _token: u64,
+    _flags: u32,
+    _disable_count: u32,
+    _disable: u64,
+    _delete_count: u32,
+    _delete: u64,
+    _restrict_count: u32,
+    _restrict: u64,
+    target: *mut u64,
+) -> Bool {
+    if !target.is_null() {
+        unsafe { *target = 0 };
+    }
+    fail(error::NOT_SUPPORTED)
+}
+
+/// Ningún usuario tiene contraseña con la que entrar.
+#[unsafe(no_mangle)]
+pub unsafe extern "system" fn LogonUserW(
+    _name: *const u16,
+    _domain: *const u16,
+    _password: *const u16,
+    _kind: u32,
+    _provider: u32,
+    target: *mut u64,
+) -> Bool {
+    const LOGON_FAILURE: u32 = 1326;
+    if !target.is_null() {
+        unsafe { *target = 0 };
+    }
+    fail(LOGON_FAILURE)
+}
+
+/// Con las credenciales de otro, que siempre es el mismo usuario.
+#[unsafe(no_mangle)]
+pub unsafe extern "system" fn CreateProcessAsUserW(
+    _token: u64,
+    program: *const u16,
+    line: *const u16,
+    process_security: u64,
+    thread_security: u64,
+    inherit: Bool,
+    flags: u32,
+    variables: *const u16,
+    directory: *const u16,
+    startup: *const StartupInfo,
+    result: *mut ProcessInformation,
+) -> Bool {
+    unsafe {
+        CreateProcessW(
+            program,
+            line,
+            process_security,
+            thread_security,
+            inherit,
+            flags,
+            variables,
+            directory,
+            startup,
+            result,
+        )
+    }
+}
+
+#[unsafe(no_mangle)]
+pub unsafe extern "system" fn CreateProcessWithTokenW(
+    token: u64,
+    _logon: u32,
+    program: *const u16,
+    line: *const u16,
+    flags: u32,
+    variables: *const u16,
+    directory: *const u16,
+    startup: *const StartupInfo,
+    result: *mut ProcessInformation,
+) -> Bool {
+    unsafe {
+        CreateProcessAsUserW(
+            token, program, line, 0, 0, FALSE, flags, variables, directory, startup, result,
+        )
+    }
+}
+
+// --- La autoridad de seguridad (`Lsa*`), que no existe ---
+
+#[unsafe(no_mangle)]
+pub unsafe extern "system" fn LsaOpenPolicy(
+    _system: u64,
+    _attributes: u64,
+    _access: u32,
+    target: *mut u64,
+) -> Status {
+    if !target.is_null() {
+        unsafe { *target = 0 };
+    }
+    Status::NOT_SUPPORTED
+}
+
+#[unsafe(no_mangle)]
+pub extern "system" fn LsaClose(_policy: u64) -> Status {
+    Status::INVALID_HANDLE
+}
+
+/// No ha dado ninguna memoria que soltar.
+#[unsafe(no_mangle)]
+pub extern "system" fn LsaFreeMemory(_block: u64) -> Status {
+    Status::SUCCESS
+}
+
+#[unsafe(no_mangle)]
+pub extern "system" fn LsaNtStatusToWinError(status: Status) -> u32 {
+    // SAFETY: no tiene requisitos.
+    unsafe { crate::native::RtlNtStatusToDosError(status) }
 }

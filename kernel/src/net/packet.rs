@@ -71,6 +71,8 @@ pub struct Packet<'a> {
     pub from: Ipv4Addr,
     pub to: Ipv4Addr,
     pub protocol: u8,
+    /// Por cuántos equipos más podía pasar.
+    pub hops: u8,
     pub data: &'a [u8],
 }
 
@@ -94,6 +96,7 @@ impl<'a> Packet<'a> {
             from: address_at(data, 12),
             to: address_at(data, 16),
             protocol: data[9],
+            hops: data[8],
             data: &data[header..total],
         })
     }
@@ -163,6 +166,11 @@ impl Link {
 
     /// Envía un paquete. `parts` son los trozos consecutivos de su contenido.
     pub fn send(&mut self, to: Ipv4Addr, protocol: u8, parts: &[&[u8]]) {
+        self.send_near(to, protocol, TIME_TO_LIVE, parts);
+    }
+
+    /// Igual, diciendo por cuántos equipos puede pasar.
+    pub fn send_near(&mut self, to: Ipv4Addr, protocol: u8, hops: u8, parts: &[&[u8]]) {
         let length = IP_HEADER + parts.iter().map(|part| part.len()).sum::<usize>();
         self.identifier = self.identifier.wrapping_add(1);
         let mut packet = Vec::with_capacity(length);
@@ -170,7 +178,7 @@ impl Link {
         packet.extend((length as u16).to_be_bytes());
         packet.extend(self.identifier.to_be_bytes());
         packet.extend(DO_NOT_FRAGMENT.to_be_bytes());
-        packet.extend([TIME_TO_LIVE, protocol, 0, 0]);
+        packet.extend([hops, protocol, 0, 0]);
         packet.extend(self.config.address.octets());
         packet.extend(to.octets());
         let sum = checksum(&[&packet]);

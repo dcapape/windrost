@@ -89,6 +89,7 @@ impl Call<'_> {
             syscall::QUERY_INFORMATION_FILE => self.query_file(),
             syscall::SET_INFORMATION_FILE => self.set_file(),
             syscall::QUERY_DIRECTORY_FILE => self.query_directory(),
+            syscall::NOTIFY_CHANGE_DIRECTORY_FILE => self.watch_directory(),
             syscall::QUERY_VOLUME_INFORMATION_FILE => self.query_volume(),
             syscall::CREATE_SECTION => self.create_section(),
             syscall::MAP_VIEW_OF_SECTION => self.map_view(),
@@ -150,6 +151,7 @@ impl Call<'_> {
             syscall::QUERY_SYSTEM_INFORMATION => self.query_system(),
             syscall::OPEN_PROCESS => self.open_process(),
             syscall::READ_VIRTUAL_MEMORY => self.read_memory(),
+            syscall::WRITE_VIRTUAL_MEMORY => self.write_memory(),
             syscall::FLUSH_BUFFERS_FILE => self.flush_file(),
             syscall::SET_INFORMATION_THREAD => self.set_thread(),
             syscall::SET_INFORMATION_PROCESS => self.set_process(),
@@ -644,6 +646,17 @@ impl Call<'_> {
         self.finish_io(io_status, data.len() as u64)
     }
 
+    // NtNotifyChangeDirectoryFile(carpeta, evento, rutina, contexto, estado, datos, tamaño,
+    // qué cambios, con lo de dentro)
+    fn watch_directory(&self) -> Result<Status> {
+        let opened = self.file(0)?;
+        let completion = self.completion(Some(&opened.link))?;
+        let place = (self.arg(5)?, self.arg(6)? as u32 as usize);
+        let with_folders = self.arg(8)? as u8 != 0;
+        opened.watch(completion, place, self.arg(7)? as u32, with_folders)?;
+        Ok(Status::PENDING)
+    }
+
     // NtQueryVolumeInformationFile(archivo, estado, datos, tamaño, clase)
     fn query_volume(&self) -> Result<Status> {
         let device_type = match self.object(0)? {
@@ -760,19 +773,28 @@ impl Call<'_> {
         Ok(status)
     }
 
+    /// El proceso cuya memoria se va a cambiar. Si ya ha acabado, no tiene.
+    fn memory_owner(&self, index: u64) -> Result<Arc<Process>> {
+        let process = self.process_arg(index)?;
+        match process.is_finished() {
+            true => Err(Status::PROCESS_IS_TERMINATING),
+            false => Ok(process),
+        }
+    }
+
     // NtAllocateVirtualMemory(proceso, *inicio, ceros, *tamaño, tipo, protección)
     fn allocate_memory(&self) -> Result<Status> {
-        self.check_process(0)?;
+        let process = self.memory_owner(0)?;
         let (base_at, size_at) = (self.arg(1)?, self.arg(3)?);
         let (mut base, mut size): (u64, u64) = (self.read(base_at)?, self.read(size_at)?);
         let (kind, protection) = (self.arg(4)? as u32, self.arg(5)? as u32);
         if kind == memory::RESERVE | memory::STACK && base == 0 {
-            let (start, top) = self.process.space.lock().reserve_stack(size)?;
+            let (start, top) = process.space.lock().reserve_stack(size)?;
             (base, size) = (start, top - start);
         } else if kind & !(memory::COMMIT | memory::RESERVE) != 0 || kind == 0 {
             return Err(Status::INVALID_PARAMETER);
         } else {
-            let mut space = self.process.space.lock();
+            let mut space = process.space.lock();
             let reserve = kind & memory::RESERVE != 0 || base == 0;
             if reserve {
                 (base, size) = space.reserve((base != 0).then_some(base), size)?;
@@ -796,12 +818,12 @@ impl Call<'_> {
 
     // NtFreeVirtualMemory(proceso, *inicio, *tamaño, tipo)
     fn free_memory(&self) -> Result<Status> {
-        self.check_process(0)?;
+        let process = self.memory_owner(0)?;
         let (base_at, size_at) = (self.arg(1)?, self.arg(2)?);
         let (base, size): (u64, u64) = (self.read(base_at)?, self.read(size_at)?);
         let range = match (self.arg(3)? as u32, size) {
-            (memory::RELEASE, 0) => self.process.space.lock().release(base)?,
-            (memory::DECOMMIT, _) => self.process.space.lock().decommit(base, size)?,
+            (memory::RELEASE, 0) => process.space.lock().release(base)?,
+            (memory::DECOMMIT, _) => process.space.lock().decommit(base, size)?,
             _ => return Err(Status::INVALID_PARAMETER),
         };
         self.write(base_at, range.start)?;
@@ -811,12 +833,12 @@ impl Call<'_> {
 
     // NtProtectVirtualMemory(proceso, *inicio, *tamaño, nueva, *anterior)
     fn protect_memory(&self) -> Result<Status> {
-        self.check_process(0)?;
+        let process = self.memory_owner(0)?;
         let (base_at, size_at) = (self.arg(1)?, self.arg(2)?);
         let (base, size): (u64, u64) = (self.read(base_at)?, self.read(size_at)?);
         let old_at = self.arg(4)?;
         let protection = self.arg(3)? as u32;
-        let (range, old) = self.process.space.lock().protect(base, size, protection)?;
+        let (range, old) = process.space.lock().protect(base, size, protection)?;
         self.write(base_at, range.start)?;
         self.write(size_at, range.end - range.start)?;
         self.write(old_at, old)?;
@@ -849,6 +871,27 @@ impl Call<'_> {
                 break;
             }
             self.process.space.lock().write(to + done, &chunk)?;
+            done += chunk.len() as u64;
+        }
+        self.write_optional(self.arg(4)?, done)?;
+        Ok(status)
+    }
+
+    // NtWriteVirtualMemory(proceso, dirección, *datos, tamaño, *escrito)
+    fn write_memory(&self) -> Result<Status> {
+        let process = self.memory_owner(0)?;
+        let (to, from, size) = (self.arg(1)?, self.arg(2)?, self.arg(3)?);
+        let mut done = 0;
+        let mut status = Status::SUCCESS;
+        while done < size {
+            let mut chunk = alloc::vec![0; CHUNK.min((size - done) as usize)];
+            // Como al leer: un cerrojo después del otro.
+            self.process.space.lock().read(from + done, &mut chunk)?;
+            let target = to.checked_add(done).ok_or(Status::ACCESS_VIOLATION)?;
+            if process.space.lock().write(target, &chunk).is_err() {
+                status = Status::PARTIAL_COPY;
+                break;
+            }
             done += chunk.len() as u64;
         }
         self.write_optional(self.arg(4)?, done)?;
@@ -1438,7 +1481,8 @@ impl Call<'_> {
             Object::Pipe(pipe) => pipe.cancel(self.process, self.arg(1)?),
             Object::Afd(afd) => afd.cancel(self.process, self.arg(1)?),
             Object::ConsoleInput(console) => console.input.cancel(),
-            Object::File(_) | Object::ConsoleOutput(_) | Object::Null => false,
+            Object::File(file) => file.cancel(self.process, self.arg(1)?),
+            Object::ConsoleOutput(_) | Object::Null => false,
             _ => return Err(Status::OBJECT_TYPE_MISMATCH),
         };
         match any {

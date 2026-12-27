@@ -609,6 +609,40 @@ pub fn blit(context: u64, area: &Rect, pixels: &[u32], width: i32, height: i32, 
     }
 }
 
+/// Los píxeles de un dibujo hecho aparte, para darle la vuelta. No tienen transparencia.
+pub fn rendered(area: &Rect, font: u64, draw: impl FnOnce(u64)) -> Vec<u32> {
+    const TRANSPARENT: i32 = 1;
+    let (width, height) = (area.width().max(1), area.height().max(1));
+    let mut pixels = alloc::vec![0u32; (width * height) as usize];
+    let mut header = BitmapHeader {
+        size: size_of::<BitmapHeader>() as u32,
+        width,
+        // De arriba abajo.
+        height: -height,
+        planes: 1,
+        depth: 32,
+        ..BitmapHeader::default()
+    };
+    // SAFETY: caben todas las filas, y lo que se crea se borra aquí.
+    unsafe {
+        let bitmap = CreateBitmap(width, height, 1, 32, core::ptr::null());
+        let context = CreateCompatibleDC(0);
+        let old = SelectObject(context, bitmap);
+        let saved = SaveDC(context);
+        SelectObject(context, crate::draw::font_or_default(font));
+        SetBkMode(context, TRANSPARENT);
+        draw(context);
+        RestoreDC(context, saved);
+        SelectObject(context, old);
+        let target = pixels.as_mut_ptr().cast();
+        GetDIBits(context, bitmap, 0, height as u32, target, &mut header, 0);
+        DeleteDC(context);
+        DeleteObject(bitmap);
+    }
+    pixels.iter_mut().for_each(|pixel| *pixel |= 0xFF00_0000);
+    pixels
+}
+
 fn draw(asked: &Drawing) -> Bool {
     const SATURATE: u32 = 4;
     const ALPHA: u32 = 8;

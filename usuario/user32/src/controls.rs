@@ -64,6 +64,23 @@ pub fn register() {
     add("ComboLBox", listbox::procedure, style, 0);
     add("ComboBox", combo::procedure, style, 0);
     add_with("Edit", edit::procedure, style, 0, cursor::TEXT);
+    let client = crate::mdi::procedure;
+    narrow::add_ours(client as Procedure as usize as u64);
+    let class = ClassEx {
+        size: size_of::<ClassEx>() as u32,
+        style: class::style::GLOBAL,
+        procedure: Some(client),
+        class_extra: 0,
+        window_extra: OWN,
+        instance,
+        icon: 0,
+        cursor: icon::cursor(cursor::ARROW),
+        background: 12 + 1, // COLOR_APPWORKSPACE
+        menu: 0,
+        name: 0,
+        small_icon: 0,
+    };
+    class::add(&class, crate::mdi::CLASS.encode_utf16().collect(), false);
     crate::menu::register(instance);
 }
 

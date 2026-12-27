@@ -2,8 +2,10 @@
 //! `comparar`, escribe lo que hacen para compararlo con Windows. Sin nada, prueba además
 //! lo que en un Windows de verdad cambiaría cosas del usuario, como el portapapeles o el
 //! ratón, o lo que mi-os hace a su manera. Con `visor`, solo lo que pide SumatraPDF. Con
-//! `firma` y un archivo, comprueba el suyo.
+//! `firma` y un archivo, comprueba el suyo. Con `ventana`, solo abre una, para la prueba que
+//! la maneja desde fuera.
 
+mod accesos;
 mod direcciones;
 mod firmas;
 mod propias;
@@ -47,6 +49,9 @@ fn main() {
         println!("{}", firmas::trust(file.as_ref()));
         return;
     }
+    if arguments == ["ventana"] {
+        propias::wait_with_window();
+    }
     let compared = arguments == ["comparar"];
     let folder = std::env::temp_dir().join(format!("sueltas-{}", std::process::id()));
     std::fs::create_dir_all(&folder).unwrap();
@@ -65,6 +70,8 @@ fn main() {
     direcciones::run();
     println!("--- visor de PDF");
     visor::run(&folder);
+    println!("--- accesos directos");
+    accesos::run(&folder);
     std::fs::remove_dir_all(&folder).unwrap();
     if !compared {
         println!("--- propias");

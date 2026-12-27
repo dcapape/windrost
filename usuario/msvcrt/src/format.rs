@@ -831,6 +831,11 @@ pub unsafe extern "C" fn swprintf(target: *mut u16, pattern: *const u16, args: .
 }
 
 /// Las funciones de `ucrtbase`, que son las que hay detrás de toda la familia.
+/// El texto que saldría.
+pub unsafe fn text(pattern: *const u8, list: *const u64, options: u64) -> Option<Vec<u8>> {
+    unsafe { format(pattern, list, Style::from_options(options)) }
+}
+
 macro_rules! common {
     ($unit:ty, $write:ident, $to_file:ident $to_file_s:ident $to_file_p:ident $to_text:ident
      $to_text_s:ident $to_limited:ident $to_text_p:ident) => {

@@ -59,6 +59,9 @@ unsafe extern "system" {
         startup: *const Startup,
         information: *mut Started,
     ) -> i32;
+    fn ResumeThread(thread: u64) -> u32;
+    fn GetConsoleProcessList(processes: *mut u32, size: u32) -> u32;
+    fn FreeConsole() -> i32;
     fn WaitForSingleObject(object: u64, timeout: u32) -> u32;
     fn GetExitCodeProcess(process: u64, code: *mut u32) -> i32;
     fn ExitProcess(code: u32) -> !;
@@ -421,6 +424,7 @@ pub fn has_symbol(module: u64, symbol: &Symbol) -> bool {
 /// Ejecuta un programa en esta misma consola y devuelve su código de salida.
 pub fn run(program: &str, arguments: &str) -> Result<u32> {
     const USE_HANDLES: u32 = 0x100;
+    const SUSPENDED: u32 = 4;
     const VIRTUAL_TERMINAL: u32 = 4;
     // SAFETY: no tiene requisitos.
     let handles = [-10_i32, -11, -12].map(|which| unsafe { GetStdHandle(which as u32) });
@@ -451,7 +455,7 @@ pub fn run(program: &str, arguments: &str) -> Result<u32> {
             0,
             0,
             1,
-            0,
+            SUSPENDED,
             0,
             ptr::null(),
             &startup,
@@ -460,7 +464,14 @@ pub fn run(program: &str, arguments: &str) -> Result<u32> {
         if done == 0 {
             return Err(error("ejecutar", program));
         }
-        let (process, _thread) = (Handle(started.process), Handle(started.thread));
+        let (process, thread) = (Handle(started.process), Handle(started.thread));
+        // Abierto desde el escritorio, en la consola solo están este programa y el nuevo. Se la
+        // deja a él: los que tienen ventanas, como Rustyard, la cierran si no hay nadie más.
+        let mut others = [0; 3];
+        if GetConsoleProcessList(others.as_mut_ptr(), others.len() as u32) == 2 {
+            FreeConsole();
+        }
+        ResumeThread(thread.0);
         let mut code = 0;
         WaitForSingleObject(process.0, u32::MAX);
         match GetExitCodeProcess(process.0, &mut code) {

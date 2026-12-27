@@ -301,6 +301,33 @@ pub extern "system" fn ChangeClipboardChain(window: u64, next: u64) -> Bool {
     FALSE
 }
 
+/// La que lo tiene abierto en este programa.
+#[unsafe(no_mangle)]
+pub extern "system" fn GetOpenClipboardWindow() -> u64 {
+    let clipboard = CLIPBOARD.lock();
+    if clipboard.open { clipboard.owner } else { 0 }
+}
+
+#[unsafe(no_mangle)]
+pub extern "system" fn GetClipboardViewer() -> u64 {
+    viewer(None)
+}
+
+/// El primero de unos formatos que haya: cero si no hay nada, y -1 si no es ninguno.
+#[unsafe(no_mangle)]
+pub unsafe extern "system" fn GetPriorityClipboardFormat(wanted: *const u32, count: i32) -> i32 {
+    if CountClipboardFormats() == 0 {
+        return 0;
+    }
+    // SAFETY: lo garantiza quien llama.
+    let wanted = unsafe { core::slice::from_raw_parts(wanted, count.max(0) as usize) };
+    let is_there = |&&format: &&u32| IsClipboardFormatAvailable(format) != FALSE;
+    wanted
+        .iter()
+        .find(is_there)
+        .map_or(-1, |&format| format as i32)
+}
+
 /// Esta otra manera de enterarse no está.
 #[unsafe(no_mangle)]
 pub extern "system" fn AddClipboardFormatListener(_: u64) -> Bool {

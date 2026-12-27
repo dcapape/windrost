@@ -185,15 +185,16 @@ Los `.exe` de 64 bits cuyas funciones estén en las DLL de mi-os: `ntdll.dll`,
 `secur32.dll`, `crypt32.dll`, `ws2_32.dll`, `iphlpapi.dll`, `user32.dll`, `gdi32.dll`,
 `msimg32.dll`, `comctl32.dll`, `comdlg32.dll`, `msftedit.dll`, `version.dll`, `imm32.dll`,
 `dwmapi.dll`, `uxtheme.dll`, `dwrite.dll`, `gdiplus.dll`, `winmm.dll` y las que estas
-sustituyen, como `ole32.dll`, `shlwapi.dll`, `advapi32.dll`, `ucrtbase.dll` o `VCRUNTIME140.dll`.
+sustituyen, como `ole32.dll`, `shlwapi.dll`, `advapi32.dll`, `wininet.dll`, `propsys.dll`,
+`ucrtbase.dll` o `VCRUNTIME140.dll`.
 Entre ellos están los programas corrientes de Rust, los de C++ con excepciones y 47 de
 las 51 apps probadas del gestor (ver más abajo). Si falta una función, la pantalla dice cuál
 es cuando el programa intenta usarla.
 
-Las DLL solo tienen lo que piden las apps, y algunas partes contestan que no hay:
-`combase.dll` solo crea los objetos COM de las DLL de mi-os, `secur32.dll` no tiene
-protocolos de seguridad, y `shell32.dll` no conoce tipos de archivo.
-Otras contestan como un Windows sin esa parte, para que el programa siga sin ella:
+Las DLL tienen lo que piden las apps, no todo lo de Windows, y algunas partes contestan que
+no hay: `combase.dll` solo crea los objetos COM de las DLL de mi-os y las clases que registra
+el propio programa, y `shell32.dll` no conoce tipos de archivo. Otras contestan como un
+Windows sin esa parte, para que el programa siga sin ella:
 
 - `imm32.dll`: no hay editor de entrada para escribir en chino, japonés o coreano.
 - `dwmapi.dll`: no hay composición de escritorio, así que tampoco marcos transparentes ni
@@ -201,14 +202,24 @@ Otras contestan como un Windows sin esa parte, para que el programa siga sin ell
 - `uxtheme.dll`: no hay temas ni animaciones, y el programa dibuja al modo clásico.
 - `winmm.dll`: no hay tarjeta de sonido. La hora y los avisos periódicos sí funcionan, con
   una precisión de 10 milisegundos: si se pide más, contesta que no puede. También hace de
-  `mfplat.dll`, y dice que no se pueden poner vídeos.
-- `advapi32.dll`: no hay dónde guardar contraseñas (`CredWriteW` falla), ni servicios.
+  `mfplat.dll`, y contesta como un Windows N, que no puede poner vídeos.
+- `advapi32.dll`: no hay dónde guardar contraseñas (`CredWriteW` falla), ni servicios, ni
+  registro de sucesos (`RegisterEventSourceW` falla). Los sucesos de ETW se aceptan, pero
+  nadie los escucha. Las listas de permisos se pueden hacer y leer, aunque mi-os no las
+  aplica. El cifrado antiguo (`Crypt*`) hace resúmenes y números aleatorios, pero no tiene
+  claves. Cargar una parte del registro de un archivo (`RegLoadKeyW`), guardarla en uno y
+  apagar el equipo (`InitiateShutdownW`) fallan por falta de permiso. `CreateRestrictedToken`
+  **falla siempre**: aquí no se puede encerrar a un programa, y decir que sí sería engañarlo.
 
 `shell32.dll` copia, mueve, renombra y borra con `SHFileOperationW` e `IFileOperation`, y
-pregunta antes de reemplazar o borrar si el programa no pide lo contrario. **No hay
-papelera**: lo que un programa borra así se pierde aunque pida poder deshacerlo. Tampoco hay
-zona de avisos, y `Shell_NotifyIconW` falla. Las carpetas como objeto (`IShellFolder`), los avisos de cambios
-(`SHChangeNotifyRegister`) y la lista de programas con que abrir algo tampoco están.
+pregunta antes de reemplazar o borrar si el programa no pide lo contrario. **No hay papelera**:
+lo que un programa borra así se pierde aunque pida poder deshacerlo. Tampoco hay zona de
+avisos, y `Shell_NotifyIconW` falla. Las carpetas como objeto (`IShellFolder`), los avisos de
+cambios (`SHChangeNotifyRegister`) y la lista de programas con que abrir algo tampoco están.
+
+Los accesos directos (`.lnk`) se crean y se leen con `IShellLinkW`, y se abren con
+`ShellExecute`, desde la consola, el escritorio o arke. Los de Windows valen en mi-os, y los de
+mi-os, en Windows.
 
 `dwrite.dll` mide, coloca y dibuja las letras de los programas modernos (DirectWrite), con las
 mismas medidas que Windows con las mismas fuentes; los bordes cambian un poco. No tiene letras
@@ -225,13 +236,15 @@ no a otro programa.
 barras de herramientas, de estado, de progreso y de bandas, el deslizador, las flechas de
 subir y bajar, los avisos emergentes, los enlaces, las listas de imágenes y las subclases.
 Son los de la versión 6 aunque el programa no lleve manifiesto, con el aspecto plano de
-Windows 10.
+Windows 10. También tiene las hojas de propiedades y los asistentes. Los cuadros de tareas
+(`TaskDialogIndirect`) enseñan siempre los detalles y no tienen barra de progreso.
 
-`comdlg32.dll` tiene los cuadros de abrir y guardar, color, letra, buscar y reemplazar. Los
-de abrir y guardar sirven para `GetOpenFileName` y para la forma nueva, por COM
-(`IFileDialog`), que también elige carpetas; en las dos, los programas pueden añadir sus
-controles. Los de imprimir contestan que no hay impresoras. También está aquí el de «Abrir
-con», que en Windows es otro programa.
+`comdlg32.dll` tiene los cuadros de abrir y guardar, color, letra, buscar y reemplazar. Los de
+abrir y guardar sirven para `GetOpenFileName` y para la forma nueva, por COM (`IFileDialog`),
+que también elige carpetas; en las dos, los programas pueden añadir sus controles.
+`SHBrowseForFolderW` abre el mismo cuadro, sin hacer caso de la carpeta raíz ni de la función
+de aviso. Los de imprimir contestan que no hay impresoras. También está aquí el de «Abrir con»,
+que en Windows es otro programa.
 
 `msftedit.dll` tiene el cuadro de texto con formato, `RICHEDIT50W`: letras, colores,
 párrafos, listas, tabuladores, enlaces, deshacer por pasos, zoom, buscar y RTF, que lee,
@@ -244,27 +257,47 @@ guarda y pasa por el portapapeles. Lo que falta:
 - Las clases antiguas, `RichEdit20W` y `RichEdit20A`, eran de `riched20.dll`, que no está.
 
 `ole32.dll` tiene el portapapeles y arrastrar y soltar, pero solo se arrastra entre
-ventanas de un mismo hilo; las de otros programas no aceptan nada.
+ventanas de un mismo hilo; las de otros programas no aceptan nada. También tiene los flujos
+en memoria (`CreateStreamOnHGlobal`), los nombres de objetos (`IMoniker`) y los textos de
+WinRT (`HSTRING`), pero ninguna de las clases de WinRT. La lista de objetos en marcha es de cada programa: no se ven los de otros.
+No abre documentos compuestos (`StgOpenStorage`), como los `.doc` antiguos, ni incrusta
+objetos de otros programas.
+
+`oleaut32.dll` tiene los `VARIANT` y sus conversiones, las listas (`SAFEARRAY`), las fechas y
+los errores de COM, y hace cuentas con `VARIANT` como las de Visual Basic (`VarAdd`,
+`VarCat`…). Los números y las fechas se leen y se escriben siempre como en Estados Unidos. No hay bibliotecas de tipos (`LoadTypeLib` falla). También hace de `propsys.dll`, con
+los `PROPVARIANT` y sus conversiones, pero sin la descripción de cada propiedad.
 
 `crypt32.dll` comprueba los certificados de los servidores con las raíces de Mozilla:
 firmas, fechas, uso y nombre. No sabe si se han revocado, y lo dice a quien lo pregunta.
-Tampoco puede enseñar la lista de raíces: el almacén `ROOT` no se abre.
+Tampoco puede enseñar la lista de raíces: el almacén `ROOT` no se abre. Lee y escribe los
+certificados, sus nombres y sus extensiones, y cifra para el usuario con `CryptProtectData`,
+con una clave guardada en su carpeta: protege de quien se lleve solo el archivo cifrado, no de
+otro programa de mi-os. No hay dónde guardar claves privadas, así que los `.pfx` no se
+importan. `bcrypt.dll`, que también es esta, tiene resúmenes, AES, RSA y curvas.
 
 También lee la firma de los programas y hace de `wintrust.dll`. `WinVerifyTrust` distingue
 un programa sin firma, uno cambiado después de firmarlo y uno intacto, pero **nunca da una
 firma por buena**: mi-os no tiene las raíces de quienes certifican a los fabricantes de
 programas, y contesta que no confía en la suya.
 
-De `wininet.dll`, `urlmon.dll`, `sensapi.dll`, `winspool.drv` y `dbghelp.dll` solo hay alguna
-función suelta, para los programas que dicen en su archivo que las usarán, al arrancar o más
-tarde. Las dos primeras contestan siempre que no hay conexión, así que un programa que busque
-actualizaciones con ellas no encuentra ninguna. No hay impresoras: las listas salen vacías y
+`secur32.dll` cifra las conexiones con TLS (Schannel) para los programas que no traen su
+propia biblioteca. Los demás protocolos, como Kerberos o NTLM, no están.
+
+`wininet.dll` descarga por HTTP y HTTPS, sin caché, cookies guardadas ni FTP. `dbghelp.dll`
+recorre la pila, pero solo sabe los nombres de las funciones que exporta cada DLL: no lee
+archivos de símbolos. No hay impresoras: las listas de `winspool.drv` salen vacías y
 `StartDoc` siempre falla.
 
-Otras cosas que no son como en Windows: los átomos globales (`GlobalAddAtomW`) solo los ve el
-programa que los crea, no hay DDE, `TaskDialogIndirect` enseña siempre los detalles y no tiene
-barra de progreso, y `SHBrowseForFolderW` abre el cuadro moderno, sin hacer caso de la carpeta
-raíz ni de la función de aviso.
+De `d2d1.dll` (Direct2D) solo están las cuentas con matrices y colores: crearlo falla, y el
+programa tiene que dibujar de otra manera.
+
+Los átomos globales (`GlobalAddAtomW`) solo los ve el programa que los crea, y no hay DDE.
+Lo de las tiendas y versiones nuevas de Windows, como los paquetes, las novedades por encender
+o los dispositivos hechos por programas, contesta que no está.
+
+`SHBrowseForFolderW` abre el cuadro moderno, sin hacer caso de la carpeta raíz ni de la función
+de aviso.
 
 ## Registro
 
@@ -322,7 +355,10 @@ hacen usar los programas de mi-os y le quitan lo que preguntaba a Internet sin p
 - La **tecla Windows** abre el menú Inicio. En él salen los accesos directos y los programas
   con ventanas que se instalen con el gestor.
 - «Terminal» abre `brush` si está instalado, y si no, `cmd`.
+- Vienen anclados Archivos, Terminal, el bloc de notas, Rustyard y el editor del registro.
 - El explorador de archivos es arke, que no viene con mi-os: `gestor instalar arke`.
+- Al pulsar en la barra el programa que está delante, se minimiza. El borde derecho enseña el
+  escritorio.
 - El tiempo solo se consulta, en `wttr.in`, si se elige una ciudad.
 - Los ajustes de Windows (pantalla, red, sonido…) no existen, y al pedirlos lo dice.
 - No hay vistas en miniatura de las ventanas al pasar por la barra.
@@ -360,7 +396,9 @@ diálogos de recursos y controles (botones, textos, barras de desplazamiento, `L
 Las letras de las ventanas son Selawik, con las medidas de Segoe UI, y las de ancho fijo
 y la consola, Cousine, con las de Courier New. Están en `C:\Windows\Fonts` y las dibuja
 la biblioteca `fontdue`; las de la consola se dibujan al compilar. `letras.exe` las
-muestra a varios tamaños.
+muestra a varios tamaños. Los signos que no tienen, como ★, ✓ o ⚙, salen de Noto Sans Symbols
+y Noto Sans Symbols 2, que solo se cargan cuando aparece alguno. En la consola se encogen para
+caber en una celda. No hay emojis de colores, y de los de un color solo están algunos.
 
 Los programas modernos sacan sus iconos de otra letra, «Segoe Fluent Icons» (o «Segoe MDL2
 Assets»), que no es libre. En su lugar viene `iconos.ttf`, con los de
@@ -495,8 +533,8 @@ desde una consola como brush (`ls | sk`), y en el `justfile` hay que poner
 `set shell := ["brush", "-c"]`, porque just busca por su cuenta `sh` y mi-os no lo trae.
 
 SumatraPDF abre un PDF, pasa de página, busca texto y enseña sus menús en español. No imprime, y lo
-avisa, ni puede buscar actualizaciones, porque `wininet.dll` contesta que no hay conexión. Solo se ha
-probado con PDF, no con los demás formatos.
+avisa. Solo se ha probado con PDF, no con los demás formatos, y no se ha probado a buscar
+actualizaciones.
 
 arke es un explorador de archivos con ventana: crea carpetas, copia, pega, cambia nombres,
 borra y abre archivos, también con el programa que se elija. Ocupa unos 110 MB de memoria,
@@ -508,10 +546,16 @@ F5. Su menú no tiene lo que añaden otros programas, y al arrancar está negro 
 con ventana (`rustyard`) y con órdenes (`rustyard install hexyl`). Viene con mi-os, en
 `C:\Windows\Rustyard`; si instalas otra versión con `gestor instalar rustyard`, se usa la tuya.
 Los programas los baja de GitHub y los pone en `AppData\Local\rustyard\bin`, que está en el
-`PATH`; con `rustyard install-with winget` los pide a `winget`. Los símbolos como la estrella
-salen como un cuadrito, porque ninguna fuente de mi-os los tiene. Su botón para instalarse en
-el menú Inicio da un error, porque mi-os no crea accesos directos (`IShellLink`): hay que
-pulsar «Not now». No se ha probado a que se actualice él solo.
+`PATH`; con `rustyard install-with winget` los pide a `winget`. Su botón «Install» lo copia a
+`AppData\Local` y deja un acceso directo en el menú Inicio. No se ha probado a que se actualice
+él solo.
+
+En su bienvenida, el halo naranja del logo se va llenando de recuadros y cortes. Es un fallo de
+la biblioteca con la que dibuja, iced 0.14, y no de mi-os: Rustyard pide Direct3D 12 y, como no
+está, iced dibuja con el procesador (`tiny-skia`). Al repintar solo un trozo de la ventana, iced
+vuelve a mezclar la sombra entera sobre la que ya había, y donde el trozo solo toca la sombra,
+la borra. Lo primero lo han arreglado en su código, pero aún no en una versión publicada, y lo
+segundo está [propuesto](https://github.com/iced-rs/iced/pull/3359).
 
 Para ver qué hay en marcha sirven `procs`, que hace una lista, y `btm` (bottom), que se
 actualiza solo y enseña también el procesador, la memoria, el disco y la red. `procs` se
@@ -611,8 +655,8 @@ Sin las herramientas de C++ de Visual Studio, Rust necesita el entorno GNU:
 - `comun/`: constantes y estructuras de NT que comparten todos.
 - `usuario/`: `ntdll.dll` (llamadas al sistema, cargador de DLL, montón),
   `kernel32.dll`, `msvcrt.dll`, `combase.dll` y `oleaut32.dll` (COM), `shell32.dll`
-  (carpetas, rutas y operaciones con archivos), `secur32.dll`, `crypt32.dll`
-  (certificados y firmas), `ws2_32.dll` (sockets y DNS), `iphlpapi.dll` (tarjetas de red),
+  (carpetas, rutas, operaciones con archivos y descargas), `secur32.dll` (TLS),
+  `crypt32.dll` (certificados, firmas y cifrado), `ws2_32.dll` (sockets y DNS), `iphlpapi.dll` (tarjetas de red),
   `user32.dll` (ventanas), `comctl32.dll` (controles comunes), `comdlg32.dll` (cuadros de
   abrir, guardar y demás), `msftedit.dll` (texto con formato), `gdi32.dll` y
   `msimg32.dll` (dibujo), `version.dll` (la versión de un archivo), `imm32.dll`,
@@ -627,6 +671,8 @@ Sin las herramientas de C++ de Visual Studio, Rust necesita el entorno GNU:
 - `programas/` y `ejemplos/`: programas de prueba; los segundos, enlazados como
   cualquier programa de Rust. `cargo xtask test comparar` los ejecuta en Windows y en
   mi-os, y exige la misma salida y el mismo código. Para el dibujo compara cada píxel.
+  `cargo xtask test completas` hace lo mismo solo con `completas.exe`, que prueba funciones
+  sueltas de `ole32`, `oleaut32`, `ws2_32` y `advapi32`, y luego, solo en mi-os, las demás.
   El registro se prueba solo en mi-os: `cargo xtask test registro` compara con lo que
   respondía Windows, guardado en `xtask/src/registro.txt`.
 - `usuario/gestor/pruebas.txt` y `pruebas/`: cómo se usa cada app en `cargo xtask apps`, y
@@ -655,7 +701,8 @@ Sin las herramientas de C++ de Visual Studio, Rust necesita el entorno GNU:
 - Los volcados de memoria (`MiniDumpWriteDump`) llevan los hilos, los módulos, la excepción y,
   si se piden, la memoria entera y su mapa. Lo demás que se pida no se añade.
 - La red solo admite IPv4 y conexiones salientes: `listen` y `accept` fallan, y no hay
-  sockets `RAW` ni operaciones de Winsock con `OVERLAPPED`. La
+  sockets `RAW` ni operaciones de Winsock con `OVERLAPPED`. Para esperar a varios están
+  `WSAEventSelect` y `WSAAsyncSelect`. De IPv6 solo se leen y se escriben las direcciones. La
   tarjeta se consulta cien veces por segundo, sin interrupciones.
 - El gestor necesita una CPU con `RDRAND`; sin ella no puede cifrar y se niega.
 - Las pruebas `red` y `gestor` necesitan Internet.
@@ -678,23 +725,23 @@ Sin las herramientas de C++ de Visual Studio, Rust necesita el entorno GNU:
   todos los programas que lo tengan abierto. No hay archivo de paginación: si se acaba, los
   programas que pidan más fallan. Se puede cambiar o borrar un ejecutable en marcha; antes,
   mi-os lo copia entero a la memoria.
-- Los accesos directos (`.lnk`) se abren, pero no hay `IShellLink`: los programas no pueden
-  crearlos ni leerlos.
+- Si se mueve el destino de un acceso directo (`.lnk`), no se busca.
 - Las consolas no tienen menú propio ni letra de otro tamaño, y no hay consolas virtuales
   (`CreatePseudoConsole`).
 - Ventanas:
-  - Aparte de la de iconos, solo hay dos tipos de letra, cada uno con su negrita: los
-    nombres de ancho fijo dan Cousine y los demás, Selawik. En las listas de letras salen
-    los dos y los de Windows que miden lo mismo, `Courier New` y `Segoe UI`. La cursiva es
-    la letra normal inclinada, no hay texto girado, y un programa no puede añadir las suyas.
+  - Aparte de la de iconos y las de signos, solo hay dos tipos de letra, cada uno con su
+    negrita: los nombres de ancho fijo dan Cousine y los demás, Selawik. En las listas de
+    letras salen los dos y los de Windows que miden lo mismo, `Courier New` y `Segoe UI`. La
+    cursiva es la letra normal inclinada, no hay texto girado, y un programa no puede añadir
+    las suyas.
   - La primera letra de ancho fijo de cada programa tarda entre 0,1 y 0,2 segundos.
   - `Edit` no sabe de escritura de derecha a izquierda ni de letras que se unen, solo
     deshace lo último y no da su memoria (`EM_GETHANDLE`). Las listas no se llenan con
     los archivos de una carpeta (`DlgDirList`).
   - De `comctl32.dll` faltan el calendario, las fechas, las direcciones IP, las animaciones,
-    las teclas rápidas, el desplegable con iconos (`ComboBoxEx32`), el paginador, las hojas
-    de propiedades y `TaskDialog`. La lista no tiene grupos, las pestañas no van en vertical
-    y la barra de herramientas no se personaliza.
+    las teclas rápidas, el desplegable con iconos (`ComboBoxEx32`) y el paginador. La lista
+    no tiene grupos, las pestañas no van en vertical y la barra de herramientas no se
+    personaliza.
   - A la forma nueva de abrir y guardar (`IFileDialog`) le faltan las propiedades de los
     archivos, los filtros del programa (`SetFilter`) e `IFileDialog2`, y todos los cuadros
     de un programa recuerdan la misma carpeta. Los cuadros de color, letra y buscar no

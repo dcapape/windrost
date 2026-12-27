@@ -366,6 +366,11 @@ unsafe impl Send for Chain {}
 unsafe impl Sync for Chain {}
 
 impl Chain {
+    /// El primero, que es del que se pregunta.
+    pub fn certificate(&self) -> &Data {
+        &self.certificate
+    }
+
     fn new(request: Request, usages: &Usages, revocation_flags: u32) -> Arc<Self> {
         const SELF_SIGNED: u32 = 0x8;
         let mut outcome = request.check(usages);
@@ -788,4 +793,80 @@ pub unsafe extern "system" fn CertFreeCertificateChainEngine(handle: *const Engi
             release(handle);
         }
     }
+}
+
+/// `CERT_CHAIN_FIND_BY_ISSUER_PARA`, hasta donde se mira.
+#[repr(C)]
+pub struct ByIssuer {
+    size: u32,
+    usage: *const u8,
+    key: u32,
+    flags: u32,
+    count: u32,
+    issuers: *const crate::Blob,
+}
+
+/// Las cadenas de los certificados con clave que avala alguna de esas autoridades: con lo
+/// que un programa se puede presentar a un servidor.
+#[unsafe(no_mangle)]
+pub unsafe extern "system" fn CertFindChainInStore(
+    store: *const Store,
+    _encoding: u32,
+    _flags: u32,
+    kind: u32,
+    wanted: *const ByIssuer,
+    previous: *const Chain,
+) -> *const Chain {
+    const BY_ISSUER: u32 = 1;
+    // SAFETY: lo garantiza quien llama.
+    unsafe {
+        let last = previous.as_ref().map(|chain| chain.certificate.clone());
+        crate::release(previous);
+        let (Some(store), BY_ISSUER) = (store::borrow(store), kind) else {
+            finish(Err(error::INVALID_ARGUMENT));
+            return ptr::null();
+        };
+        let mut list = store.certificates();
+        if let Some(last) = last
+            && let Some(at) = list.iter().position(|one| Arc::ptr_eq(one, &last))
+        {
+            list.drain(..=at);
+        }
+        let issuers = match wanted.as_ref() {
+            Some(wanted) => crate::fields::names(wanted.count, wanted.issuers),
+            None => Vec::new(),
+        };
+        for data in list {
+            if !crate::property::has_key(&data) {
+                continue;
+            }
+            let one = Certificate::new(data, None);
+            let mut chain = ptr::null();
+            let given = Arc::as_ptr(&one);
+            CertGetCertificateChain(
+                ptr::null(),
+                given,
+                ptr::null(),
+                &**store,
+                ptr::null(),
+                0,
+                0,
+                &mut chain,
+            );
+            let Some(found) = chain.as_ref() else {
+                continue;
+            };
+            let known = found
+                .elements
+                .iter()
+                .map(|element| &(*element.certificate).data);
+            let avowed = |data: &Arc<Data>| issuers.iter().any(|name| name == data.issuer());
+            if issuers.is_empty() || known.into_iter().any(avowed) {
+                return chain;
+            }
+            crate::release(chain);
+        }
+    }
+    finish(Err(error::NOT_FOUND));
+    ptr::null()
 }

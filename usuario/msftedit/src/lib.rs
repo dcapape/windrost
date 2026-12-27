@@ -47,6 +47,7 @@ mod words;
 use native::*;
 
 comun::runtime!();
+comun::numbers_above!(1000);
 
 type Bool = i32;
 const TRUE: Bool = 1;

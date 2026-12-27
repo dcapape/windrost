@@ -1,7 +1,11 @@
 //! Texto: medidas y dibujo de las letras de `face`.
 
-use crate::face::{Sized, UNITS};
+use crate::context::State;
+use crate::face::{Glyph, Sized};
+use crate::matrix::Matrix;
 use crate::objects::{Object, table};
+use crate::path::{Path, capture};
+use crate::region::Region;
 use crate::{Bool, FALSE, INVALID_HANDLE, Point, TRUE, fail, wide};
 use alloc::vec::Vec;
 use comun::window::Rect;
@@ -134,7 +138,9 @@ impl LogFont {
 
 pub struct Font {
     pub log: LogFont,
-    letters: Sized,
+    pub letters: Sized,
+    /// El dibujo ya es cursivo.
+    italic: bool,
 }
 
 impl Font {
@@ -149,19 +155,38 @@ impl Font {
         let fixed = log.pitch & 3 == FIXED_PITCH
             || log.pitch & FAMILY == MODERN
             || monospaced.iter().any(named);
+        let full = crate::fonts::lower(log.name());
+        if let Some((letters, italic)) =
+            Sized::added(&full, log.weight >= 600, log.italic != 0, log.height)
+        {
+            return Self {
+                log,
+                letters,
+                italic,
+            };
+        }
         let icons = ["segoe fluent icons", "segoe mdl2 assets"];
         let letters = match icons.iter().any(|icons| name == icons.as_bytes()) {
             true => Sized::icons(log.height),
             false => Sized::new(fixed, log.weight >= 600, log.height),
         };
-        Self { log, letters }
+        Self {
+            log,
+            letters,
+            italic: false,
+        }
     }
 
-    fn advance(&self, c: char) -> i32 {
-        match is_invisible(c) {
-            true => 0,
-            false => self.letters.advance(c),
+    pub fn advance(&self, glyph: Glyph) -> i32 {
+        match glyph {
+            Glyph::Letter(c) if is_invisible(c) => 0,
+            _ => self.letters.advance(glyph),
         }
+    }
+
+    /// Hay que inclinarla, porque la fuente no tiene cursiva.
+    pub fn slants(&self) -> bool {
+        self.log.italic != 0 && !self.italic
     }
 }
 
@@ -169,15 +194,19 @@ fn is_invisible(c: char) -> bool {
     c.is_control() || matches!(c, '\u{200B}'..='\u{200F}' | '\u{FEFF}')
 }
 
-fn characters(units: &[u16]) -> impl Iterator<Item = char> + '_ {
+pub fn characters(units: &[u16]) -> impl Iterator<Item = char> + '_ {
     char::decode_utf16(units.iter().copied()).map(|c| c.unwrap_or(char::REPLACEMENT_CHARACTER))
 }
 
-fn width_of(font: &Font, units: &[u16], extra: i32) -> i32 {
-    characters(units).map(|c| font.advance(c) + extra).sum()
+fn width_of(font: &Font, units: &[u16], state: &State) -> i32 {
+    let mut spare = Spare::new(state);
+    characters(units)
+        .map(Glyph::Letter)
+        .map(|glyph| font.advance(glyph) + state.extra + spare.next(glyph))
+        .sum()
 }
 
-unsafe fn text<'a>(units: *const u16, count: i32) -> &'a [u16] {
+pub unsafe fn text<'a>(units: *const u16, count: i32) -> &'a [u16] {
     if units.is_null() || count <= 0 {
         return &[];
     }
@@ -263,6 +292,142 @@ const OPAQUE: u32 = 2;
 const CLIPPED: u32 = 4;
 const GLYPH_INDEX: u32 = 0x10;
 
+const PAIRS: u32 = 0x2000;
+
+/// Lo que ocupa un texto y dónde va cada letra, sin girar: el cero es el punto que ha dado el
+/// programa.
+struct Layout {
+    /// Cada letra, dónde se pone y cuánto sube.
+    letters: Vec<(Glyph, i32, i32)>,
+    left: i32,
+    top: i32,
+    width: i32,
+    height: i32,
+    base: i32,
+}
+
+/// Coloca las letras. `spacing` es lo que avanza cada una, si lo dice el programa.
+unsafe fn arrange(
+    font: &Font,
+    state: &State,
+    units: &[u16],
+    options: u32,
+    spacing: *const i32,
+) -> Layout {
+    const RIGHT: u32 = 2;
+    const CENTER: u32 = 6;
+    const BOTTOM: u32 = 8;
+    const BASELINE: u32 = 24;
+    let (height, ascent) = (font.letters.height(), font.letters.ascent());
+    let mut spare = Spare::new(state);
+    let (mut at, mut x, mut y) = (0, 0, 0);
+    let mut place = |glyph: Glyph, length: usize| {
+        let here = (glyph, x, y);
+        // SAFETY: hay uno por cada carácter, o dos con `ETO_PDY`.
+        unsafe {
+            match (spacing.is_null(), options & PAIRS != 0) {
+                (true, _) => x += font.advance(glyph) + state.extra + spare.next(glyph),
+                (false, false) => {
+                    let all = (at..at + length).map(|at| spacing.add(at).read_unaligned());
+                    x += all.sum::<i32>();
+                }
+                (false, true) => {
+                    x += spacing.add(at * 2).read_unaligned();
+                    y -= spacing.add(at * 2 + 1).read_unaligned();
+                }
+            }
+        }
+        at += length;
+        here
+    };
+    let letters: Vec<_> = match options & GLYPH_INDEX {
+        0 => characters(units)
+            .map(|c| place(Glyph::Letter(c), c.len_utf16()))
+            .collect(),
+        _ => units
+            .iter()
+            .map(|&index| place(Glyph::Index(index), 1))
+            .collect(),
+    };
+    let width = x;
+    let top = match state.align & BASELINE {
+        BASELINE => -ascent,
+        BOTTOM => -height,
+        _ => 0,
+    };
+    Layout {
+        letters,
+        left: match state.align & CENTER {
+            CENTER => -(width / 2),
+            RIGHT => -width,
+            _ => 0,
+        },
+        top,
+        width,
+        height,
+        base: top + ascent,
+    }
+}
+
+/// Reparte entre los espacios lo que pidió `SetTextJustification`.
+struct Spare {
+    left: i32,
+    breaks: i32,
+}
+
+impl Spare {
+    fn new(state: &State) -> Self {
+        let (left, breaks) = state.justified;
+        Self { left, breaks }
+    }
+
+    fn next(&mut self, glyph: Glyph) -> i32 {
+        if self.breaks <= 0 || glyph != Glyph::Letter(' ') {
+            return 0;
+        }
+        let part = self.left / self.breaks;
+        self.left -= part;
+        self.breaks -= 1;
+        part
+    }
+}
+
+/// Las rayas de un texto subrayado o tachado: dónde empiezan y su grosor.
+fn strokes(font: &Font) -> impl Iterator<Item = (i32, i32)> {
+    let size = font.letters.size;
+    let thickness = (size / 14).max(1);
+    let under = (font.log.underline != 0).then_some((size / 12, thickness));
+    let across = (font.log.strike_out != 0).then_some((-(size * 3 / 10), thickness));
+    under.into_iter().chain(across)
+}
+
+/// El contorno de un texto, sin girar.
+fn outline(font: &Font, layout: &Layout) -> Path {
+    let mut whole = Path::default();
+    for &(glyph, x, y) in &layout.letters {
+        if matches!(glyph, Glyph::Letter(c) if is_invisible(c) || c == ' ') {
+            continue;
+        }
+        let place = Matrix::shift((layout.left + x) as f64, (layout.base + y) as f64);
+        let one = font.letters.outline(glyph, font.slants());
+        whole.add(one.moved(&place));
+    }
+    for (down, thickness) in strokes(font) {
+        let area = Rect::sized(layout.left, layout.base + down, layout.width, thickness);
+        whole.add(Path::rectangle(&area));
+    }
+    whole
+}
+
+/// Mezcla el color de las letras con lo que hay debajo.
+fn blend(over: u32, under: u32, covered: u32) -> u32 {
+    let part = |shift: u32| {
+        let (over, under) = (over >> shift & 0xFF, under >> shift & 0xFF);
+        ((over * covered + under * (255 - covered) + 127) / 255) << shift
+    };
+    part(16) | part(8) | part(0)
+}
+
 #[unsafe(no_mangle)]
 pub unsafe extern "system" fn ExtTextOutW(
     context: u64,
@@ -275,141 +440,205 @@ pub unsafe extern "system" fn ExtTextOutW(
     spacing: *const i32,
 ) -> Bool {
     const UPDATE_POSITION: u32 = 1;
-    const RIGHT: u32 = 2;
-    const CENTER: u32 = 6;
-    const BOTTOM: u32 = 8;
-    const BASELINE: u32 = 24;
     let units = unsafe { text(units, count as i32) };
-    if options & GLYPH_INDEX != 0 {
-        return FALSE;
-    }
+    let area = unsafe { area.as_ref() };
     let mut table = table();
     let Some(target) = table.context(context) else {
         return fail(INVALID_HANDLE);
     };
-    let (left, top) = target.origin();
     let state = target.state.clone();
+    let (matrix, inner, plain) = (target.matrix(), state.mapping.matrix(), target.plain());
     let mut visible = target.visible();
-    let bitmap = target.bitmap;
-    let area = unsafe { area.as_ref() }.map(|area| area.offset(left, top));
-    if let Some(area) = &area
+    let (bitmap, whole) = (target.bitmap, target.area);
+    let in_path = target.in_path;
+    let has_recorder = target.recorder.is_some();
+    let area = area.map(|area| (area, target.place_region(area)));
+    if let Some((_, region)) = &area
         && options & CLIPPED != 0
     {
-        visible = visible.iter().map(|part| part.intersect(area)).collect();
-        visible.retain(|part| !part.is_empty());
+        visible = Region(visible).intersect(region).0;
     }
     let Some(font) = table.font(state.font) else {
         return FALSE;
     };
-    let (height, ascent) = (font.letters.height(), font.letters.ascent());
-    // Cada letra con lo que avanza.
-    let mut letters = Vec::with_capacity(units.len());
-    let mut at = 0;
-    for c in characters(units) {
-        let advance = match spacing.is_null() {
-            true => font.advance(c) + state.extra,
-            false => unsafe { *spacing.add(at) },
-        };
-        letters.push((c, advance));
-        at += c.len_utf16();
-    }
-    let width: i32 = letters.iter().map(|letter| letter.1).sum();
-    let (mut x, mut y) = match state.align & UPDATE_POSITION {
-        0 => (x, y),
-        _ => (state.position.x, state.position.y),
+    let layout = unsafe { arrange(font, &state, units, options, spacing) };
+    let from = match state.align & UPDATE_POSITION {
+        0 => Point { x, y },
+        _ => state.position,
     };
-    let end = x + width;
-    x += left;
-    y += top;
-    match state.align & CENTER {
-        CENTER => x -= width / 2,
-        RIGHT => x -= width,
-        _ => {}
+    // Primero gira el texto y luego lo coloca donde pide el programa.
+    let turned = font.log.escapement % 3600 != 0;
+    let turn = match turned {
+        true => Matrix::turn(font.log.escapement as f64 / 10.0),
+        false => Matrix::SAME,
+    };
+    let place = turn.then(&Matrix::shift(from.x as f64, from.y as f64));
+    let end = place.point(Point {
+        x: layout.width,
+        y: 0,
+    });
+    if has_recorder {
+        // Las distancias, para que al repetirlo quede igual aunque cambie la fuente.
+        let mut advances = Vec::with_capacity(units.len());
+        for (index, &(glyph, x, _)) in layout.letters.iter().enumerate() {
+            let next = layout
+                .letters
+                .get(index + 1)
+                .map_or(layout.width, |next| next.1);
+            advances.push(next - x);
+            if matches!(glyph, Glyph::Letter(c) if c.len_utf16() == 2) {
+                advances.push(0);
+            }
+        }
+        let edge = area.as_ref().map(|(area, _)| **area);
+        drop(table);
+        let options = options & !PAIRS;
+        crate::record::text(context, from, options, edge.as_ref(), units, &advances);
+        if let Some(target) = crate::objects::table().context(context)
+            && state.align & UPDATE_POSITION != 0
+        {
+            target.state.position = end;
+        }
+        return TRUE;
     }
-    match state.align & BASELINE {
-        BASELINE => y -= ascent,
-        BOTTOM => y -= height,
-        _ => {}
+    if in_path {
+        let path = outline(font, &layout).moved(&place.then(&inner));
+        capture(&mut table, context, |_| path);
+        if let Some(target) = table.context(context)
+            && state.align & UPDATE_POSITION != 0
+        {
+            target.state.position = end;
+        }
+        return TRUE;
     }
-    let mut changed = Rect::sized(x, y, width, height);
     let Some(surface) = table.bitmap(bitmap) else {
         return TRUE;
     };
-    let fill = |area: &Rect, color: u32| {
-        for part in &visible {
-            let part = part.intersect(area);
+    let mut changed = Rect::default();
+    let fill = |region: &Region, color: u32| {
+        for part in &region.intersect(&Region(visible.clone())).0 {
             for y in part.top..part.bottom {
                 (part.left..part.right).for_each(|x| surface.write(x, y, color));
             }
         }
     };
+    let cell = Rect::sized(layout.left, layout.top, layout.width, layout.height);
     if options & OPAQUE != 0
-        && let Some(area) = &area
+        && let Some((_, region)) = &area
     {
-        fill(area, state.back_color);
-        changed = changed.union(area);
+        fill(region, state.back_color);
+        changed = region.bounds();
     } else if !state.transparent {
-        fill(&Rect::sized(x, y, width, height), state.back_color);
+        let region = match plain {
+            Some((left, top)) if !turned => {
+                Region::rectangle(cell.offset(from.x + left, from.y + top))
+            }
+            _ => Path::rectangle(&cell)
+                .moved(&place.then(&matrix))
+                .region(true, &whole),
+        };
+        fill(&region, state.back_color);
+        changed = region.bounds();
     }
-    let blend = |under: u32, covered: u32| {
-        let part = |shift: u32| {
-            let (over, under) = (state.text_color >> shift & 0xFF, under >> shift & 0xFF);
-            ((over * covered + under * (255 - covered) + 127) / 255) << shift
-        };
-        part(16) | part(8) | part(0)
-    };
-    let mut pen = x;
-    for (c, advance) in letters {
-        let start = pen;
-        pen += advance;
-        if is_invisible(c) || c == ' ' {
-            continue;
+    match plain {
+        Some((left, top)) if !turned && font.letters.size <= 1000 => {
+            let (x, y) = (from.x + left + layout.left, from.y + top + layout.base);
+            changed = changed.union(&cell.offset(from.x + left, from.y + top));
+            for &(glyph, across, down) in &layout.letters {
+                if matches!(glyph, Glyph::Letter(c) if is_invisible(c) || c == ' ') {
+                    continue;
+                }
+                let shape = match font.slants() {
+                    false => font.letters.shape(glyph),
+                    true => font.letters.shape(glyph).slanted(),
+                };
+                let cell = Rect::sized(
+                    x + across + shape.left,
+                    y + down + shape.top,
+                    shape.width,
+                    shape.height,
+                );
+                changed = changed.union(&cell);
+                for part in &visible {
+                    let part = part.intersect(&cell);
+                    for y in part.top..part.bottom {
+                        for x in part.left..part.right {
+                            let index = (y - cell.top) * cell.width() + x - cell.left;
+                            let covered = shape.pixels[index as usize] as u32;
+                            if covered != 0 {
+                                let under = surface.read(x, y);
+                                surface.write(x, y, blend(state.text_color, under, covered));
+                            }
+                        }
+                    }
+                }
+            }
+            for (down, thickness) in strokes(font) {
+                let area = Rect::sized(x, y + down, layout.width, thickness);
+                fill(&Region::rectangle(area), state.text_color);
+            }
         }
-        let shape = match font.log.italic {
-            0 => font.letters.shape(c),
-            _ => font.letters.shape(c).slanted(),
-        };
-        let cell = Rect::sized(
-            start + shape.left,
-            y + ascent + shape.top,
-            shape.width,
-            shape.height,
-        );
-        changed = changed.union(&cell);
-        for part in &visible {
-            let part = part.intersect(&cell);
-            for y in part.top..part.bottom {
-                for x in part.left..part.right {
-                    let index = (y - cell.top) * cell.width() + x - cell.left;
-                    let covered = shape.pixels[index as usize] as u32;
-                    if covered != 0 {
-                        surface.write(x, y, blend(surface.read(x, y), covered));
+        _ => {
+            // Girado o a otra escala: por el contorno.
+            let lines = outline(font, &layout).moved(&place.then(&matrix)).flat();
+            let inside = crate::raster::bounds(&lines).intersect(&Region(visible.clone()).bounds());
+            let covered = crate::raster::cover(&lines, &inside);
+            changed = changed.union(&inside);
+            for part in &visible {
+                let part = part.intersect(&inside);
+                for y in part.top..part.bottom {
+                    for x in part.left..part.right {
+                        let index = (y - inside.top) * inside.width() + x - inside.left;
+                        let covered = (covered[index as usize] * 255.0 + 0.5) as u32;
+                        if covered != 0 {
+                            let under = surface.read(x, y);
+                            surface.write(x, y, blend(state.text_color, under, covered));
+                        }
                     }
                 }
             }
         }
     }
-    let size = font.letters.size;
-    let thickness = (size / 14).max(1);
-    if font.log.underline != 0 {
-        fill(
-            &Rect::sized(x, y + ascent + size / 12, width, thickness),
-            state.text_color,
-        );
-    }
-    if font.log.strike_out != 0 {
-        fill(
-            &Rect::sized(x, y + ascent - size * 3 / 10, width, thickness),
-            state.text_color,
-        );
-    }
     if let Some(target) = table.context(context) {
         target.mark(&changed.intersect(&target.area));
         if state.align & UPDATE_POSITION != 0 {
-            target.state.position.x = end;
+            target.state.position = end;
         }
     }
     TRUE
+}
+
+/// Las distancias de un texto en bytes, para el mismo en UTF-16.
+unsafe fn wide_spacing(
+    bytes: *const u8,
+    count: usize,
+    options: u32,
+    spacing: *const i32,
+) -> Vec<i32> {
+    if spacing.is_null() {
+        return Vec::new();
+    }
+    let per = if options & PAIRS != 0 { 2 } else { 1 };
+    let bytes = unsafe { core::slice::from_raw_parts(bytes, count) };
+    let (mut at, mut all) = (0, Vec::with_capacity(count * per));
+    let mut add = |length: usize, units: usize| {
+        // Lo que avanza un carácter es la suma de lo de sus bytes, en su primera unidad.
+        for part in 0..per {
+            let parts = (at..at + length).map(|at| unsafe { *spacing.add(at * per + part) });
+            all.push(parts.sum());
+        }
+        all.resize(all.len() + (units - 1) * per, 0);
+        at += length;
+    };
+    for chunk in bytes.utf8_chunks() {
+        for c in chunk.valid().chars() {
+            add(c.len_utf8(), c.len_utf16());
+        }
+        if !chunk.invalid().is_empty() {
+            add(chunk.invalid().len(), 1);
+        }
+    }
+    all
 }
 
 #[unsafe(no_mangle)]
@@ -421,22 +650,23 @@ pub unsafe extern "system" fn ExtTextOutA(
     area: *const Rect,
     bytes: *const u8,
     count: u32,
-    _: *const i32,
+    spacing: *const i32,
 ) -> Bool {
-    let units = unsafe { wide(bytes, count as usize) };
-    let (units, count) = (units.as_ptr(), units.len() as u32);
-    unsafe {
-        ExtTextOutW(
-            context,
-            x,
-            y,
-            options,
-            area,
-            units,
-            count,
-            core::ptr::null(),
-        )
+    if options & GLYPH_INDEX != 0 {
+        // No es texto, sino los números de 16 bits de los dibujos.
+        let units = bytes.cast();
+        return unsafe { ExtTextOutW(context, x, y, options, area, units, count, spacing) };
     }
+    let count = if bytes.is_null() { 0 } else { count as usize };
+    let bytes = if count == 0 { [].as_ptr() } else { bytes };
+    let units = unsafe { wide(bytes, count) };
+    let spacing = unsafe { wide_spacing(bytes, count, options, spacing) };
+    let spacing = match spacing.is_empty() {
+        true => core::ptr::null(),
+        false => spacing.as_ptr(),
+    };
+    let (units, count) = (units.as_ptr(), units.len() as u32);
+    unsafe { ExtTextOutW(context, x, y, options, area, units, count, spacing) }
 }
 
 #[unsafe(no_mangle)]
@@ -463,12 +693,11 @@ pub unsafe extern "system" fn TextOutA(
     unsafe { TextOutW(context, x, y, units.as_ptr(), units.len() as i32) }
 }
 
-/// Hace algo con la fuente de un contexto y la separación extra entre letras.
-fn with_font<T>(context: u64, action: impl FnOnce(&Font, i32) -> T) -> Option<T> {
+/// Hace algo con la fuente de un contexto y lo demás que cambia cómo se coloca el texto.
+pub fn with_font<T>(context: u64, action: impl FnOnce(&Font, &State) -> T) -> Option<T> {
     let mut table = table();
-    let state = &table.context(context)?.state;
-    let (font, extra) = (state.font, state.extra);
-    table.font(font).map(|font| action(font, extra))
+    let state = table.context(context)?.state.clone();
+    table.font(state.font).map(|font| action(font, &state))
 }
 
 #[unsafe(no_mangle)]
@@ -479,8 +708,8 @@ pub unsafe extern "system" fn GetTextExtentPoint32W(
     size: *mut Point,
 ) -> Bool {
     let units = unsafe { text(units, count) };
-    let measure = |font: &Font, extra| Point {
-        x: width_of(font, units, extra),
+    let measure = |font: &Font, state: &State| Point {
+        x: width_of(font, units, state),
         y: font.letters.height(),
     };
     match with_font(context, measure) {
@@ -526,10 +755,12 @@ pub unsafe extern "system" fn GetTextExtentExPointW(
     let all = unsafe { text(units, count) };
     // Con un máximo negativo caben todos.
     let maximum = if maximum < 0 { i32::MAX } else { maximum };
-    let done = with_font(context, |font, extra| {
+    let done = with_font(context, |font, state| {
         let (mut width, mut at, mut fit) = (0, 0, 0);
+        let mut spare = Spare::new(state);
         for c in characters(all) {
-            width += font.advance(c) + extra;
+            let glyph = Glyph::Letter(c);
+            width += font.advance(glyph) + state.extra + spare.next(glyph);
             for _ in 0..c.len_utf16() {
                 if !widths.is_null() && (fitting.is_null() || width <= maximum) {
                     unsafe { *widths.add(at) = width };
@@ -577,9 +808,9 @@ pub struct Metrics<T> {
 pub fn metrics<T>(font: &Font, [first, last, default, word_break]: [T; 4]) -> Metrics<T> {
     // En Windows, ese bit a uno significa que no todas miden lo mismo.
     const VARIABLE: u8 = 1;
-    let letters = font.letters;
+    let letters = &font.letters;
     let (height, ascent) = (letters.height(), letters.ascent());
-    let scaled = |units: i32| (units * letters.size + UNITS / 2) / UNITS;
+    let scaled = |units: i32| letters.scaled(units);
     Metrics {
         height,
         ascent,
@@ -659,7 +890,7 @@ pub unsafe extern "system" fn GetCharWidth32W(
     let done = with_font(context, |font, _| {
         for (index, code) in (first..=last).enumerate() {
             let c = char::from_u32(code).unwrap_or(char::REPLACEMENT_CHARACTER);
-            unsafe { *widths.add(index) = font.advance(c) };
+            unsafe { *widths.add(index) = font.advance(Glyph::Letter(c)) };
         }
     });
     done.is_some() as Bool
@@ -673,32 +904,6 @@ pub unsafe extern "system" fn GetCharWidthW(
     widths: *mut i32,
 ) -> Bool {
     unsafe { GetCharWidth32W(context, first, last, widths) }
-}
-
-#[unsafe(no_mangle)]
-pub unsafe extern "system" fn GetCharABCWidthsW(
-    context: u64,
-    first: u32,
-    last: u32,
-    widths: *mut [i32; 3],
-) -> Bool {
-    let done = with_font(context, |font, _| {
-        for (index, code) in (first..=last).enumerate() {
-            let c = char::from_u32(code).unwrap_or(char::REPLACEMENT_CHARACTER);
-            unsafe { *widths.add(index) = [0, font.advance(c), 0] };
-        }
-    });
-    done.is_some() as Bool
-}
-
-#[unsafe(no_mangle)]
-pub extern "system" fn AddFontResourceExW(_: u64, _: u32, _: u64) -> i32 {
-    0
-}
-
-#[unsafe(no_mangle)]
-pub extern "system" fn RemoveFontResourceExW(_: u64, _: u32, _: u64) -> Bool {
-    FALSE
 }
 
 /// Las posiciones y los que caben van en bytes, como el texto.
@@ -718,15 +923,20 @@ pub unsafe extern "system" fn GetTextExtentExPointA(
     };
     let units = unsafe { wide(bytes.as_ptr(), bytes.len()) };
     // El ancho hasta el final de cada byte.
-    let ends = with_font(context, |font, extra| {
+    let ends = with_font(context, |font, state| {
         let (mut width, mut ends) = (0, Vec::with_capacity(bytes.len()));
+        let mut spare = Spare::new(state);
+        let mut wide = |c: char| {
+            let glyph = Glyph::Letter(c);
+            font.advance(glyph) + state.extra + spare.next(glyph)
+        };
         for chunk in bytes.utf8_chunks() {
             for c in chunk.valid().chars() {
-                width += font.advance(c) + extra;
+                width += wide(c);
                 ends.resize(ends.len() + c.len_utf8(), width);
             }
             if !chunk.invalid().is_empty() {
-                width += font.advance(char::REPLACEMENT_CHARACTER) + extra;
+                width += wide(char::REPLACEMENT_CHARACTER);
                 ends.resize(ends.len() + chunk.invalid().len(), width);
             }
         }

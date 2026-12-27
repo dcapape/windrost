@@ -14,18 +14,6 @@ pub unsafe extern "system" fn ProcessPrng(buffer: *mut u8, length: usize) -> Boo
     TRUE
 }
 
-/// La misma, con el nombre de `bcrypt`. Devuelve un `NTSTATUS`.
-#[unsafe(no_mangle)]
-pub unsafe extern "system" fn BCryptGenRandom(
-    _algorithm: u64,
-    buffer: *mut u8,
-    length: u32,
-    _flags: u32,
-) -> u32 {
-    unsafe { ProcessPrng(buffer, length as usize) };
-    0
-}
-
 /// Y con los de la biblioteca de cifrado antigua, de la que solo hay esto.
 #[unsafe(no_mangle)]
 pub unsafe extern "system" fn CryptGenRandom(_provider: u64, length: u32, buffer: *mut u8) -> Bool {
@@ -62,7 +50,7 @@ pub extern "system" fn CryptReleaseContext(_provider: u64, _flags: u32) -> Bool 
 
 /// Copia un texto con el convenio de `advapi32`: el tamaño entra y sale por
 /// `size`, contando el nulo.
-unsafe fn copy_sized<T: Copy + Default>(text: &[T], buffer: *mut T, size: *mut u32) -> Bool {
+pub unsafe fn copy_sized<T: Copy + Default>(text: &[T], buffer: *mut T, size: *mut u32) -> Bool {
     let needed = text.len() as u32 + 1;
     unsafe {
         if buffer.is_null() || *size < needed {
@@ -115,29 +103,11 @@ macro_rules! unsupported {
 }
 
 unsupported! {
-    ReadDirectoryChangesW OpenFileById
+    OpenFileById
     SetSystemTime SetLocalTime SetComputerNameExW ReOpenFile GetLogicalProcessorInformationEx
     GetSystemFirmwareTable
-    QueryThreadCycleTime
     GetProcessInformation GetProcessDEPPolicy GetProcessMitigationPolicy
     SetTokenInformation ImpersonateAnonymousToken
-}
-
-/// No hay programas de la tienda de Windows: ninguno es de un paquete.
-macro_rules! no_package {
-    ($($name:ident = $error:literal)*) => { $(
-        #[unsafe(no_mangle)]
-        pub extern "system" fn $name() -> u32 {
-            $error
-        }
-    )* };
-}
-
-no_package! {
-    GetPackageFullName = 15700
-    GetCurrentPackageFullName = 15700
-    GetPackagePathByFullName = 1168
-    GetApplicationUserModelId = 15703
 }
 
 #[unsafe(no_mangle)]

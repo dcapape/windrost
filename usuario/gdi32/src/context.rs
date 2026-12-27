@@ -1,6 +1,9 @@
 //! Contextos de dibujo.
 
+use crate::matrix::{Mapping, Matrix, whole};
 use crate::objects::{self, DEFAULT_BITMAP, Object, stock_handle, table};
+use crate::path::Path;
+use crate::record::Recorder;
 use crate::region::Region;
 use crate::{Bool, FALSE, INVALID_HANDLE, NtUserWindowControl, Point, TRUE, fail, swap};
 use alloc::boxed::Box;
@@ -24,11 +27,51 @@ pub struct State {
     pub rop: i32,
     pub fill_winding: bool,
     pub stretch: i32,
-    pub viewport: Point,
-    pub window: Point,
+    pub mapping: Mapping,
     pub brush_origin: Point,
     pub position: Point,
     pub extra: i32,
+    /// `SetTextJustification`: lo que se reparte y entre cuántos espacios.
+    pub justified: (i32, i32),
+    pub miter: f32,
+    pub clockwise: bool,
+    pub palette: u64,
+    pub mapper: u32,
+    pub adjustment: [u16; 12],
+    /// Lo que quitó `SetMetaRgn`, que ya no se puede volver a ampliar.
+    pub meta: Option<Region>,
+}
+
+impl State {
+    /// Lo que tiene un contexto recién hecho.
+    pub fn new() -> Self {
+        Self {
+            brush: stock_handle(0),
+            pen: stock_handle(7),
+            font: stock_handle(13),
+            clip: None,
+            text_color: 0,
+            back_color: 0xFF_FFFF,
+            brush_color: 0xFF_FFFF,
+            pen_color: 0,
+            transparent: false,
+            align: 0,
+            rop: 13,
+            fill_winding: false,
+            stretch: 1,
+            mapping: Mapping::default(),
+            brush_origin: Point::default(),
+            position: Point::default(),
+            extra: 0,
+            justified: (0, 0),
+            miter: 10.0,
+            clockwise: false,
+            palette: stock_handle(15),
+            mapper: 0,
+            adjustment: crate::colors::ADJUSTMENT,
+            meta: None,
+        }
+    }
 }
 
 pub struct Context {
@@ -46,70 +89,167 @@ pub struct Context {
     changed: Rect,
     /// Pasar a la ventana cada imagen en cuanto se copia.
     immediate: bool,
+    /// El trayecto que se está haciendo o que está hecho, en las coordenadas del contexto.
+    pub path: Option<Path>,
+    /// Entre `BeginPath` y `EndPath`: lo que se dibuja va al trayecto.
+    pub in_path: bool,
+    /// Un metarchivo, que guarda lo que se le pide en vez de dibujarlo.
+    pub recorder: Option<Box<Recorder>>,
+    /// `SetBoundsRect`: por dónde se ha dibujado, si se lleva la cuenta.
+    pub bounds: Rect,
+    pub counts_bounds: bool,
 }
 
 impl Context {
-    fn new() -> Self {
+    pub fn new() -> Self {
         Self {
             window: 0,
             screen: false,
             bitmap: DEFAULT_BITMAP,
             area: Rect::new(0, 0, 1, 1),
             limit: None,
-            state: State {
-                brush: stock_handle(0),
-                pen: stock_handle(7),
-                font: stock_handle(13),
-                clip: None,
-                text_color: 0,
-                back_color: 0xFF_FFFF,
-                brush_color: 0xFF_FFFF,
-                pen_color: 0,
-                transparent: false,
-                align: 0,
-                rop: 13,
-                fill_winding: false,
-                stretch: 1,
-                viewport: Point::default(),
-                window: Point::default(),
-                brush_origin: Point::default(),
-                position: Point::default(),
-                extra: 0,
-            },
+            state: State::new(),
             saved: Vec::new(),
             changed: Rect::default(),
             immediate: false,
+            path: None,
+            in_path: false,
+            recorder: None,
+            bounds: Rect::default(),
+            counts_bounds: false,
         }
     }
 
-    pub fn is_memory(&self) -> bool {
-        self.window == 0 && !self.screen
+    /// Cuántas veces se ha guardado y no se ha recuperado.
+    pub fn depth(&self) -> usize {
+        self.saved.len()
     }
 
-    /// De las coordenadas del programa a las del contexto.
-    pub fn offset(&self) -> (i32, i32) {
-        let (viewport, window) = (self.state.viewport, self.state.window);
-        (viewport.x - window.x, viewport.y - window.y)
+    pub fn is_memory(&self) -> bool {
+        self.window == 0 && !self.screen && self.recorder.is_none()
+    }
+
+    /// Lo que mueve de las coordenadas del programa a las del mapa de bits, si no hace nada
+    /// más.
+    pub fn plain(&self) -> Option<(i32, i32)> {
+        let (x, y) = self.state.mapping.plain()?;
+        Some((
+            x.wrapping_add(self.area.left),
+            y.wrapping_add(self.area.top),
+        ))
     }
 
     /// De las coordenadas del programa a las del mapa de bits.
-    pub fn origin(&self) -> (i32, i32) {
-        let (x, y) = self.offset();
-        (x + self.area.left, y + self.area.top)
+    pub fn matrix(&self) -> Matrix {
+        let area = Matrix::shift(self.area.left as f64, self.area.top as f64);
+        self.state.mapping.matrix().then(&area)
+    }
+
+    /// Un punto del programa en el mapa de bits.
+    pub fn place(&self, point: Point) -> Point {
+        match self.plain() {
+            Some((x, y)) => Point {
+                x: point.x.wrapping_add(x),
+                y: point.y.wrapping_add(y),
+            },
+            None => self.matrix().point(point),
+        }
+    }
+
+    /// El rectángulo del mapa de bits en el que cae uno del programa. Si está girado, el que
+    /// lo contiene.
+    pub fn place_area(&self, area: &Rect) -> Rect {
+        if let Some((x, y)) = self.plain() {
+            return Rect::new(
+                area.left.wrapping_add(x),
+                area.top.wrapping_add(y),
+                area.right.wrapping_add(x),
+                area.bottom.wrapping_add(y),
+            );
+        }
+        let matrix = self.matrix();
+        let corners = corners(area).map(|corner| matrix.point(corner));
+        let xs = corners.map(|corner| corner.x);
+        let ys = corners.map(|corner| corner.y);
+        let ends = |all: [i32; 4]| {
+            all.iter().fold((all[0], all[0]), |(least, most), &at| {
+                (least.min(at), most.max(at))
+            })
+        };
+        let ((left, right), (top, bottom)) = (ends(xs), ends(ys));
+        Rect::new(left, top, right, bottom)
+    }
+
+    /// Los píxeles que toca un rectángulo del programa, aunque esté girado.
+    pub fn place_region(&self, area: &Rect) -> Region {
+        if self.plain().is_some() || self.matrix().is_straight() {
+            return Region::rectangle(self.place_area(area));
+        }
+        let matrix = self.matrix();
+        crate::draw::polygon(&corners(area).map(|corner| matrix.point(corner)), true)
+    }
+
+    /// Una región del programa, en el mapa de bits.
+    pub fn place_whole(&self, region: &Region) -> Region {
+        if let Some((x, y)) = self.plain() {
+            return region.offset(x, y);
+        }
+        let parts = region.0.iter().map(|area| self.place_region(area));
+        parts.fold(Region::default(), |all, part| all.union(&part))
+    }
+
+    /// Donde cae en el programa un rectángulo del mapa de bits.
+    pub fn back(&self, area: &Rect) -> Rect {
+        if let Some((x, y)) = self.plain() {
+            return area.offset(-x, -y);
+        }
+        let Some(matrix) = self.matrix().inverse() else {
+            return Rect::default();
+        };
+        let corners =
+            corners(area).map(|corner| whole(matrix.apply((corner.x as f64, corner.y as f64))));
+        let first = Rect::new(corners[0].x, corners[0].y, corners[0].x, corners[0].y);
+        corners.iter().fold(first, |all, corner| {
+            Rect::new(
+                all.left.min(corner.x),
+                all.top.min(corner.y),
+                all.right.max(corner.x),
+                all.bottom.max(corner.y),
+            )
+        })
+    }
+
+    /// Lo que deja dibujar el sistema, en las coordenadas del contexto.
+    pub fn allowed(&self) -> Rect {
+        let whole = Rect::new(0, 0, self.area.width(), self.area.height());
+        self.limit.map_or(whole, |limit| whole.intersect(&limit))
+    }
+
+    /// Dónde está en la pantalla.
+    pub fn screen_origin(&self) -> Point {
+        let mut info = comun::window::WindowInfo::default();
+        if self.window != 0 {
+            let target = &raw mut info as u64;
+            // SAFETY: el destino es válido durante la llamada.
+            unsafe { NtUserWindowControl(operation::INFO, self.window, target, 0, 0, 0) };
+        }
+        Point {
+            x: info.frame.left + self.area.left,
+            y: info.frame.top + self.area.top,
+        }
     }
 
     /// Dónde se puede dibujar, en el mapa de bits.
     pub fn visible(&self) -> Vec<Rect> {
-        let mut whole = self.area;
-        if let Some(limit) = &self.limit {
-            whole = whole.intersect(&limit.offset(self.area.left, self.area.top));
+        let whole = self.allowed().offset(self.area.left, self.area.top);
+        let clips = [&self.state.clip, &self.state.meta];
+        let mut visible = Region::rectangle(whole);
+        for clip in clips.into_iter().flatten() {
+            visible = clip
+                .offset(self.area.left, self.area.top)
+                .intersect(&visible);
         }
-        let parts = match &self.state.clip {
-            None => return Region::rectangle(whole).0,
-            Some(clip) => clip.offset(self.area.left, self.area.top),
-        };
-        let parts = parts.0.iter().map(|part| part.intersect(&whole));
-        parts.filter(|part| !part.is_empty()).collect()
+        visible.0
     }
 
     pub fn select_clip(&mut self, clip: Option<Region>) -> i32 {
@@ -122,7 +262,31 @@ impl Context {
         if self.window != 0 {
             self.changed = self.changed.union(area);
         }
+        if self.counts_bounds {
+            let area = area.offset(-self.area.left, -self.area.top);
+            self.bounds = self.bounds.union(&area);
+        }
     }
+}
+
+/// Las cuatro esquinas, en orden.
+fn corners(area: &Rect) -> [Point; 4] {
+    let at = |x, y| Point { x, y };
+    [
+        at(area.left, area.top),
+        at(area.right, area.top),
+        at(area.right, area.bottom),
+        at(area.left, area.bottom),
+    ]
+}
+
+/// El ancho y el alto de la pantalla.
+pub fn screen_size() -> (i32, i32) {
+    let mut state = comun::window::InputState::default();
+    let target = &raw mut state as u64;
+    // SAFETY: el destino es válido durante la llamada.
+    unsafe { NtUserWindowControl(operation::STATE, 0, target, 0, 0, 0) };
+    (state.width as i32, state.height as i32)
 }
 
 /// Pasa al núcleo lo dibujado en un contexto.
@@ -245,10 +409,8 @@ pub extern "system" fn CreateCompatibleDC(_: u64) -> u64 {
 
 #[unsafe(no_mangle)]
 pub unsafe extern "system" fn CreateDCW(_: u64, _: u64, _: u64, _: u64) -> u64 {
-    let mut state = comun::window::InputState::default();
-    let target = &raw mut state as u64;
-    unsafe { NtUserWindowControl(operation::STATE, 0, target, 0, 0, 0) };
-    MiosCreateScreenDC(state.width as i32, state.height as i32)
+    let (width, height) = screen_size();
+    MiosCreateScreenDC(width, height)
 }
 
 #[unsafe(no_mangle)]
@@ -261,9 +423,10 @@ pub extern "system" fn DeleteDC(context: u64) -> Bool {
 }
 
 #[unsafe(no_mangle)]
-pub extern "system" fn SaveDC(context: u64) -> i32 {
-    let mut table = table();
-    let Some(context) = table.context(context) else {
+pub extern "system" fn SaveDC(id: u64) -> i32 {
+    crate::record::simple(id, crate::record::SAVE_DC);
+    let mut table = crate::objects::table();
+    let Some(context) = table.context(id) else {
         return 0;
     };
     context.saved.push(context.state.clone());
@@ -271,9 +434,9 @@ pub extern "system" fn SaveDC(context: u64) -> i32 {
 }
 
 #[unsafe(no_mangle)]
-pub extern "system" fn RestoreDC(context: u64, saved: i32) -> Bool {
+pub extern "system" fn RestoreDC(id: u64, saved: i32) -> Bool {
     let mut table = table();
-    let Some(context) = table.context(context) else {
+    let Some(context) = table.context(id) else {
         return FALSE;
     };
     let count = context.saved.len() as i32;
@@ -282,6 +445,13 @@ pub extern "system" fn RestoreDC(context: u64, saved: i32) -> Bool {
     if saved == 0 || !(0..count).contains(&index) {
         return FALSE;
     }
+    // En un metarchivo solo se puede contar desde el último.
+    drop(table);
+    crate::record::number(id, crate::record::RESTORE_DC, (index - count) as u32);
+    let mut table = crate::objects::table();
+    let Some(context) = table.context(id) else {
+        return FALSE;
+    };
     context.state = context.saved[index as usize].clone();
     context.saved.truncate(index as usize);
     TRUE
@@ -294,15 +464,10 @@ pub extern "system" fn GetDeviceCaps(context: u64, index: i32) -> i32 {
     let Some(context) = table.context(context) else {
         return 0;
     };
-    let mut state = comun::window::InputState::default();
-    if context.screen {
-        (state.width, state.height) = (context.area.right as u32, context.area.bottom as u32);
-    } else {
-        let target = &raw mut state as u64;
-        // SAFETY: el destino es válido durante la llamada.
-        unsafe { NtUserWindowControl(operation::STATE, 0, target, 0, 0, 0) };
-    }
-    let (width, height) = (state.width as i32, state.height as i32);
+    let (width, height) = match context.screen {
+        true => (context.area.right, context.area.bottom),
+        false => screen_size(),
+    };
     match index {
         2 => 1,                       // TECHNOLOGY: pantalla
         4 => width * 254 / DPI / 10,  // HORZSIZE
@@ -316,6 +481,11 @@ pub extern "system" fn GetDeviceCaps(context: u64, index: i32) -> i32 {
         40 | 42 => 36,                // ASPECTX, ASPECTY
         44 => 51,                     // ASPECTXY
         88 | 90 => DPI,               // LOGPIXELSX, LOGPIXELSY
+        28 => 0x1FF,                  // CURVECAPS: todas
+        30 => 0xFE,                   // LINECAPS
+        32 => 0xFF,                   // POLYGONALCAPS
+        34 => 0x7807,                 // TEXTCAPS
+        36 => 1,                      // CLIPCAPS
         116 => 60,                    // VREFRESH
         120 => 0xFF,                  // SHADEBLENDCAPS
         _ => 0,
@@ -324,9 +494,12 @@ pub extern "system" fn GetDeviceCaps(context: u64, index: i32) -> i32 {
 
 /// Funciones que cambian un dato del contexto y devuelven el anterior.
 macro_rules! settings {
-    ($($set:ident, $get:ident, $error:expr, $kind:ty: |$state:ident, $new:ident| $current:expr => $change:expr;)*) => { $(
+    ($($set:ident, $get:ident, $record:expr, $error:expr, $kind:ty: |$state:ident, $new:ident| $current:expr => $change:expr;)*) => { $(
         #[unsafe(no_mangle)]
         pub extern "system" fn $set(context: u64, $new: $kind) -> $kind {
+            if let Some(kind) = $record {
+                crate::record::number(context, kind, $new as u32);
+            }
             let mut table = table();
             let Some(context) = table.context(context) else {
                 return $error;
@@ -352,45 +525,49 @@ macro_rules! settings {
 const INVALID_COLOR: u32 = 0xFFFF_FFFF;
 
 settings! {
-    SetBkMode, GetBkMode, 0, i32: |state, new| 2 - state.transparent as i32
+    SetBkMode, GetBkMode, Some(18), 0, i32: |state, new| 2 - state.transparent as i32
         => state.transparent = new == 1;
-    SetBkColor, GetBkColor, INVALID_COLOR, u32: |state, new| swap(state.back_color)
+    SetBkColor, GetBkColor, Some(25), INVALID_COLOR, u32: |state, new| swap(state.back_color)
         => state.back_color = swap(new);
-    SetTextColor, GetTextColor, INVALID_COLOR, u32: |state, new| swap(state.text_color)
+    SetTextColor, GetTextColor, Some(24), INVALID_COLOR, u32: |state, new| swap(state.text_color)
         => state.text_color = swap(new);
-    SetDCBrushColor, GetDCBrushColor, INVALID_COLOR, u32: |state, new| swap(state.brush_color)
+    SetDCBrushColor, GetDCBrushColor, None, INVALID_COLOR, u32: |state, new| swap(state.brush_color)
         => state.brush_color = swap(new);
-    SetDCPenColor, GetDCPenColor, INVALID_COLOR, u32: |state, new| swap(state.pen_color)
+    SetDCPenColor, GetDCPenColor, None, INVALID_COLOR, u32: |state, new| swap(state.pen_color)
         => state.pen_color = swap(new);
-    SetTextAlign, GetTextAlign, INVALID_COLOR, u32: |state, new| state.align
+    SetTextAlign, GetTextAlign, Some(22), INVALID_COLOR, u32: |state, new| state.align
         => state.align = new;
-    SetROP2, GetROP2, 0, i32: |state, new| state.rop
+    SetROP2, GetROP2, Some(20), 0, i32: |state, new| state.rop
         => if (1..=16).contains(&new) { state.rop = new };
-    SetPolyFillMode, GetPolyFillMode, 0, i32: |state, new| 1 + state.fill_winding as i32
+    SetPolyFillMode, GetPolyFillMode, Some(19), 0, i32: |state, new| 1 + state.fill_winding as i32
         => state.fill_winding = new == 2;
-    SetStretchBltMode, GetStretchBltMode, 0, i32: |state, new| state.stretch
+    SetStretchBltMode, GetStretchBltMode, Some(21), 0, i32: |state, new| state.stretch
         => state.stretch = new;
-    SetTextCharacterExtra, GetTextCharacterExtra, i32::MIN, i32: |state, new| state.extra
+    SetTextCharacterExtra, GetTextCharacterExtra, None, i32::MIN, i32: |state, new| state.extra
         => state.extra = new;
 }
 
 /// Funciones que mueven un punto del contexto y dan el anterior.
 macro_rules! points {
-    ($($set:ident, $get:ident, $offset:ident: $field:ident;)*) => { $(
+    ($($set:ident, $get:ident, $offset:ident, $record:ident: $($field:ident).+;)*) => { $(
         #[unsafe(no_mangle)]
         pub unsafe extern "system" fn $set(context: u64, x: i32, y: i32, old: *mut Point) -> Bool {
-            unsafe { move_point(context, |state| &mut state.$field, |_| Point { x, y }, old) }
+            let done = unsafe { move_point(context, |state| &mut state.$($field).+, |_| Point { x, y }, old) };
+            crate::record::$record(context);
+            done
         }
 
         #[unsafe(no_mangle)]
         pub unsafe extern "system" fn $get(context: u64, point: *mut Point) -> Bool {
-            unsafe { move_point(context, |state| &mut state.$field, |old| old, point) }
+            unsafe { move_point(context, |state| &mut state.$($field).+, |old| old, point) }
         }
 
         #[unsafe(no_mangle)]
         pub unsafe extern "system" fn $offset(context: u64, x: i32, y: i32, old: *mut Point) -> Bool {
             let moved = |old: Point| Point { x: old.x + x, y: old.y + y };
-            unsafe { move_point(context, |state| &mut state.$field, moved, old) }
+            let done = unsafe { move_point(context, |state| &mut state.$($field).+, moved, old) };
+            crate::record::$record(context);
+            done
         }
     )* };
 }
@@ -414,35 +591,10 @@ unsafe fn move_point(
 }
 
 points! {
-    SetViewportOrgEx, GetViewportOrgEx, OffsetViewportOrgEx: viewport;
-    SetWindowOrgEx, GetWindowOrgEx, OffsetWindowOrgEx: window;
-    SetBrushOrgEx, GetBrushOrgEx, MiosOffsetBrushOrgEx: brush_origin;
-    MoveToEx, GetCurrentPositionEx, MiosOffsetPositionEx: position;
-}
-
-const MM_TEXT: i32 = 1;
-
-/// Solo se dibuja en píxeles.
-#[unsafe(no_mangle)]
-pub extern "system" fn SetMapMode(_: u64, mode: i32) -> i32 {
-    if mode == MM_TEXT { MM_TEXT } else { 0 }
-}
-
-#[unsafe(no_mangle)]
-pub extern "system" fn GetMapMode(_: u64) -> i32 {
-    MM_TEXT
-}
-
-#[unsafe(no_mangle)]
-pub extern "system" fn SetGraphicsMode(_: u64, mode: i32) -> i32 {
-    const COMPATIBLE: i32 = 1;
-    if mode == COMPATIBLE { COMPATIBLE } else { 0 }
-}
-
-/// Girar o escalar lo que se dibuja pide el modo avanzado.
-#[unsafe(no_mangle)]
-pub extern "system" fn SetWorldTransform(_: u64, _: u64) -> i32 {
-    0
+    SetViewportOrgEx, GetViewportOrgEx, OffsetViewportOrgEx, viewport: mapping.viewport;
+    SetWindowOrgEx, GetWindowOrgEx, OffsetWindowOrgEx, window: mapping.window;
+    SetBrushOrgEx, GetBrushOrgEx, MiosOffsetBrushOrgEx, brush_origin: brush_origin;
+    MoveToEx, GetCurrentPositionEx, MiosOffsetPositionEx, position: position;
 }
 
 #[unsafe(no_mangle)]
@@ -453,26 +605,4 @@ pub extern "system" fn SetLayout(_: u64, _: u32) -> u32 {
 #[unsafe(no_mangle)]
 pub extern "system" fn GetLayout(_: u64) -> u32 {
     0
-}
-
-/// Convierte puntos entre las coordenadas del programa y las del contexto.
-unsafe fn convert(context: u64, points: *mut Point, count: i32, sign: i32) -> Bool {
-    let Some((x, y)) = table().context(context).map(|context| context.offset()) else {
-        return fail(INVALID_HANDLE);
-    };
-    for index in 0..count.max(0) as usize {
-        let point = unsafe { &mut *points.add(index) };
-        (point.x, point.y) = (point.x + x * sign, point.y + y * sign);
-    }
-    TRUE
-}
-
-#[unsafe(no_mangle)]
-pub unsafe extern "system" fn LPtoDP(context: u64, points: *mut Point, count: i32) -> Bool {
-    unsafe { convert(context, points, count, 1) }
-}
-
-#[unsafe(no_mangle)]
-pub unsafe extern "system" fn DPtoLP(context: u64, points: *mut Point, count: i32) -> Bool {
-    unsafe { convert(context, points, count, -1) }
 }

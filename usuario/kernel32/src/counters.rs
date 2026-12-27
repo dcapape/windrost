@@ -272,6 +272,13 @@ pub unsafe extern "system" fn PdhCollectQueryData(query: *mut Query) -> u32 {
     SUCCESS
 }
 
+/// Recoger los datos cada cierto tiempo desde otro hilo, y avisar, no se puede.
+#[unsafe(no_mangle)]
+pub extern "system" fn PdhCollectQueryDataEx(_query: u64, _seconds: u32, _event: u64) -> u32 {
+    const NOT_IMPLEMENTED: u32 = 0xC000_0BD3;
+    NOT_IMPLEMENTED
+}
+
 /// `PDH_FMT_COUNTERVALUE`.
 #[repr(C)]
 pub struct Value {
@@ -367,6 +374,101 @@ pub unsafe extern "system" fn PdhGetFormattedCounterArrayW(
             });
             name_at = name_at.add(name.len());
         }
+    }
+    SUCCESS
+}
+
+/// Igual, con los nombres en letras de un byte: ocupan la mitad, y se cambian en su sitio.
+#[unsafe(no_mangle)]
+pub unsafe extern "system" fn PdhGetFormattedCounterArrayA(
+    counter: *const Counter,
+    format: u32,
+    size: *mut u32,
+    count: *mut u32,
+    items: *mut Item,
+) -> u32 {
+    // SAFETY: lo garantiza quien llama. Los nombres son de letras corrientes.
+    unsafe {
+        let status = PdhGetFormattedCounterArrayW(counter, format, size, count, items);
+        if status != SUCCESS {
+            return status;
+        }
+        for index in 0..*count as usize {
+            let name = (*items.add(index)).name;
+            for at in 0.. {
+                let unit = name.add(at).read();
+                name.cast::<u8>().add(at).write(unit as u8);
+                if unit == 0 {
+                    break;
+                }
+            }
+        }
+        SUCCESS
+    }
+}
+
+/// Los contadores de un objeto y sus casos. En letras de un byte.
+#[unsafe(no_mangle)]
+pub unsafe extern "system" fn PdhEnumObjectItemsA(
+    _source: *const u8,
+    _machine: *const u8,
+    object: *const u8,
+    counters: *mut u8,
+    counters_size: *mut u32,
+    instances: *mut u8,
+    instances_size: *mut u32,
+    _detail: u32,
+    _flags: u32,
+) -> u32 {
+    const DISK: &[&str] = &["% Disk Time", "% Idle Time"];
+    // SAFETY: lo garantiza quien llama.
+    unsafe {
+        let name = crate::text::to_wide(object);
+        let name = String::from_utf16_lossy(name.strip_suffix(&[0]).unwrap_or(&name));
+        let (names, cases): (&[&str], Vec<String>) = match &*name.to_ascii_lowercase() {
+            "processor" | "processor information" => {
+                let count = processor_times().map_or(0, |times| times.len());
+                let own = (0..count).map(|at| alloc::format!("{at}"));
+                let all = own.chain(["_Total".into()]).collect();
+                (
+                    &[
+                        "% Processor Time",
+                        "% Idle Time",
+                        "% User Time",
+                        "% Privileged Time",
+                    ],
+                    all,
+                )
+            }
+            "system" => (&["Processor Queue Length"], Vec::new()),
+            "memory" => (&["Available Bytes"], Vec::new()),
+            "paging file" => (&["% Usage"], ["_Total".into()].into()),
+            "physicaldisk" | "logicaldisk" => {
+                (DISK, DISKS.iter().map(|&name| name.into()).collect())
+            }
+            _ => return NO_OBJECT,
+        };
+        let names: Vec<String> = names.iter().map(|&name| name.into()).collect();
+        let first = give_list(&names, counters, counters_size);
+        let second = give_list(&cases, instances, instances_size);
+        first.max(second)
+    }
+}
+
+/// Varios textos seguidos, y al final uno vacío.
+unsafe fn give_list(texts: &[String], target: *mut u8, size: *mut u32) -> u32 {
+    let mut list = Vec::new();
+    for text in texts {
+        list.extend(text.bytes().chain([0]));
+    }
+    list.push(0);
+    // SAFETY: lo garantiza quien llama.
+    unsafe {
+        let room = size.replace(list.len() as u32);
+        if target.is_null() || (room as usize) < list.len() {
+            return MORE_DATA;
+        }
+        target.copy_from_nonoverlapping(list.as_ptr(), list.len());
     }
     SUCCESS
 }

@@ -6,6 +6,10 @@ license.workspace = true
 
 [dependencies]
 comun = { path = "../../comun" }
+getrandom.workspace = true
+# Con TLS 1.2, que todavía es lo único que hablan algunos servidores.
+rustls = { workspace = true, features = ["tls12"] }
+rustls-rustcrypto = { workspace = true, features = ["tls12"] }
 
 [lib]
 crate-type = ["cdylib"]

@@ -4,6 +4,7 @@ mod ata;
 mod dma;
 mod fat;
 mod journal;
+mod watch;
 
 use crate::port::Link;
 use crate::println;
@@ -11,11 +12,12 @@ use crate::scheduler;
 use crate::sync::Mutex;
 use alloc::string::String;
 use alloc::vec::Vec;
-use comun::nt::{DiskInformation, Status, file, link};
+use comun::nt::{DiskInformation, Status, file, link, notify};
 use core::sync::atomic::{AtomicU64, Ordering};
 pub use dma::{interrupt, is_busy};
 use fat::Volume;
 pub use fat::{Entry, LINK};
+use watch::{Ended, Watch};
 
 type Result<T = ()> = core::result::Result<T, Status>;
 
@@ -38,6 +40,10 @@ struct Files {
     volume: Volume,
     /// Archivos abiertos; todos sus identificadores comparten estos datos.
     open: Vec<Shared>,
+    /// Las carpetas de las que alguien quiere saber qué cambia.
+    watches: Vec<Watch>,
+    /// Lo que hay que decirles en cuanto se suelte el disco.
+    ended: Vec<Ended>,
 }
 
 struct Shared {
@@ -98,10 +104,7 @@ pub fn init() -> Result<u64> {
     let disk = ata::Disk::detect().ok_or(Status::NO_SUCH_FILE)?;
     let volume = Volume::mount(disk)?;
     let capacity = volume.capacity();
-    *FILES.lock() = Some(Files {
-        volume,
-        open: Vec::new(),
-    });
+    *FILES.lock() = Some(Files::new(volume));
     scheduler::spawn("disco", scheduler::NORMAL, keep_saving).map_err(|_| Status::NO_MEMORY)?;
     Ok(capacity)
 }
@@ -153,10 +156,7 @@ fn remount_with(change: impl FnOnce(&mut ata::Disk)) -> Result {
     let mut disk = old.volume.unmount()?;
     change(&mut disk);
     let volume = Volume::mount(disk)?;
-    *files = Some(Files {
-        volume,
-        open: Vec::new(),
-    });
+    *files = Some(Files::new(volume));
     Ok(())
 }
 
@@ -175,8 +175,15 @@ pub fn shut_down() -> Result {
 }
 
 fn with_files<T>(action: impl FnOnce(&mut Files) -> Result<T>) -> Result<T> {
-    let mut files = FILES.lock();
-    action(files.as_mut().ok_or(Status::OBJECT_PATH_NOT_FOUND)?)
+    let (result, ended) = {
+        let mut files = FILES.lock();
+        let files = files.as_mut().ok_or(Status::OBJECT_PATH_NOT_FOUND)?;
+        (action(files), core::mem::take(&mut files.ended))
+    };
+    for ended in ended {
+        ended.announce();
+    }
+    result
 }
 
 /// Permisos concretos a los que equivalen los genéricos.
@@ -292,6 +299,15 @@ enum Step {
 }
 
 impl Files {
+    fn new(volume: Volume) -> Self {
+        Self {
+            volume,
+            open: Vec::new(),
+            watches: Vec::new(),
+            ended: Vec::new(),
+        }
+    }
+
     /// Datos al día de un archivo, si está abierto.
     fn shared(&mut self, id: u64) -> Result<&mut Shared> {
         let mut open = self.open.iter_mut();
@@ -329,6 +345,7 @@ impl Files {
                     };
                     let read_only = request.attributes as u8 & fat::READ_ONLY;
                     let entry = self.volume.create(&parent, &name, kind | read_only)?;
+                    self.note_name(&path, notify::ADDED, wants_directory);
                     Ok((self.register(entry, path, access, request), file::CREATED))
                 }
             };
@@ -384,6 +401,7 @@ impl Files {
             if let Some(index) = position {
                 self.open[index].entry = entry.clone();
             }
+            self.note(&path, notify::MODIFIED, notify::SIZE | notify::LAST_WRITE);
         }
         let id = self.register(entry, path, access, request);
         let information = match request.disposition {
@@ -514,6 +532,10 @@ impl Files {
         let renamed = self
             .volume
             .rename(&entry, &found.parent, name, replaced.as_ref())?;
+        if replaced.is_some() {
+            self.note_name(&path, notify::REMOVED, false);
+        }
+        self.note_renamed(&old_path, &path, entry.is_directory());
         let shared = self.shared(id)?;
         shared.entry = renamed;
         shared.path = path;
@@ -564,6 +586,7 @@ impl Files {
     }
 
     fn close(&mut self, id: u64) {
+        self.stop_watching(id);
         let Ok(shared) = self.shared(id) else {
             return;
         };
@@ -575,7 +598,9 @@ impl Files {
             let index = self.open.iter().position(|s| s.entry.location == location);
             let shared = self.open.swap_remove(index.expect("se acaba de encontrar"));
             let result = if shared.delete_pending {
-                self.remove(&shared.entry)
+                self.remove(&shared.entry).inspect(|()| {
+                    self.note_name(&shared.path, notify::REMOVED, shared.entry.is_directory());
+                })
             } else {
                 Ok(())
             };
@@ -703,6 +728,7 @@ impl OpenFile {
             }
             let result = action(&mut files.volume, &mut entry);
             files.shared(self.id)?.entry = entry;
+            files.note_written(self.id);
             result
         })
     }
@@ -754,7 +780,11 @@ impl OpenFile {
                 entry.modified = modified;
             }
             files.volume.update(&entry)?;
-            files.shared(self.id)?.entry = entry;
+            let shared = files.shared(self.id)?;
+            shared.entry = entry;
+            let path = shared.path.clone();
+            let filter = notify::ATTRIBUTES | notify::LAST_WRITE | notify::CREATION;
+            files.note(&path, notify::MODIFIED, filter);
             Ok(())
         })
     }

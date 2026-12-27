@@ -9,6 +9,7 @@
 
 extern crate alloc;
 
+mod address;
 mod associations;
 mod browse;
 mod class;
@@ -22,6 +23,7 @@ mod engine;
 mod escape;
 mod execute;
 mod explorer;
+mod file_stream;
 mod folder;
 mod gestures;
 mod icons;
@@ -33,23 +35,32 @@ mod keys;
 #[path = "../../combase/src/lazy.rs"]
 mod lazy;
 mod link;
+mod link_file;
 mod logical;
+mod narrow;
+mod numbers;
 #[allow(dead_code)] // tiene también lo que solo usa `combase`
 #[path = "../../combase/src/object.rs"]
 mod object;
 mod operation;
 mod paths;
+mod places;
+mod routes;
+mod settings;
 mod storage;
 mod stream;
 mod strings;
 mod text;
 mod urls;
+mod wininet;
+mod words;
 
 use alloc::vec::Vec;
 use core::{ptr, slice};
 use text::{BACKSLASH, wide};
 
 comun::runtime!();
+comun::numbers_above!(2000);
 
 const S_OK: i32 = 0;
 const S_FALSE: i32 = 1;

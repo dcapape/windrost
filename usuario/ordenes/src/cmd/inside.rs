@@ -570,14 +570,17 @@ impl Shell {
     /// Abre algo sin esperarlo, salvo con `/wait`.
     fn start(&mut self, text: &str) -> i32 {
         let mut rest = text.trim_start();
-        // Lo primero entre comillas es el título de la ventana.
-        if let Some(inside) = rest.strip_prefix('"') {
-            rest = inside.split_once('"').map_or("", |(_, rest)| rest);
-        }
-        let mut waits = false;
+        let (mut waits, mut has_title) = (false, false);
         let mut folder = None;
         loop {
             rest = rest.trim_start_matches(is_separator);
+            // Lo primero entre comillas, delante o detrás de las opciones, es el título de la
+            // ventana.
+            if !has_title && let Some(inside) = rest.strip_prefix('"') {
+                rest = inside.split_once('"').map_or("", |(_, rest)| rest);
+                has_title = true;
+                continue;
+            }
             let Some(option) = rest.strip_prefix('/') else {
                 break;
             };

@@ -1,7 +1,7 @@
 //! Mapas de bits, propios o en la memoria del programa.
 
 use crate::objects::{Object, table};
-use crate::{Bool, INVALID_PARAMETER, fail};
+use crate::{INVALID_PARAMETER, Point, fail};
 use alloc::vec::Vec;
 use comun::window::Rect;
 use core::ops::Deref;
@@ -59,6 +59,8 @@ pub struct Bitmap {
     storage: Storage,
     /// Lo ha creado `CreateDIBSection`, así que el programa ve los píxeles.
     shared: bool,
+    /// `SetBitmapDimensionEx`: solo se guarda.
+    pub dimension: Point,
 }
 
 impl Deref for Bitmap {
@@ -267,6 +269,7 @@ impl Bitmap {
             surface,
             storage: Storage::Own { _pixels: storage },
             shared: false,
+            dimension: Point::default(),
         })
     }
 
@@ -296,6 +299,7 @@ impl Bitmap {
                 offset,
             },
             shared: true,
+            dimension: Point::default(),
         })
     }
 
@@ -375,6 +379,60 @@ impl Bitmap {
             ..InfoHeader::default()
         }
     }
+}
+
+/// Lo que ocupan la cabecera y los colores de un `BITMAPINFO`: detrás van los píxeles.
+pub unsafe fn bits_offset(info: *const InfoHeader) -> usize {
+    // SAFETY: lo garantiza quien llama.
+    let header = unsafe { info.read_unaligned() };
+    let colors = match (header.used, header.depth) {
+        (0, 1..=8) => 1 << header.depth,
+        (used, _) => used.min(256) as usize,
+    };
+    let masks =
+        header.compression == BI_BITFIELDS && header.size as usize == size_of::<InfoHeader>();
+    header.size as usize + colors * 4 + if masks { 12 } else { 0 }
+}
+
+/// Lo que ocupan los píxeles de un `BITMAPINFO` sin comprimir.
+pub unsafe fn bits_size(info: *const InfoHeader) -> usize {
+    // SAFETY: lo garantiza quien llama.
+    let header = unsafe { info.read_unaligned() };
+    let stride = dib_stride(header.width.max(0), header.depth as u32);
+    stride * header.height.unsigned_abs() as usize
+}
+
+/// Un mapa de bits con una copia de esos píxeles, o cero.
+pub unsafe fn bitmap_of(info: *const InfoHeader, bits: *const u8) -> u64 {
+    let Some(source) = (unsafe { dib(info, bits) }) else {
+        return 0;
+    };
+    let Some(bitmap) = Bitmap::new(source.width, source.height, 32) else {
+        return 0;
+    };
+    for y in 0..source.height {
+        for x in 0..source.width {
+            bitmap.write(x, y, source.read(x, y));
+        }
+    }
+    table().add(Object::Bitmap(bitmap))
+}
+
+/// Unos píxeles como un `BITMAPINFO` de 32 bits, con ellos detrás.
+pub fn packed(width: i32, height: i32, pixels: &[u32]) -> (InfoHeader, Vec<u8>) {
+    let header = InfoHeader {
+        size: size_of::<InfoHeader>() as u32,
+        width,
+        // La primera fila es la de abajo.
+        height,
+        planes: 1,
+        depth: 32,
+        image_size: pixels.len() as u32 * 4,
+        ..InfoHeader::default()
+    };
+    let rows = pixels.chunks_exact(width.max(1) as usize).rev();
+    let bytes = rows.flatten().flat_map(|pixel| pixel.to_le_bytes());
+    (header, bytes.collect())
 }
 
 /// Interpreta un `BITMAPINFO` y los píxeles que describe.
@@ -697,15 +755,4 @@ pub unsafe extern "system" fn SetDIBColorTable(
         taken += 1;
     }
     taken
-}
-
-/// No hay paletas del sistema: con 32 bits por píxel no hacen falta.
-#[unsafe(no_mangle)]
-pub extern "system" fn RealizePalette(_: u64) -> u32 {
-    0
-}
-
-#[unsafe(no_mangle)]
-pub extern "system" fn SelectPalette(_: u64, _: u64, _: Bool) -> u64 {
-    0
 }

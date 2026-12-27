@@ -200,6 +200,13 @@ unsafe extern "system" {
         length: u64,
         read: *mut u64,
     ) -> Status;
+    pub fn NtWriteVirtualMemory(
+        process: u64,
+        address: u64,
+        buffer: *const u8,
+        length: u64,
+        written: *mut u64,
+    ) -> Status;
     pub fn NtFlushBuffersFile(file: u64, io_status: *mut IoStatus) -> Status;
     pub fn NtWaitForSingleObject(object: u64, alertable: u8, timeout: *const i64) -> Status;
     pub fn NtWaitForMultipleObjects(
@@ -278,6 +285,17 @@ unsafe extern "system" {
         input_size: u32,
         output: *mut u8,
         output_size: u32,
+    ) -> Status;
+    pub fn NtNotifyChangeDirectoryFile(
+        file: u64,
+        event: u64,
+        routine: u64,
+        context: u64,
+        io: *mut IoStatus,
+        buffer: *mut u8,
+        length: u32,
+        filter: u32,
+        with_folders: u8,
     ) -> Status;
     pub fn NtCancelIoFileEx(file: u64, operation: *const IoStatus, io: *mut IoStatus) -> Status;
     pub fn NtCreateIoCompletion(
@@ -382,6 +400,12 @@ unsafe extern "system" {
     pub fn RtlGetCurrentDirectory_U(size: u32, buffer: *mut u16) -> u32;
     pub fn RtlSetCurrentDirectory_U(path: *const UnicodeString) -> Status;
 
+    pub fn LdrSetDllDirectory(path: *const UnicodeString) -> Status;
+    pub fn LdrGetDllDirectory(target: *mut UnicodeString) -> Status;
+    pub fn LdrAddDllDirectory(path: *const UnicodeString, cookie: *mut u64) -> Status;
+    pub fn LdrRemoveDllDirectory(cookie: u64) -> Status;
+    pub fn RtlAddVectoredContinueHandler(first: u32, handler: u64) -> u64;
+    pub fn RtlRemoveVectoredContinueHandler(handler: u64) -> u32;
     pub fn LdrLoadDll(
         search_path: *const u16,
         flags: *const u32,

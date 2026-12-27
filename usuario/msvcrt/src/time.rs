@@ -44,7 +44,7 @@ fn latest() -> (i64, i64) {
     }
 }
 
-const DAYS: [&str; 7] = [
+pub const DAYS: [&str; 7] = [
     "Sunday",
     "Monday",
     "Tuesday",
@@ -53,7 +53,7 @@ const DAYS: [&str; 7] = [
     "Friday",
     "Saturday",
 ];
-const MONTHS: [&str; 12] = [
+pub const MONTHS: [&str; 12] = [
     "January",
     "February",
     "March",

@@ -10,14 +10,19 @@
 
 extern crate alloc;
 
+mod bridge;
 mod exception;
 mod file;
 mod heap;
 mod loader;
+mod misc;
+mod names;
 mod path;
 mod rtl;
+mod strings;
 mod sync;
 mod syscalls;
+mod tables;
 mod thread;
 mod unwind;
 
@@ -77,7 +82,7 @@ from_msvcrt! {
     "strtol" "strtoul" "tolower" "toupper" "towlower" "towupper"
     "wcscat" "wcschr" "wcscmp" "wcscpy" "wcslen" "wcsncat"
     "wcsncmp" "wcsncpy" "wcsnlen" "wcspbrk" "wcsrchr" "wcsstr"
-    "wcstoul" "bsearch" "qsort" "ceil" "floor" "cos"
+    "wcstoul" "iswspace" "strcpy_s" "_vsnwprintf_s" "bsearch" "qsort" "ceil" "floor" "cos"
     "sin" "sqrt" "pow" "log" "fabs" "atan"
     "strlen"
 }

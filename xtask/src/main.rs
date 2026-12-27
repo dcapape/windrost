@@ -80,7 +80,7 @@ const SYSTEM: &str = r"C:\Windows\System32";
 const TESTS: &str = r"C:\Pruebas";
 const MANAGER: &str = r"C:\Windows\System32\gestor.exe";
 /// Nombre y carpeta de destino.
-const PROGRAMS: [(&str, &str); 78] = [
+const PROGRAMS: [(&str, &str); 79] = [
     ("consola.exe", SYSTEM),
     ("ntdll.dll", SYSTEM),
     ("kernel32.dll", SYSTEM),
@@ -153,6 +153,7 @@ const PROGRAMS: [(&str, &str); 78] = [
     ("interprete.exe", TESTS),
     ("lotes.exe", TESTS),
     ("sueltas.exe", TESTS),
+    ("completas.exe", TESTS),
     ("vigilancia.exe", TESTS),
     ("tzutil.exe", SYSTEM),
     ("zona.exe", TESTS),
@@ -196,6 +197,10 @@ const CUTS: u64 = 5;
 const COMPARE: &str = "comparar";
 /// La otra que se conecta con este Windows. Su programa solo se ejecuta en mi-os.
 const WATCHING: &str = "vigilancia";
+/// Lo que se compara con Windows de las funciones que completan varias DLL. Va aparte de
+/// `COMPARED` para poder probarlo solo.
+const COMPLETED: &str = "completas";
+const COMPLETED_LINE: &str = "completas.exe comparar <servidor>";
 /// La prueba del registro. Solo se ejecuta en mi-os, y se compara con `REGISTRY_OUTPUT`.
 const REGISTRY: &str = "registro";
 /// Lo que respondía Windows. Ya no se le pregunta: probar el registro en el de verdad puede
@@ -755,6 +760,40 @@ fn run_installed(program: &str, arguments: &[&str]) -> Result {
 }
 
 /// Genera una ISO que arranca el núcleo con la línea de órdenes indicada.
+/// Junta los archivos en unos pocos, que es lo que carga Limine: si se le dan más de unos
+/// 245, llena su tabla de memoria y no arranca, sin decir nada.
+///
+/// Cada uno empieza por una línea por archivo, con su tamaño y su destino, y un byte nulo.
+/// Detrás van los archivos, cada uno al principio de una página. Lo lee `kernel/src/limine.rs`.
+fn packs(files: &[Installed]) -> Vec<Vec<u8>> {
+    const PAGE: usize = 4096;
+    /// Los archivos más grandes van solos.
+    const SIZE: usize = 16 << 20;
+    let mut groups: Vec<(usize, Vec<&Installed>)> = Vec::new();
+    for file in files {
+        match groups.last_mut() {
+            Some((size, group)) if *size + file.data.len() <= SIZE => {
+                *size += file.data.len();
+                group.push(file);
+            }
+            _ => groups.push((file.data.len(), vec![file])),
+        }
+    }
+    let pack = |(_, group): (usize, Vec<&Installed>)| {
+        let lines = group
+            .iter()
+            .map(|file| format!("{} {}\n", file.data.len(), file.destination));
+        let mut pack = lines.collect::<String>().into_bytes();
+        pack.push(0);
+        for file in group {
+            pack.resize(pack.len().next_multiple_of(PAGE), 0);
+            pack.extend(&file.data);
+        }
+        pack
+    };
+    groups.into_iter().map(pack).collect()
+}
+
 fn write_iso(iso: &Path, build: &Build, command_line: &str) -> Result {
     let limine = root().join("third_party/limine");
     if !limine.exists() {
@@ -765,12 +804,10 @@ fn write_iso(iso: &Path, build: &Build, command_line: &str) -> Result {
     if !command_line.is_empty() {
         config += &format!("    cmdline: {command_line}\n");
     }
-    for (index, file) in build.files.iter().enumerate() {
-        // En cada carpeta de la ISO caben unos cuarenta.
-        let path = format!("boot/modulos/{}/{index}", index / 32);
+    for (index, pack) in packs(&build.files).into_iter().enumerate() {
+        let path = format!("boot/archivos/{index}");
         config += &format!("    module_path: boot():/{path}\n");
-        config += &format!("    module_string: {}\n", file.destination);
-        image.add(&path, file.data.clone());
+        image.add(&path, pack);
     }
     image.add("boot/kernel.elf", build.kernel.clone());
     image.add("boot/limine/limine.conf", config.into_bytes());
@@ -881,7 +918,7 @@ struct Scenario<'a> {
     expected: &'static [&'static str],
 }
 
-const SCENARIOS: [Scenario<'static>; 49] = [
+const SCENARIOS: [Scenario; 51] = [
     Scenario {
         name: REGISTRY,
         firmware: Firmware::Bios,
@@ -1045,6 +1082,47 @@ const SCENARIOS: [Scenario<'static>; 49] = [
             ("abrir 5", "<alt+f4>"),
         ],
         expected: &["adiós", PROGRAMS_DONE],
+    },
+    Scenario {
+        name: "comunes-otros",
+        firmware: Firmware::Bios,
+        command_line: r"ejecutar=C:\Pruebas\comunes.exe otros",
+        disk: true,
+        network: false,
+        keys: &[
+            (
+                "ventana lista",
+                "<foto comunes-otros-ventana><ir 150,85><clic><foto comunes-otros-meses><ir 297,227><clic><ir 173,178><clic>",
+            ),
+            (
+                "días (2026, 12, 15) a (2026, 12, 15)",
+                "<ir 530,93><clic><foto comunes-otros-fecha><ir 545,213><clic>",
+            ),
+            ("se cierra el calendario", "<ir 370,127><clic><arriba>"),
+            (
+                "fecha 3: true (2026, 12, 27) 17:06",
+                "<ir 372,195><doble>172",
+            ),
+            ("dirección 172.0.2.15", "<ir 370,229><clic><ctrl+c>"),
+            (
+                "tecla rápida 0x243",
+                "<ir 420,297><clic><fin><mayús+inicio>Documentos<intro>",
+            ),
+            (
+                "escrito «Documentos»",
+                "<foto comunes-otros-escrito><ir 530,264><clic><foto comunes-otros-iconos><abajo><abajo><intro>",
+            ),
+            (
+                "icono «Imágenes»",
+                "<ir 311,405><clic><clic><foto comunes-otros-final><alt+f4>",
+            ),
+        ],
+        expected: &[
+            "fallos: 0",
+            "fecha 2: true (2026, 12, 18) 17:05",
+            "adiós",
+            PROGRAMS_DONE,
+        ],
     },
     Scenario {
         name: "cuadros",
@@ -1244,9 +1322,11 @@ const SCENARIOS: [Scenario<'static>; 49] = [
         network: true,
         keys: &[],
         expected: &[
+            "abrir acceso: 1 \"uno dos\"",
             "enlaces: bien",
             "cadena del portapapeles: bien",
             "ratón fingido y última ventana activa: bien",
+            "ventana de otro programa: bien",
             "dibujos de los menús: bien",
             "atajos del registro: bien",
             "teclado en la ventana activa: bien",
@@ -1257,6 +1337,16 @@ const SCENARIOS: [Scenario<'static>; 49] = [
             "[código de salida: 0x0]",
             PROGRAMS_DONE,
         ],
+    },
+    Scenario {
+        name: COMPLETED,
+        firmware: Firmware::Bios,
+        command_line: r"ejecutar=C:\Pruebas\completas.exe comparar <servidor> <nul;C:\Pruebas\completas.exe propias",
+        disk: true,
+        network: true,
+        keys: &[],
+        // Lo demás lo mira `compare_with_windows`.
+        expected: &["todo bien", PROGRAMS_DONE],
     },
     Scenario {
         name: WATCHING,
@@ -1877,11 +1967,11 @@ const SCENARIOS: [Scenario<'static>; 49] = [
     Scenario {
         name: "red",
         firmware: Firmware::Bios,
-        command_line: r"ejecutar=C:\Pruebas\red.exe",
+        command_line: r"ejecutar=C:\Pruebas\red.exe;C:\Pruebas\completas.exe internet",
         disk: true,
         network: true,
         keys: &[],
-        expected: &["[ok] red", PROGRAMS_DONE],
+        expected: &["[ok] red", "descarga cifrada: 200 true", PROGRAMS_DONE],
     },
     Scenario {
         name: "gestor",
@@ -2073,6 +2163,16 @@ fn test_scenario(scenario: &Scenario, build: &Build, folder: &Path) -> Result {
     if scenario.name == REGISTRY {
         compare_registry(folder)?;
     }
+    if scenario.name == COMPLETED {
+        let programs = windows_programs(&folder.join(scenario.name))?;
+        compare_with_windows(
+            scenario,
+            folder,
+            &programs,
+            &[COMPLETED_LINE],
+            server.as_ref(),
+        )?;
+    }
     if draws {
         // Windows tiene las suyas, pero prefiere las que estén junto al programa. Cada prueba
         // usa su carpeta: no se puede reemplazar una DLL que otra esté usando.
@@ -2160,7 +2260,7 @@ fn run_temporary(
         }
         let disk = scenario.disk.then_some(disk);
         vm.configure(&iso, disk, scenario.firmware, scenario.network)?;
-        if scenario.name == COMPARE || scenario.name == WATCHING {
+        if [COMPARE, WATCHING, COMPLETED].contains(&scenario.name) {
             vm.reach_localhost()?;
         }
         let started = vm.start("headless");

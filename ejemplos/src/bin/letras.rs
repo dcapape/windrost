@@ -193,6 +193,8 @@ unsafe fn paint(context: Handle) {
         (FIXED, -16, NORMAL, [0, 0], "┌──────┬──────┐"),
         (FIXED, -16, NORMAL, [0, 0], "│ Años │ ░▒▓█ │"),
         (FIXED, -16, NORMAL, [0, 0], "└──────┴──────┘"),
+        // Los signos salen de otras letras.
+        (UI, -16, NORMAL, [0, 0], "★ ✓ ⚙ ↗ ☃"),
         (UI, -8, NORMAL, [0, 0], SAMPLE),
     ];
     let mut y = 10;

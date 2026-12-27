@@ -6,8 +6,12 @@ use crate::ventanas::{
 };
 use crate::wide;
 use std::cell::{Cell, RefCell};
+use std::io::{BufRead, BufReader};
 use std::os::windows::fs::{FileTypeExt, symlink_dir, symlink_file};
 use std::path::Path;
+use std::process::{Command, Stdio};
+use std::thread::sleep;
+use std::time::Duration;
 
 #[repr(C)]
 #[derive(Default)]
@@ -38,6 +42,11 @@ unsafe extern "system" {
     fn GetActiveWindow() -> Handle;
     fn GetFocus() -> Handle;
     fn GetWindow(window: Handle, relation: u32) -> Handle;
+    fn GetForegroundWindow() -> Handle;
+    fn ShowWindowAsync(window: Handle, how: i32) -> i32;
+    fn SetWindowPos(w: Handle, after: Handle, x: i32, y: i32, w: i32, h: i32, f: u32) -> i32;
+    fn IsIconic(window: Handle) -> i32;
+    fn GetWindowRect(window: Handle, area: *mut Rect) -> i32;
     fn GetLastActivePopup(window: Handle) -> Handle;
     fn GetClientRect(window: Handle, area: *mut Rect) -> i32;
     fn ClientToScreen(window: Handle, point: *mut [i32; 2]) -> i32;
@@ -266,6 +275,69 @@ fn mouse() {
     println!("ratón fingido y última ventana activa: bien");
 }
 
+/// El programa que lleva la ventana que manejará `another`.
+pub fn wait_with_window() -> ! {
+    let window = window(OVERLAPPED, 0, 0);
+    unsafe {
+        ShowWindow(window, 5);
+        SetForegroundWindow(window);
+    }
+    println!("{window}");
+    loop {
+        dispatch();
+        sleep(Duration::from_millis(5));
+    }
+}
+
+/// Minimiza, recupera y mueve la ventana de otro programa, como hace una barra de tareas.
+fn another() {
+    const MINIMIZE: i32 = 6;
+    const RESTORE: i32 = 9;
+    const KEEP_ORDER: u32 = 4;
+    const NO_ACTIVATE: u32 = 0x10;
+    let mut child = Command::new(std::env::current_exe().unwrap())
+        .arg("ventana")
+        .stdout(Stdio::piped())
+        .spawn()
+        .unwrap();
+    let mut line = String::new();
+    let output = child.stdout.take().unwrap();
+    BufReader::new(output).read_line(&mut line).unwrap();
+    let window: Handle = line.trim().parse().unwrap();
+    // Las que no esperan tardan un poco.
+    let soon = |done: &dyn Fn() -> bool| {
+        (0..400).any(|_| {
+            sleep(Duration::from_millis(5));
+            done()
+        })
+    };
+    unsafe {
+        let was_visible = ShowWindow(window, MINIMIZE);
+        assert_eq!((was_visible, IsIconic(window)), (1, 1));
+        assert_ne!(GetForegroundWindow(), window);
+        assert_ne!(ShowWindowAsync(window, RESTORE), 0);
+        assert!(soon(&|| IsIconic(window) == 0));
+        assert!(soon(&|| GetForegroundWindow() == window));
+        ShowWindowAsync(window, MINIMIZE);
+        assert!(soon(&|| IsIconic(window) != 0));
+        ShowWindow(window, RESTORE);
+        let flags = KEEP_ORDER | NO_ACTIVATE;
+        assert_ne!(SetWindowPos(window, 0, -20, 30, 300, 200, flags), 0);
+        let mut area = Rect::default();
+        GetWindowRect(window, &mut area);
+        let expected = Rect {
+            left: -20,
+            top: 30,
+            right: 280,
+            bottom: 230,
+        };
+        assert_eq!(area, expected);
+    }
+    child.kill().unwrap();
+    child.wait().unwrap();
+    println!("ventana de otro programa: bien");
+}
+
 thread_local! {
     static MENU: Cell<Handle> = const { Cell::new(0) };
     static LOOKED: Cell<bool> = const { Cell::new(false) };
@@ -411,9 +483,12 @@ struct DrawItem {
     data: u64,
 }
 
+/// Lo que se pide dibujar: tres números y el sitio.
+type Drawn = (u32, u32, u32, [i32; 4]);
+
 thread_local! {
     /// Clase de control, número, estado y sitio de lo que se ha pedido dibujar.
-    static DRAWN: RefCell<Vec<(u32, u32, u32, [i32; 4])>> = const { RefCell::new(Vec::new()) };
+    static DRAWN: RefCell<Vec<Drawn>> = const { RefCell::new(Vec::new()) };
     static CLICKS: RefCell<Vec<u64>> = const { RefCell::new(Vec::new()) };
 }
 
@@ -558,7 +633,7 @@ fn links(folder: &Path) {
     );
     let program = folder.join("orden.exe");
     symlink_file(r"C:\Windows\System32\ver.exe", &program).unwrap();
-    let output = std::process::Command::new(&program).output().unwrap();
+    let output = Command::new(&program).output().unwrap();
     assert!(output.status.success() && !output.stdout.is_empty());
     fs::remove_file(&real).unwrap();
     assert!(!link.exists() && link.is_symlink());
@@ -569,6 +644,7 @@ pub fn run(folder: &Path) {
     links(folder);
     clipboard();
     mouse();
+    another();
     menu();
     registry();
     keyboard();

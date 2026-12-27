@@ -39,6 +39,12 @@ impl<T> Lock<T> {
     }
 }
 
+impl<T: Default> Default for Lock<T> {
+    fn default() -> Self {
+        Self::new(T::default())
+    }
+}
+
 pub struct Guard<'a, T>(&'a Lock<T>);
 
 impl<T> Deref for Guard<'_, T> {
@@ -163,4 +169,24 @@ macro_rules! numbered {
             sym $function,
         );
     )* };
+}
+
+/// A las funciones sin número fijo, el enlazador les da los que siguen al más alto de los
+/// fijos. Aquí se le pone uno por encima de los de Windows: si no, quien busque por su número
+/// una función que no está se encontraría con otra.
+#[macro_export]
+macro_rules! numbers_above {
+    ($number:literal) => {
+        core::arch::global_asm!(
+            "numbers_above: ret",
+            ".globl numbers_above",
+            ".section .drectve,\"yn\"",
+            concat!(
+                ".ascii \" -export:mios_numbers=numbers_above,@",
+                $number,
+                "\""
+            ),
+            ".text",
+        );
+    };
 }

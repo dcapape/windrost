@@ -10,8 +10,6 @@ use core::ffi::{CStr, c_char};
 use core::mem::transmute;
 use core::sync::atomic::{AtomicU64, Ordering::Relaxed};
 
-const E_NOTIMPL: i32 = 0x8000_4001_u32 as i32;
-
 #[link(name = "kernel32")]
 unsafe extern "system" {
     fn LoadLibraryA(name: *const c_char) -> u64;
@@ -98,28 +96,3 @@ macro_rules! nothing {
 }
 
 nothing! { wglCreateContext wglGetCurrentContext wglGetCurrentDC wglGetProcAddress }
-
-#[unsafe(no_mangle)]
-pub unsafe extern "system" fn D2D1CreateFactory(
-    _kind: u32,
-    _interface: u64,
-    _options: u64,
-    target: *mut u64,
-) -> i32 {
-    unsafe { *target = 0 };
-    E_NOTIMPL
-}
-
-/// El contorno o el dibujo de una letra suelta. Todavía no se da, y es `GDI_ERROR`.
-#[unsafe(no_mangle)]
-pub extern "system" fn GetGlyphOutlineA(
-    _context: u64,
-    _letter: u32,
-    _format: u32,
-    _metrics: u64,
-    _size: u32,
-    _buffer: u64,
-    _transform: u64,
-) -> u32 {
-    u32::MAX
-}

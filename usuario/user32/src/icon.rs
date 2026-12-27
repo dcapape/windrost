@@ -579,6 +579,18 @@ pub struct IconInfo {
     color: u64,
 }
 
+impl IconInfo {
+    pub fn cursor((hot_x, hot_y): (u32, u32), mask: u64, color: u64) -> Self {
+        Self {
+            is_icon: FALSE,
+            hot_x,
+            hot_y,
+            mask,
+            color,
+        }
+    }
+}
+
 pub fn size_of_bitmap(bitmap: u64) -> Option<(i32, i32)> {
     describe(bitmap).map(|description| (description.width, description.height))
 }

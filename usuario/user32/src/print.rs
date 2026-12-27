@@ -1,6 +1,6 @@
 //! `wsprintf`, que no es la de C: no tiene decimales ni `*`, y rellena a su manera.
 
-use crate::text::give;
+use crate::text::{give, give_narrow};
 use alloc::format;
 use alloc::string::String;
 use alloc::vec::Vec;
@@ -145,7 +145,8 @@ unsafe fn string(address: u64, narrow: bool, precision: Option<usize>) -> Vec<u1
     units.take_while(|&unit| unit != 0).collect()
 }
 
-unsafe fn print(pattern: &[u16], arguments: *const u64) -> Vec<u16> {
+/// `narrow` dice si los textos sin tipo son de un byte por letra.
+unsafe fn print(pattern: &[u16], arguments: *const u64, narrow: bool) -> Vec<u16> {
     let mut arguments = Arguments(arguments);
     let mut reader = Reader { pattern, at: 0 };
     let mut output = Vec::new();
@@ -208,7 +209,7 @@ unsafe fn print(pattern: &[u16], arguments: *const u64) -> Vec<u16> {
                     let narrow = match size {
                         Size::Short => true,
                         Size::Long => false,
-                        _ => kind.is_ascii_uppercase(),
+                        _ => kind.is_ascii_uppercase() != narrow,
                     };
                     let value = arguments.next();
                     let text = match kind {
@@ -232,12 +233,48 @@ unsafe fn print(pattern: &[u16], arguments: *const u64) -> Vec<u16> {
 
 /// Devuelve cuántos caracteres ha escrito, sin el nulo.
 #[unsafe(no_mangle)]
-pub unsafe extern "C" fn wsprintfW(target: *mut u16, pattern: *const u16, arguments: ...) -> i32 {
-    // SAFETY: en Windows, una lista de argumentos es solo un puntero.
-    let arguments = unsafe { core::mem::transmute::<VaList, *const u64>(arguments) };
+pub unsafe extern "system" fn wvsprintfW(
+    target: *mut u16,
+    pattern: *const u16,
+    arguments: *const u64,
+) -> i32 {
     // SAFETY: lo garantiza quien llama.
     unsafe {
-        let text = print(crate::text::units(pattern), arguments);
+        let text = print(crate::text::units(pattern), arguments, false);
         give(&text, target, MAXIMUM as i32)
+    }
+}
+
+#[unsafe(no_mangle)]
+pub unsafe extern "system" fn wvsprintfA(
+    target: *mut u8,
+    pattern: *const u8,
+    arguments: *const u64,
+) -> i32 {
+    // SAFETY: lo garantiza quien llama.
+    unsafe {
+        let mut pattern = crate::text::wide(pattern);
+        pattern.pop();
+        let text = print(&pattern, arguments, true);
+        give_narrow(&text, target, MAXIMUM as i32)
+    }
+}
+
+/// En Windows, una lista de argumentos es solo un puntero.
+#[unsafe(no_mangle)]
+pub unsafe extern "C" fn wsprintfW(target: *mut u16, pattern: *const u16, arguments: ...) -> i32 {
+    // SAFETY: lo garantiza quien llama.
+    unsafe {
+        let arguments = core::mem::transmute::<VaList, *const u64>(arguments);
+        wvsprintfW(target, pattern, arguments)
+    }
+}
+
+#[unsafe(no_mangle)]
+pub unsafe extern "C" fn wsprintfA(target: *mut u8, pattern: *const u8, arguments: ...) -> i32 {
+    // SAFETY: lo garantiza quien llama.
+    unsafe {
+        let arguments = core::mem::transmute::<VaList, *const u64>(arguments);
+        wvsprintfA(target, pattern, arguments)
     }
 }

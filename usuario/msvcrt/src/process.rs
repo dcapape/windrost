@@ -360,6 +360,19 @@ pub extern "C" fn _invalid_parameter_noinfo() {
     _invalid_parameter(0, 0, 0, 0, 0);
 }
 
+/// Acaba el programa sin avisar a nadie.
+#[unsafe(no_mangle)]
+pub extern "C" fn _invoke_watson(
+    _expression: u64,
+    _function: u64,
+    _file: u64,
+    _line: u32,
+    _reserved: u64,
+) -> ! {
+    // SAFETY: no tiene requisitos.
+    unsafe { ExitProcess(STATUS_INVALID_CRUNTIME_PARAMETER) }
+}
+
 #[unsafe(no_mangle)]
 pub extern "C" fn _invalid_parameter_noinfo_noreturn() -> ! {
     _invalid_parameter(0, 0, 0, 0, 0);

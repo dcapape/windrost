@@ -54,15 +54,40 @@ impl Layout {
         }
     }
 
-    /// Lo copia en el bloque del programa, si cabe.
-    pub unsafe fn give(mut self, target: *mut u8, size: *mut u32) -> Bool {
+    /// Un texto de dos bytes por letra, acabado en nulo.
+    pub fn wide(&mut self, at: usize, text: &str) {
+        let units = text.encode_utf16().chain([0]);
+        let bytes: Vec<u8> = units.flat_map(u16::to_le_bytes).collect();
+        let target = self.append(&bytes);
+        self.point(at, target);
+    }
+
+    /// Un `CRYPT_BIT_BLOB` en `at`, con el contenido de un `BIT STRING`.
+    pub fn bits(&mut self, at: usize, content: &[u8]) {
+        let (unused, data) = content.split_first().unwrap_or((&0, &[]));
+        self.blob(at, data);
+        self.number(at + 16, *unused as u32);
+    }
+
+    pub fn size(&self) -> usize {
+        self.bytes.len()
+    }
+
+    /// Los bytes, si van a quedar en `target`.
+    pub fn place(mut self, target: *mut u8) -> Vec<u8> {
         for &at in &self.pointers {
             let place = &mut self.bytes[at..][..8];
             let distance = place.iter().rev().fold(0, |all, &b| all << 8 | b as u64);
             place.copy_from_slice(&(target as u64).wrapping_add(distance).to_le_bytes());
         }
+        self.bytes
+    }
+
+    /// Lo copia en el bloque del programa, si cabe.
+    pub unsafe fn give(self, target: *mut u8, size: *mut u32) -> Bool {
+        let bytes = self.place(target);
         // SAFETY: lo garantiza quien llama.
-        finish(unsafe { give(&self.bytes, target, size) })
+        finish(unsafe { give(&bytes, target, size) })
     }
 }
 

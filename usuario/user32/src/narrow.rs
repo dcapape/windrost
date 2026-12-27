@@ -17,6 +17,8 @@ enum Carries {
     Measured(u32),
     /// Sitio para un texto sin nulo; cuántas caben va en la primera unidad.
     Line,
+    /// Lo que describe una ventana de dentro de otra, con su clase y su título.
+    Document,
     /// Nada, pero la respuesta es lo que mide lo que da este otro mensaje.
     Length(u32),
 }
@@ -44,6 +46,7 @@ fn carries(window: u64, message: u32) -> Option<Carries> {
         0x143 | 0x145 | 0x14A | 0x14C | 0x14D | 0x158 => Carries::Text,
         COMBO_GET => Carries::Measured(COMBO_LENGTH),
         COMBO_LENGTH => Carries::Length(COMBO_GET),
+        0x220 => Carries::Document,
         _ => return None,
     };
     let strings = match message {
@@ -80,6 +83,10 @@ pub fn to_wide(
             Carries::Text => {
                 let text = wide(lparam as *const u8);
                 send(message, wparam, text.as_ptr() as u64)
+            }
+            Carries::Document => {
+                let (document, _texts) = crate::mdi::Document::widened(lparam);
+                send(message, wparam, &raw const document as u64)
             }
             Carries::Space => {
                 let (_, text) = ask(message, wparam, wparam as usize);
@@ -156,6 +163,8 @@ pub fn from_wide(
                 give_narrow(text, bytes.as_mut_ptr(), bytes.len() as i32);
                 send(message, wparam, bytes.as_ptr() as u64)
             }
+            // Quien la recibe es siempre de aquí, y espera los anchos.
+            Carries::Document => send(message, wparam, lparam),
             Carries::Space => {
                 let room = wparam as usize * MOST;
                 let text = ask(message, room as u64 + 1, room + 1);
