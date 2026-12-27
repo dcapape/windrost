@@ -617,7 +617,7 @@ fn file_name(path: &Path) -> std::borrow::Cow<'_, str> {
 type Bundled = ([PathBuf; 2], String);
 
 /// Los programas ajenos que vienen con mi-os en su propia carpeta: el bloc de notas, el
-/// administrador de tareas y Pinget, que es el `winget`.
+/// administrador de tareas, Pinget, que es el `winget`, y Rustyard.
 fn separate() -> Result<Vec<Installed>> {
     let notepad = bundled("Notepad0", "notepad0", components::notepad()?)?;
     let tasks = bundled("Taskman", "taskman", components::tasks()?)?;
@@ -628,7 +628,8 @@ fn separate() -> Result<Vec<Installed>> {
     };
     let pinget = bundled("Pinget", "pinget", components::pinget()?)?;
     let all = notepad.into_iter().chain(tasks).chain([no_adapters]);
-    Ok(all.chain(pinget).collect())
+    let rustyard = bundled("Rustyard", "rustyard", components::rustyard()?)?;
+    Ok(all.chain(pinget).chain(rustyard).collect())
 }
 
 /// El escritorio, que el núcleo abre al encender si está.
@@ -646,7 +647,7 @@ fn desktop() -> Result<Vec<Installed>> {
 }
 
 /// Un programa ajeno en su carpeta, con su licencia, y un lanzador donde lo encuentran
-/// `notepad`, `taskmgr` y `winget` si el gestor no ha instalado otra versión.
+/// `notepad`, `taskmgr`, `winget` y la consola si el gestor no ha instalado otra versión.
 fn bundled(
     folder: &str,
     name: &str,
@@ -935,7 +936,7 @@ const SCENARIOS: [Scenario<'static>; 48] = [
         name: WITH_COREUTILS,
         firmware: Firmware::Bios,
         // `env` busca las otras por el `PATH`, y `where` dice dónde están.
-        command_line: r"ejecutar=C:\Windows\Unix\env.exe ls C:\Windows;C:\Windows\Unix\env.exe seq 41 42;C:\Windows\System32\where.exe sort;C:\Windows\System32\gestor.exe lista coreutils;C:\Windows\System32\where.exe notepad0;C:\Windows\System32\gestor.exe lista notepad0;C:\Windows\System32\where.exe taskman;C:\Windows\System32\gestor.exe lista taskman;C:\Windows\System32\taskmgr.exe --selfcheck;C:\Windows\System32\where.exe pinget;C:\Windows\System32\gestor.exe lista pinget;C:\Windows\System32\winget.exe --version",
+        command_line: r"ejecutar=C:\Windows\Unix\env.exe ls C:\Windows;C:\Windows\Unix\env.exe seq 41 42;C:\Windows\System32\where.exe sort;C:\Windows\System32\gestor.exe lista coreutils;C:\Windows\System32\where.exe notepad0;C:\Windows\System32\gestor.exe lista notepad0;C:\Windows\System32\where.exe taskman;C:\Windows\System32\gestor.exe lista taskman;C:\Windows\System32\taskmgr.exe --selfcheck;C:\Windows\System32\where.exe pinget;C:\Windows\System32\gestor.exe lista pinget;C:\Windows\System32\winget.exe --version;C:\Windows\System32\where.exe rustyard;C:\Windows\System32\gestor.exe lista rustyard;C:\Windows\Unix\rustyard.exe --version",
         disk: true,
         network: false,
         keys: &[],
@@ -954,6 +955,10 @@ const SCENARIOS: [Scenario<'static>; 48] = [
             "[ya viene en el sistema]",
             r"System32\winget.exe --version",
             "0.",
+            "[código de salida: 0x0]",
+            r"C:\Windows\Unix\rustyard.exe",
+            "[ya viene en el sistema]",
+            "rustyard 0.",
             "[código de salida: 0x0]",
             PROGRAMS_DONE,
         ],

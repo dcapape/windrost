@@ -52,6 +52,9 @@ const DESKTOP_FILES: [&str; 3] = ["rust-shell.exe", "LICENSE", DESKTOP_PATCH];
 const ICONS: &str = "https://github.com/microsoft/fluentui-system-icons";
 const ICONS_NAME: &str = "iconos";
 const ICONS_FILES: [&str; 2] = ["FluentSystemIcons-Regular.ttf", "LICENSE"];
+/// Y la tienda de programas hechos en Rust.
+const RUSTYARD: &str = "https://github.com/rustyardorg/rustyard";
+const RUSTYARD_FILES: [&str; 2] = ["rustyard.exe", "LICENSE"];
 /// Al lado de cada fuente y de los programas ajenos, la versión que se bajó.
 const FONT_VERSION: &str = "version.txt";
 const SELAWIK: &str = "https://github.com/microsoft/Selawik";
@@ -81,7 +84,7 @@ Uso: cargo xtask componentes [orden]
   (sin orden)   regenera COMPONENTES.md con todo lo que se usa
   comprobar     falla si COMPONENTES.md no está al día
   preparar      baja Limine, las fuentes, coreutils, notepad0, taskman, Pinget,
-                Mesa, lavapipe y DXVK, si no están ya
+                Rustyard, Mesa, lavapipe y DXVK, si no están ya
   novedades     muestra qué componentes tienen una versión nueva
   actualizar [nombre [versión]]
                 cambia ese componente, pasa todas las pruebas y, si alguna falla,
@@ -380,11 +383,14 @@ fn pinned_files() -> impl Iterator<Item = (&'static str, &'static [&'static str]
     let notepad: (_, &'static [_]) = ("notepad0", &NOTEPAD_FILES);
     let tasks: (_, &'static [_]) = ("taskman", &TASKS_FILES);
     let pinget: (_, &'static [_]) = ("pinget", &PINGET_FILES);
+    let rustyard: (_, &'static [_]) = ("rustyard", &RUSTYARD_FILES);
     let desktop: (_, &'static [_]) = (DESKTOP_NAME, &DESKTOP_FILES);
     let icons: (_, &'static [_]) = (ICONS_NAME, &ICONS_FILES);
-    FONTS.into_iter().chain([
-        mesa, lavapipe, dxvk, coreutils, notepad, tasks, pinget, desktop, icons,
-    ])
+    let programs = [coreutils, notepad, tasks, pinget, rustyard, desktop];
+    FONTS
+        .into_iter()
+        .chain([icons, mesa, lavapipe, dxvk])
+        .chain(programs)
 }
 
 /// `coreutils.exe` y su licencia.
@@ -501,6 +507,17 @@ fn build_desktop(folder: &Path, version: &str) -> Result {
     fs::copy(inner.join(DESKTOP_FILES[1]), folder.join(DESKTOP_FILES[1]))?;
     fs::copy(desktop_patch(), folder.join(DESKTOP_PATCH))?;
     Ok(())
+}
+
+/// `rustyard.exe`, su licencia y de dónde sale.
+pub fn rustyard() -> Result<([PathBuf; 2], String)> {
+    let version = tool("rustyard")?.version;
+    let files = RUSTYARD_FILES.map(|file| font_folder("rustyard").join(file));
+    let origin = format!(
+        "Rustyard {version}, sin cambios, con la licencia MIT (LICENSE.txt).\r\n\
+         Su código fuente: {RUSTYARD}/tree/v{version}\r\n"
+    );
+    Ok((files, origin))
 }
 
 /// Unas DLL ajenas para dibujar en 3D.
@@ -709,6 +726,7 @@ fn latest(name: &str) -> Result<String> {
         "notepad0" => Ok(latest_release(NOTEPAD)?.trim_start_matches('v').into()),
         "taskman" => Ok(latest_release(TASKS)?.trim_start_matches('v').into()),
         "pinget" => Ok(latest_release(PINGET)?.trim_start_matches('v').into()),
+        "rustyard" => Ok(latest_release(RUSTYARD)?.trim_start_matches('v').into()),
         "mesa" | "lavapipe" => latest_release(MESA),
         "dxvk" => Ok(latest_release(DXVK)?.trim_start_matches('v').into()),
         "cousine" => latest_change(GOOGLE_FONTS, "main/ofl/cousine"),
@@ -1114,6 +1132,22 @@ fn download(name: &str, version: &str) -> Result<PathBuf> {
             for (inner, file) in [("fonts/", ICONS_FILES[0]), ("", ICONS_FILES[1])] {
                 let url = format!("{RAW}/microsoft/fluentui-system-icons/{version}/{inner}{file}");
                 save(&url, &folder.join(file))?;
+            }
+        }
+        "rustyard" => {
+            let tag = format!("v{version}");
+            let inner = format!("rustyard-{tag}-x86_64-pc-windows-msvc");
+            let file = format!("{inner}.zip");
+            let archive = folder.join(&file);
+            save(
+                &format!("{RUSTYARD}/releases/download/{tag}/{file}"),
+                &archive,
+            )?;
+            check_published(&archive, RUSTYARD, &tag, &file)?;
+            let files = RUSTYARD_FILES.map(|name| format!("{inner}/{name}"));
+            extract_only(&archive, &folder, &files.each_ref().map(String::as_str))?;
+            for name in RUSTYARD_FILES {
+                fs::rename(folder.join(&inner).join(name), folder.join(name))?;
             }
         }
         "cousine" => {
