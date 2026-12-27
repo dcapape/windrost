@@ -671,22 +671,11 @@ impl Call<'_> {
 
     // NtCreateSection(*sección, acceso, atributos, *tamaño, protección, tipo, archivo)
     fn create_section(&self) -> Result<Status> {
-        const MAX_SIZE: u32 = 64 << 20;
         if self.arg(5)? as u32 & memory::SEC_IMAGE == 0 {
             return Err(Status::NOT_SUPPORTED);
         }
-        let opened = self.file(6)?;
-        let size = opened.entry()?.size;
-        if size > MAX_SIZE {
-            return Err(Status::INVALID_IMAGE_FORMAT);
-        }
-        let mut data = Vec::new();
-        data.try_reserve_exact(size as usize)
-            .map_err(|_| Status::NO_MEMORY)?;
-        data.resize(size as usize, 0);
-        opened.read(0, &mut data)?;
-        Image::parse(&data)?;
-        self.insert(self.arg(0)?, Object::Image(Arc::new(data)), 0)?;
+        let image = Image::open(&*self.file(6)?)?;
+        self.insert(self.arg(0)?, Object::Image(Arc::new(image)), 0)?;
         Ok(Status::SUCCESS)
     }
 
@@ -694,14 +683,13 @@ impl Call<'_> {
     // *tamaño, herencia, tipo, protección)
     fn map_view(&self) -> Result<Status> {
         self.check_process(1)?;
-        let Object::Image(data) = self.object(0)? else {
+        let Object::Image(image) = self.object(0)? else {
             return Err(Status::OBJECT_TYPE_MISMATCH);
         };
         let (base_at, size_at) = (self.arg(2)?, self.arg(6)?);
         if self.read::<u64>(base_at)? != 0 {
             return Err(Status::NOT_SUPPORTED); // solo donde diga la imagen
         }
-        let image = Image::parse(&data)?;
         let mapped = image.map(&mut self.process.space.lock())?;
         let written = self
             .write(base_at, mapped.base)

@@ -550,6 +550,26 @@ pub unsafe extern "system" fn QueryDosDeviceW(
 }
 
 #[unsafe(no_mangle)]
+pub unsafe extern "system" fn GetTempFileNameA(
+    folder: *const u8,
+    prefix: *const u8,
+    unique: u32,
+    buffer: *mut u8,
+) -> u32 {
+    /// Lo que debe medir `buffer`.
+    const MAX_PATH: usize = 260;
+    let (folder, prefix) = unsafe { (to_wide(folder), to_wide(prefix)) };
+    let mut path = [0; MAX_NAME];
+    let number =
+        unsafe { GetTempFileNameW(folder.as_ptr(), prefix.as_ptr(), unique, path.as_mut_ptr()) };
+    if number != 0 {
+        let path = String::from_utf16_lossy(unsafe { wide(path.as_ptr()) });
+        unsafe { copy_text(path.as_bytes(), buffer, MAX_PATH as u32) };
+    }
+    number
+}
+
+#[unsafe(no_mangle)]
 pub extern "system" fn GetLogicalDrives() -> u32 {
     1 << 2 // solo C:
 }

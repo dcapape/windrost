@@ -192,7 +192,7 @@ pub fn find_beside(name: &str) -> Option<String> {
     paths.into_iter().find(|path| exists(path))
 }
 
-/// Si el sistema trae ese programa, sin instalarlo.
+/// Si el sistema trae ese programa o esa biblioteca, sin instalarlos.
 pub fn is_built_in(program: &str) -> bool {
     let system = variable("SystemRoot").unwrap_or_default();
     ["System32", "Unix"]
@@ -249,13 +249,13 @@ pub fn read(path: &str) -> Result<Vec<u8>> {
 }
 
 /// Un archivo que se está escribiendo.
-pub struct NewFile<'a> {
+pub struct NewFile {
     file: Handle,
-    path: &'a str,
+    path: String,
 }
 
-impl<'a> NewFile<'a> {
-    pub fn create(path: &'a str) -> Result<Self> {
+impl NewFile {
+    pub fn create(path: &str) -> Result<Self> {
         const WRITE: u32 = 0x4000_0000;
         const CREATE_ALWAYS: u32 = 2;
         let name = wide(path);
@@ -264,7 +264,7 @@ impl<'a> NewFile<'a> {
             INVALID => Err(error("crear", path)),
             file => Ok(Self {
                 file: Handle(file),
-                path,
+                path: path.into(),
             }),
         }
     }
@@ -275,7 +275,7 @@ impl<'a> NewFile<'a> {
             // SAFETY: los punteros son válidos durante la llamada.
             let done = unsafe { WriteFile(self.file.0, chunk.as_ptr(), size, &mut written, 0) };
             if done == 0 || written != size {
-                return Err(error("escribir", self.path));
+                return Err(error("escribir", &self.path));
             }
         }
         Ok(())

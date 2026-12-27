@@ -500,6 +500,7 @@ dependencies = [
 name = "gestor"
 version = "0.1.0"
 dependencies = [
+ "compcol 0.8.3",
  "comun",
  "getrandom 0.4.4",
  "miniz_oxide",

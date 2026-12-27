@@ -47,6 +47,11 @@ const GOOGLE_FONTS: &str = "https://github.com/google/fonts";
 /// De aquí sale SwiftShader ya compilado: Google solo publica el código.
 const ELECTRON: &str = "https://github.com/electron/electron";
 const SWIFTSHADER_FILES: [&str; 2] = ["vk_swiftshader.dll", "LICENSE.txt"];
+/// Y de aquí Mesa, que tampoco publica programas. Esta solo dibuja con la CPU, y ocupa mucho
+/// menos que las que traen todo.
+const MESA: &str = "https://github.com/mmozeiko/build-mesa";
+const MESA_SOURCE: &str = "https://gitlab.freedesktop.org/mesa/mesa";
+const MESA_FILES: [&str; 2] = ["opengl32.dll", "LICENSE.txt"];
 /// Donde GitHub sirve los archivos sueltos de un repositorio.
 const RAW: &str = "https://raw.githubusercontent.com";
 
@@ -55,8 +60,8 @@ Uso: cargo xtask componentes [orden]
 
   (sin orden)   regenera COMPONENTES.md con todo lo que se usa
   comprobar     falla si COMPONENTES.md no está al día
-  preparar      baja Limine, las fuentes, coreutils, notepad0, taskman y SwiftShader, si no
-                están ya
+  preparar      baja Limine, las fuentes, coreutils, notepad0, taskman, SwiftShader y
+                Mesa, si no están ya
   novedades     muestra qué componentes tienen una versión nueva
   actualizar [nombre [versión]]
                 cambia ese componente, pasa todas las pruebas y, si alguna falla,
@@ -349,12 +354,13 @@ fn limine_is(folder: &Path, version: &str) -> Result<bool> {
 /// Lo que se baja y lleva al lado su versión: las fuentes y los programas ajenos.
 fn pinned_files() -> impl Iterator<Item = (&'static str, &'static [&'static str])> {
     let swiftshader: (_, &'static [_]) = ("swiftshader", &SWIFTSHADER_FILES);
+    let mesa: (_, &'static [_]) = ("mesa", &MESA_FILES);
     let coreutils: (_, &'static [_]) = ("coreutils", &COREUTILS_FILES);
     let notepad: (_, &'static [_]) = ("notepad0", &NOTEPAD_FILES);
     let tasks: (_, &'static [_]) = ("taskman", &TASKS_FILES);
     FONTS
         .into_iter()
-        .chain([swiftshader, coreutils, notepad, tasks])
+        .chain([swiftshader, mesa, coreutils, notepad, tasks])
 }
 
 /// `coreutils.exe` y su licencia.
@@ -384,9 +390,28 @@ pub fn tasks() -> Result<([PathBuf; 2], String)> {
     Ok((files, origin))
 }
 
-/// La DLL de SwiftShader, para las pruebas.
-pub fn swiftshader() -> PathBuf {
-    font_folder("swiftshader").join(SWIFTSHADER_FILES[0])
+/// La DLL de SwiftShader, que hace de `vulkan-1.dll`, su licencia y de dónde sale.
+pub fn swiftshader() -> Result<([PathBuf; 2], String)> {
+    let version = tool("swiftshader")?.version;
+    let files = SWIFTSHADER_FILES.map(|file| font_folder("swiftshader").join(file));
+    let origin = format!(
+        "SwiftShader, sin cambios, el que lleva dentro Electron {version}, con la licencia \
+         Apache 2.0 (LICENSE.txt).\r\nSu código fuente: https://github.com/google/swiftshader\r\n\
+         De dónde se ha sacado: {ELECTRON}/releases/tag/v{version}\r\n"
+    );
+    Ok((files, origin))
+}
+
+/// La `opengl32.dll` de Mesa, su licencia y de dónde sale.
+pub fn mesa() -> Result<([PathBuf; 2], String)> {
+    let version = tool("mesa")?.version;
+    let files = MESA_FILES.map(|file| font_folder("mesa").join(file));
+    let origin = format!(
+        "Mesa {version}, sin cambios, con la licencia MIT, y con LLVM dentro (LICENSE.txt).\r\n\
+         Su código fuente: {MESA_SOURCE}/-/tree/mesa-{version}\r\n\
+         Quién la ha compilado, y cómo: {MESA}/releases/tag/{version}\r\n"
+    );
+    Ok((files, origin))
 }
 
 fn font_folder(name: &str) -> PathBuf {
@@ -531,6 +556,7 @@ fn latest(name: &str) -> Result<String> {
         "notepad0" => Ok(latest_release(NOTEPAD)?.trim_start_matches('v').into()),
         "taskman" => Ok(latest_release(TASKS)?.trim_start_matches('v').into()),
         "swiftshader" => Ok(latest_release(ELECTRON)?.trim_start_matches('v').into()),
+        "mesa" => latest_release(MESA),
         "cousine" => {
             // Esta lista no gasta las consultas por hora de la API de GitHub.
             let changes = fetch(&format!("{GOOGLE_FONTS}/commits/main/ofl/cousine.atom"))?;
@@ -853,6 +879,22 @@ fn download(name: &str, version: &str) -> Result<PathBuf> {
             save(&url, &folder.join("LICENSE.txt"))?;
             fs::remove_file(&archive)?;
         }
+        "mesa" => {
+            let file = format!("mesa-llvmpipe-x64-{version}.7z");
+            let archive = folder.join(&file);
+            save(
+                &format!("{MESA}/releases/download/{version}/{file}"),
+                &archive,
+            )?;
+            check_published(&archive, MESA, version, &file)?;
+            extract_only(&archive, &folder, &MESA_FILES[..1])?;
+            // No lleva licencias: la de Mesa, y la de LLVM, que va dentro de la DLL.
+            let mesa = fetch(&format!("{MESA_SOURCE}/-/raw/mesa-{version}/licenses/MIT"))?;
+            let llvm = fetch(&format!("{RAW}/llvm/llvm-project/main/llvm/LICENSE.TXT"))?;
+            let license = format!("Mesa\n====\n\n{mesa}\n\nLLVM\n====\n\n{llvm}");
+            fs::write(folder.join(MESA_FILES[1]), license)?;
+            fs::remove_file(&archive)?;
+        }
         "coreutils" => {
             let inner = format!("coreutils-{version}-x86_64-pc-windows-msvc");
             let file = format!("{inner}.zip");
@@ -1067,6 +1109,13 @@ mod tests {
             chosen("swiftshader", &electron).as_deref(),
             Some(electron[4])
         );
+        let mesa = [
+            "mesa-d3d12-x64-26.3.3.7z",
+            "mesa-lavapipe-x64-26.3.3.7z",
+            "mesa-llvmpipe-arm64-26.3.3.7z",
+            "mesa-llvmpipe-x64-26.3.3.7z",
+        ];
+        assert_eq!(chosen("mesa", &mesa).as_deref(), Some(mesa[3]));
         let argus = ["Argus_0.9.2_x64-setup.exe", "Argus_0.9.2_x64.exe"];
         assert_eq!(chosen("argus", &argus).as_deref(), Some(argus[1]));
     }

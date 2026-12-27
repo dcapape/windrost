@@ -1022,6 +1022,8 @@ pub struct Teb {
 }
 
 impl Teb {
+    /// El último `NTSTATUS` convertido en error de Win32.
+    pub const LAST_STATUS: usize = 0x1250;
     /// Las 64 primeras ranuras de `TlsAlloc` y, aparte, un puntero a las demás.
     pub const TLS_SLOTS: usize = 0x1480;
     pub const TLS_EXPANSION: usize = 0x1780;

@@ -3,6 +3,7 @@
 //!
 //! El archivo puede venir dañado a propósito: todo se lee comprobando límites.
 
+use crate::fs::OpenFile;
 use crate::memory::PAGE_SIZE;
 use crate::memory::user::AddressSpace;
 use alloc::vec::Vec;
@@ -20,6 +21,8 @@ const DIRECTORY_RELOCATIONS: usize = 5;
 const RELOCATION_PADDING: u16 = 0;
 const RELOCATION_64_BITS: u16 = 10;
 
+/// Donde deben caber las cabeceras, que en un programa normal no llegan a 4 KB.
+const MAX_HEADERS_SIZE: usize = 64 << 10;
 const MAX_IMAGE_SIZE: usize = 256 << 20;
 /// Lo que puede ocupar un programa de más respecto a su archivo. Sin este tope, uno
 /// diminuto y dañado podría gastar toda la memoria.
@@ -81,7 +84,27 @@ fn require(condition: bool) -> Result {
 }
 
 impl Image {
+    /// Prepara un ejecutable del disco, sin tenerlo antes entero en memoria.
+    pub fn open(file: &OpenFile) -> Result<Self> {
+        let size = file.entry()?.size as usize;
+        Self::load(size, |offset, target| {
+            require(file.read(offset as u64, target)? == target.len())
+        })
+    }
+
+    /// Prepara un ejecutable que ya está en memoria.
     pub fn parse(file: &[u8]) -> Result<Self> {
+        Self::load(file.len(), |offset, target| {
+            target.copy_from_slice(&file[offset..offset + target.len()]);
+            Ok(())
+        })
+    }
+
+    /// `read` lee del archivo, y solo se le pide lo que hay en él.
+    fn load(file_size: usize, read: impl Fn(usize, &mut [u8]) -> Result) -> Result<Self> {
+        let mut file = alloc::vec![0; file_size.min(MAX_HEADERS_SIZE)];
+        read(0, &mut file)?;
+        let file = &file[..];
         require(file.starts_with(b"MZ"))?;
         let header = u32_at(file, 0x3C)? as usize;
         require(bytes(file, header)? == *b"PE\0\0")?;
@@ -99,7 +122,7 @@ impl Image {
         require(preferred_base.is_multiple_of(0x1_0000))?;
         let size = u32_at(file, optional + 56)? as usize;
         let headers_size = u32_at(file, optional + 60)? as usize;
-        let largest = MAX_IMAGE_SIZE.min(file.len() + MAX_EXTRA_SIZE);
+        let largest = MAX_IMAGE_SIZE.min(file_size + MAX_EXTRA_SIZE);
         require(size > 0 && size <= largest && headers_size <= size)?;
         let entry = u32_at(file, optional + 16)? as u64;
         require(entry < size as u64)?;
@@ -142,8 +165,8 @@ impl Image {
             // Lo que falte en el archivo se queda a cero.
             let copied = raw_size.min(section_size);
             let source_end = raw_offset.checked_add(copied).ok_or(INVALID)?;
-            let source = file.get(raw_offset..source_end).ok_or(INVALID)?;
-            memory[address..address + copied].copy_from_slice(source);
+            require(source_end <= file_size)?;
+            read(raw_offset, &mut memory[address..address + copied])?;
 
             let protection = match (flags & SECTION_EXECUTE != 0, flags & SECTION_WRITE != 0) {
                 (false, false) => memory::READ_ONLY,
@@ -206,7 +229,7 @@ impl Image {
     }
 
     /// Pone la imagen en su dirección preferida o, si está ocupada, en otra.
-    pub fn map(mut self, space: &mut AddressSpace) -> Result<Mapped> {
+    pub fn map(&self, space: &mut AddressSpace) -> Result<Mapped> {
         let size = self.memory.len() as u64;
         let (base, relocated) = match space.reserve(Some(self.preferred_base), size) {
             Ok((base, _)) => (base, false),
@@ -230,23 +253,25 @@ impl Image {
         })
     }
 
-    fn place(&mut self, space: &mut AddressSpace, base: u64) -> Result {
-        if base != self.preferred_base {
-            self.relocate(base.wrapping_sub(self.preferred_base))?;
-            let field = self.base_field;
-            self.memory[field..field + 8].copy_from_slice(&base.to_le_bytes());
-        }
+    fn place(&self, space: &mut AddressSpace, base: u64) -> Result {
         // Lo que no pertenece a ninguna sección (las cabeceras) es de solo lectura.
         space.commit(base, self.memory.len() as u64, memory::READ_ONLY)?;
         for section in &self.sections {
             let address = base + section.address as u64;
             space.protect(address, section.size as u64, section.protection)?;
         }
-        space.initialize(base, &self.memory)
+        space.initialize(base, &self.memory)?;
+        if base != self.preferred_base {
+            self.relocate(space, base)?;
+            space.initialize(base + self.base_field as u64, &base.to_le_bytes())?;
+        }
+        Ok(())
     }
 
-    /// Suma `delta` a todas las direcciones absolutas de la imagen.
-    fn relocate(&mut self, delta: u64) -> Result {
+    /// Corrige todas las direcciones absolutas de la imagen, ya colocada en `base`. Se hace
+    /// allí para no gastar otra copia: hay DLL de 60 MB.
+    fn relocate(&self, space: &AddressSpace, base: u64) -> Result {
+        let delta = base.wrapping_sub(self.preferred_base);
         let (start, length) = self.relocations.ok_or(Status::CONFLICTING_ADDRESSES)?;
         let mut at = start;
         // Bloques de una página: dirección, tamaño y una lista de posiciones.
@@ -261,7 +286,7 @@ impl Image {
                     RELOCATION_PADDING => {}
                     RELOCATION_64_BITS => {
                         let new = u64_at(&self.memory, target)?.wrapping_add(delta);
-                        self.memory[target..target + 8].copy_from_slice(&new.to_le_bytes());
+                        space.initialize(base + target as u64, &new.to_le_bytes())?;
                     }
                     _ => return Err(INVALID),
                 }

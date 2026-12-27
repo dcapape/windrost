@@ -156,6 +156,12 @@ pub extern "system" fn HeapSetInformation(_: u64, _: u32, _: u64, _: usize) -> B
     TRUE
 }
 
+/// No hay páginas grandes.
+#[unsafe(no_mangle)]
+pub extern "system" fn GetLargePageMinimum() -> usize {
+    0
+}
+
 /// Solo se puede preguntar de qué tipo es el montón. Los bloques pequeños se reutilizan
 /// por tamaños, como en el de Windows de baja fragmentación.
 #[unsafe(no_mangle)]

@@ -41,7 +41,7 @@ fn part(data: &[u8], at: usize, size: usize) -> Result<&[u8]> {
 }
 
 /// Una ruta que se saliera de la carpeta podría sustituir archivos del sistema.
-fn safe_path(name: &str) -> Option<String> {
+pub fn safe_path(name: &str) -> Option<String> {
     let path = name.replace('/', "\\");
     let path = path.trim_end_matches('\\');
     let valid = |part: &str| {
@@ -142,7 +142,7 @@ impl Entry {
 }
 
 /// Añade unos datos a la suma, que empieza en `!0` y al final se invierte.
-fn crc32(sum: u32, data: &[u8]) -> u32 {
+pub fn crc32(sum: u32, data: &[u8]) -> u32 {
     const TABLE: [u32; 256] = {
         let mut table = [0; 256];
         let mut index = 0;

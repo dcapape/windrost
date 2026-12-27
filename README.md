@@ -280,18 +280,35 @@ y la consola, Cousine, con las de Courier New. Están en `C:\Windows\Fonts` y la
 la biblioteca `fontdue`; las de la consola se dibujan al compilar. `letras.exe` las
 muestra a varios tamaños.
 
-## Vulkan
+## Vulkan y OpenGL
 
-mi-os no usa la tarjeta gráfica, pero puede ejecutar programas con Vulkan: los dibuja la
-CPU con SwiftShader, de Google. No va incluido porque son 5 MB; lo pone el gestor:
+mi-os no usa la tarjeta gráfica, pero ejecuta programas con Vulkan y con OpenGL sin
+instalar nada: los dibuja la CPU. Trae SwiftShader, de Google, como `vulkan-1.dll`
+(Vulkan 1.3) y Mesa como `opengl32.dll` (OpenGL 4.6). Hay un programa de prueba de cada
+uno, un triángulo que gira:
 
 ```powershell
-cargo xtask gestor instalar swiftshader
 cargo xtask run target\x86_64-pc-windows-gnu\usuario\vulkan.exe
 ```
 
-El segundo es el programa de prueba, un triángulo que gira. La descarga son 160 MB, porque
-Google solo publica el código: el gestor lo saca de Electron, que lo lleva ya compilado.
+```powershell
+cargo xtask run target\x86_64-pc-windows-gnu\usuario\opengl.exe
+```
+
+- Las dos DLL están en `C:\Windows\Unix`, la última carpeta del `PATH`: vale antes la que
+  lleve el programa a su lado, y la que se instale con `gestor instalar swiftshader` o
+  `gestor instalar mesa`, por si hay una versión más nueva. Sus licencias están en
+  `C:\Windows\SwiftShader` y `C:\Windows\Mesa`.
+- La de Mesa ocupa 58 MB, en el disco y en la memoria mientras mi-os está encendido, y
+  otros tantos en cada programa que la use. Con 256 MB de memoria no funciona; con los
+  512 de la máquina «mi-os», sí.
+- Ni Google ni Mesa publican estas DLL compiladas. SwiftShader sale de Electron, que la
+  lleva dentro: por eso el gestor baja 160 MB. Mesa sale de
+  [build-mesa](https://github.com/mmozeiko/build-mesa), que la compila en GitHub.
+- Como en Windows, `gdi32.dll` pasa a `opengl32.dll` la elección del formato y el cambio
+  de imagen (`SetPixelFormat`, `SwapBuffers`…).
+- Direct3D no está: `d3d11.dll` y las demás no existen.
+- Los textos de `wglUseFontBitmaps` no salen, porque `GetGlyphOutlineA` siempre falla.
 
 ## Gestor de aplicaciones
 
@@ -323,7 +340,9 @@ cargo xtask run
   pone uno pequeño por cada orden en `C:\Apps\bin`, que está en el `PATH`; a las
   instaladas antes de que existiera, se las pone `gestor instalar <app>`.
 - De un paquete que trae sus órdenes repetidas, juntas y sueltas, solo guarda las juntas.
-- También instala bibliotecas, como `swiftshader`. Se ponen en `C:\Apps\bin`, y las
+- Abre archivos `.zip` y `.7z`. Para un `.7z` puede necesitar tanta memoria como ocupe lo que
+  lleva dentro.
+- También instala bibliotecas, como `swiftshader` y `mesa`. Se ponen en `C:\Apps\bin`, y las
   encuentra cualquier programa: las DLL se buscan en su carpeta, en la del sistema y, al
   final, en el `PATH`.
 - Solo instala lo que está en `usuario/gestor/catalogo.txt`. Para añadir una app basta
@@ -406,7 +425,7 @@ exactas: nada cambia sin pedirlo. Para usar una biblioteca nueva hay que fijarla
 ```powershell
 winget install Rustlang.Rustup
 winget install Oracle.VirtualBox
-cargo xtask componentes preparar     # baja Limine, el arrancador, las fuentes, coreutils, notepad0, taskman y SwiftShader
+cargo xtask componentes preparar     # baja Limine, el arrancador, las fuentes, coreutils, notepad0, taskman, SwiftShader y Mesa
 ```
 
 Sin las herramientas de C++ de Visual Studio, Rust necesita el entorno GNU:

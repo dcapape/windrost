@@ -82,7 +82,7 @@ pub struct OpenOptions {
 }
 
 impl OpenOptions {
-    const fn read_only() -> Self {
+    pub const fn read_only() -> Self {
         Self {
             access: file::GENERIC_READ,
             share: file::SHARE_READ,
@@ -768,6 +768,25 @@ fn clean_root() {
     }
 }
 
+/// Si un archivo contiene exactamente eso. Lo lee a trozos: el montón del núcleo no se
+/// encoge, y uno de 60 MB lo dejaría así de grande.
+fn holds(path: &str, data: &[u8]) -> Result<bool> {
+    const CHUNK: usize = 1 << 20;
+    let (opened, _) = open(&alloc::format!(r"\??\{path}"), &OpenOptions::read_only())?;
+    if opened.entry()?.size as usize != data.len() {
+        return Ok(false);
+    }
+    let mut buffer = alloc::vec![0; CHUNK.min(data.len())];
+    for (index, expected) in data.chunks(CHUNK).enumerate() {
+        let current = &mut buffer[..expected.len()];
+        opened.read((index * CHUNK) as u64, current)?;
+        if current != expected {
+            return Ok(false);
+        }
+    }
+    Ok(true)
+}
+
 /// Prepara las carpetas del disco y copia los archivos que vienen en la ISO, si han
 /// cambiado. Devuelve cuántos ha escrito.
 pub fn install(files: impl Iterator<Item = (&'static str, &'static [u8])>) -> Result<usize> {
@@ -777,7 +796,7 @@ pub fn install(files: impl Iterator<Item = (&'static str, &'static [u8])>) -> Re
     }
     let mut written = 0;
     for (path, data) in files {
-        if read_file(path).is_ok_and(|current| current == data) {
+        if holds(path, data).unwrap_or(false) {
             continue;
         }
         let nt_path = alloc::format!(r"\??\{path}");

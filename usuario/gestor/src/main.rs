@@ -14,6 +14,7 @@ mod http;
 mod json;
 mod net;
 mod pe;
+mod seven;
 mod shortcut;
 mod store;
 mod system;
@@ -181,7 +182,7 @@ fn list(text: &str, only_installed: bool) {
         let state = match (installed, app.program) {
             (Some(installed), _) => alloc::format!(" [instalada {}]", installed.version),
             (None, Err(reason)) => alloc::format!(" [no instalable: {reason}]"),
-            (None, Ok(program)) if system::is_built_in(program) => {
+            (None, Ok(program)) if system::is_built_in(app.library.unwrap_or(program)) => {
                 " [ya viene en el sistema]".to_string()
             }
             (None, Ok(_)) => {
@@ -361,35 +362,33 @@ fn put(client: &Client, app: &App, release: &Release) -> Result<Installed> {
 fn unpack(app: &App, asset: &Asset, data: Vec<u8>, folder: &str) -> Result<String> {
     let name = app.program.unwrap_or_default();
     system::create_folder(folder)?;
-    let program = if asset.name.to_ascii_lowercase().ends_with(".zip") {
+    let file_name = asset.name.to_ascii_lowercase();
+    let program = if file_name.ends_with(".zip") {
         let entries = zip::entries(&data)?;
-        let is_main = |entry: &&zip::Entry| {
-            let file = entry.path.rsplit('\\').next().unwrap_or_default();
-            !entry.is_folder && file.eq_ignore_ascii_case(name)
-        };
-        let main = entries.iter().find(is_main);
-        let main = main.ok_or_else(|| alloc::format!("el ZIP no trae {name}"))?;
-        let used = |entry: &zip::Entry| entry.size.next_multiple_of(4096);
-        // De una biblioteca no hace falta lo que la acompaña.
-        let wanted = |entry: &&zip::Entry| {
-            let extra = app.library.is_some() || commands::is_repeated(app, &entry.path);
-            !extra || entry.path == main.path
-        };
-        let wanted = || entries.iter().filter(wanted);
-        check_space(&store::root(), wanted().map(used).sum())?;
-        for entry in wanted() {
-            let path = alloc::format!("{folder}\\{}", entry.path);
-            if entry.is_folder {
-                system::create_folder(&path)?;
-                continue;
-            }
-            if let Some((parent, _)) = path.rsplit_once('\\') {
-                system::create_folder(parent)?;
-            }
-            let mut file = system::NewFile::create(&path)?;
+        let items = entries.iter();
+        let items = items.map(|entry| (&entry.path[..], entry.is_folder, entry.size));
+        let (program, wanted) = select(app, items.collect(), folder)?;
+        for (entry, _) in entries.iter().zip(wanted).filter(|(_, wanted)| *wanted) {
+            let mut file = create_inside(folder, &entry.path)?;
             entry.extract(&data, |content| file.write(content))?;
         }
-        main.path.clone()
+        program
+    } else if file_name.ends_with(".7z") {
+        let archive = seven::open(&data)?;
+        let items = archive.entries.iter();
+        let items = items.map(|entry| (&entry.path[..], entry.is_folder, entry.size));
+        let (program, wanted) = select(app, items.collect(), folder)?;
+        let mut current = None;
+        archive.extract(&data, &wanted, |entry, content| {
+            if content.is_empty() {
+                current = Some(create_inside(folder, &entry.path)?);
+            }
+            match &mut current {
+                Some(file) => file.write(content),
+                None => Ok(()),
+            }
+        })?;
+        program
     } else {
         system::write(&alloc::format!("{folder}\\{name}"), &data)?;
         name.to_string()
@@ -398,6 +397,41 @@ fn unpack(app: &App, asset: &Asset, data: Vec<u8>, folder: &str) -> Result<Strin
     drop(data);
     check_program(&system::read(&alloc::format!("{folder}\\{program}"))?)?;
     Ok(program)
+}
+
+/// De lo que hay en un ZIP o un 7z (ruta, si es una carpeta y lo que ocupa), dice cuál es el
+/// programa y qué archivos hay que sacar. Crea ya las carpetas.
+fn select(app: &App, items: Vec<(&str, bool, usize)>, folder: &str) -> Result<(String, Vec<bool>)> {
+    let name = app.program.unwrap_or_default();
+    let is_main = |&&(path, is_folder, _): &&(&str, bool, usize)| {
+        let file = path.rsplit('\\').next().unwrap_or_default();
+        !is_folder && file.eq_ignore_ascii_case(name)
+    };
+    let main = items.iter().find(is_main);
+    let &(main, ..) = main.ok_or_else(|| alloc::format!("lo bajado no trae {name}"))?;
+    let (mut wanted, mut used) = (Vec::new(), 0);
+    for &(path, is_folder, size) in &items {
+        // De una biblioteca no hace falta lo que la acompaña.
+        let extra = app.library.is_some() || commands::is_repeated(app, path);
+        let inside = !extra || path == main;
+        if inside && is_folder {
+            system::create_folder(&alloc::format!("{folder}\\{path}"))?;
+        } else if inside {
+            used += size.next_multiple_of(4096);
+        }
+        wanted.push(inside && !is_folder);
+    }
+    check_space(&store::root(), used)?;
+    Ok((main.to_string(), wanted))
+}
+
+/// Crea un archivo, y las carpetas que hagan falta para llegar a él.
+fn create_inside(folder: &str, path: &str) -> Result<system::NewFile> {
+    let path = alloc::format!("{folder}\\{path}");
+    if let Some((parent, _)) = path.rsplit_once('\\') {
+        system::create_folder(parent)?;
+    }
+    system::NewFile::create(&path)
 }
 
 fn check_program(data: &[u8]) -> Result {

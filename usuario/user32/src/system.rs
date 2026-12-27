@@ -388,6 +388,27 @@ pub unsafe extern "system" fn EnumDisplaySettingsW(_: u64, mode: u32, target: *m
     TRUE
 }
 
+/// En `DEVMODEA` los dos nombres ocupan la mitad, y lo demás va antes.
+#[unsafe(no_mangle)]
+pub unsafe extern "system" fn EnumDisplaySettingsA(
+    device: u64,
+    mode: u32,
+    target: *mut u8,
+) -> Bool {
+    let mut wide = [0_u8; 220];
+    unsafe {
+        if EnumDisplaySettingsW(device, mode, wide.as_mut_ptr()) == FALSE {
+            return FALSE;
+        }
+        // De los campos a los nombres del papel, y de los colores a la frecuencia.
+        for (from, to, size) in [(72, 40, 12), (168, 104, 20)] {
+            let from = wide.as_ptr().add(from);
+            target.add(to).copy_from_nonoverlapping(from, size);
+        }
+    }
+    TRUE
+}
+
 #[unsafe(no_mangle)]
 pub unsafe extern "system" fn EnumDisplaySettingsExW(
     device: u64,

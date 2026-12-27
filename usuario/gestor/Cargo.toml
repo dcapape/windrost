@@ -16,6 +16,7 @@ test = false
 
 [dependencies]
 comun = { path = "../../comun" }
+compcol.workspace = true
 getrandom.workspace = true
 miniz_oxide.workspace = true
 rustls.workspace = true

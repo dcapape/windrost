@@ -76,6 +76,7 @@ miniserve | -i 127.0.0.1 C:\Pruebas\apps | Available at
 trippy | --print-config-template => strategy ;; -m pretty -C 3 1.1.1.1 | 1.1.1.1
 resvg | C:\Pruebas\apps\dibujo.svg C:\Temp\dibujo.png ;; gestor instalar viu ;; orden C:\Apps\bin\viu.exe -b -w 16 C:\Temp\dibujo.png | \e[38;5;196m ;; \e[48;5;21m ;; \e[38;5;34m ;; \e[38;5;51m
 puressh | -V | puressh_0.
+mesa | gestor instalar mesa ;; gestor info mesa ;; orden C:\Pruebas\opengl.exe comparar | triángulo dibujado
 swiftshader | gestor instalar swiftshader ;; gestor info swiftshader ;; orden C:\Pruebas\vulkan.exe comparar | triángulo dibujado
 notepad0 | gestor instalar brush notepad0 ;; orden C:\Apps\brush\brush.exe -c "cd C:/Pruebas/apps && notepad receta.txt" | pantalla
 taskman | gestor instalar brush taskman ;; orden C:\Apps\brush\brush.exe -c "taskman --selfcheck" => "error":null ;; orden C:\Apps\brush\brush.exe -c "notepad0 & taskmgr -v" | pantalla

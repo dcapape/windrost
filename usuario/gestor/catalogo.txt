@@ -8,7 +8,7 @@
 # instalable, y en «archivo» va el motivo.
 #
 # Si el programa es «una.dll = otra.dll», es una biblioteca para los demás programas: del
-# ZIP solo se saca una.dll, y se pone con el nombre otra.dll donde todos la encuentran.
+# ZIP o del 7z solo se saca una.dll, y se pone con el nombre otra.dll donde todos la encuentran.
 
 [Consola]
 coreutils | uutils/coreutils | coreutils.exe | | MIT | ls, cp, cat, sort y demás órdenes básicas
@@ -92,6 +92,7 @@ notepad0 | claudehenchoz/notepad0 | notepad0.exe | portable.zip | GPL-3.0-or-lat
 lapce | lapce/lapce | lapce.exe | windows-portable.zip | Apache-2.0 | editor de código
 zed | zed-industries/zed | - | solo publica un instalador | GPL-3.0-or-later | editor de código
 swiftshader | electron/electron | vk_swiftshader.dll = vulkan-1.dll | electron-v win32-x64.zip | Apache-2.0 | Vulkan dibujado por la CPU, de Google; viene dentro de Electron
+mesa | mmozeiko/build-mesa | opengl32.dll = opengl32.dll | mesa-llvmpipe-x64 .7z | MIT | OpenGL dibujado por la CPU, de Mesa
 servo | servo/servo | servoshell.exe | windows-msvc.zip | MPL-2.0 | motor web
 
 [Piezas para el sistema]

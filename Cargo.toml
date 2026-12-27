@@ -47,6 +47,7 @@ license = "GPL-3.0-or-later"
 # `miniz_oxide`, de `user32.dll`, y las demás son de `gestor.exe` y `crypt32.dll`. La versión es exacta: se cambia con `cargo xtask componentes actualizar`, que pasa las pruebas antes de aceptarla.
 [workspace.dependencies]
 ash = { version = "=0.38.0", default-features = false, features = ["std"] }
+compcol = { version = "=0.8.3", default-features = false, features = ["bcj", "bcj2", "lzma2"] }
 fontdue = { version = "=0.9.5", default-features = false }
 getrandom = { version = "=0.4.4", default-features = false }
 md-5 = { version = "=0.11.0", default-features = false }

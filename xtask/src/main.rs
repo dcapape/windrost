@@ -68,7 +68,7 @@ const SYSTEM: &str = r"C:\Windows\System32";
 const TESTS: &str = r"C:\Pruebas";
 const MANAGER: &str = r"C:\Windows\System32\gestor.exe";
 /// Nombre y carpeta de destino.
-const PROGRAMS: [(&str, &str); 67] = [
+const PROGRAMS: [(&str, &str); 68] = [
     ("ntdll.dll", SYSTEM),
     ("kernel32.dll", SYSTEM),
     ("msvcrt.dll", SYSTEM),
@@ -122,6 +122,7 @@ const PROGRAMS: [(&str, &str); 67] = [
     ("certificados.exe", TESTS),
     ("explorador.exe", TESTS),
     ("vulkan.exe", TESTS),
+    ("opengl.exe", TESTS),
     ("apagado.exe", TESTS),
     ("extras.exe", TESTS),
     ("registro.exe", TESTS),
@@ -147,8 +148,8 @@ const ORDER_NAMES: [&str; 20] = [
     "rename", "taskkill", "tasklist", "taskmgr", "type", "ver", "where", "winget",
 ];
 
-/// Las órdenes de coreutils y los programas ajenos. Es la última carpeta del `PATH`: si el gestor instala otra
-/// versión, vale más la suya.
+/// Las órdenes de coreutils, los programas ajenos y las DLL de Vulkan y OpenGL. Es la última
+/// carpeta del `PATH`: si el gestor instala otra versión, vale más la suya.
 const UNIX: &str = r"C:\Windows\Unix";
 /// Prueba que las lleva: a las demás no les hacen falta, y son 17 MB para cada disco.
 const WITH_COREUTILS: &str = "coreutils";
@@ -229,9 +230,9 @@ const SERVER: &str = "<servidor>";
 /// Con la que VirtualBox lleva a este Windows.
 const HOST_FROM_VM: &str = "10.0.2.2";
 
-/// La única prueba con SwiftShader, que ocupa 5 MB y no va dentro de mi-os.
+/// Las únicas pruebas con las DLL que dibujan en 3D: la de Mesa ocupa 58 MB.
 const VULKAN: &str = "vulkan";
-const VULKAN_COMPARED: [&str; 1] = ["vulkan.exe comparar"];
+const OPENGL: &str = "opengl";
 
 /// Muchos hilos y procesos a la vez, con varios procesadores y con uno.
 const STRESS: [&str; 2] = ["bios-esfuerzo", "efi-esfuerzo"];
@@ -502,12 +503,42 @@ fn build_all() -> Result<Build> {
     })
 }
 
-/// Con las órdenes de Unix y los programas con ventana. Es lo que se arranca con `run`.
+/// Con las órdenes de Unix, los programas con ventana, Vulkan y OpenGL. Es lo que se
+/// arranca con `run`.
 fn build_complete() -> Result<Build> {
     let mut build = build_all()?;
     build.files.extend(coreutils()?);
     build.files.extend(windowed()?);
+    build.files.extend(graphics(VULKAN)?);
+    build.files.extend(graphics(OPENGL)?);
     Ok(build)
+}
+
+/// La DLL con la que dibujan los programas de Vulkan o de OpenGL, con su licencia: qué
+/// archivo es, y con qué nombre lo buscan.
+fn graphics(name: &str) -> Result<Vec<Installed>> {
+    let (folder, library, ([source, license], origin)) = graphics_source(name)?;
+    let folder = format!("C:\\Windows\\{folder}");
+    let file = |destination, data| Installed { destination, data };
+    Ok(vec![
+        file(format!("{UNIX}\\{library}"), read(&source)?),
+        file(format!("{folder}\\LICENSE.txt"), read(&license)?),
+        file(format!("{folder}\\ORIGEN.txt"), origin.into_bytes()),
+    ])
+}
+
+type Bundled = ([PathBuf; 2], String);
+
+fn graphics_source(name: &str) -> Result<(&'static str, &'static str, Bundled)> {
+    let source = match name {
+        VULKAN => ("SwiftShader", "vulkan-1.dll", components::swiftshader()?),
+        _ => ("Mesa", "opengl32.dll", components::mesa()?),
+    };
+    if !source.2.0[0].exists() {
+        let name = source.0;
+        return Err(format!("falta {name}: ejecuta «cargo xtask componentes preparar»").into());
+    }
+    Ok(source)
 }
 
 /// Los programas con ventana que vienen con mi-os: el bloc de notas y el administrador de
@@ -523,7 +554,7 @@ fn windowed() -> Result<Vec<Installed>> {
 fn bundled(
     folder: &str,
     name: &str,
-    ([executable, license], origin): ([PathBuf; 2], String),
+    ([executable, license], origin): Bundled,
 ) -> Result<Vec<Installed>> {
     let folder = format!("C:\\Windows\\{folder}");
     if !executable.exists() {
@@ -750,7 +781,7 @@ struct Scenario<'a> {
     expected: &'static [&'static str],
 }
 
-const SCENARIOS: [Scenario<'static>; 39] = [
+const SCENARIOS: [Scenario<'static>; 40] = [
     Scenario {
         name: WITH_COREUTILS,
         firmware: Firmware::Bios,
@@ -1294,6 +1325,21 @@ const SCENARIOS: [Scenario<'static>; 39] = [
         expected: &["triángulo dibujado", "ventana cerrada", PROGRAMS_DONE],
     },
     Scenario {
+        name: OPENGL,
+        firmware: Firmware::Bios,
+        command_line: r"ejecutar=C:\Pruebas\opengl.exe comparar <nul;C:\Pruebas\opengl.exe",
+        disk: true,
+        network: false,
+        keys: &[
+            (
+                "en pantalla: 400x300",
+                "<foto opengl-ventana><ir 300,65><doble>",
+            ),
+            ("en pantalla: 1024x", "<foto opengl-maximizada><alt+f4>"),
+        ],
+        expected: &["triángulo dibujado", "ventana cerrada", PROGRAMS_DONE],
+    },
+    Scenario {
         name: SHUTDOWN[0],
         firmware: Firmware::Bios,
         command_line: r"ejecutar=C:\Pruebas\apagado.exe",
@@ -1679,12 +1725,9 @@ fn test_scenario(scenario: &Scenario, build: &Build, folder: &Path) -> Result {
     if [WITH_COREUTILS, WATCHING].contains(&scenario.name) {
         build.files.extend(windowed()?);
     }
-    if scenario.name == VULKAN {
-        build.files.push(Installed {
-            // Donde la deja el gestor.
-            destination: r"C:\Apps\bin\vulkan-1.dll".into(),
-            data: read(&components::swiftshader())?,
-        });
+    let draws = [VULKAN, OPENGL].contains(&scenario.name);
+    if draws {
+        build.files.extend(graphics(scenario.name)?);
     }
     if scenario.name == STARTUP {
         build.files.push(Installed {
@@ -1692,28 +1735,27 @@ fn test_scenario(scenario: &Scenario, build: &Build, folder: &Path) -> Result {
             data: read(&programs_dir().join("arranque.exe"))?,
         });
     }
-    run_temporary(
-        scenario,
-        &build,
-        folder,
-        TEST_MEMORY_MEGABYTES,
-        None,
-        |vm| {
-            wait_output(vm, scenario)?;
-            if POWER_CUTS.contains(&scenario.name) {
-                return cut_power(vm, scenario);
-            }
-            if SHUTDOWN.contains(&scenario.name) {
-                wait_off(vm)?;
-            }
-            Ok(())
-        },
-    )?;
-    if scenario.name == VULKAN {
-        // Windows puede tener su propio Vulkan, pero prefiere el que esté junto al programa.
-        let vulkan = windows_programs(folder)?.join("vulkan-1.dll");
-        fs::copy(components::swiftshader(), vulkan)?;
-        compare_with_windows(scenario, folder, &VULKAN_COMPARED, None)?;
+    let memory = match scenario.name {
+        // La `opengl32.dll` de Mesa está dos veces, en la ISO y en el programa.
+        OPENGL => MEMORY_MEGABYTES,
+        _ => TEST_MEMORY_MEGABYTES,
+    };
+    run_temporary(scenario, &build, folder, memory, None, |vm| {
+        wait_output(vm, scenario)?;
+        if POWER_CUTS.contains(&scenario.name) {
+            return cut_power(vm, scenario);
+        }
+        if SHUTDOWN.contains(&scenario.name) {
+            wait_off(vm)?;
+        }
+        Ok(())
+    })?;
+    if draws {
+        // Windows puede tener la suya, pero prefiere la que esté junto al programa.
+        let (_, library, ([source, _], _)) = graphics_source(scenario.name)?;
+        fs::copy(source, windows_programs(folder)?.join(library))?;
+        let line = format!("{}.exe comparar", scenario.name);
+        compare_with_windows(scenario, folder, &[&line], None)?;
     }
     Ok(())
 }

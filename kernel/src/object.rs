@@ -2,6 +2,7 @@
 
 use crate::fs::OpenFile;
 use crate::net::{Afd, Socket};
+use crate::pe::Image;
 use crate::pipe::PipeEnd;
 use crate::port::Port;
 use crate::process::{Process, UserThread};
@@ -28,8 +29,8 @@ pub enum Object {
     /// nombre.
     PipeFolder,
     File(Arc<OpenFile>),
-    /// Contenido de un ejecutable ya validado, listo para mapearlo.
-    Image(Arc<Vec<u8>>),
+    /// Un ejecutable ya validado, listo para mapearlo.
+    Image(Arc<Image>),
     Event(Arc<Event>),
     Mutant(Arc<Mutant>),
     Semaphore(Arc<Semaphore>),

@@ -11,7 +11,8 @@ Todo lo ajeno que usa mi-os. Este archivo lo genera `cargo xtask componentes`: n
 |---|---|---|---|
 | [rust](https://github.com/rust-lang/rust) | 1.101.0 | MIT OR Apache-2.0 | compilador y bibliotecas `core` y `alloc` |
 | [limine](https://github.com/limine-bootloader/limine) | 12.12.0 | BSD-2-Clause | cargador de arranque, dentro de la ISO |
-| [swiftshader](https://github.com/electron/electron) | 45.8.2 | Apache-2.0 | Vulkan dibujado por la CPU, para las pruebas: es el que lleva dentro esa versión de Electron, y en mi-os lo instala el gestor |
+| [swiftshader](https://github.com/electron/electron) | 45.8.2 | Apache-2.0 | Vulkan dibujado por la CPU, que viene con mi-os como `vulkan-1.dll`: es el que lleva dentro esa versión de Electron |
+| [mesa](https://github.com/mmozeiko/build-mesa) | 26.3.3 | MIT AND Apache-2.0 WITH LLVM-exception | OpenGL dibujado por la CPU, que viene con mi-os como `opengl32.dll`; esa dirección es de quien la compila, y el código es de https://gitlab.freedesktop.org/mesa/mesa |
 | [coreutils](https://github.com/uutils/coreutils) | 0.13.0 | MIT | `ls`, `cp`, `cat`, `sort` y las demás órdenes de Unix, que vienen con mi-os |
 | [notepad0](https://github.com/claudehenchoz/notepad0) | 0.2.0 | GPL-3.0-or-later | el bloc de notas que viene con mi-os, un programa aparte que se abre con `notepad` |
 | [taskman](https://github.com/aufkrawall/taskman) | 0.1.47 | MIT | el administrador de tareas que viene con mi-os, un programa aparte que se abre con `taskmgr` |
@@ -30,6 +31,7 @@ Todo lo ajeno que usa mi-os. Este archivo lo genera `cargo xtask componentes`: n
 | Nombre | Versión | Licencia | Para qué |
 |---|---|---|---|
 | [ash](https://github.com/ash-rs/ash) | 0.38.0+1.3.281 | MIT OR Apache-2.0 | llamar a Vulkan desde `vulkan.exe`, el programa de prueba |
+| [compcol](https://github.com/KarpelesLab/compcol) | 0.8.3 | MIT | descomprimir los 7z en el gestor |
 | [fontdue](https://github.com/mooman219/fontdue) | 0.9.5 | MIT OR Apache-2.0 OR Zlib | dibujar las letras de las fuentes |
 | [getrandom](https://github.com/rust-random/getrandom) | 0.4.4 | MIT OR Apache-2.0 | punto de entrada de los números aleatorios, que da la CPU |
 | [md-5](https://github.com/RustCrypto/hashes) | 0.11.0 | MIT OR Apache-2.0 | resúmenes MD5 de `CryptCreateHash`, en `kernel32.dll` |
@@ -45,7 +47,7 @@ Todo lo ajeno que usa mi-os. Este archivo lo genera `cargo xtask componentes`: n
 
 ## Bibliotecas que traen las anteriores
 
-Son 86, con la versión exacta fijada en `Cargo.lock`.
+Son 85, con la versión exacta fijada en `Cargo.lock`.
 
 | Nombre | Versión | Licencia |
 |---|---|---|
@@ -64,7 +66,6 @@ Son 86, con la versión exacta fijada en `Cargo.lock`.
 | [chacha20poly1305](https://github.com/RustCrypto/AEADs) | 0.11.0 | Apache-2.0 OR MIT |
 | [cipher](https://github.com/RustCrypto/traits) | 0.5.3 | MIT OR Apache-2.0 |
 | [cmov](https://github.com/RustCrypto/utils) | 0.5.4 | Apache-2.0 OR MIT |
-| [compcol](https://github.com/KarpelesLab/compcol) | 0.7.9 | MIT |
 | [const-oid](https://github.com/RustCrypto/formats) | 0.10.3 | Apache-2.0 OR MIT |
 | [core_maths](https://github.com/robertbastian/core_maths) | 0.1.1 | MIT |
 | [cpubits](https://github.com/RustCrypto/utils) | 0.1.1 | MIT OR Apache-2.0 |
@@ -197,4 +198,5 @@ No van dentro de mi-os. `gestor instalar` baja la última versión del repositor
 | [notepad0](https://github.com/claudehenchoz/notepad0) | GPL-3.0-or-later | bloc de notas como el de Windows 7; se abre con «notepad» |
 | [lapce](https://github.com/lapce/lapce) | Apache-2.0 | editor de código |
 | [swiftshader](https://github.com/electron/electron) | Apache-2.0 | Vulkan dibujado por la CPU, de Google; viene dentro de Electron |
+| [mesa](https://github.com/mmozeiko/build-mesa) | MIT | OpenGL dibujado por la CPU, de Mesa |
 | [servo](https://github.com/servo/servo) | MPL-2.0 | motor web |

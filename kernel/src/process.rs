@@ -1,7 +1,7 @@
 //! Procesos de usuario y sus hilos.
 
 use crate::arch::processor;
-use crate::fs;
+use crate::fs::{self, OpenOptions};
 use crate::memory::user::AddressSpace;
 use crate::object::HandleTable;
 use crate::pe::Image;
@@ -737,8 +737,12 @@ pub fn run(path: &str, arguments: &str, interactive: bool) -> Result<Status, Sta
 
 /// Como en NT, el núcleo solo mapea el programa y `ntdll`; esta carga lo demás.
 pub fn create(new: Creation) -> Result<(Arc<Process>, Arc<UserThread>), Status> {
-    let program = Image::parse(&fs::read_file(new.path)?)?;
-    let library = Image::parse(&fs::read_file(SYSTEM_DLL)?)?;
+    let load = |path: &str| {
+        let (file, _) = fs::open(&alloc::format!(r"\??\{path}"), &OpenOptions::read_only())?;
+        Image::open(&file)
+    };
+    let program = load(new.path)?;
+    let library = load(SYSTEM_DLL)?;
     let start = library.find_export("LdrInitializeThunk")?;
     let thread_start = library.find_export("RtlUserThreadStart")?;
     let exception = library.find_export("KiUserExceptionDispatcher")?;

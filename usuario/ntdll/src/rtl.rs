@@ -1,5 +1,5 @@
 use crate::{heap, path, peb, teb};
-use comun::nt::{Peb, Status, UnicodeString};
+use comun::nt::{Peb, Status, Teb, UnicodeString};
 
 #[unsafe(no_mangle)]
 pub extern "system" fn RtlGetCurrentPeb() -> *mut Peb {
@@ -42,9 +42,22 @@ pub extern "system" fn RtlSetLastWin32Error(error: u32) {
     unsafe { (*teb()).last_error = error };
 }
 
-/// Error de Win32 equivalente a un `NTSTATUS`.
+fn last_status() -> *mut Status {
+    teb().wrapping_byte_add(Teb::LAST_STATUS).cast()
+}
+
+/// El último `NTSTATUS` que se convirtió en un error de Win32.
+#[unsafe(no_mangle)]
+pub extern "system" fn RtlGetLastNtStatus() -> Status {
+    // SAFETY: el bloque de entorno siempre es válido.
+    unsafe { *last_status() }
+}
+
+/// Error de Win32 equivalente a un `NTSTATUS`, que queda anotado.
 #[unsafe(no_mangle)]
 pub extern "system" fn RtlNtStatusToDosError(status: Status) -> u32 {
+    // SAFETY: el bloque de entorno siempre es válido.
+    unsafe { *last_status() = status };
     match status {
         Status::SUCCESS => 0,
         Status::NOT_IMPLEMENTED => 1,
