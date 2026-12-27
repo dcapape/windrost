@@ -1340,6 +1340,71 @@ fn other_roots() {
         delete_tree(CURRENT_USER, "Software"),
         delete_key(USERS, &user)
     );
+    views();
+}
+
+/// La vista de 32 bits. En Windows, para crear claves ahí hay que ser administrador.
+fn views() {
+    const VIEW_64: u32 = 0x100;
+    const VIEW_32: u32 = 0x200;
+    const BOTH: u32 = VIEW_64 | VIEW_32;
+    let exists = |start, path: &str, view| {
+        let (code, key) = open(start, path, READ | view);
+        close(key);
+        code
+    };
+    let normal = r"Software\Vistas\dentro";
+    let apart = r"Software\WOW6432Node\Vistas\dentro";
+    let (code, key, _) = create(LOCAL_MACHINE, normal, 0, ALL_ACCESS | VIEW_32);
+    assert_eq!((code, set(key, "x", SZ, &stored("32"))), (0, 0));
+    close(key);
+    for (path, view, expected) in [
+        (normal, 0, 2),
+        (normal, VIEW_64, 2),
+        (normal, VIEW_32, 0),
+        (normal, BOTH, 87),
+        (apart, 0, 0),
+        (apart, VIEW_64, 0),
+        (apart, VIEW_32, 0),
+        (r"Software\Classes", VIEW_32, 0),
+        (r"System\CurrentControlSet", VIEW_32, 0),
+    ] {
+        assert_eq!(
+            exists(LOCAL_MACHINE, path, view),
+            expected,
+            "{path} {view:#x}"
+        );
+    }
+    // Desde una clave de la otra vista, y desde una de esta.
+    let (_, key, _) = create(LOCAL_MACHINE, r"Software\Vistas", 0, ALL_ACCESS);
+    assert_eq!([0, VIEW_32].map(|view| exists(key, "dentro", view)), [2, 0]);
+    close(key);
+    let (_, key) = open(LOCAL_MACHINE, "Software", READ | VIEW_32);
+    assert_eq!(
+        [0, VIEW_64].map(|view| exists(key, r"Vistas\dentro", view)),
+        [0, 0]
+    );
+    close(key);
+    // El valor, con los indicadores de `RegGetValue`, y borrarla.
+    let read = |view: u32| get(LOCAL_MACHINE, normal, "x", 2 | view << 8, None).0;
+    assert_eq!([0, VIEW_64, VIEW_32].map(read), [2, 2, 0]);
+    let path = wide(normal);
+    // SAFETY: el texto acaba en nulo y vive hasta el final.
+    let delete = |view| unsafe { RegDeleteKeyExW(LOCAL_MACHINE, path.as_ptr(), view, 0) };
+    assert_eq!([VIEW_64, VIEW_32].map(delete), [2, 0]);
+    assert_eq!(exists(LOCAL_MACHINE, apart, 0), 2);
+    // Lo del usuario es lo mismo en las dos.
+    let (_, key, _) = create(CURRENT_USER, r"Software\Vistas", 0, ALL_ACCESS | VIEW_32);
+    close(key);
+    assert_eq!(exists(CURRENT_USER, r"Software\Vistas", VIEW_64), 0);
+    for start in [LOCAL_MACHINE, CURRENT_USER] {
+        assert_eq!(delete_tree(start, r"Software\Vistas"), 0);
+    }
+    assert_eq!(
+        delete_tree(LOCAL_MACHINE, r"Software\WOW6432Node\Vistas"),
+        0
+    );
+    println!("vistas: bien");
 }
 
 /// Termina a la fuerza a otros procesos mientras escriben. Lo que hubieran escrito tiene

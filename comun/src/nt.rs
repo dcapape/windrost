@@ -797,7 +797,11 @@ pub struct SystemPerformanceInformation {
     pub committed_pages: u32,
     pub commit_limit: u32,
     pub peak_commitment: u32,
-    pub rest: [u32; 63],
+    pub faults: [u32; 13],
+    pub paged_pool: u32,
+    /// Lo que ocupa el núcleo.
+    pub non_paged_pool: u32,
+    pub rest: [u32; 48],
 }
 
 const _: () = assert!(size_of::<SystemPerformanceInformation>() == 312);

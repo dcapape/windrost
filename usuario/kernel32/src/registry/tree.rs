@@ -14,7 +14,7 @@ pub type Id = u64;
 pub const MACHINE: Id = 1;
 pub const USERS: Id = 2;
 pub const USER: Id = 3;
-const MACHINE_SOFTWARE: Id = 4;
+pub const MACHINE_SOFTWARE: Id = 4;
 const USER_SOFTWARE: Id = 5;
 pub const MACHINE_CLASSES: Id = 6;
 pub const USER_CLASSES: Id = 7;
@@ -38,10 +38,12 @@ const UNINSTALL: Id = LATER + 3;
 /// bits, no funciona en mi-os. Lo que casi siempre buscan en él, `VCRUNTIME140.dll`, ya está.
 pub const VISUAL_C: Id = LATER + 4;
 const ENVIRONMENT: Id = LATER + 5;
+/// La vista de 32 bits de `HKLM\SOFTWARE`.
+pub const SOFTWARE_32: Id = LATER + 6;
 
 /// Las que existen siempre, que no se guardan ni se pueden borrar. `Software` tiene que
 /// estar: hay programas que la abren sin crearla.
-const FIXED: [(Id, Id, &str); 19] = [
+const FIXED: [(Id, Id, &str); 20] = [
     (MACHINE, 0, ""),
     (USERS, 0, ""),
     (USER, USERS, USER_TEXT),
@@ -66,6 +68,7 @@ const FIXED: [(Id, Id, &str); 19] = [
         "{0e3bb569-69d6-4c34-bff9-c2f81db5e5f0}",
     ),
     (ENVIRONMENT, USER, "Environment"),
+    (SOFTWARE_32, MACHINE_SOFTWARE, "WOW6432Node"),
 ];
 
 fn is_fixed(id: Id) -> bool {
