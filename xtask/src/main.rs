@@ -702,7 +702,7 @@ struct Scenario<'a> {
     expected: &'static [&'static str],
 }
 
-const SCENARIOS: [Scenario<'static>; 36] = [
+const SCENARIOS: [Scenario<'static>; 37] = [
     Scenario {
         name: WITH_COREUTILS,
         firmware: Firmware::Bios,
@@ -792,6 +792,43 @@ const SCENARIOS: [Scenario<'static>; 36] = [
         expected: &[
             r"1 0x0: «C:\Users\usuario\Documents\Mis cosas\notas.txt», filtro 3",
             r"1 0x0: «C:\Pruebas|",
+            PROGRAMS_DONE,
+        ],
+    },
+    Scenario {
+        name: "cuadros-nuevos",
+        firmware: Firmware::Bios,
+        command_line: r"ejecutar=C:\Pruebas\cuadros.exe nuevo guardar;C:\Pruebas\cuadros.exe nuevo abrir;C:\Pruebas\cuadros.exe nuevo carpeta;C:\Pruebas\cuadros.exe nuevo cambios",
+        disk: true,
+        network: false,
+        keys: &[
+            (
+                "cuadro nuevo de guardar",
+                "<ir 285,574><clic><foto cuadros-nuevos-lista><abajo><intro><ir 400,574><clic><ir 480,574><clic><ir 420,541><clic>notas<foto cuadros-nuevos-guardar><ir 700,608><clic>",
+            ),
+            (
+                "cuadro nuevo de abrir",
+                "<ir 250,399><clic><ir 420,276><doble><foto cuadros-nuevos-abrir><esc>",
+            ),
+            (
+                "cuadro nuevo de carpeta",
+                "<ir 250,399><clic><ir 420,276><clic><foto cuadros-nuevos-carpeta><ir 683,592><clic>",
+            ),
+            (
+                "cuadro nuevo de cambios",
+                "<ir 260,574><clic>hola<ir 365,574><clic> <ir 610,574><clic><foto cuadros-nuevos-cambios><abajo><abajo><intro><ir 420,541><clic>otra<ir 700,608><clic>",
+            ),
+        ],
+        expected: &[
+            r"0x0
+«C:\Users\usuario\Documents\notas.txt»",
+            "letras 1, copia 0",
+            r"0x0
+«C:\Pruebas»",
+            // Lo escrito y el teclado siguen en su sitio aunque el programa cambie los controles.
+            "control 3: marcado 1\n    control 3: marcado 0\n    control 2: se abre",
+            "escrito «hola»",
+            "elegido 8",
             PROGRAMS_DONE,
         ],
     },

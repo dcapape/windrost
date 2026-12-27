@@ -6,8 +6,9 @@
 
 use super::folder::{self, Entry, Kinds, column};
 use super::names::{self, extension, join, name_start, parent, resolve, same, trimmed};
-use super::{Asked, Filter, everything, flag, known_folder, shown};
+use super::{Asked, Filter, everything, flag, known_folder, option, shown};
 use crate::dialog::*;
+use crate::modern::{self, custom};
 use crate::native::*;
 use alloc::string::String;
 use alloc::vec::Vec;
@@ -117,6 +118,36 @@ struct State {
     own_size: Point,
     /// Con qué nombre se abre.
     initial: Vec<u16>,
+    /// El objeto `IFileDialog` que lo ha abierto, o cero.
+    modern: u64,
+    /// Se eligen carpetas y no archivos.
+    picks_folders: bool,
+    title: Vec<u16>,
+    accept_label: Vec<u16>,
+    name_label: Vec<u16>,
+    /// Sitios que añade el programa, y si van los primeros.
+    own_places: Vec<(Vec<u16>, bool)>,
+    /// La extensión la ha puesto el programa con el cuadro abierto, y manda sobre la del tipo.
+    is_extension_fixed: bool,
+}
+
+/// Lo que pide un objeto `IFileDialog`.
+pub struct Setup {
+    pub object: u64,
+    pub owner: u64,
+    pub saves: bool,
+    pub options: u32,
+    pub types: Vec<Filter>,
+    /// Desde uno.
+    pub index: u32,
+    pub title: Vec<u16>,
+    pub accept_label: Vec<u16>,
+    pub name_label: Vec<u16>,
+    pub name: Vec<u16>,
+    pub extension: Option<Vec<u16>>,
+    pub folder: Option<Vec<u16>>,
+    pub default_folder: Option<Vec<u16>>,
+    pub places: Vec<(Vec<u16>, bool)>,
 }
 
 /// La última carpeta en la que se eligió algo en este programa.
@@ -136,7 +167,6 @@ fn is_explorer(state: &State) -> bool {
 }
 
 pub fn open(given: *mut Asked, saves: bool, narrow: bool, file: &[u16]) -> Option<bool> {
-    const ALL_CONTROLS: u32 = 0xFFFF;
     // SAFETY: ya se ha comprobado su tamaño.
     let asked = unsafe { &mut *given };
     if asked.flags & flag::CREATE != 0 && !saves {
@@ -166,7 +196,18 @@ pub fn open(given: *mut Asked, saves: bool, narrow: bool, file: &[u16]) -> Optio
     };
     let start = name_start(file);
     let wanted_folder = unsafe { read(asked.folder, narrow) };
-    let mut state = State {
+    let caption = unsafe { read(asked.caption, narrow) };
+    let (title, accept_label) = match saves {
+        true => ("Guardar como", "&Guardar"),
+        false => ("Abrir", "&Abrir"),
+    };
+    let state = State {
+        title: match caption.is_empty() {
+            true => units(title),
+            false => caption,
+        },
+        accept_label: units(accept_label),
+        name_label: units("&Nombre:"),
         asked: given,
         narrow,
         saves,
@@ -192,11 +233,70 @@ pub fn open(given: *mut Asked, saves: bool, narrow: bool, file: &[u16]) -> Optio
         own_controls: Vec::new(),
         own_size: Point::default(),
         initial: file[start..].to_vec(),
+        modern: 0,
+        picks_folders: false,
+        own_places: Vec::new(),
+        is_extension_fixed: false,
     };
+    launch(state, asked.owner)
+}
+
+/// Abre el cuadro de un objeto `IFileDialog`. Devuelve si se ha aceptado, o nada si no se ha
+/// podido abrir.
+pub fn open_modern(setup: Setup) -> Option<bool> {
+    // Lo mismo que daría `GetOpenFileName`, con solo lo que se mira desde aquí.
+    // SAFETY: son números y punteros que pueden faltar.
+    let mut asked: Asked = unsafe { core::mem::zeroed() };
+    asked.flags = setup.options & option::COMMON | flag::HIDE_READ_ONLY | flag::EXPLORER;
+    let folder = match (&setup.folder, &setup.default_folder) {
+        (Some(folder), _) if folder.is_empty() || names::is_folder(folder) => folder.clone(),
+        (_, Some(folder)) if LAST.lock().is_none() => first_folder(&[], folder),
+        _ => first_folder(&[], &[]),
+    };
+    let last = setup.types.len().saturating_sub(1);
+    let state = State {
+        asked: &raw mut asked,
+        narrow: false,
+        saves: setup.saves,
+        folder,
+        entries: Vec::new(),
+        kinds: Kinds::new(),
+        column: column::NAME,
+        descending: false,
+        filters: setup.types,
+        filter: (setup.index as usize).saturating_sub(1).min(last),
+        has_custom: false,
+        typed_filter: None,
+        extension: setup.extension,
+        back: Vec::new(),
+        forward: Vec::new(),
+        places: Vec::new(),
+        picked_folder: None,
+        is_quiet: true,
+        is_selection_pending: false,
+        is_ready: false,
+        hook: 0,
+        margins: Rect::default(),
+        own_controls: Vec::new(),
+        own_size: Point::default(),
+        initial: setup.name,
+        modern: setup.object,
+        picks_folders: setup.options & option::FOLDERS != 0,
+        title: setup.title,
+        accept_label: setup.accept_label,
+        name_label: setup.name_label,
+        own_places: setup.places,
+        is_extension_fixed: false,
+    };
+    launch(state, setup.owner)
+}
+
+fn launch(mut state: State, owner: u64) -> Option<bool> {
+    const ALL_CONTROLS: u32 = 0xFFFF;
     // SAFETY: el puntero es válido.
     unsafe { InitCommonControlsEx(&[8, ALL_CONTROLS]) };
     let style = PLAIN | ws::SIZE_FRAME;
-    let result = run(asked.owner, style, procedure, &raw mut state as u64);
+    let result = run(owner, style, procedure, &raw mut state as u64);
     match result {
         1 => {
             *LAST.lock() = Some(state.folder);
@@ -245,6 +345,12 @@ fn tell(dialog: u64, code: i32) -> u64 {
     let Some(state) = state::<State>(dialog) else {
         return 0;
     };
+    if state.modern != 0 {
+        if state.is_ready {
+            tell_modern(state.modern, state.filter as u32 + 1, code);
+        }
+        return 0;
+    }
     if state.hook == 0 || !is_explorer(state) || !state.is_ready {
         return 0;
     }
@@ -258,6 +364,15 @@ fn tell(dialog: u64, code: i32) -> u64 {
         file: 0,
     };
     send(state.hook, wm::NOTIFY, 0, &raw mut told as u64)
+}
+
+fn tell_modern(object: u64, index: u32, code: i32) {
+    match code {
+        cdn::SELECTION => modern::selection_changed(object),
+        cdn::FOLDER => modern::folder_changed(object),
+        cdn::TYPE => modern::type_changed(object, index),
+        _ => {}
+    }
 }
 
 /// Pone el diálogo del programa debajo de los controles de siempre.
@@ -385,15 +500,6 @@ fn arrange_own(state: &State, whole: &Rect) {
 
 // La ventana.
 
-fn title(state: &State) -> Vec<u16> {
-    let given = unsafe { read(asked(state).caption, state.narrow) };
-    match (given.is_empty(), state.saves) {
-        (false, _) => given,
-        (_, true) => units("Guardar como"),
-        _ => units("Abrir"),
-    }
-}
-
 /// Una barra de botones con solo texto.
 fn add_tools(dialog: u64, buttons: &[(u64, &str)], id: u64, area: Rect) {
     /// `TBBUTTON`.
@@ -512,7 +618,8 @@ fn add_controls(dialog: u64) {
     send(list, control::SET_IMAGES, SMALL, state.kinds.images);
     add_columns(list);
 
-    add(dialog, "Static", "&Nombre:", 0, none, id::NAME_LABEL);
+    let label = add(dialog, "Static", "", 0, none, id::NAME_LABEL);
+    set_text(label, &state.name_label);
     let name = edit(dialog, none, id::NAME, 0);
     set_text(name, &state.initial);
     add(dialog, "Static", "&Tipo:", 0, none, id::FILTER_LABEL);
@@ -536,6 +643,13 @@ fn add_controls(dialog: u64) {
     if state.filters.is_empty() {
         enable(combo, false);
     }
+    if state.modern != 0 {
+        custom::build(state.modern, dialog);
+        if state.filters.is_empty() || state.picks_folders {
+            show(combo, false);
+            show(item(dialog, id::FILTER_LABEL), false);
+        }
+    }
 
     if given.flags & flag::HIDE_READ_ONLY == 0 && !state.saves {
         let box_ = check_box(dialog, "Abrir como &solo lectura", none, id::READ_ONLY);
@@ -544,8 +658,8 @@ fn add_controls(dialog: u64) {
     if given.flags & flag::SHOW_HELP != 0 {
         button(dialog, "Ay&uda", none, HELP);
     }
-    let accept = if state.saves { "&Guardar" } else { "&Abrir" };
-    button(dialog, accept, none, OK);
+    let accept = button(dialog, "", none, OK);
+    set_text(accept, &state.accept_label);
     button(dialog, "Cancelar", none, CANCEL);
 }
 
@@ -581,12 +695,25 @@ fn add_places(tree: u64, state: &mut State) {
         let path = known_folder(which)?;
         names::is_folder(&path).then(|| (units(name), path))
     });
-    let mut places: Vec<_> = user.collect();
+    let (first, last): (Vec<_>, Vec<_>) = state.own_places.iter().partition(|(_, first)| *first);
+    let own = |places: Vec<&(Vec<u16>, bool)>| {
+        let there = places
+            .into_iter()
+            .filter(|(path, _)| names::is_folder(path));
+        let named = there.map(|(path, _)| match path.len() {
+            ..=3 => (path.clone(), path.clone()),
+            _ => (path[name_start(path)..].to_vec(), path.clone()),
+        });
+        named.collect::<Vec<_>>()
+    };
+    let last = own(last);
+    let mut places: Vec<_> = own(first).into_iter().chain(user).collect();
     places.push((units("Este equipo"), Vec::new()));
     places.extend(folder::drives().into_iter().map(|path| {
         let name = units(&alloc::format!("Disco local ({}:)", shown(&path[..1])));
         (name, path)
     }));
+    places.extend(last);
     for (name, path) in places {
         let kind = match path.is_empty() {
             true => state.kinds.of(&units("C:\\"), true),
@@ -645,7 +772,21 @@ fn arrange(dialog: u64) {
     let middle = row + FIELD + 6;
 
     let buttons = base - PAD - BUTTON.y;
-    let fields = buttons - 10 - FIELD;
+    // Los controles que añade el programa van encima de los botones.
+    let own_width = end - x - 2 * PAD - 4;
+    let own = match state.modern {
+        0 => 0,
+        object => custom::arrange(object, 0, own_width, None),
+    };
+    let fields = buttons - 10 - FIELD - own;
+    if own > 0 {
+        custom::arrange(
+            state.modern,
+            x + PAD + 4,
+            own_width,
+            Some(fields + FIELD + 8),
+        );
+    }
     let height = (fields - 12 - middle).max(20);
     const EDGE: i32 = 8;
     put(id::EDGE, at(x, middle, EDGE, height));
@@ -656,13 +797,20 @@ fn arrange(dialog: u64) {
     put(id::NAME_LABEL, at(x + PAD + 4, fields + 4, 56, 18));
     let name = x + PAD + 64;
     let filter = end - PAD - combo;
-    put(id::NAME, at(name, fields, filter - 44 - name, FIELD));
+    let has_filter = state.modern == 0 || !state.filters.is_empty() && !state.picks_folders;
+    let name_end = if has_filter { filter - 44 } else { end - PAD };
+    put(id::NAME, at(name, fields, name_end - name, FIELD));
     put(id::FILTER_LABEL, at(filter - 36, fields + 4, 34, 18));
     put(id::FILTER, at(filter, fields, combo, 240));
 
     let cancel = end - PAD - BUTTON.x;
     put(CANCEL, at(cancel, buttons, BUTTON.x, BUTTON.y));
-    put(OK, at(cancel - 8 - BUTTON.x, buttons, BUTTON.x, BUTTON.y));
+    let accept = custom::button_width(dialog, &state.accept_label);
+    let accept_end = match state.modern {
+        0 => cancel - 8,
+        object => custom::arrange_buttons(object, cancel - 8, buttons, BUTTON.y, accept),
+    };
+    put(OK, at(accept_end - accept, buttons, accept, BUTTON.y));
     let mut start = x + PAD;
     if item(dialog, HELP) != 0 {
         put(HELP, at(start, buttons, BUTTON.x, BUTTON.y));
@@ -679,7 +827,10 @@ fn start(dialog: u64, given: u64) {
     let Some(state) = state::<State>(dialog) else {
         return;
     };
-    set_text(dialog, &title(state));
+    set_text(dialog, &state.title);
+    if state.modern != 0 {
+        modern::opened(state.modern, dialog);
+    }
     add_controls(dialog);
     add_hook(dialog);
     let Some(state) = crate::dialog::state::<State>(dialog) else {
@@ -687,7 +838,11 @@ fn start(dialog: u64, given: u64) {
     };
     let extra = state.margins;
     let width = WIDTH + extra.left + extra.right;
-    let height = HEIGHT + extra.top + extra.bottom;
+    let own = match state.modern {
+        0 => 0,
+        object => custom::arrange(object, 0, WIDTH - 24, None),
+    };
+    let height = HEIGHT + extra.top + extra.bottom + own;
     fit(dialog, width, height);
     arrange(dialog);
     if !show_folder(dialog) {
@@ -696,6 +851,12 @@ fn start(dialog: u64, given: u64) {
     }
     state.is_quiet = false;
     state.is_ready = true;
+    if state.modern != 0 {
+        if !state.filters.is_empty() {
+            tell(dialog, cdn::TYPE);
+        }
+        modern::may_go(state.modern, &state.folder.clone());
+    }
     tell(dialog, cdn::READY);
     tell(dialog, cdn::FOLDER);
     let name = item(dialog, id::NAME);
@@ -728,9 +889,12 @@ fn show_folder(dialog: u64) -> bool {
     };
     let patterns = patterns(state);
     let hidden = asked(state).flags & flag::SHOW_HIDDEN != 0;
-    let Some(entries) = folder::list(&state.folder, &patterns, hidden, &mut state.kinds) else {
+    let Some(mut entries) = folder::list(&state.folder, &patterns, hidden, &mut state.kinds) else {
         return false;
     };
+    if state.picks_folders {
+        entries.retain(|entry| entry.is_folder);
+    }
     let was_quiet = core::mem::replace(&mut state.is_quiet, true);
     state.entries = entries;
     state.picked_folder = None;
@@ -877,6 +1041,9 @@ fn go(dialog: u64, path: Vec<u16>) -> bool {
     let Some(state) = state::<State>(dialog) else {
         return false;
     };
+    if !may_go(state, &path) {
+        return false;
+    }
     let before = core::mem::replace(&mut state.folder, path);
     if !show_folder(dialog) {
         let path = core::mem::replace(&mut state.folder, before);
@@ -893,10 +1060,24 @@ fn go(dialog: u64, path: Vec<u16>) -> bool {
     true
 }
 
+/// El programa puede no dejar que se cambie de carpeta.
+fn may_go(state: &State, path: &[u16]) -> bool {
+    let is_there = path.is_empty() || names::is_folder(path);
+    state.modern == 0 || !state.is_ready || !is_there || modern::may_go(state.modern, path)
+}
+
 fn travel(dialog: u64, is_back: bool) {
     let Some(state) = state::<State>(dialog) else {
         return;
     };
+    let wanted = if is_back {
+        state.back.last()
+    } else {
+        state.forward.last()
+    };
+    if wanted.is_some_and(|path| !may_go(state, &path.clone())) {
+        return;
+    }
     let next = if is_back {
         state.back.pop()
     } else {
@@ -962,6 +1143,7 @@ fn selection_changed(dialog: u64) {
         _ => None,
     };
     let text = match &files[..] {
+        [] if state.picks_folders => state.picked_folder.clone(),
         [] => None,
         [only] => Some(only.name.clone()),
         several => {
@@ -1043,6 +1225,9 @@ fn rename(dialog: u64, row: usize, name: &[u16]) {
 /// Lo que falta en un nombre sin extensión: la del tipo elegido o la del programa.
 fn wanted_extension(state: &State) -> Option<Vec<u16>> {
     let own = state.extension.as_ref()?;
+    if state.is_extension_fixed {
+        return Some(own.clone());
+    }
     let filter = state.filters.get(state.filter);
     let of_filter = filter.and_then(|filter| names::extension_of_pattern(&filter.patterns));
     of_filter
@@ -1092,6 +1277,11 @@ fn is_accepted(dialog: u64, state: &State, path: &[u16]) -> bool {
         }
         if exists && flags & flag::OVERWRITE != 0 {
             const SECOND_BUTTON: u32 = 0x100;
+            if state.modern != 0
+                && let Some(decided) = modern::may_overwrite(state.modern, path)
+            {
+                return decided;
+            }
             let text = alloc::format!("{name} ya existe.\n¿Quiere reemplazarlo?");
             return ask(dialog, &text, WARNING | YES_NO | SECOND_BUTTON) == YES;
         }
@@ -1128,17 +1318,29 @@ fn accept(dialog: u64) {
     }
     if let Some(name) = state.picked_folder.take() {
         let path = match state.folder.is_empty() {
-            true => name,
+            true => name.clone(),
             false => join(&state.folder, &name),
         };
-        go(dialog, path);
+        match state.picks_folders {
+            true => {
+                // Si el programa no la quiere, sigue marcada.
+                state.picked_folder = Some(name);
+                finish(dialog, [path].into());
+            }
+            false => _ = go(dialog, path),
+        }
         return;
     }
     let name = item(dialog, id::NAME);
     let text = text_of(name);
     let text = trimmed(&text);
     if text.is_empty() {
-        go(dialog, state.folder.clone());
+        match state.picks_folders {
+            // La que se está viendo. El equipo no es una carpeta del disco.
+            true if state.folder.is_empty() => {}
+            true => finish(dialog, [state.folder.clone()].into()),
+            false => _ = go(dialog, state.folder.clone()),
+        }
         return;
     }
     let flags = asked(state).flags;
@@ -1180,6 +1382,15 @@ fn accept(dialog: u64) {
             return;
         }
     }
+    if state.picks_folders {
+        let text = alloc::format!(
+            "{}\nNo se encuentra la carpeta.\nCompruebe el nombre y vuelva a intentarlo.",
+            shown(text)
+        );
+        ask(dialog, &text, WARNING);
+        select_all(name);
+        return;
+    }
     // Sin una carpeta del disco, un nombre suelto no es de ningún sitio.
     if state.folder.is_empty() && !typed.iter().all(|name| names::is_whole(name)) {
         return wrong();
@@ -1201,6 +1412,12 @@ fn finish(dialog: u64, chosen: Vec<Vec<u16>>) {
         [only] => parent(only).unwrap_or_else(|| state.folder.clone()),
         _ => state.folder.clone(),
     };
+    if state.modern != 0 {
+        if !finish_modern(dialog, state, chosen) {
+            return;
+        }
+        return leave(dialog, folder, true);
+    }
     given.flags &= !flag::OTHER_EXTENSION;
     if !state.filters.is_empty() {
         given.filter_index = (state.filter + !state.has_custom as usize) as u32;
@@ -1230,18 +1447,37 @@ fn finish(dialog: u64, chosen: Vec<Vec<u16>>) {
     if tell(dialog, cdn::ACCEPT) != 0 {
         return;
     }
-    let Some(state) = crate::dialog::state::<State>(dialog) else {
-        return;
-    };
-    if given.flags & flag::KEEP_FOLDER == 0 {
-        super::enter_folder(&folder);
-    }
-    state.folder = folder;
     // Si no cabía, el programa no tiene el nombre: es como si no se hubiera elegido, y el error
     // dice por qué. Con una función propia, Windows contesta que sí: lo ha podido leer ella.
     let has_hook = given.flags & flag::HOOK != 0;
+    leave(dialog, folder, fits || has_hook);
+}
+
+/// Se lo cuenta al objeto. Devuelve si el programa lo acepta.
+fn finish_modern(dialog: u64, state: &State, chosen: Vec<Vec<u16>>) -> bool {
+    let name = item(dialog, id::NAME);
+    let typed = text_of(name);
+    // Al guardar se ve el nombre entero.
+    if let (true, [only]) = (state.saves, &chosen[..]) {
+        let whole = extension(only);
+        if extension(&typed).is_empty() && !whole.is_empty() && !typed.ends_with(&[names::DOT]) {
+            set_text(name, &[&typed[..], &[names::DOT], whole].concat());
+        }
+    }
+    modern::accepted(state.modern, chosen, typed)
+}
+
+/// Se cierra con algo elegido en esa carpeta. `is_given` es si el programa lo ha recibido.
+fn leave(dialog: u64, folder: Vec<u16>, is_given: bool) {
+    let Some(state) = state::<State>(dialog) else {
+        return;
+    };
+    if asked(state).flags & flag::KEEP_FOLDER == 0 {
+        super::enter_folder(&folder);
+    }
+    state.folder = folder;
     // SAFETY: no lleva punteros.
-    unsafe { EndDialog(dialog, (fits || has_hook) as i64) };
+    unsafe { EndDialog(dialog, is_given as i64) };
 }
 
 /// Guarda el modelo escrito a mano tras el nombre que le puso el programa.
@@ -1269,6 +1505,7 @@ fn filter_changed(dialog: u64) {
     let old = wanted_extension(state);
     state.filter = send(item(dialog, id::FILTER), GET_SELECTED, 0, 0) as usize;
     state.typed_filter = None;
+    state.is_extension_fixed = false;
     asked(state).filter_index = (state.filter + !state.has_custom as usize) as u32;
     // Al guardar, el nombre cambia de extensión con el tipo.
     let name = item(dialog, id::NAME);
@@ -1285,6 +1522,70 @@ fn filter_changed(dialog: u64) {
     }
     show_folder(dialog);
     tell(dialog, cdn::TYPE);
+}
+
+// Lo que pide el objeto con el cuadro abierto.
+
+pub fn rearrange(dialog: u64) {
+    // Mientras se crea, ya se colocará.
+    if state::<State>(dialog).is_some_and(|state| state.is_ready) {
+        arrange(dialog);
+    }
+}
+
+pub fn folder(dialog: u64) -> Option<Vec<u16>> {
+    state::<State>(dialog).map(|state| state.folder.clone())
+}
+
+pub fn set_folder(dialog: u64, path: Vec<u16>) {
+    go(dialog, path);
+}
+
+pub fn name(dialog: u64) -> Vec<u16> {
+    text_of(item(dialog, id::NAME))
+}
+
+pub fn set_name(dialog: u64, name: &[u16]) {
+    if let Some(state) = state::<State>(dialog) {
+        state.picked_folder = None;
+    }
+    set_text(item(dialog, id::NAME), name);
+}
+
+/// Lo marcado o escrito.
+pub fn selection(dialog: u64) -> Vec<Vec<u16>> {
+    let Some(state) = state::<State>(dialog) else {
+        return Vec::new();
+    };
+    if let Some(picked) = &state.picked_folder {
+        return [join(&state.folder, picked)].into();
+    }
+    let typed = name(dialog);
+    let typed = names::split(trimmed(&typed));
+    let typed = typed.iter().filter(|name| !name.is_empty());
+    typed.map(|name| resolve(&state.folder, name)).collect()
+}
+
+pub fn set_extension(dialog: u64, extension: Vec<u16>) {
+    if let Some(state) = state::<State>(dialog) {
+        state.is_extension_fixed = !extension.is_empty();
+        state.extension = (!extension.is_empty()).then_some(extension);
+    }
+}
+
+pub fn set_labels(dialog: u64, accept: Option<&[u16]>, name: Option<&[u16]>) {
+    let Some(state) = state::<State>(dialog) else {
+        return;
+    };
+    if let Some(label) = accept {
+        state.accept_label = label.to_vec();
+        set_text(item(dialog, OK), label);
+    }
+    if let Some(label) = name {
+        state.name_label = label.to_vec();
+        set_text(item(dialog, id::NAME_LABEL), label);
+    }
+    rearrange(dialog);
 }
 
 // Mensajes.
@@ -1371,9 +1672,16 @@ fn item_list(folder: &[u16]) -> Option<Vec<u8>> {
     }
 }
 
-fn command(dialog: u64, id: u64, code: u64) -> u64 {
+fn command(dialog: u64, id: u64, code: u64, control: u64) -> u64 {
     const CHANGED: u64 = 0x300;
     const SELECTED: u64 = 1;
+    if let Some(state) = state::<State>(dialog)
+        && state.modern != 0
+        && control != 0
+        && custom::command(state.modern, control, code)
+    {
+        return 1;
+    }
     match (id, code) {
         (OK, 0) => accept(dialog),
         // SAFETY: no lleva punteros.
@@ -1469,7 +1777,11 @@ fn of_list(dialog: u64, l: u64, code: i32) -> u64 {
             // SAFETY: es un `NMITEMACTIVATE`, que empieza por la fila.
             if unsafe { *(body as *const i32) } >= 0 {
                 selection_changed(dialog);
-                accept(dialog);
+                // Con dos pulsaciones se entra, aunque se estén eligiendo carpetas.
+                match state.picked_folder.take() {
+                    Some(name) => _ = go(dialog, join(&state.folder, &name)),
+                    None => accept(dialog),
+                }
             }
         }
         COLUMN => {
@@ -1569,7 +1881,7 @@ unsafe extern "system" fn procedure(dialog: u64, message: u32, w: u64, l: u64) -
         return done;
     }
     match message {
-        wm::COMMAND => command(dialog, w & 0xFFFF, w >> 16 & 0xFFFF),
+        wm::COMMAND => command(dialog, w & 0xFFFF, w >> 16 & 0xFFFF, l),
         wm::NOTIFY => noticed(dialog, l),
         wm::SIZE => {
             arrange(dialog);

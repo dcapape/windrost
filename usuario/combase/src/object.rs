@@ -1,6 +1,6 @@
 //! Lo común a los objetos COM: su tabla de funciones y su cuenta de referencias.
 //!
-//! Lo usan `combase` y `shell32`.
+//! Lo usan `combase`, `shell32` y `comdlg32`.
 
 use alloc::boxed::Box;
 use core::sync::atomic::{AtomicU32, Ordering::Relaxed};

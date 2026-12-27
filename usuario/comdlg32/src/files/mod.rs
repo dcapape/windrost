@@ -4,6 +4,11 @@ mod folder;
 mod names;
 mod window;
 
+pub use window::{
+    Setup, folder, name, open_modern, rearrange, selection, set_extension, set_folder, set_labels,
+    set_name,
+};
+
 use crate::dialog::{ended, give, length_in, read, units, write};
 use crate::error::{BUFFER_TOO_SMALL, DIALOG_FAILURE, INVALID_NAME, STRUCT_SIZE, fail, set};
 use crate::native::*;
@@ -62,10 +67,37 @@ mod flag {
     pub const SHOW_HIDDEN: u32 = 0x1000_0000;
 }
 
+/// Las señales de la forma nueva (`FOS_*`). Las que tienen las dos se escriben igual.
+pub mod option {
+    use super::flag;
+    pub const OVERWRITE: u32 = flag::OVERWRITE;
+    pub const KEEP_FOLDER: u32 = flag::KEEP_FOLDER;
+    pub const PATH_EXISTS: u32 = flag::PATH_EXISTS;
+    pub const FILE_EXISTS: u32 = flag::FILE_EXISTS;
+    pub const NO_READ_ONLY: u32 = flag::NO_READ_ONLY;
+    /// Se eligen carpetas.
+    pub const FOLDERS: u32 = 0x20;
+    pub const COMMON: u32 = OVERWRITE
+        | KEEP_FOLDER
+        | PATH_EXISTS
+        | FILE_EXISTS
+        | NO_READ_ONLY
+        | flag::NO_VALIDATE
+        | flag::MULTIPLE
+        | flag::CREATE
+        | flag::SHOW_HIDDEN;
+}
+
+/// La carpeta y el nombre de una ruta.
+pub fn divided(path: &[u16]) -> (Option<Vec<u16>>, Vec<u16>) {
+    (parent(path), path[name_start(path)..].to_vec())
+}
+
 /// Una línea de la lista de tipos: cómo se llama y qué nombres deja ver.
-struct Filter {
-    label: Vec<u16>,
-    patterns: Vec<u16>,
+#[derive(Clone)]
+pub struct Filter {
+    pub label: Vec<u16>,
+    pub patterns: Vec<u16>,
 }
 
 /// Lee parejas de textos hasta uno vacío, o hasta tener `most`.

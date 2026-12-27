@@ -107,7 +107,7 @@ pub fn shell_attributes(place: &Place) -> u32 {
     }
 }
 
-fn shown_name(path: &[u16]) -> Vec<u16> {
+pub fn shown_name(path: &[u16]) -> Vec<u16> {
     if !is_drive(path) {
         let name = path.strip_suffix(&[BACKSLASH]).unwrap_or(path);
         return name[paths::name_start(name)..].to_vec();

@@ -18,7 +18,7 @@ const COMPUTER: [u8; 20] = [
     20, 0, 0x1F, 0x50, 0xE0, 0x4F, 0xD0, 0x20, 0xEA, 0x3A, 0x69, 0x10, 0xA2, 0xD8, 0x08, 0x00,
     0x2B, 0x30, 0x30, 0x9D,
 ];
-const COMPUTER_NAME: &str = "::{20D04FE0-3AEA-1069-A2D8-08002B30309D}";
+pub const COMPUTER_NAME: &str = "::{20D04FE0-3AEA-1069-A2D8-08002B30309D}";
 /// Lo que lleva cada nombre delante, para no leer uno hecho por otro.
 const MARK: [u8; 4] = *b"mios";
 /// El tamaño y la marca.
@@ -78,6 +78,7 @@ comun::numbered! {
     ILCombine: ILCombine = 25;
     ILGetSize: ILGetSize = 152;
     ILFree: ILFree = 155;
+    SHSimpleIDListFromPath: SHSimpleIDListFromPath = 162;
 }
 
 /// Tamaño del primer elemento de una lista, o cero al final.
@@ -86,7 +87,7 @@ unsafe fn first_size(list: *const u8) -> usize {
 }
 
 /// Los elementos, sin los dos ceros del final.
-unsafe fn content<'a>(list: *const u8) -> &'a [u8] {
+pub unsafe fn content<'a>(list: *const u8) -> &'a [u8] {
     if list.is_null() {
         return &[];
     }
@@ -102,7 +103,7 @@ unsafe fn content<'a>(list: *const u8) -> &'a [u8] {
 }
 
 /// Reparte en elementos lo que da `content`.
-fn elements(mut content: &[u8]) -> impl Iterator<Item = &[u8]> {
+pub fn elements(mut content: &[u8]) -> impl Iterator<Item = &[u8]> {
     core::iter::from_fn(move || {
         let size = u16::from_le_bytes(*content.first_chunk()?) as usize;
         let (first, rest) = content.split_at(size.clamp(2, content.len()));
@@ -125,7 +126,7 @@ fn allocated_list(parts: [&[u8]; 2]) -> *mut u8 {
     }
 }
 
-unsafe fn give(target: *mut *mut u8, content: &[u8]) -> i32 {
+pub unsafe fn give(target: *mut *mut u8, content: &[u8]) -> i32 {
     unsafe {
         *target = allocated_list([content, &[]]);
         match (*target).is_null() {
@@ -148,25 +149,45 @@ fn name_of(element: &[u8]) -> Option<Vec<u16>> {
     Some(units.map(|&unit| u16::from_le_bytes(unit)).collect())
 }
 
+/// La unidad y los nombres de una ruta.
+fn pieces(path: &[u16]) -> Option<(Vec<u16>, impl Iterator<Item = &[u16]>)> {
+    let [letter, COLON, BACKSLASH, rest @ ..] = path else {
+        return None;
+    };
+    let drive = is_letter(*letter).then(|| [*letter & !0x20, COLON, BACKSLASH].to_vec())?;
+    let names = rest.split(|&c| c == BACKSLASH);
+    Some((drive, names.filter(|name| !name.is_empty())))
+}
+
+/// Lista de una ruta que puede no existir, con los nombres como vienen.
+unsafe extern "system" fn SHSimpleIDListFromPath(path: *const u16) -> *mut u8 {
+    let path = paths::canonical(unsafe { units(path) });
+    let Some((drive, names)) = pieces(&path) else {
+        return ptr::null_mut();
+    };
+    let mut list = COMPUTER.to_vec();
+    add_name(&mut list, &drive);
+    names.for_each(|name| add_name(&mut list, name));
+    allocated_list([&list, &[]])
+}
+
 /// Lista de una ruta que existe, con sus nombres escritos como en el disco.
-fn from_path(path: &[u16]) -> Result<Vec<u8>, i32> {
+pub fn from_path(path: &[u16]) -> Result<Vec<u8>, i32> {
     let forbidden = |&c: &u16| u8::try_from(c).is_ok_and(|c| b"/*?\"<>|".contains(&c));
     if path.iter().any(forbidden) {
         return Err(E_INVALIDARG);
     }
     let path = paths::canonical(path);
-    let [letter, COLON, BACKSLASH, rest @ ..] = &path[..] else {
+    let Some((mut known, names)) = pieces(&path) else {
         return Err(FILE_NOT_FOUND);
     };
-    let mut known = [*letter & !0x20, COLON, BACKSLASH].to_vec();
     // SAFETY: el texto acaba en nulo.
-    if !is_letter(*letter) || unsafe { GetFileAttributesW(terminated(&known).as_ptr()) } == u32::MAX
-    {
+    if unsafe { GetFileAttributesW(terminated(&known).as_ptr()) } == u32::MAX {
         return Err(FILE_NOT_FOUND);
     }
     let mut list = COMPUTER.to_vec();
     add_name(&mut list, &known);
-    for name in rest.split(|&c| c == BACKSLASH).filter(|n| !n.is_empty()) {
+    for name in names {
         if known.last() != Some(&BACKSLASH) {
             known.push(BACKSLASH);
         }

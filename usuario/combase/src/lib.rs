@@ -1,6 +1,7 @@
 //! `combase.dll` de mi-os, que también hace de `ole32.dll`: la memoria y los
-//! identificadores de COM, el portapapeles y arrastrar y soltar. No hay componentes
-//! instalados, así que crear uno falla como en Windows cuando no está registrado.
+//! identificadores de COM, el portapapeles y arrastrar y soltar. Solo se pueden crear los
+//! objetos de las propias DLL de mi-os; los demás fallan como en Windows cuando no están
+//! registrados.
 
 #![no_std]
 #![allow(non_snake_case)]
@@ -13,6 +14,7 @@ mod apartment;
 mod class;
 mod clipboard;
 mod context;
+mod create;
 mod drag;
 mod lazy;
 mod medium;
@@ -161,25 +163,6 @@ pub extern "system" fn CoInitializeSecurity(
 pub extern "system" fn CoSetProxyBlanket() -> i32 {
     const E_NOINTERFACE: i32 = 0x8000_4002_u32 as i32;
     E_NOINTERFACE
-}
-
-#[unsafe(no_mangle)]
-pub unsafe extern "system" fn CoCreateInstance(
-    _class: *const Guid,
-    _outer: u64,
-    _context: u32,
-    _interface: *const Guid,
-    object: *mut u64,
-) -> i32 {
-    if object.is_null() {
-        return E_INVALIDARG;
-    }
-    unsafe { *object = 0 };
-    if state() == 0 {
-        CO_E_NOTINITIALIZED
-    } else {
-        REGDB_E_CLASSNOTREG
-    }
 }
 
 #[unsafe(no_mangle)]

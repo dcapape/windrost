@@ -15,6 +15,7 @@ mod desktop;
 mod dropped;
 mod icons;
 mod info;
+mod item;
 mod items;
 #[path = "../../combase/src/lazy.rs"]
 mod lazy;
@@ -428,29 +429,6 @@ pub extern "system" fn ShellExecuteExW(_information: u64) -> i32 {
     // SAFETY: no tiene requisitos.
     unsafe { SetLastError(NO_ASSOCIATION) };
     0
-}
-
-#[unsafe(no_mangle)]
-pub unsafe extern "system" fn SHCreateItemFromParsingName(
-    _path: u64,
-    _context: u64,
-    _interface: u64,
-    item: *mut u64,
-) -> i32 {
-    unsafe { *item = 0 };
-    E_NOTIMPL
-}
-
-#[unsafe(no_mangle)]
-pub unsafe extern "system" fn SHGetKnownFolderItem(
-    _id: u64,
-    _flags: u32,
-    _token: u64,
-    _interface: u64,
-    item: *mut u64,
-) -> i32 {
-    unsafe { *item = 0 };
-    E_NOTIMPL
 }
 
 // --- `shlwapi`: rutas y textos ---

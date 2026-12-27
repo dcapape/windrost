@@ -175,8 +175,9 @@ las 44 apps del gestor (ver más abajo). Si falta una función, la pantalla dice
 cuando el programa intenta usarla.
 
 Las DLL solo tienen lo que piden las apps, y algunas partes contestan que no hay:
-`combase.dll` no tiene clases COM registradas, `secur32.dll` no tiene protocolos de
-seguridad, y `shell32.dll` no abre documentos ni programas ni conoce tipos de archivo.
+`combase.dll` solo crea los objetos COM de las DLL de mi-os, `secur32.dll` no tiene
+protocolos de seguridad, y `shell32.dll` no abre documentos ni programas ni conoce tipos
+de archivo.
 Otras contestan como un Windows sin esa parte, para que el programa siga sin ella:
 
 - `imm32.dll`: no hay editor de entrada para escribir en chino, japonés o coreano.
@@ -197,9 +198,10 @@ subir y bajar, los avisos emergentes, los enlaces, las listas de imágenes y las
 Son los de la versión 6 aunque el programa no lleve manifiesto, con el aspecto plano de
 Windows 10.
 
-`comdlg32.dll` tiene los cuadros de abrir y guardar, color, letra, buscar y reemplazar. En
-los de abrir y guardar, los programas pueden añadir sus controles. Los de imprimir contestan
-que no hay impresoras.
+`comdlg32.dll` tiene los cuadros de abrir y guardar, color, letra, buscar y reemplazar. Los
+de abrir y guardar sirven para `GetOpenFileName` y para la forma nueva, por COM
+(`IFileDialog`), que también elige carpetas; en las dos, los programas pueden añadir sus
+controles. Los de imprimir contestan que no hay impresoras.
 
 `ole32.dll` tiene el portapapeles y arrastrar y soltar, pero solo se arrastra entre
 ventanas de un mismo hilo; las de otros programas no aceptan nada.
@@ -462,8 +464,10 @@ Sin las herramientas de C++ de Visual Studio, Rust necesita el entorno GNU:
     las teclas rápidas, el desplegable con iconos (`ComboBoxEx32`), el paginador, las hojas
     de propiedades y `TaskDialog`. La lista no tiene grupos, las pestañas no van en vertical
     y la barra de herramientas no se personaliza.
-  - De `comdlg32.dll` falta la forma nueva de abrir y guardar, por COM (`IFileDialog`). Los
-    cuadros de color, letra y buscar no admiten las plantillas del programa.
+  - A la forma nueva de abrir y guardar (`IFileDialog`) le faltan las propiedades de los
+    archivos, los filtros del programa (`SetFilter`) e `IFileDialog2`, y todos los cuadros
+    de un programa recuerdan la misma carpeta. Los cuadros de color, letra y buscar no
+    admiten las plantillas del programa.
   - Los punteros propios de un programa se ven como la flecha, y los iconos en PNG no
     se ven.
   - Lo pendiente de dibujar se guarda como un solo rectángulo.
