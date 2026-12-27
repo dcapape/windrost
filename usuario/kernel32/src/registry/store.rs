@@ -6,7 +6,7 @@
 //! mutex con nombre hace que solo haya uno mirando o escribiendo.
 //!
 //! ```text
-//! cabecera   «mi-os registro 1», generación (8 bytes), suma (8 bytes)
+//! cabecera   «mi-os registro 2», generación (8 bytes), suma (8 bytes)
 //! bloque     tamaño (4 bytes), suma (8 bytes), cambios (ver `tree.rs`)
 //! bloque     …
 //! ceros      hasta el final del archivo: sitio para los siguientes
@@ -16,6 +16,12 @@
 //! La suma de cada bloque parte de la del anterior: uno a medias, o los restos de otro
 //! más viejo, no cuadran, y ahí se da por terminado el diario. Por eso una escritura
 //! cortada solo pierde lo que se estaba escribiendo.
+//!
+//! Cada bloque empieza diciendo la fecha, el programa y el usuario de sus cambios, y así se
+//! sabe quién creó y quién cambió cada clave y cada valor. Lo apunta el propio proceso, que
+//! es el que escribe el archivo: sirve para orientarse, no como prueba contra un programa
+//! que mienta. La versión 1 no lo tenía; se lee igual, y con la primera escritura pasa a
+//! ser de la 2.
 //!
 //! El núcleo asegura en el disco lo escrito cada segundo, y en orden: las carpetas y los
 //! tamaños nunca llegan antes que el contenido. Un corte de corriente puede perder ese
@@ -35,8 +41,10 @@ use super::{SZ, to_bytes, zone};
 use crate::file::{
     CreateDirectoryW, DeleteFileW, FlushFileBuffers, Handle, Request, open, query, set,
 };
+use crate::module::program_path;
 use crate::native::RtlNtStatusToDosError;
 use crate::overlapped::{Overlapped, ReadFile, WriteFile};
+use crate::security::USER_TEXT;
 use crate::sync::{
     CreateEventW, CreateMutexW, INFINITE, OpenEventW, ReleaseMutex, ResetEvent, SetEvent,
     WaitForSingleObject,
@@ -55,7 +63,9 @@ const FILES: [&str; 2] = [
 ];
 const MUTEX: &str = "mi-os.registro";
 
-const MAGIC: &[u8; 16] = b"mi-os registro 1";
+const MAGIC: &[u8; 16] = b"mi-os registro 2";
+/// Sin autores. No se le puede añadir nada: el mi-os que lo escribió no lo entendería.
+const OLD_MAGIC: &[u8; 16] = b"mi-os registro 1";
 const HEADER: usize = 32;
 /// Lo que va delante de los cambios de un bloque.
 const PREFIX: usize = 12;
@@ -80,6 +90,8 @@ struct Position {
     sum: u64,
     /// Tamaño de la copia con la que empieza el archivo.
     base: usize,
+    /// Es de la versión 1.
+    old: bool,
 }
 
 pub struct Store {
@@ -98,6 +110,7 @@ static STORE: Lock<Store> = Lock::new(Store {
         end: 0,
         sum: 0,
         base: 0,
+        old: false,
     },
     loaded: false,
     mutex: 0,
@@ -219,19 +232,21 @@ fn put_block(target: &mut Vec<u8>, before: u64, changes: &[Change]) -> u64 {
     after
 }
 
-fn header(generation: u64) -> Vec<u8> {
-    let mut header = MAGIC.to_vec();
+fn header(magic: &[u8; 16], generation: u64) -> Vec<u8> {
+    let mut header = magic.to_vec();
     header.extend(generation.to_le_bytes());
     let check = sum(SUM_START, &header);
     header.extend(check.to_le_bytes());
     header
 }
 
-/// Generación y suma de una cabecera, si está bien.
-fn parse_header(data: &[u8]) -> Option<(u64, u64)> {
+/// Generación y suma de una cabecera, si está bien, y si es de la versión 1.
+fn parse_header(data: &[u8]) -> Option<(u64, u64, bool)> {
     let generation = u64::from_le_bytes(data.get(16..24)?.try_into().ok()?);
     let check = u64::from_le_bytes(data.get(24..HEADER)?.try_into().ok()?);
-    (data[..HEADER] == header(generation)).then_some((generation, check))
+    let matches = |magic| data[..HEADER] == header(magic, generation);
+    let old = matches(OLD_MAGIC);
+    (old || matches(MAGIC)).then_some((generation, check, old))
 }
 
 /// Tamaño entero del bloque con el que empiezan estos datos, si es que lo hay.
@@ -266,16 +281,10 @@ fn factory() -> Tree {
         ("Publisher", "mi-os"),
     ] {
         let (name, data) = (name.encode_utf16().collect(), terminated(text));
-        let data = to_bytes(&data);
-        tree.apply(Change::Set(
-            VISUAL_C,
-            Value {
-                name,
-                kind: SZ,
-                data,
-            },
-        ));
+        let value = Value::new(name, SZ, to_bytes(&data));
+        tree.apply(Change::Set(VISUAL_C, value));
     }
+    tree.finish_factory();
     tree
 }
 
@@ -286,7 +295,7 @@ fn load(index: usize) -> Result<Option<(Tree, Position)>> {
         return Ok(None);
     };
     let data = read(&handle, 0, file_size(&handle)?)?;
-    let Some((generation, mut check)) = parse_header(&data) else {
+    let Some((generation, mut check, old)) = parse_header(&data) else {
         return Ok(None);
     };
     let (mut tree, mut end, mut base) = (factory(), HEADER, 0);
@@ -304,6 +313,7 @@ fn load(index: usize) -> Result<Option<(Tree, Position)>> {
         end,
         sum: check,
         base,
+        old,
     };
     Ok((base != 0).then_some((tree, position)))
 }
@@ -355,7 +365,7 @@ impl Store {
             return Ok(false);
         };
         let found = parse_header(&read(&handle, 0, HEADER)?);
-        if found.is_none_or(|(generation, _)| generation != self.position.generation) {
+        if found.is_none_or(|(generation, ..)| generation != self.position.generation) {
             return Ok(false);
         }
         let mut data = read(&handle, self.position.end, PEEK)?;
@@ -392,6 +402,8 @@ impl Store {
         if self.tree.boot != boot() {
             all.push(Change::Boot(boot()));
         }
+        let user: Vec<u16> = USER_TEXT.encode_utf16().collect();
+        all.extend(self.tree.sign(time::now(), program_path(), &user));
         all.extend(changes);
         // Se avisa antes de escribir: quien despierte no podrá mirar hasta que se suelte
         // el mutex, y así un corte entre medias no deja a nadie sin aviso.
@@ -421,7 +433,8 @@ impl Store {
             self.tree.apply(change);
         }
         let end = self.position.end + block.len();
-        if self.position.generation == 0 || end > 2 * self.position.base + STEP {
+        let position = &self.position;
+        if position.generation == 0 || position.old || end > 2 * position.base + STEP {
             return self.start_file();
         }
         let handle = open_to_write(self.position.file, file::OPEN)?;
@@ -440,8 +453,9 @@ impl Store {
         let generation = (self.position.generation + 1).max(time::now() as u64);
         let first = self.position.generation == 0;
         let index = if first { 0 } else { 1 - self.position.file };
-        let mut data = header(generation);
-        let (_, check) = parse_header(&data).unwrap_or_default();
+        let mut data = header(MAGIC, generation);
+        let (_, check, _) = parse_header(&data).unwrap_or_default();
+        self.tree.forget_names();
         let check = put_block(&mut data, check, &self.tree.snapshot());
         let end = data.len();
         data.resize((end + 1).next_multiple_of(STEP), 0);
@@ -461,6 +475,7 @@ impl Store {
             end,
             sum: check,
             base: end,
+            old: false,
         };
         Ok(())
     }

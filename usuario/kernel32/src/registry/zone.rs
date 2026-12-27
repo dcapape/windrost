@@ -51,7 +51,7 @@ fn parse_change(data: &[u8]) -> Option<SystemTime> {
 pub fn changes(zone: &DynamicZone) -> Vec<Change> {
     let set = |name: &str, kind: u32, data: Vec<u8>| {
         let name = name.encode_utf16().collect();
-        Change::Set(TIME_ZONE, Value { name, kind, data })
+        Change::Set(TIME_ZONE, Value::new(name, kind, data))
     };
     let number = |name, value: i32| set(name, DWORD, value.to_le_bytes().to_vec());
     let text = |name, value: &[u16]| {

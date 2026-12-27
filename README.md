@@ -126,6 +126,7 @@ carpeta. Admiten las opciones de Windows más usadas y terminan con sus mismos c
 | `md`, `rd` | crea y borra carpetas; `rd /s /q` borra lo que tengan |
 | `type`, `where`, `ver` | enseña un archivo, busca un programa y dice la versión |
 | `tasklist`, `taskkill` | lista y cierra procesos: `/fo`, `/fi`, `/im`, `/pid`, `/t` |
+| `autoria` | dice quién creó y quién cambió algo del registro; no es de Windows (ver [Registro](#registro)) |
 | `winget` | instala programas del catálogo de Windows, con [Pinget](https://github.com/Devolutions/pinget) (ver más abajo) |
 | `notepad` | abre el bloc de notas, `notepad0`, que viene con mi-os |
 | `taskmgr` | abre el administrador de tareas, `taskman`, que viene con mi-os |
@@ -264,6 +265,23 @@ si una escritura se corta a medias solo se pierde ese cambio. Si se va la corrie
 perder el último segundo, salvo lo asegurado con `RegFlushKey`. Para vaciarlo, borra esos
 archivos sin ningún programa abierto. `usuario/kernel32/src/registry/store.rs` explica el
 formato.
+
+De cada clave y de cada valor se guarda cuándo se creó y cuándo se cambió por última vez, y con
+qué programa y qué usuario. Windows solo tiene la fecha del último cambio de las claves, así que
+para lo demás hay una orden propia:
+
+| Orden | Qué enseña |
+|---|---|
+| `autoria HKCU/Software/Arke` | una clave y sus valores; con `/s`, también las de dentro |
+| `autoria HKCU/Software/Arke /v Ancho` | un solo valor; con `/ve`, el predeterminado |
+
+- Escribir lo que ya había no cuenta como un cambio. No hay historial, y lo que se borra se
+  lleva sus datos.
+- El programa es el `.exe` del proceso: lo que haga una DLL sale con el programa que la usa.
+- Lo apunta cada programa al escribir. Sirve para orientarse, no como prueba contra uno que
+  mienta.
+- De lo escrito con un mi-os anterior solo se sabe la fecha del último cambio de las claves. Al
+  revés no se puede: un mi-os anterior no entiende este registro, y empezaría otro vacío.
 
 No hay permisos por clave, enlaces entre claves, `HKEY_CURRENT_CONFIG` ni datos de
 rendimiento, y la vista de 32 bits es la misma que la de 64.
