@@ -5,7 +5,7 @@ use crate::associations::notepad;
 use crate::explorer::choose_program;
 use crate::items::{Place, resolve};
 use crate::text::*;
-use crate::{link, paths};
+use crate::{link, paths, properties};
 use alloc::vec::Vec;
 use core::ptr::{null, null_mut};
 
@@ -375,7 +375,8 @@ unsafe fn open(information: &Information) -> Result<u64> {
     let chooses = same(&wide("openas"), verb);
     // Sin permisos de usuario, ejecutar como administrador es lo mismo.
     let known = ["", "open", "runas"].map(wide);
-    if !chooses && !known.iter().any(|known| same(known, verb)) {
+    let properties = same(&wide("properties"), verb);
+    if !chooses && !properties && !known.iter().any(|known| same(known, verb)) {
         return Err(NO_ASSOCIATION);
     }
     let text = |text: *const u16| {
@@ -412,6 +413,12 @@ unsafe fn open(information: &Information) -> Result<u64> {
         return choose(&name);
     }
     let mut path = locate(&name, &folder)?;
+    if properties {
+        return match properties::open(&path) {
+            true => Ok(0),
+            false => Err(FILE_NOT_FOUND),
+        };
+    }
     let (mut arguments, mut show) = (text(information.arguments), information.show);
     if link::is_link(&path) {
         let link = link::load(&path).map_err(|status| status as u32 & 0xFFFF)?;

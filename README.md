@@ -217,6 +217,9 @@ lo que un programa borra así se pierde aunque pida poder deshacerlo. Tampoco ha
 avisos, y `Shell_NotifyIconW` falla. Las carpetas como objeto (`IShellFolder`), los avisos de
 cambios (`SHChangeNotifyRegister`) y la lista de programas con que abrir algo tampoco están.
 
+`SHObjectProperties`, y `ShellExecuteExW` con `properties`, enseñan las propiedades de un
+archivo, una carpeta o un disco, y cambian si es de solo lectura o está oculto.
+
 Los accesos directos (`.lnk`) se crean y se leen con `IShellLinkW`, y se abren con
 `ShellExecute`, desde la consola, el escritorio o arke. Los de Windows valen en mi-os, y los de
 mi-os, en Windows.
@@ -361,6 +364,12 @@ usa los programas de mi-os y no pregunta a Internet sin pedirlo.
 - «Terminal» abre `brush` si está instalado, y si no, `cmd`.
 - Vienen anclados Archivos, Terminal, el bloc de notas, Rustyard y el editor del registro.
 - El explorador de archivos es arke, que no viene con mi-os: `gestor instalar arke`.
+- El clic derecho en un icono del escritorio lo abre, corta, copia, comprime en un `.zip`, elimina
+  o le cambia el nombre (F2), le crea un acceso directo y enseña sus propiedades. En una carpeta,
+  también abre una terminal y pega dentro. Eliminar es para siempre, y antes pregunta.
+- El clic derecho en un hueco de la barra elige cómo se ve la búsqueda, los iconos de la bandeja,
+  el lado de la pantalla, la alineación, el tamaño, si se esconde sola, si junta las ventanas de
+  cada programa y si usa iconos más pequeños. Con varias juntas, al pulsar se elige cuál.
 - Al pulsar en la barra el programa que está delante, se minimiza. El borde derecho enseña el
   escritorio.
 - El tiempo solo se consulta, en `wttr.in`, si se elige una ciudad.

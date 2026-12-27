@@ -45,6 +45,7 @@ mod object;
 mod operation;
 mod paths;
 mod places;
+mod properties;
 mod routes;
 mod settings;
 mod storage;

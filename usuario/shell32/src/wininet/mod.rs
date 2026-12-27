@@ -5,7 +5,7 @@
 mod absent;
 mod channel;
 mod cookies;
-mod dates;
+pub mod dates;
 mod exchange;
 mod handles;
 mod narrow;

@@ -186,6 +186,7 @@ const SHELL: &str = r"C:\Apps\brush\brush.exe";
 const STARTUP: &str = "arranque";
 /// Prueba en la que se enciende con el escritorio.
 const DESKTOP: &str = "escritorio";
+const TASKBAR: &str = "barra";
 /// Línea del núcleo que indica que los programas han terminado.
 const PROGRAMS_DONE: &str = "[ok] programas completados";
 /// Pruebas en las que se corta la corriente mientras se escribe: en el disco, donde además
@@ -918,7 +919,7 @@ struct Scenario<'a> {
     expected: &'static [&'static str],
 }
 
-const SCENARIOS: [Scenario; 51] = [
+const SCENARIOS: [Scenario; 52] = [
     Scenario {
         name: REGISTRY,
         firmware: Firmware::Bios,
@@ -1245,10 +1246,26 @@ const SCENARIOS: [Scenario; 51] = [
                 "\nhola desde su ventana",
                 "<foto escritorio-consola><win><esperar 1500><esc><esperar 1500>echo de vuelta<intro>",
             ),
-            // El menú del escritorio, y lo que se resalta al pasar.
+            // El menú del escritorio, que no tapa la consola, el de una carpeta, cambiarle el nombre
+            // y lo que se resalta al pasar.
             (
                 "\nde vuelta",
-                "exit<intro><esperar 1500><ir 900,100><derecho><esperar 1500><ir 735,369><clic><ir 800,190><esperar 500><foto escritorio-derecho><clic><esperar 2500><ir 60,60><esperar 500><foto escritorio-encima><ir 672,744><esperar 500><foto escritorio-barra><win><esperar 1500><ir 400,280><esperar 500><foto escritorio-anclado><esc><esperar 1000><ir 300,100><derecho><esperar 1500><ir 460,535><clic><esperar 1500><foto escritorio-tiempo><esc><esperar 1000><ir 300,100><derecho><esperar 1500><ir 460,290><clic><esperar 1500><foto escritorio-opciones><esc><esperar 1000><win><esperar 1500>terminal<esperar 1000><intro>",
+                "<ir 1000,700><derecho><esperar 1000><foto escritorio-esquina><esc><ir 400,300><clic>exit<intro><esperar 1500><ir 300,100><derecho><esperar 1000><foto escritorio-derecho><arriba><arriba><arriba><arriba><arriba><arriba><arriba><arriba><derecha><intro><esperar 2000><ir 60,60><esperar 500><foto escritorio-encima><derecho><esperar 1000><foto escritorio-carpeta><arriba><arriba><intro><esperar 1000>Cosas<foto escritorio-nombre><intro><esperar 1500><f2><esperar 1000>Mis cosas<intro><esperar 1500><foto escritorio-nombrada><derecho><esperar 1000><abajo><abajo><intro>",
+            ),
+            (
+                r"Desktop\Mis cosas>",
+                "echo hola> carta.txt<intro>exit<intro>",
+            ),
+            // Copiar y pegar al lado, comprimir, crear un acceso directo, cortar la copia y pegarla
+            // en la carpeta, y las propiedades de la carpeta y del acceso directo.
+            (
+                "carta.txt",
+                "<esperar 2000><ir 60,60><derecho><esperar 1000><abajo><abajo><abajo><abajo><intro><esperar 500><ctrl+v><esperar 2000><ir 60,60><derecho><esperar 1000><arriba><arriba><arriba><arriba><arriba><intro><esperar 2000><ir 60,60><derecho><esperar 1000><arriba><arriba><arriba><arriba><intro><esperar 1500><foto escritorio-copias><ir 60,155><clic><ctrl+x><esperar 500><ir 60,60><derecho><esperar 1000><foto escritorio-pegar><arriba><arriba><arriba><arriba><arriba><arriba><intro><esperar 2000><ir 60,60><derecho><esperar 1000><arriba><intro><esperar 2500><foto escritorio-propiedades><esc><esperar 1000><ir 60,250><derecho><esperar 1000><arriba><intro><esperar 2500><foto escritorio-acceso><esc><esperar 1000><ir 300,100><derecho><esperar 1000><arriba><arriba><arriba><arriba><arriba><intro>",
+            ),
+            (r"Desktop>", "dir /b /s<intro>exit<intro>"),
+            (
+                "\\Mis cosas - copia\\carta.txt",
+                "<esperar 2000><ir 300,100><derecho><esperar 1000><arriba><arriba><arriba><derecha><abajo><esperar 500><foto escritorio-efectos><intro><esperar 1000><derecho><esperar 1000><arriba><arriba><intro><esperar 1500><foto escritorio-tiempo><esc><esperar 1000><ir 672,744><esperar 500><foto escritorio-barra><win><esperar 1500><ir 400,280><esperar 500><foto escritorio-anclado>terminal<esperar 1000><intro>",
             ),
             // Sus ajustes, en la carpeta del usuario.
             (r"C:\>", r"dir /b %LOCALAPPDATA%\RustShell<intro>"),
@@ -1256,7 +1273,40 @@ const SCENARIOS: [Scenario; 51] = [
         expected: &[
             "\nhola desde su ventana",
             "\nde vuelta",
+            "\\Mis cosas - copia\\carta.txt",
             "\ndesktop-effects.json",
+        ],
+    },
+    Scenario {
+        name: TASKBAR,
+        firmware: Firmware::Bios,
+        command_line: "",
+        disk: true,
+        network: false,
+        keys: &[
+            (
+                r"> C:\Windows\RustShell\rust-shell.exe",
+                "<esperar 8000><win><esperar 1500>terminal<esperar 1000><intro>",
+            ),
+            (
+                r"C:\>",
+                "echo la primera<intro><esperar 1000><win><esperar 1500>terminal<esperar 1000><intro><esperar 3000>echo la segunda<intro>",
+            ),
+            // Cada opción de su menú, y los cuatro lados de la pantalla.
+            (
+                "\nla segunda",
+                r"<foto barra-dos><ir 581,744><clic><esperar 1000><foto barra-elegir><ir 200,744><derecho><esperar 1000><foto barra-menu><esc><esperar 500><ir 200,744><derecho><esperar 1000><abajo><derecha><esperar 400><abajo><abajo><foto barra-buscar><intro><esperar 1500><foto barra-etiqueta><ir 200,744><derecho><esperar 1000><abajo><abajo><abajo><derecha><esperar 400><derecha><esperar 400><abajo><foto barra-lados><intro><esperar 1500><foto barra-arriba><win><esperar 1500><foto barra-arriba-inicio><esc><esperar 1000><ir 200,24><derecho><esperar 1000><abajo><abajo><abajo><derecha><esperar 400><derecha><esperar 400><abajo><abajo><intro><esperar 1500><foto barra-izquierda><win><esperar 1500><foto barra-izquierda-inicio><esc><esperar 1000><ir 35,150><derecho><esperar 1000><abajo><abajo><abajo><derecha><esperar 400><derecha><esperar 400><abajo><abajo><abajo><intro><esperar 1500><foto barra-derecha><ir 989,735><clic><esperar 1500><foto barra-derecha-calendario><ir 500,650><clic><esperar 1000><ir 989,150><derecho><esperar 1000><abajo><abajo><abajo><derecha><esperar 400><derecha><esperar 400><intro><esperar 1500><ir 200,744><derecho><esperar 1000><abajo><abajo><abajo><derecha><esperar 400><abajo><derecha><esperar 400><intro><esperar 1500><foto barra-alineada><ir 600,744><derecho><esperar 1000><abajo><abajo><abajo><derecha><esperar 400><abajo><abajo><abajo><abajo><derecha><esperar 400><intro><esperar 1500><foto barra-etiquetas><ir 680,744><derecho><esperar 1000><abajo><abajo><abajo><derecha><esperar 400><abajo><abajo><derecha><esperar 400><abajo><foto barra-tamano><intro><esperar 1500><foto barra-pequena><ir 680,751><derecho><esperar 1000><abajo><abajo><derecha><esperar 400><abajo><abajo><intro><esperar 1500><foto barra-bandeja><ir 680,751><derecho><esperar 1000><abajo><abajo><abajo><derecha><esperar 400><abajo><abajo><abajo><intro><esperar 1500><ir 600,650><clic><esperar 2500><foto barra-escondida><ir 600,767><esperar 1500><foto barra-asomada><ir 400,300><clic><esperar 500>type %LOCALAPPDATA%\RustShell\settings.json<intro>",
+            ),
+        ],
+        expected: &[
+            "\nla segunda",
+            "\"side\": \"Bottom\"",
+            "\"search\": \"Label\"",
+            "\"left\": true",
+            "\"small\": true",
+            "\"hide\": true",
+            "\"combine\": \"Never\"",
+            "\"hidden_icons\": false",
         ],
     },
     Scenario {
@@ -2144,7 +2194,7 @@ fn test_scenario(scenario: &Scenario, build: &Build, folder: &Path) -> Result {
     if [WITH_COREUTILS, WATCHING].contains(&scenario.name) {
         build.files.extend(separate()?);
     }
-    if scenario.name == DESKTOP {
+    if [DESKTOP, TASKBAR].contains(&scenario.name) {
         build.files.extend(desktop()?);
         build.files.extend(separate()?);
     }
