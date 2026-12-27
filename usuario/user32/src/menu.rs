@@ -28,6 +28,8 @@ mod mf {
     pub const STATE: u32 = GRAYED | DISABLED | CHECKED | 0x80 | DEFAULT;
     /// Tipos cuyo contenido no es un texto.
     pub const NOT_TEXT: u32 = 0x4 | 0x100;
+    /// En una barra, pegado a la derecha con los que le siguen.
+    pub const AT_RIGHT: u32 = 0x4000;
 }
 
 #[derive(Clone, Default)]
@@ -73,8 +75,9 @@ fn create(items: Vec<Item>) -> u64 {
     menu
 }
 
-/// Dónde está un elemento: en qué menú y en qué puesto. Por número se busca también
-/// en los que cuelgan de él.
+/// Dónde está un elemento: en qué menú y en qué puesto. Por número se entra en cada menú
+/// que cuelga antes de seguir con el siguiente elemento. El número del que tiene un menú
+/// colgando solo cuenta si no hay otro, y de varios vale el último.
 fn locate(
     menus: &BTreeMap<u64, Vec<Item>>,
     menu: u64,
@@ -85,14 +88,24 @@ fn locate(
     if flags & mf::BY_POSITION != 0 {
         return ((item as usize) < items.len()).then_some((menu, item as usize));
     }
-    let same = |other: &Item| other.id as u32 == item && !other.is_separator();
-    if let Some(at) = items.iter().position(same) {
-        return Some((menu, at));
+    let mut with_submenu = None;
+    for (at, other) in items.iter().enumerate() {
+        let is_same = other.id as u32 == item;
+        if other.submenu == 0 {
+            if is_same {
+                return Some((menu, at));
+            }
+            continue;
+        }
+        let inner = locate(menus, other.submenu, item, flags);
+        if inner.is_some() {
+            return inner;
+        }
+        if is_same {
+            with_submenu = Some((menu, at));
+        }
     }
-    let inner = items.iter().filter(|item| item.submenu != 0);
-    inner
-        .map(|inner| inner.submenu)
-        .find_map(|submenu| locate(menus, submenu, item, flags))
+    with_submenu
 }
 
 fn with_item<T>(
@@ -148,7 +161,8 @@ unsafe fn item_from(flags: u32, id: u64, text: u64, narrow: bool) -> Item {
     let empty = text.is_empty() && flags & (mf::POPUP | mf::NOT_TEXT) == 0;
     Item {
         // Uno sin nada es una raya.
-        kind: flags & mf::SEPARATOR | if empty && id == 0 { mf::SEPARATOR } else { 0 },
+        kind: flags & (mf::SEPARATOR | mf::AT_RIGHT)
+            | if empty && id == 0 { mf::SEPARATOR } else { 0 },
         // Una raya no se puede elegir.
         state: flags & mf::STATE
             | match flags & mf::SEPARATOR {
@@ -200,6 +214,8 @@ pub unsafe extern "system" fn AppendMenuA(menu: u64, flags: u32, id: u64, text: 
     insert(menu, u32::MAX, mf::BY_POSITION, item)
 }
 
+/// Si no se da otro menú, el elemento conserva el que tenía colgando: así cambian los
+/// programas el texto de su barra. Al que se cambia por otro, se le destruye.
 #[unsafe(no_mangle)]
 pub unsafe extern "system" fn ModifyMenuW(
     menu: u64,
@@ -209,7 +225,26 @@ pub unsafe extern "system" fn ModifyMenuW(
     text: u64,
 ) -> Bool {
     let new = unsafe { item_from(flags, id, text, false) };
-    with_item(menu, item, flags, |item| *item = new).is_some() as Bool
+    let change = |item: &mut Item| {
+        item.kind = new.kind;
+        item.state = new.state;
+        item.id = new.id;
+        if flags & mf::SEPARATOR == 0 {
+            item.text = new.text;
+        }
+        match new.submenu {
+            0 => 0,
+            other if other == item.submenu => 0,
+            other => core::mem::replace(&mut item.submenu, other),
+        }
+    };
+    let Some(old) = with_item(menu, item, flags, change) else {
+        return FALSE;
+    };
+    if old != 0 {
+        DestroyMenu(old);
+    }
+    TRUE
 }
 
 /// Quita un elemento y devuelve el menú que colgaba de él.
@@ -499,7 +534,7 @@ impl Reader<'_> {
             let submenu = if is_popup { self.menu()? } else { 0 };
             let empty = !is_popup && id == 0 && text.is_empty();
             items.push(Item {
-                kind: if empty { mf::SEPARATOR } else { 0 },
+                kind: flags & mf::AT_RIGHT | if empty { mf::SEPARATOR } else { 0 },
                 state: flags & (mf::GRAYED | mf::DISABLED | mf::CHECKED),
                 id: if is_popup { submenu } else { id },
                 submenu,
@@ -619,7 +654,15 @@ fn bar_places(context: u64, items: &[Item], area: &Rect) -> Vec<Rect> {
         x += width;
         place
     };
-    items.iter().map(place).collect()
+    let mut places: Vec<Rect> = items.iter().map(place).collect();
+    let free = (area.right - x).max(0);
+    if let Some(first) = items.iter().position(|item| item.kind & mf::AT_RIGHT != 0) {
+        for place in &mut places[first..] {
+            place.left += free;
+            place.right += free;
+        }
+    }
+    places
 }
 
 /// Lo mismo cuando no se está dibujando.

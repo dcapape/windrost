@@ -110,13 +110,18 @@ impl Sized {
         self.height() - self.face().descent * self.size / UNITS
     }
 
-    /// Dónde está una letra: en la fuente o, si no la tiene, en la de ancho fijo.
+    /// Dónde está una letra o, si no la hay, la que más se le parece.
     fn find(&self, c: char) -> Option<(&'static fontdue::Font, u16)> {
         // Los recuadros y bloques tienen que tocarse con los de al lado: esos los
         // dibuja `comun::font`.
         if matches!(c, '\u{2500}'..='\u{259F}') {
             return None;
         }
+        self.find_exact(c).or_else(|| self.find_exact(similar(c)?))
+    }
+
+    /// En la fuente o, si no la tiene, en la de ancho fijo.
+    fn find_exact(&self, c: char) -> Option<(&'static fontdue::Font, u16)> {
         [self.face, self.face | FIXED].into_iter().find_map(|face| {
             let font = load(face)?;
             match font.lookup_glyph_index(c) {
@@ -169,6 +174,18 @@ impl Sized {
             height,
             pixels,
         }
+    }
+}
+
+/// Signos que no están en ninguna de las letras y que los programas usan en sus botones.
+fn similar(c: char) -> Option<char> {
+    /// De los anchos, que se usan con las letras chinas, a los de siempre.
+    const WIDE: u32 = 0xFEE0;
+    match c {
+        '\u{FF01}'..='\u{FF5E}' => char::from_u32(c as u32 - WIDE),
+        // Aspas.
+        '\u{2715}' | '\u{2716}' | '\u{2A2F}' => Some('×'),
+        _ => None,
     }
 }
 
