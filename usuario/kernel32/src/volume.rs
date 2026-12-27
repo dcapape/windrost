@@ -368,6 +368,71 @@ pub unsafe extern "system" fn MoveFileA(from: *const u8, to: *const u8) -> Bool 
     unsafe { MoveFileExA(from, to, 0) }
 }
 
+/// Pone un archivo en el sitio de otro, que pasa a ser la copia si se pide. El nuevo se queda
+/// con la fecha de creación y los atributos del antiguo.
+unsafe fn replace(old: *const u16, new: *const u16, backup: *const u16) -> Result<(), u32> {
+    const CANNOT_REMOVE: u32 = 1175; // ERROR_UNABLE_TO_REMOVE_REPLACED
+    const CANNOT_MOVE: u32 = 1176; // ERROR_UNABLE_TO_MOVE_REPLACEMENT
+    // SAFETY: no tiene requisitos.
+    let code = |status| unsafe { RtlNtStatusToDosError(status) };
+    let find = |path| {
+        let access = file::DELETE | file::READ_ATTRIBUTES | file::WRITE_ATTRIBUTES;
+        let options = file::NON_DIRECTORY_FILE | file::OPEN_REPARSE_POINT;
+        // SAFETY: la ruta es válida; lo garantiza quien llama.
+        let handle = unsafe { open_existing(path, access, options) }.map_err(code)?;
+        let basic = query::<FileBasicInformation>(handle.0, file::BASIC_INFORMATION);
+        let basic = basic.map_err(code)?;
+        if basic.attributes & file::ATTRIBUTE_READ_ONLY != 0 {
+            return Err(error::ACCESS_DENIED);
+        }
+        Ok((handle, basic))
+    };
+    let (replaced, basic) = find(old)?;
+    let (replacement, _) = find(new)?;
+    if name(replaced.0).map_err(code)? == name(replacement.0).map_err(code)? {
+        return Err(code(Status::SHARING_VIOLATION));
+    }
+    let kept = FileBasicInformation {
+        creation_time: basic.creation_time,
+        attributes: match basic.attributes {
+            0 => file::ATTRIBUTE_NORMAL,
+            attributes => attributes,
+        },
+        ..Default::default()
+    };
+    set(replacement.0, file::BASIC_INFORMATION, kept).map_err(code)?;
+    // SAFETY: son textos acabados en nulo; lo garantiza quien llama.
+    let (old, backup) = unsafe { (wide(old), (!backup.is_null()).then(|| wide(backup))) };
+    let Some(backup) = backup else {
+        drop(replaced);
+        return rename(replacement.0, old, true).map_err(code);
+    };
+    rename(replaced.0, backup, true).map_err(|_| CANNOT_REMOVE)?;
+    rename(replacement.0, old, false).map_err(|_| {
+        // Que no falte ninguno de los dos.
+        let _ = rename(replaced.0, old, false);
+        CANNOT_MOVE
+    })
+}
+
+#[unsafe(no_mangle)]
+pub unsafe extern "system" fn ReplaceFileW(
+    replaced: *const u16,
+    replacement: *const u16,
+    backup: *const u16,
+    _flags: u32,
+    _exclude: u64,
+    _reserved: u64,
+) -> Bool {
+    if replaced.is_null() || replacement.is_null() {
+        return fail(error::INVALID_PARAMETER);
+    }
+    match unsafe { replace(replaced, replacement, backup) } {
+        Ok(()) => TRUE,
+        Err(code) => fail(code),
+    }
+}
+
 fn copy(from: *const u16, to: *const u16, keep_existing: bool) -> Result<(), Status> {
     const CHUNK: usize = 64 * 1024;
     // SAFETY: las rutas son válidas; lo garantiza quien llama.

@@ -15,6 +15,7 @@ coreutils | 0.13.0 | https://github.com/uutils/coreutils | MIT | `ls`, `cp`, `ca
 notepad0 | 0.2.0 | https://github.com/claudehenchoz/notepad0 | GPL-3.0-or-later | el bloc de notas que viene con mi-os, un programa aparte que se abre con `notepad`
 taskman | 0.1.47 | https://github.com/aufkrawall/taskman | MIT | el administrador de tareas que viene con mi-os, un programa aparte que se abre con `taskmgr`
 pinget | 0.16.0 | https://github.com/Devolutions/pinget | MIT | instala programas del catálogo de Windows; viene con mi-os, un programa aparte que se abre con `winget`
+rustyard | 0.54.0 | https://github.com/rustyardorg/rustyard | MIT | tienda de programas hechos en Rust, con ventana y con órdenes; viene con mi-os, un programa aparte
 
 [Fuentes]
 # nombre | versión | origen | licencia | para qué

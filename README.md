@@ -411,14 +411,14 @@ cargo xtask run
 una, teclear en ella y comprobar lo que escribe. De los editores y demás programas
 interactivos guarda una captura en `target/apps`, que hay que mirar.
 
-De las 48 probadas, a 27 de diciembre de 2026:
+De las 49 probadas, a 27 de diciembre de 2026:
 
 - Hacen su trabajo (37): pinget, coreutils, ripgrep, grep, fd, findutils, sd, sed, diffutils, bat,
   eza, lsd, hexyl, dust, ouch, jaq, xan, choose, fend, hyperfine, difftastic, typst,
   nushell, brush, zoxide, starship, turso, xh, procs, viu, dfdu, just, rage, skim, boa,
   wasmi y resvg.
-- Dibujan su pantalla (8): edit, kibi, helix, notepad0, taskman, arke, bottom y yazi, aunque
-  a este le faltan los iconos.
+- Dibujan su pantalla (9): edit, kibi, helix, notepad0, taskman, arke, rustyard, bottom y yazi,
+  aunque a este le faltan los iconos.
 - En parte (1): zellij enseña su configuración y la lista de sesiones, pero al abrir una
   se queda parado. Necesita consolas virtuales (`CreatePseudoConsole`).
 - No hacen su trabajo (2): miniserve no puede servir archivos, porque la red no admite
@@ -434,6 +434,15 @@ borra y abre archivos, también con el programa que se elija. Ocupa unos 110 MB 
 porque aquí lo dibuja el procesador, y funciona con 512. No se entera de lo
 que cambian otros programas en la carpeta que enseña (`ReadDirectoryChangesW`): hay que pulsar
 F5. Su menú no tiene lo que añaden otros programas, y al arrancar está negro un segundo.
+
+[Rustyard](https://github.com/rustyardorg/rustyard) es una tienda de programas hechos en Rust,
+con ventana (`rustyard`) y con órdenes (`rustyard install hexyl`). Viene con mi-os, en
+`C:\Windows\Rustyard`; si instalas otra versión con `gestor instalar rustyard`, se usa la tuya.
+Los programas los baja de GitHub y los pone en `AppData\Local\rustyard\bin`, que está en el
+`PATH`; con `rustyard install-with winget` los pide a `winget`. Los símbolos como la estrella
+salen como un cuadrito, porque ninguna fuente de mi-os los tiene. Su botón para instalarse en
+el menú Inicio da un error, porque mi-os no crea accesos directos (`IShellLink`): hay que
+pulsar «Not now». No se ha probado a que se actualice él solo.
 
 Para ver qué hay en marcha sirven `procs`, que hace una lista, y `btm` (bottom), que se
 actualiza solo y enseña también el procesador, la memoria, el disco y la red. `procs` se
@@ -465,7 +474,9 @@ winget uninstall --id sharkdp.hexyl --exact
 - Muchos piden el paquete de Visual C++, y mi-os le dice que ya está, porque lleva
   `VCRUNTIME140.dll`. Los de C++ que además necesiten `MSVCP140.dll` no funcionarán.
 - Los programas van a `AppData\Local\Microsoft\WinGet`, y sus órdenes son enlaces en la
-  carpeta `Links`, la última del `PATH`.
+  carpeta `Links`, que está en el `PATH`.
+- Si `list` o `search` no encuentran nada, `winget` acaba con el código `0x8A150014`, como el de
+  Windows. Pinget no lo hace, y hay programas que lo miran para saber si algo está instalado.
 
 ## Copiar archivos por SSH
 
@@ -504,7 +515,7 @@ exactas: nada cambia sin pedirlo. Para usar una biblioteca nueva hay que fijarla
 ```powershell
 winget install Rustlang.Rustup
 winget install Oracle.VirtualBox
-cargo xtask componentes preparar     # baja Limine, el arrancador, las fuentes, coreutils, notepad0, taskman, Pinget, Mesa, lavapipe y DXVK
+cargo xtask componentes preparar     # baja Limine, el arrancador, las fuentes, coreutils, notepad0, taskman, Pinget, Rustyard, Mesa, lavapipe y DXVK
 ```
 
 Sin las herramientas de C++ de Visual Studio, Rust necesita el entorno GNU:

@@ -43,6 +43,9 @@ const TASKS_FILES: [&str; 2] = ["taskman.exe", "LICENSE"];
 /// Y el que instala programas del catálogo de Windows.
 const PINGET: &str = "https://github.com/Devolutions/pinget";
 const PINGET_FILES: [&str; 2] = ["pinget.exe", "LICENSE"];
+/// Y la tienda de programas hechos en Rust.
+const RUSTYARD: &str = "https://github.com/rustyardorg/rustyard";
+const RUSTYARD_FILES: [&str; 2] = ["rustyard.exe", "LICENSE"];
 /// Al lado de cada fuente y de los programas ajenos, la versión que se bajó.
 const FONT_VERSION: &str = "version.txt";
 const SELAWIK: &str = "https://github.com/microsoft/Selawik";
@@ -72,7 +75,7 @@ Uso: cargo xtask componentes [orden]
   (sin orden)   regenera COMPONENTES.md con todo lo que se usa
   comprobar     falla si COMPONENTES.md no está al día
   preparar      baja Limine, las fuentes, coreutils, notepad0, taskman, Pinget,
-                Mesa, lavapipe y DXVK, si no están ya
+                Rustyard, Mesa, lavapipe y DXVK, si no están ya
   novedades     muestra qué componentes tienen una versión nueva
   actualizar [nombre [versión]]
                 cambia ese componente, pasa todas las pruebas y, si alguna falla,
@@ -371,9 +374,12 @@ fn pinned_files() -> impl Iterator<Item = (&'static str, &'static [&'static str]
     let notepad: (_, &'static [_]) = ("notepad0", &NOTEPAD_FILES);
     let tasks: (_, &'static [_]) = ("taskman", &TASKS_FILES);
     let pinget: (_, &'static [_]) = ("pinget", &PINGET_FILES);
+    let rustyard: (_, &'static [_]) = ("rustyard", &RUSTYARD_FILES);
+    let programs = [coreutils, notepad, tasks, pinget, rustyard];
     FONTS
         .into_iter()
-        .chain([mesa, lavapipe, dxvk, coreutils, notepad, tasks, pinget])
+        .chain([mesa, lavapipe, dxvk])
+        .chain(programs)
 }
 
 /// `coreutils.exe` y su licencia.
@@ -410,6 +416,17 @@ pub fn pinget() -> Result<([PathBuf; 2], String)> {
     let origin = format!(
         "Pinget {version}, sin cambios, con la licencia MIT (LICENSE.txt).\r\n\
          Su código fuente: {PINGET}/tree/v{version}\r\n"
+    );
+    Ok((files, origin))
+}
+
+/// `rustyard.exe`, su licencia y de dónde sale.
+pub fn rustyard() -> Result<([PathBuf; 2], String)> {
+    let version = tool("rustyard")?.version;
+    let files = RUSTYARD_FILES.map(|file| font_folder("rustyard").join(file));
+    let origin = format!(
+        "Rustyard {version}, sin cambios, con la licencia MIT (LICENSE.txt).\r\n\
+         Su código fuente: {RUSTYARD}/tree/v{version}\r\n"
     );
     Ok((files, origin))
 }
@@ -610,6 +627,7 @@ fn latest(name: &str) -> Result<String> {
         "notepad0" => Ok(latest_release(NOTEPAD)?.trim_start_matches('v').into()),
         "taskman" => Ok(latest_release(TASKS)?.trim_start_matches('v').into()),
         "pinget" => Ok(latest_release(PINGET)?.trim_start_matches('v').into()),
+        "rustyard" => Ok(latest_release(RUSTYARD)?.trim_start_matches('v').into()),
         "mesa" | "lavapipe" => latest_release(MESA),
         "dxvk" => Ok(latest_release(DXVK)?.trim_start_matches('v').into()),
         "cousine" => {
@@ -1014,6 +1032,22 @@ fn download(name: &str, version: &str) -> Result<PathBuf> {
             extract_only(&archive, &folder, &PINGET_FILES[..1])?;
             let url = format!("{RAW}/Devolutions/pinget/{tag}/LICENSE");
             save(&url, &folder.join(PINGET_FILES[1]))?;
+        }
+        "rustyard" => {
+            let tag = format!("v{version}");
+            let inner = format!("rustyard-{tag}-x86_64-pc-windows-msvc");
+            let file = format!("{inner}.zip");
+            let archive = folder.join(&file);
+            save(
+                &format!("{RUSTYARD}/releases/download/{tag}/{file}"),
+                &archive,
+            )?;
+            check_published(&archive, RUSTYARD, &tag, &file)?;
+            let files = RUSTYARD_FILES.map(|name| format!("{inner}/{name}"));
+            extract_only(&archive, &folder, &files.each_ref().map(String::as_str))?;
+            for name in RUSTYARD_FILES {
+                fs::rename(folder.join(&inner).join(name), folder.join(name))?;
+            }
         }
         "cousine" => {
             for (_, files) in FONTS.iter().filter(|font| font.0 == name) {
