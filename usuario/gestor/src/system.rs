@@ -198,7 +198,7 @@ pub fn find_beside(name: &str) -> Option<String> {
 /// Si el sistema trae ese programa o esa biblioteca, sin instalarlos.
 pub fn is_built_in(program: &str) -> bool {
     let system = variable("SystemRoot").unwrap_or_default();
-    ["System32", "Unix"]
+    ["System32", "Unix", "Taskman"]
         .iter()
         .any(|folder| exists(&alloc::format!("{system}\\{folder}\\{program}")))
 }

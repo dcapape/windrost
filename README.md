@@ -173,10 +173,10 @@ carpeta va en el `PATH` detrás de las del gestor, así que si instalas otra ver
 Lo mismo pasa con el bloc de notas, [notepad0](https://github.com/claudehenchoz/notepad0).
 Está en `C:\Windows\Notepad0`, con su licencia, y se abre con `notepad`. Y con el
 administrador de tareas, [taskman](https://github.com/aufkrawall/taskman), que está en
-`C:\Windows\Taskman` y se abre con `taskmgr`: enseña los procesos, los cierra, los para y
-dibuja lo que se usa del procesador, la memoria, el disco y la red. No ve la tarjeta gráfica,
-ni cuánto usa cada programa el disco o la red, y su lista de servicios sale vacía, porque
-mi-os no tiene.
+`C:\Windows\Taskman` y se abre con `taskmgr` o desde la barra del escritorio: enseña los
+procesos, los cierra, los para y dibuja lo que se usa del procesador, la memoria, el disco y
+la red. No ve la tarjeta gráfica, ni cuánto usa cada programa el disco o la red, y su lista
+de servicios sale vacía, porque mi-os no tiene.
 
 ## Qué programas funcionan
 
@@ -370,6 +370,8 @@ usa los programas de mi-os y no pregunta a Internet sin pedirlo.
 - El clic derecho en un hueco de la barra elige cómo se ve la búsqueda, los iconos de la bandeja,
   el lado de la pantalla, la alineación, el tamaño, si se esconde sola, si junta las ventanas de
   cada programa y si usa iconos más pequeños. Con varias juntas, al pulsar se elige cuál.
+  También abre el administrador de tareas, como Ctrl+Mayús+Esc: es taskman, no el que traía
+  RustShell.
 - Al pulsar en la barra el programa que está delante, se minimiza. El borde derecho enseña el
   escritorio.
 - El tiempo solo se consulta, en `wttr.in`, si se elige una ciudad.

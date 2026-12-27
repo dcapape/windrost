@@ -629,7 +629,9 @@ type Bundled = ([PathBuf; 2], String);
 /// administrador de tareas, Pinget, que es el `winget`, y Rustyard.
 fn separate() -> Result<Vec<Installed>> {
     let notepad = bundled("Notepad0", "notepad0", components::notepad()?)?;
-    let tasks = bundled("Taskman", "taskman", components::tasks()?)?;
+    // El escritorio y `taskmgr` lo abren de su carpeta, sin lanzador.
+    let mut tasks = bundled("Taskman", "taskman", components::tasks()?)?;
+    tasks.retain(|file| !file.destination.starts_with(UNIX));
     // Solo pregunta qué tarjetas hay: con la de DXVK gastaría el triple de memoria.
     let no_adapters = Installed {
         destination: r"C:\Windows\Taskman\dxgi.dll".into(),
@@ -656,7 +658,7 @@ fn desktop() -> Result<Vec<Installed>> {
 }
 
 /// Un programa ajeno en su carpeta, con su licencia, y un lanzador donde lo encuentran
-/// `notepad`, `taskmgr`, `winget` y la consola si el gestor no ha instalado otra versión.
+/// `notepad`, `winget` y la consola si el gestor no ha instalado otra versión.
 fn bundled(
     folder: &str,
     name: &str,
@@ -977,7 +979,7 @@ const SCENARIOS: [Scenario; 52] = [
         name: WITH_COREUTILS,
         firmware: Firmware::Bios,
         // `env` busca las otras por el `PATH`, y `where` dice dónde están.
-        command_line: r"ejecutar=C:\Windows\Unix\env.exe ls C:\Windows;C:\Windows\Unix\env.exe seq 41 42;C:\Windows\System32\where.exe sort;C:\Windows\System32\gestor.exe lista coreutils;C:\Windows\System32\where.exe notepad0;C:\Windows\System32\gestor.exe lista notepad0;C:\Windows\System32\where.exe taskman;C:\Windows\System32\gestor.exe lista taskman;C:\Windows\System32\taskmgr.exe --selfcheck;C:\Windows\System32\where.exe pinget;C:\Windows\System32\gestor.exe lista pinget;C:\Windows\System32\winget.exe --version;C:\Windows\System32\where.exe rustyard;C:\Windows\System32\gestor.exe lista rustyard;C:\Windows\Unix\rustyard.exe --version",
+        command_line: r"ejecutar=C:\Windows\Unix\env.exe ls C:\Windows;C:\Windows\Unix\env.exe seq 41 42;C:\Windows\System32\where.exe sort;C:\Windows\System32\gestor.exe lista coreutils;C:\Windows\System32\where.exe notepad0;C:\Windows\System32\gestor.exe lista notepad0;C:\Windows\System32\gestor.exe lista taskman;C:\Windows\System32\taskmgr.exe --selfcheck;C:\Windows\System32\where.exe pinget;C:\Windows\System32\gestor.exe lista pinget;C:\Windows\System32\winget.exe --version;C:\Windows\System32\where.exe rustyard;C:\Windows\System32\gestor.exe lista rustyard;C:\Windows\Unix\rustyard.exe --version",
         disk: true,
         network: false,
         keys: &[],
@@ -989,7 +991,6 @@ const SCENARIOS: [Scenario; 52] = [
             "[ya viene en el sistema]",
             r"C:\Windows\Unix\notepad0.exe",
             "[ya viene en el sistema]",
-            r"C:\Windows\Unix\taskman.exe",
             "[ya viene en el sistema]",
             "\"error\":null",
             r"C:\Windows\Unix\pinget.exe",
@@ -1292,10 +1293,11 @@ const SCENARIOS: [Scenario; 52] = [
                 r"C:\>",
                 "echo la primera<intro><esperar 1000><win><esperar 1500>terminal<esperar 1000><intro><esperar 3000>echo la segunda<intro>",
             ),
-            // Cada opción de su menú, y los cuatro lados de la pantalla.
+            // El administrador de tareas, cada opción de su menú y los cuatro lados de la
+            // pantalla.
             (
                 "\nla segunda",
-                r"<foto barra-dos><ir 581,744><clic><esperar 1000><foto barra-elegir><ir 200,744><derecho><esperar 1000><foto barra-menu><esc><esperar 500><ir 200,744><derecho><esperar 1000><abajo><derecha><esperar 400><abajo><abajo><foto barra-buscar><intro><esperar 1500><foto barra-etiqueta><ir 200,744><derecho><esperar 1000><abajo><abajo><abajo><derecha><esperar 400><derecha><esperar 400><abajo><foto barra-lados><intro><esperar 1500><foto barra-arriba><win><esperar 1500><foto barra-arriba-inicio><esc><esperar 1000><ir 200,24><derecho><esperar 1000><abajo><abajo><abajo><derecha><esperar 400><derecha><esperar 400><abajo><abajo><intro><esperar 1500><foto barra-izquierda><win><esperar 1500><foto barra-izquierda-inicio><esc><esperar 1000><ir 35,150><derecho><esperar 1000><abajo><abajo><abajo><derecha><esperar 400><derecha><esperar 400><abajo><abajo><abajo><intro><esperar 1500><foto barra-derecha><ir 989,735><clic><esperar 1500><foto barra-derecha-calendario><ir 500,650><clic><esperar 1000><ir 989,150><derecho><esperar 1000><abajo><abajo><abajo><derecha><esperar 400><derecha><esperar 400><intro><esperar 1500><ir 200,744><derecho><esperar 1000><abajo><abajo><abajo><derecha><esperar 400><abajo><derecha><esperar 400><intro><esperar 1500><foto barra-alineada><ir 600,744><derecho><esperar 1000><abajo><abajo><abajo><derecha><esperar 400><abajo><abajo><abajo><abajo><derecha><esperar 400><intro><esperar 1500><foto barra-etiquetas><ir 680,744><derecho><esperar 1000><abajo><abajo><abajo><derecha><esperar 400><abajo><abajo><derecha><esperar 400><abajo><foto barra-tamano><intro><esperar 1500><foto barra-pequena><ir 680,751><derecho><esperar 1000><abajo><abajo><derecha><esperar 400><abajo><abajo><intro><esperar 1500><foto barra-bandeja><ir 680,751><derecho><esperar 1000><abajo><abajo><abajo><derecha><esperar 400><abajo><abajo><abajo><intro><esperar 1500><ir 600,650><clic><esperar 2500><foto barra-escondida><ir 600,767><esperar 1500><foto barra-asomada><ir 400,300><clic><esperar 500>type %LOCALAPPDATA%\RustShell\settings.json<intro>",
+                r"<foto barra-dos><ir 581,744><clic><esperar 1000><foto barra-elegir><ir 200,744><derecho><esperar 1000><foto barra-menu><arriba><intro><esperar 8000><foto barra-tareas><ir 400,300><ctrl+mayús+esc><esperar 2500><foto barra-tareas-otra><alt+f4><esperar 2000><win><esperar 1500>administrador<esperar 1000><foto barra-tareas-buscar><intro><esperar 8000><foto barra-tareas-inicio><alt+f4><esperar 2000><win><esperar 1500>bloc<esperar 1000><intro><esperar 5000><foto barra-notas><alt+f4><esperar 2000><ir 200,744><derecho><esperar 1000><abajo><derecha><esperar 400><abajo><abajo><foto barra-buscar><intro><esperar 1500><foto barra-etiqueta><ir 200,744><derecho><esperar 1000><abajo><abajo><abajo><derecha><esperar 400><derecha><esperar 400><abajo><foto barra-lados><intro><esperar 1500><foto barra-arriba><win><esperar 1500><foto barra-arriba-inicio><esc><esperar 1000><ir 200,24><derecho><esperar 1000><abajo><abajo><abajo><derecha><esperar 400><derecha><esperar 400><abajo><abajo><intro><esperar 1500><foto barra-izquierda><win><esperar 1500><foto barra-izquierda-inicio><esc><esperar 1000><ir 35,150><derecho><esperar 1000><abajo><abajo><abajo><derecha><esperar 400><derecha><esperar 400><abajo><abajo><abajo><intro><esperar 1500><foto barra-derecha><ir 989,735><clic><esperar 1500><foto barra-derecha-calendario><ir 500,650><clic><esperar 1000><ir 989,150><derecho><esperar 1000><abajo><abajo><abajo><derecha><esperar 400><derecha><esperar 400><intro><esperar 1500><ir 200,744><derecho><esperar 1000><abajo><abajo><abajo><derecha><esperar 400><abajo><derecha><esperar 400><intro><esperar 1500><foto barra-alineada><ir 600,744><derecho><esperar 1000><abajo><abajo><abajo><derecha><esperar 400><abajo><abajo><abajo><abajo><derecha><esperar 400><intro><esperar 1500><foto barra-etiquetas><ir 680,744><derecho><esperar 1000><abajo><abajo><abajo><derecha><esperar 400><abajo><abajo><derecha><esperar 400><abajo><foto barra-tamano><intro><esperar 1500><foto barra-pequena><ir 680,751><derecho><esperar 1000><abajo><abajo><derecha><esperar 400><abajo><abajo><intro><esperar 1500><foto barra-bandeja><ir 680,751><derecho><esperar 1000><abajo><abajo><abajo><derecha><esperar 400><abajo><abajo><abajo><intro><esperar 1500><ir 600,650><clic><esperar 2500><foto barra-escondida><ir 600,767><esperar 1500><foto barra-asomada><ir 400,300><clic><esperar 500>type %LOCALAPPDATA%\RustShell\settings.json<intro>",
             ),
         ],
         expected: &[

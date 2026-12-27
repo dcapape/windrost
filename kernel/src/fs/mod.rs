@@ -889,6 +889,9 @@ pub fn read_file(path: &str) -> Result<Vec<u8>> {
     Ok(data)
 }
 
+/// El lanzador del administrador de tareas, que ahora se abre directamente.
+const OLD_TASKS_LAUNCHER: &str = r"C:\Windows\Unix\taskman.exe";
+
 /// Carpetas que los programas dan por hechas: están en las variables de entorno.
 const FOLDERS: [&str; 2] = [r"C:\Temp", r"C:\Users\usuario"];
 const TESTS_FOLDER: &str = r"C:\Pruebas";
@@ -946,17 +949,22 @@ fn clean_root() {
         return;
     }
     for name in ONCE_IN_ROOT {
-        let options = OpenOptions {
-            access: file::DELETE,
-            share: 0,
-            disposition: file::OPEN,
-            options: file::NON_DIRECTORY_FILE | file::DELETE_ON_CLOSE,
-            attributes: 0,
-        };
-        match open(&alloc::format!(r"\??\C:\{name}"), &options) {
-            Ok(_) | Err(Status::OBJECT_NAME_NOT_FOUND) => {}
-            Err(error) => println!("No se puede borrar C:\\{name}: {:#x}", error.0),
-        }
+        erase(&alloc::format!(r"C:\{name}"));
+    }
+}
+
+/// Borra un archivo de una versión anterior, si está.
+fn erase(path: &str) {
+    let options = OpenOptions {
+        access: file::DELETE,
+        share: 0,
+        disposition: file::OPEN,
+        options: file::NON_DIRECTORY_FILE | file::DELETE_ON_CLOSE,
+        attributes: 0,
+    };
+    match open(&alloc::format!(r"\??\{path}"), &options) {
+        Ok(_) | Err(Status::OBJECT_NAME_NOT_FOUND | Status::OBJECT_PATH_NOT_FOUND) => {}
+        Err(error) => println!("No se puede borrar {path}: {:#x}", error.0),
     }
 }
 
@@ -986,6 +994,7 @@ pub fn install(files: impl Iterator<Item = (&'static str, &'static [u8])>) -> Re
     for folder in FOLDERS {
         create_folders(folder)?;
     }
+    erase(OLD_TASKS_LAUNCHER);
     let mut written = 0;
     for (path, data) in files {
         if holds(path, data).unwrap_or(false) {

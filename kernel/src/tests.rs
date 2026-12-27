@@ -796,6 +796,25 @@ fn system_folders() {
     // Lo que no era de mi-os se queda.
     assert_eq!(names.map(has), [false, false, true]);
     delete("ajeno.exe").unwrap();
+
+    // Un lanzador que ya no hace falta.
+    let folder = r"Windows\Unix";
+    open(
+        folder,
+        READ_WRITE,
+        SHARE_ALL,
+        file::OPEN_IF,
+        file::DIRECTORY_FILE,
+    )
+    .unwrap();
+    let launchers = || fs::names(r"C:\Windows\Unix").unwrap();
+    let is_there = || launchers().iter().any(|name| name == "taskman.exe");
+    create(r"Windows\Unix\taskman.exe")
+        .write(Some(0), b"viejo")
+        .unwrap();
+    assert!(is_there());
+    install();
+    assert!(!is_there());
 }
 
 fn files() {
