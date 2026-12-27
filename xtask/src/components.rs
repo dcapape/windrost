@@ -40,6 +40,9 @@ const NOTEPAD_FILES: [&str; 2] = ["notepad0.exe", "LICENSE"];
 /// Y el administrador de tareas.
 const TASKS: &str = "https://github.com/aufkrawall/taskman";
 const TASKS_FILES: [&str; 2] = ["taskman.exe", "LICENSE"];
+/// Y el que instala programas del catálogo de Windows.
+const PINGET: &str = "https://github.com/Devolutions/pinget";
+const PINGET_FILES: [&str; 2] = ["pinget.exe", "LICENSE"];
 /// Al lado de cada fuente y de los programas ajenos, la versión que se bajó.
 const FONT_VERSION: &str = "version.txt";
 const SELAWIK: &str = "https://github.com/microsoft/Selawik";
@@ -68,8 +71,8 @@ Uso: cargo xtask componentes [orden]
 
   (sin orden)   regenera COMPONENTES.md con todo lo que se usa
   comprobar     falla si COMPONENTES.md no está al día
-  preparar      baja Limine, las fuentes, coreutils, notepad0, taskman, Mesa,
-                lavapipe y DXVK, si no están ya
+  preparar      baja Limine, las fuentes, coreutils, notepad0, taskman, Pinget,
+                Mesa, lavapipe y DXVK, si no están ya
   novedades     muestra qué componentes tienen una versión nueva
   actualizar [nombre [versión]]
                 cambia ese componente, pasa todas las pruebas y, si alguna falla,
@@ -367,9 +370,10 @@ fn pinned_files() -> impl Iterator<Item = (&'static str, &'static [&'static str]
     let coreutils: (_, &'static [_]) = ("coreutils", &COREUTILS_FILES);
     let notepad: (_, &'static [_]) = ("notepad0", &NOTEPAD_FILES);
     let tasks: (_, &'static [_]) = ("taskman", &TASKS_FILES);
+    let pinget: (_, &'static [_]) = ("pinget", &PINGET_FILES);
     FONTS
         .into_iter()
-        .chain([mesa, lavapipe, dxvk, coreutils, notepad, tasks])
+        .chain([mesa, lavapipe, dxvk, coreutils, notepad, tasks, pinget])
 }
 
 /// `coreutils.exe` y su licencia.
@@ -395,6 +399,17 @@ pub fn tasks() -> Result<([PathBuf; 2], String)> {
     let origin = format!(
         "TRusty Task Man {version}, sin cambios, con la licencia MIT (LICENSE.txt).\r\n\
          Su código fuente: {TASKS}/tree/v{version}\r\n"
+    );
+    Ok((files, origin))
+}
+
+/// `pinget.exe`, su licencia y de dónde sale.
+pub fn pinget() -> Result<([PathBuf; 2], String)> {
+    let version = tool("pinget")?.version;
+    let files = PINGET_FILES.map(|file| font_folder("pinget").join(file));
+    let origin = format!(
+        "Pinget {version}, sin cambios, con la licencia MIT (LICENSE.txt).\r\n\
+         Su código fuente: {PINGET}/tree/v{version}\r\n"
     );
     Ok((files, origin))
 }
@@ -594,6 +609,7 @@ fn latest(name: &str) -> Result<String> {
         "coreutils" => latest_release(COREUTILS),
         "notepad0" => Ok(latest_release(NOTEPAD)?.trim_start_matches('v').into()),
         "taskman" => Ok(latest_release(TASKS)?.trim_start_matches('v').into()),
+        "pinget" => Ok(latest_release(PINGET)?.trim_start_matches('v').into()),
         "mesa" | "lavapipe" => latest_release(MESA),
         "dxvk" => Ok(latest_release(DXVK)?.trim_start_matches('v').into()),
         "cousine" => {
@@ -984,6 +1000,20 @@ fn download(name: &str, version: &str) -> Result<PathBuf> {
             extract_only(&archive, &folder, &TASKS_FILES[..1])?;
             let url = format!("{RAW}/aufkrawall/taskman/{tag}/LICENSE");
             save(&url, &folder.join(TASKS_FILES[1]))?;
+        }
+        "pinget" => {
+            let tag = format!("v{version}");
+            let file = "pinget-windows-x64.zip";
+            let archive = folder.join(file);
+            save(
+                &format!("{PINGET}/releases/download/{tag}/{file}"),
+                &archive,
+            )?;
+            check_published(&archive, PINGET, &tag, file)?;
+            // No lleva la licencia.
+            extract_only(&archive, &folder, &PINGET_FILES[..1])?;
+            let url = format!("{RAW}/Devolutions/pinget/{tag}/LICENSE");
+            save(&url, &folder.join(PINGET_FILES[1]))?;
         }
         "cousine" => {
             for (_, files) in FONTS.iter().filter(|font| font.0 == name) {

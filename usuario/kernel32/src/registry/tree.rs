@@ -27,10 +27,20 @@ const LAYOUTS: Id = 12;
 const LAYOUT: Id = 13;
 /// La primera de las que crean los programas.
 const FIRST: Id = 16;
+/// Desde aquí, las fijas que se han añadido cuando ya había discos con claves de programas.
+const LATER: Id = 1 << 62;
+const MACHINE_MICROSOFT: Id = LATER;
+const MACHINE_WINDOWS: Id = LATER + 1;
+const CURRENT_VERSION: Id = LATER + 2;
+const UNINSTALL: Id = LATER + 3;
+/// El paquete de Visual C++, que piden muchos programas de `winget` y cuyo instalador, de 32
+/// bits, no funciona en mi-os. Lo que casi siempre buscan en él, `VCRUNTIME140.dll`, ya está.
+pub const VISUAL_C: Id = LATER + 4;
+const ENVIRONMENT: Id = LATER + 5;
 
 /// Las que existen siempre, que no se guardan ni se pueden borrar. `Software` tiene que
 /// estar: hay programas que la abren sin crearla.
-const FIXED: [(Id, Id, &str); 13] = [
+const FIXED: [(Id, Id, &str); 19] = [
     (MACHINE, 0, ""),
     (USERS, 0, ""),
     // El usuario de `security.rs`.
@@ -45,7 +55,22 @@ const FIXED: [(Id, Id, &str); 13] = [
     (TIME_ZONE, CONTROL, "TimeZoneInformation"),
     (LAYOUTS, CONTROL, "Keyboard Layouts"),
     (LAYOUT, LAYOUTS, "0000040A"),
+    (MACHINE_MICROSOFT, MACHINE_SOFTWARE, "Microsoft"),
+    (MACHINE_WINDOWS, MACHINE_MICROSOFT, "Windows"),
+    (CURRENT_VERSION, MACHINE_WINDOWS, "CurrentVersion"),
+    (UNINSTALL, CURRENT_VERSION, "Uninstall"),
+    // El código de una de sus versiones, por el que lo reconoce el catálogo de `winget`.
+    (
+        VISUAL_C,
+        UNINSTALL,
+        "{0e3bb569-69d6-4c34-bff9-c2f81db5e5f0}",
+    ),
+    (ENVIRONMENT, USER, "Environment"),
 ];
+
+fn is_fixed(id: Id) -> bool {
+    !(FIRST..LATER).contains(&id)
+}
 
 #[derive(Default)]
 pub struct Key {
@@ -99,6 +124,8 @@ pub struct Tree {
     keys: BTreeMap<Id, Key>,
     next: Id,
     pub boot: i64,
+    /// Claves que creó un programa antes de que fueran fijas, y cuál es ahora cada una.
+    replaced: Vec<(Id, Id)>,
 }
 
 /// Orden de los nombres, sin distinguir mayúsculas.
@@ -117,6 +144,7 @@ impl Tree {
             keys: BTreeMap::new(),
             next: FIRST,
             boot: 0,
+            replaced: Vec::new(),
         }
     }
 
@@ -171,7 +199,7 @@ impl Tree {
 
     /// ¿Se puede borrar, con todo lo que tiene dentro?
     pub fn can_delete(&self, id: Id) -> bool {
-        id >= FIRST
+        !is_fixed(id)
             && self
                 .get(id)
                 .is_some_and(|key| key.children.iter().all(|&child| self.can_delete(child)))
@@ -211,6 +239,11 @@ impl Tree {
         }
     }
 
+    fn actual(&self, id: Id) -> Id {
+        let replaced = self.replaced.iter().find(|(old, _)| *old == id);
+        replaced.map_or(id, |(_, new)| *new)
+    }
+
     pub fn apply(&mut self, change: Change) {
         match change {
             Change::Boot(boot) => {
@@ -228,6 +261,11 @@ impl Tree {
                 class,
             } => {
                 self.next = self.next.max(id + 1);
+                let parent = self.actual(parent);
+                if let Some(fixed) = self.child(parent, &name).filter(|&id| is_fixed(id)) {
+                    self.replaced.push((id, fixed));
+                    return;
+                }
                 self.insert(
                     id,
                     Key {
@@ -241,11 +279,13 @@ impl Tree {
                 );
             }
             Change::Touch(id, time) => {
+                let id = self.actual(id);
                 if let Some(key) = self.keys.get_mut(&id) {
                     key.modified = time;
                 }
             }
             Change::Set(id, new) => {
+                let id = self.actual(id);
                 let Some(key) = self.keys.get_mut(&id) else {
                     return;
                 };
@@ -256,11 +296,22 @@ impl Tree {
                 }
             }
             Change::DeleteValue(id, name) => {
+                let id = self.actual(id);
                 if let Some(key) = self.keys.get_mut(&id) {
                     key.values.retain(|value| !same(&value.name, &name));
                 }
             }
-            Change::DeleteKey(id) => self.remove(id),
+            // De una que ahora es fija se va solo lo que tenía dentro.
+            Change::DeleteKey(id) => match self.actual(id) {
+                fixed if fixed != id => {
+                    self.replaced.retain(|(old, _)| *old != id);
+                    let children = self.get(fixed).map(|key| key.children.clone());
+                    let mut children = children.unwrap_or_default();
+                    children.retain(|&child| !is_fixed(child));
+                    children.into_iter().for_each(|child| self.remove(child));
+                }
+                id => self.remove(id),
+            },
         }
     }
 
@@ -269,7 +320,7 @@ impl Tree {
         let mut changes = alloc::vec![Change::Boot(self.boot)];
         // Las madres van antes que las hijas porque su número es menor.
         for (&id, key) in &self.keys {
-            if id >= FIRST {
+            if !is_fixed(id) {
                 changes.push(Change::Create {
                     id,
                     parent: key.parent,

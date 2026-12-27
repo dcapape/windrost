@@ -108,6 +108,9 @@ pub extern "system" fn RtlNtStatusToDosError(status: Status) -> u32 {
         Status::DLL_INIT_FAILED => 1114,
         Status::IO_DEVICE_ERROR => 1117,
         Status::FILE_CORRUPT => 1392,
+        Status::REPARSE_POINT_NOT_RESOLVED => 1921,
+        Status::NOT_A_REPARSE_POINT => 4390,
+        Status::REPARSE_DATA_INVALID => 4392,
         _ => 317, // ERROR_MR_MID_NOT_FOUND, el de Windows para lo desconocido
     }
 }

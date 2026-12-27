@@ -17,6 +17,7 @@ Todo lo ajeno que usa mi-os. Este archivo lo genera `cargo xtask componentes`: n
 | [coreutils](https://github.com/uutils/coreutils) | 0.13.0 | MIT | `ls`, `cp`, `cat`, `sort` y las demás órdenes de Unix, que vienen con mi-os |
 | [notepad0](https://github.com/claudehenchoz/notepad0) | 0.2.0 | GPL-3.0-or-later | el bloc de notas que viene con mi-os, un programa aparte que se abre con `notepad` |
 | [taskman](https://github.com/aufkrawall/taskman) | 0.1.47 | MIT | el administrador de tareas que viene con mi-os, un programa aparte que se abre con `taskmgr` |
+| [pinget](https://github.com/Devolutions/pinget) | 0.16.0 | MIT | instala programas del catálogo de Windows; viene con mi-os, un programa aparte que se abre con `winget` |
 
 ## Fuentes
 
@@ -46,11 +47,12 @@ Todo lo ajeno que usa mi-os. Este archivo lo genera `cargo xtask componentes`: n
 | [tar-no-std](https://github.com/phip1611/tar-no-std) | 0.6.0 | MIT | leer los tar en el gestor |
 | [tokio](https://github.com/tokio-rs/tokio) | 1.47.1 | MIT | probar las tuberías con nombre desde `tuberias_tokio.exe`, como las usan los programas de Rust |
 | [ttf-parser](https://github.com/harfbuzz/ttf-parser) | 0.25.1 | MIT OR Apache-2.0 | leer las medidas y los contornos de las fuentes en `dwrite.dll` |
+| [unicode-normalization](https://github.com/unicode-rs/unicode-normalization) | 0.1.26 | (MIT OR Apache-2.0) AND Unicode-3.0 | juntar y separar letras y acentos en `NormalizeString`, de `kernel32.dll` |
 | [webpki-roots](https://github.com/rustls/webpki-roots) | 1.0.12 | CDLA-Permissive-2.0 | autoridades de certificación en las que se confía |
 
 ## Bibliotecas que traen las anteriores
 
-Son 86, con la versión exacta fijada en `Cargo.lock`.
+Son 87, con la versión exacta fijada en `Cargo.lock`.
 
 | Nombre | Versión | Licencia |
 |---|---|---|
@@ -129,6 +131,7 @@ Son 86, con la versión exacta fijada en `Cargo.lock`.
 | [spki](https://github.com/RustCrypto/formats) | 0.8.1 | Apache-2.0 OR MIT |
 | [subtle](https://github.com/dalek-cryptography/subtle) | 2.6.1 | BSD-3-Clause |
 | [syn](https://github.com/dtolnay/syn) | 2.0.119 | MIT OR Apache-2.0 |
+| [tinyvec](https://github.com/Lokathor/tinyvec) | 1.13.3 | Zlib OR Apache-2.0 OR MIT |
 | [tokio-macros](https://github.com/tokio-rs/tokio) | 2.5.0 | MIT |
 | [typenum](https://github.com/paholg/typenum) | 1.20.1 | MIT OR Apache-2.0 |
 | [unicode-ident](https://github.com/dtolnay/unicode-ident) | 1.0.27 | (MIT OR Apache-2.0) AND Unicode-3.0 |
@@ -173,6 +176,7 @@ No van dentro de mi-os. `gestor instalar` baja la última versión del repositor
 | [rage](https://github.com/str4d/rage) | MIT OR Apache-2.0 | cifrar archivos |
 | [typst](https://github.com/typst/typst) | Apache-2.0 | generar PDF |
 | [procs](https://github.com/dalance/procs) | MIT | lista de procesos |
+| [pinget](https://github.com/Devolutions/pinget) | MIT | instalar programas del catálogo de winget |
 | [edit](https://github.com/microsoft/edit) | MIT | editor de texto de Microsoft |
 | [kibi](https://github.com/ilai-deutel/kibi) | MIT OR Apache-2.0 | editor mínimo |
 | [nushell](https://github.com/nushell/nushell) | MIT | intérprete de comandos |

@@ -16,6 +16,9 @@ pub const READ_ONLY: u8 = 0x01;
 const VOLUME_LABEL: u8 = 0x08;
 pub const DIRECTORY: u8 = 0x10;
 pub const ARCHIVE: u8 = 0x20;
+/// Un enlace: su contenido dice a dónde lleva. FAT no los tiene; es un bit que no usa, y otro
+/// sistema vería un archivo corriente.
+pub const LINK: u8 = 0x40;
 const LONG_NAME: u8 = 0x0F;
 
 const ENTRY: usize = 32;
@@ -68,6 +71,15 @@ pub struct Entry {
 impl Entry {
     pub fn is_directory(&self) -> bool {
         self.attributes & DIRECTORY != 0
+    }
+
+    pub fn is_link(&self) -> bool {
+        self.attributes & LINK != 0
+    }
+
+    /// Lo que se dice que ocupa: de un enlace, nada.
+    pub fn length(&self) -> u32 {
+        if self.is_link() { 0 } else { self.size }
     }
 }
 

@@ -36,6 +36,15 @@ unsafe extern "system" {
         target: *mut u16,
         size: i32,
     ) -> i32;
+    fn NormalizeString(
+        form: i32,
+        source: *const u16,
+        length: i32,
+        target: *mut u16,
+        size: i32,
+    ) -> i32;
+    fn IsWow64Process2(process: Handle, translated: *mut u16, native: *mut u16) -> i32;
+    fn GetCurrentPackageFullName(length: *mut u32, name: *mut u16) -> i32;
     fn GetStringTypeExA(
         locale: u32,
         class: u32,
@@ -218,6 +227,45 @@ fn keys(words: &[&str]) {
         }
     }
     println!("claves de orden que no coinciden: {wrong}");
+}
+
+fn normalized() {
+    let texts = [
+        "cañón",
+        "can\u{303}o\u{301}n",
+        "ﬁn ① ｱﾊﾟ",
+        "\u{1E9B}\u{323}",
+        "한글 Å Ω",
+        "",
+    ];
+    for form in [1, 2, 5, 6, 3] {
+        for text in texts {
+            clear_error();
+            let (source, mut target) = (wide(text), [0u16; 80]);
+            let place = target.as_mut_ptr();
+            // SAFETY: los punteros son válidos durante la llamada.
+            let size = unsafe { NormalizeString(form, source.as_ptr(), -1, place, 80) };
+            let error = if size <= 0 { error() } else { 0 };
+            let units = &target[..size.max(0) as usize];
+            println!("NormalizeString {form} {text:?}: {size} {units:x?} {error}");
+        }
+    }
+    let broken = [0x61u16, 0x62, 0xD800, 0x63];
+    let mut target = [0u16; 8];
+    clear_error();
+    // SAFETY: los punteros son válidos durante la llamada.
+    let size = unsafe { NormalizeString(1, broken.as_ptr(), 4, target.as_mut_ptr(), 8) };
+    println!("NormalizeString de medio carácter: {size} {}", error());
+
+    let (mut translated, mut native, mut length) = (9, 9, 0);
+    // SAFETY: los punteros son válidos durante cada llamada, y -1 es este proceso.
+    let (result, package) = unsafe {
+        (
+            IsWow64Process2(usize::MAX, &mut translated, &mut native),
+            GetCurrentPackageFullName(&mut length, ptr::null_mut()),
+        )
+    };
+    println!("procesador: {result} {translated:#x} {native:#x}; paquete: {package}");
 }
 
 fn national() {
@@ -519,6 +567,7 @@ fn context() {
 
 pub fn run(folder: &Path) {
     texts();
+    normalized();
     national();
     profile(folder);
     pool();

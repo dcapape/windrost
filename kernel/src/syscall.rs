@@ -136,7 +136,7 @@ impl Call<'_> {
             syscall::QUERY_SOCKET => self.query_socket(),
             syscall::CONSOLE_CONTROL => self.console_control(),
             syscall::CREATE_PIPE => self.create_pipe(),
-            syscall::FS_CONTROL_FILE => self.control_pipe(),
+            syscall::FS_CONTROL_FILE => self.control_file(),
             syscall::CREATE_NAMED_PIPE => self.create_named_pipe(),
             syscall::CANCEL_IO => self.cancel_io(),
             syscall::DEVICE_IO_CONTROL => self.control_device(),
@@ -482,8 +482,8 @@ impl Call<'_> {
                 reserved: 0,
             }),
             file::STANDARD_INFORMATION => self.answer(FileStandardInformation {
-                allocation_size: entry.size.next_multiple_of(512) as i64,
-                end_of_file: entry.size as i64,
+                allocation_size: entry.length().next_multiple_of(512) as i64,
+                end_of_file: entry.length() as i64,
                 links: 1,
                 delete_pending: opened.is_delete_pending()? as u8,
                 directory: entry.is_directory() as u8,
@@ -632,8 +632,8 @@ impl Call<'_> {
             last_access_time: entry.modified,
             last_write_time: entry.modified,
             change_time: entry.modified,
-            end_of_file: entry.size as i64,
-            allocation_size: entry.size.next_multiple_of(512) as i64,
+            end_of_file: entry.length() as i64,
+            allocation_size: entry.length().next_multiple_of(512) as i64,
             attributes: attributes(&entry),
             name_length: name.len() as u32,
         };
@@ -1759,6 +1759,9 @@ impl Call<'_> {
 /// Atributos de Win32 de un archivo.
 fn attributes(entry: &fs::Entry) -> u32 {
     match entry.attributes as u32 {
+        _ if entry.is_link() => {
+            (entry.attributes & !fs::LINK) as u32 | file::ATTRIBUTE_REPARSE_POINT
+        }
         0 => file::ATTRIBUTE_NORMAL,
         attributes => attributes,
     }

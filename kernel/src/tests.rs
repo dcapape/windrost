@@ -79,12 +79,13 @@ const USER: [Test; 5] = [
     ("PE dañados", damaged_images),
     ("programas", programs),
 ];
-const DISK: [Test; 8] = [
+const DISK: [Test; 9] = [
     ("fechas", dates),
     ("carpetas del sistema", system_folders),
     ("archivos", files),
     ("nombres de archivo", file_names),
     ("compartir y borrar", sharing),
+    ("enlaces", links),
     ("disco lleno", full_disk),
     ("archivos al azar", random_files),
     ("archivos a la vez", parallel_files),
@@ -978,6 +979,110 @@ fn sharing() {
         .set_basic(file::ATTRIBUTE_ARCHIVE, 0, 0)
         .unwrap();
     delete("fijo.txt").unwrap();
+}
+
+/// Lo que se guarda en un enlace a `target`.
+fn link_to(target: &str) -> Vec<u8> {
+    let target: Vec<u8> = target.encode_utf16().flat_map(u16::to_le_bytes).collect();
+    let length = target.len() as u16;
+    let header = [0x0C, 0xA000, length + 12, 0, 0, length, 0, 0, 0, 0];
+    let header = header.iter().flat_map(|part: &u16| part.to_le_bytes());
+    header.chain(target).collect()
+}
+
+fn links() {
+    grow_root();
+    let free = fs::free_clusters().unwrap();
+    let itself = file::OPEN_REPARSE_POINT;
+    let make = |name: &str, target: &str| {
+        let opened = open(name, READ_WRITE, SHARE_ALL, file::CREATE, itself).unwrap();
+        opened.set_link(&link_to(target)).unwrap();
+    };
+    let read = |name: &str| fs::read_file(&alloc::format!(r"C:\{name}"));
+    let options = file::DIRECTORY_FILE;
+    drop(open("sitio", READ_WRITE, SHARE_ALL, file::CREATE, options).unwrap());
+    create(r"sitio\real.txt")
+        .write(Some(0), b"contenido")
+        .unwrap();
+
+    make("entero", r"\??\C:\sitio\real.txt");
+    make(r"sitio\vecino", "real.txt");
+    make(r"sitio\arriba", r"..\sitio\.\vecino");
+    make("raiz", r"\sitio\real.txt");
+    make("carpeta", "sitio");
+    for name in [
+        "entero",
+        r"sitio\vecino",
+        r"sitio\arriba",
+        "raiz",
+        r"carpeta\real.txt",
+    ] {
+        assert_eq!(read(name).unwrap(), b"contenido", "{name}");
+    }
+    let opened = open("entero", READ_WRITE, SHARE_ALL, file::OPEN, 0).unwrap();
+    assert_eq!(opened.path().unwrap(), r"\sitio\real.txt");
+    drop(opened);
+
+    // Abierto él mismo, no se lee ni se escribe lo del otro.
+    let access = READ_WRITE | file::DELETE;
+    let opened = open("entero", access, SHARE_ALL, file::OPEN, itself).unwrap();
+    assert_eq!(opened.path().unwrap(), r"\entero");
+    assert_eq!(opened.entry().unwrap().length(), 0);
+    assert_eq!(
+        opened.link_data().unwrap(),
+        link_to(r"\??\C:\sitio\real.txt")
+    );
+    assert_eq!(opened.read(0, &mut [0; 4]), Ok(0));
+    assert_eq!(opened.write(None, b"x"), Err(Status::INVALID_PARAMETER));
+    // Cambiar los atributos no lo convierte en un archivo.
+    opened.set_basic(file::ATTRIBUTE_NORMAL, 0, 0).unwrap();
+    opened.rename(r"\??\C:\otro", false).unwrap();
+    drop(opened);
+    fs::remount().unwrap();
+    assert_eq!(read("otro").unwrap(), b"contenido");
+    assert_eq!(read("entero"), Err(Status::OBJECT_NAME_NOT_FOUND));
+
+    // Escribir por el enlace crea aquello a lo que lleva.
+    make("futuro", r"sitio\nuevo.txt");
+    assert_eq!(read("futuro"), Err(Status::OBJECT_NAME_NOT_FOUND));
+    create("futuro").write(Some(0), b"ya").unwrap();
+    assert_eq!(read(r"sitio\nuevo.txt").unwrap(), b"ya");
+
+    make("bucle", "bucle");
+    assert_eq!(read("bucle"), Err(Status::REPARSE_POINT_NOT_RESOLVED));
+    let plain = open(
+        "sitio\\nuevo.txt",
+        READ_WRITE,
+        SHARE_ALL,
+        file::OPEN,
+        itself,
+    )
+    .unwrap();
+    assert_eq!(plain.link_data(), Err(Status::NOT_A_REPARSE_POINT));
+    assert_eq!(plain.set_link(&link_to("x")), Err(Status::NOT_SUPPORTED));
+    drop(plain);
+    let empty = create("vacio");
+    let good = link_to("abc");
+    for bad in [&good[..10], &good[..good.len() - 1], &link_to(""), &[0; 30]] {
+        assert_eq!(empty.set_link(bad), Err(Status::REPARSE_DATA_INVALID));
+    }
+    drop(empty);
+
+    let remove = |name: &str| {
+        let opened = open(name, file::DELETE, SHARE_ALL, file::OPEN, itself).unwrap();
+        opened.set_delete(true).unwrap();
+    };
+    for name in ["otro", "raiz", "carpeta", "futuro", "bucle", "vacio"] {
+        remove(name);
+    }
+    assert_eq!(read(r"sitio\real.txt").unwrap(), b"contenido");
+    for name in ["real.txt", "nuevo.txt", "vecino", "arriba"] {
+        remove(&alloc::format!(r"sitio\{name}"));
+    }
+    remove("sitio");
+    fs::flush().unwrap();
+    assert_eq!(fs::free_clusters().unwrap(), free, "se pierde espacio");
+    assert!(fs::check().unwrap().is_empty());
 }
 
 fn full_disk() {

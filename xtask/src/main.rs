@@ -488,10 +488,7 @@ fn build_programs() -> Result<Vec<Installed>> {
     })];
     let launcher = read(&programs_dir().join("lanzador.exe"))?;
     let orders = ORDER_NAMES.map(|name| {
-        let program = match name {
-            "winget" => MANAGER.into(),
-            _ => format!("{SYSTEM}\\{ORDERS}.exe"),
-        };
+        let program = format!("{SYSTEM}\\{ORDERS}.exe");
         let argument = Some(name.into());
         Ok(Installed {
             destination: format!("{SYSTEM}\\{name}.exe"),
@@ -528,7 +525,7 @@ fn build_all() -> Result<Build> {
 fn build_complete() -> Result<Build> {
     let mut build = build_all()?;
     build.files.extend(coreutils()?);
-    build.files.extend(windowed()?);
+    build.files.extend(separate()?);
     build.files.extend(graphics(DIRECT3D)?);
     build.files.extend(graphics(OPENGL)?);
     Ok(build)
@@ -580,9 +577,9 @@ fn file_name(path: &Path) -> std::borrow::Cow<'_, str> {
 
 type Bundled = ([PathBuf; 2], String);
 
-/// Los programas con ventana que vienen con mi-os: el bloc de notas y el administrador de
-/// tareas.
-fn windowed() -> Result<Vec<Installed>> {
+/// Los programas ajenos que vienen con mi-os en su propia carpeta: el bloc de notas, el
+/// administrador de tareas y Pinget, que es el `winget`.
+fn separate() -> Result<Vec<Installed>> {
     let notepad = bundled("Notepad0", "notepad0", components::notepad()?)?;
     let tasks = bundled("Taskman", "taskman", components::tasks()?)?;
     // Solo pregunta qué tarjetas hay: con la de DXVK gastaría el triple de memoria.
@@ -590,12 +587,13 @@ fn windowed() -> Result<Vec<Installed>> {
         destination: r"C:\Windows\Taskman\dxgi.dll".into(),
         data: read(&programs_dir().join("dxgi.dll"))?,
     };
+    let pinget = bundled("Pinget", "pinget", components::pinget()?)?;
     let all = notepad.into_iter().chain(tasks).chain([no_adapters]);
-    Ok(all.collect())
+    Ok(all.chain(pinget).collect())
 }
 
 /// Un programa ajeno en su carpeta, con su licencia, y un lanzador donde lo encuentran
-/// `notepad` y `taskmgr` si el gestor no ha instalado otra versión.
+/// `notepad`, `taskmgr` y `winget` si el gestor no ha instalado otra versión.
 fn bundled(
     folder: &str,
     name: &str,
@@ -831,7 +829,7 @@ const SCENARIOS: [Scenario<'static>; 44] = [
         name: WITH_COREUTILS,
         firmware: Firmware::Bios,
         // `env` busca las otras por el `PATH`, y `where` dice dónde están.
-        command_line: r"ejecutar=C:\Windows\Unix\env.exe ls C:\Windows;C:\Windows\Unix\env.exe seq 41 42;C:\Windows\System32\where.exe sort;C:\Windows\System32\gestor.exe lista coreutils;C:\Windows\System32\where.exe notepad0;C:\Windows\System32\gestor.exe lista notepad0;C:\Windows\System32\where.exe taskman;C:\Windows\System32\gestor.exe lista taskman;C:\Windows\System32\taskmgr.exe --selfcheck",
+        command_line: r"ejecutar=C:\Windows\Unix\env.exe ls C:\Windows;C:\Windows\Unix\env.exe seq 41 42;C:\Windows\System32\where.exe sort;C:\Windows\System32\gestor.exe lista coreutils;C:\Windows\System32\where.exe notepad0;C:\Windows\System32\gestor.exe lista notepad0;C:\Windows\System32\where.exe taskman;C:\Windows\System32\gestor.exe lista taskman;C:\Windows\System32\taskmgr.exe --selfcheck;C:\Windows\System32\where.exe pinget;C:\Windows\System32\gestor.exe lista pinget;C:\Windows\System32\winget.exe --version",
         disk: true,
         network: false,
         keys: &[],
@@ -846,6 +844,10 @@ const SCENARIOS: [Scenario<'static>; 44] = [
             r"C:\Windows\Unix\taskman.exe",
             "[ya viene en el sistema]",
             "\"error\":null",
+            r"C:\Windows\Unix\pinget.exe",
+            "[ya viene en el sistema]",
+            r"System32\winget.exe --version",
+            "0.",
             "[código de salida: 0x0]",
             PROGRAMS_DONE,
         ],
@@ -1102,6 +1104,7 @@ const SCENARIOS: [Scenario<'static>; 44] = [
         network: true,
         keys: &[],
         expected: &[
+            "enlaces: bien",
             "cadena del portapapeles: bien",
             "ratón fingido y última ventana activa: bien",
             "dibujos de los menús: bien",
@@ -1848,7 +1851,7 @@ fn test_scenario(scenario: &Scenario, build: &Build, folder: &Path) -> Result {
     }
     // En la otra, para ver sus iconos.
     if [WITH_COREUTILS, WATCHING].contains(&scenario.name) {
-        build.files.extend(windowed()?);
+        build.files.extend(separate()?);
     }
     let draws = [DIRECT3D, VULKAN, OPENGL].contains(&scenario.name);
     if draws {

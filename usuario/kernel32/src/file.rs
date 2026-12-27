@@ -19,6 +19,7 @@ const TRUNCATE_EXISTING: u32 = 5;
 const FLAG_OVERLAPPED: u32 = 0x4000_0000;
 const FLAG_DELETE_ON_CLOSE: u32 = 0x0400_0000;
 const FLAG_BACKUP_SEMANTICS: u32 = 0x0200_0000;
+const FLAG_OPEN_REPARSE_POINT: u32 = 0x0020_0000;
 const ATTRIBUTES_MASK: u32 = 0x7FB7;
 
 const TYPE_PIPE: u32 = 3;
@@ -184,6 +185,9 @@ pub unsafe extern "system" fn CreateFileW(
     };
     if flags & FLAG_BACKUP_SEMANTICS == 0 {
         request.options |= file::NON_DIRECTORY_FILE;
+    }
+    if flags & FLAG_OPEN_REPARSE_POINT != 0 {
+        request.options |= file::OPEN_REPARSE_POINT;
     }
     if flags & FLAG_DELETE_ON_CLOSE != 0 {
         request.options |= file::DELETE_ON_CLOSE;
@@ -417,7 +421,7 @@ pub unsafe extern "system" fn GetFileTime(
     }))
 }
 
-/// Abre algo que ya existe, sea archivo o carpeta.
+/// Abre algo que ya existe, sea archivo o carpeta. Con `OPEN_REPARSE_POINT`, también un enlace.
 pub unsafe fn open_existing(path: *const u16, access: u32, options: u32) -> Result<Handle, Status> {
     let request = Request {
         access,
@@ -431,7 +435,7 @@ pub unsafe fn open_existing(path: *const u16, access: u32, options: u32) -> Resu
 
 #[unsafe(no_mangle)]
 pub unsafe extern "system" fn GetFileAttributesW(path: *const u16) -> u32 {
-    let result = unsafe { open_existing(path, file::READ_ATTRIBUTES, 0) }
+    let result = unsafe { open_existing(path, file::READ_ATTRIBUTES, file::OPEN_REPARSE_POINT) }
         .and_then(|handle| query::<FileBasicInformation>(handle.0, file::BASIC_INFORMATION));
     match result {
         Ok(information) => information.attributes,
@@ -449,7 +453,7 @@ pub unsafe extern "system" fn GetFileAttributesA(path: *const u8) -> u32 {
 
 #[unsafe(no_mangle)]
 pub unsafe extern "system" fn SetFileAttributesW(path: *const u16, attributes: u32) -> Bool {
-    let handle = unsafe { open_existing(path, file::WRITE_ATTRIBUTES, 0) };
+    let handle = unsafe { open_existing(path, file::WRITE_ATTRIBUTES, file::OPEN_REPARSE_POINT) };
     finish(handle.and_then(|handle| {
         let information = FileBasicInformation {
             // Con cero no se cambiaría nada: «normal» es no tener ninguno.
@@ -469,6 +473,7 @@ pub unsafe extern "system" fn SetFileAttributesA(path: *const u8, attributes: u3
 }
 
 unsafe fn delete(path: *const u16, options: u32) -> Bool {
+    let options = options | file::OPEN_REPARSE_POINT;
     let handle = unsafe { open_existing(path, file::DELETE, options) };
     finish(handle.and_then(|handle| set(handle.0, file::DISPOSITION_INFORMATION, 1_u8)))
 }

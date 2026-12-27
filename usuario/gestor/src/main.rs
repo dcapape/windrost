@@ -20,7 +20,6 @@ mod store;
 mod system;
 mod tar;
 mod tls;
-mod winget;
 mod zip;
 
 use alloc::string::{String, ToString};
@@ -58,7 +57,7 @@ Uso: gestor <orden>\r
   quitar <app>...          la borra del disco\r
   revisar <app>            qué le falta a este sistema para ejecutarla\r
 \r
-También se llama winget, con sus órdenes: install, uninstall, upgrade, list, search y show";
+Para las del catálogo de Windows está winget.";
 
 /// Reserva memoria sin detener el programa si no hay bastante.
 fn reserve(size: usize) -> Result<Vec<u8>> {
@@ -87,8 +86,7 @@ extern "system" fn inicio() -> ! {
 fn run(order: &str, rest: &str) -> Result<u32> {
     let names: Vec<&str> = rest.split_whitespace().collect();
     match (order, &names[..]) {
-        ("winget", _) => return winget::run(rest),
-        ("lista", _) => list(rest.trim(), false),
+        ("lista", _) => list(rest.trim()),
         ("info", [name]) => information(name)?,
         ("instalar", [_, ..]) => {
             let client = Client::new()?;
@@ -160,8 +158,8 @@ fn find(name: &str) -> Result<App> {
     catalog::find(name).ok_or_else(missing)
 }
 
-/// Las apps que contienen ese texto: todas o solo las instaladas.
-fn list(text: &str, only_installed: bool) {
+/// Las apps que contienen ese texto.
+fn list(text: &str) {
     let text = text.to_lowercase();
     let mut group = "";
     let mut count = 0;
@@ -172,9 +170,6 @@ fn list(text: &str, only_installed: bool) {
             continue;
         }
         let installed = store::installed(&app);
-        if only_installed && installed.is_none() {
-            continue;
-        }
         if group != app.group {
             group = app.group;
             say!("\r\n{group}");

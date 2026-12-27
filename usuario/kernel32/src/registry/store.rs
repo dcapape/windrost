@@ -26,11 +26,12 @@
 //! escribir entero el nuevo, así que siempre hay uno que vale. Si quedan los dos, vale el que esté bien y tenga la
 //! generación más alta.
 //!
-//! Sin archivos, el registro solo tiene lo de fábrica: las claves fijas y la zona horaria.
+//! Sin archivos, el registro solo tiene lo de fábrica: las claves fijas, la zona horaria y el
+//! paquete de Visual C++.
 //! El primero lo crea la primera escritura.
 
-use super::tree::{Change, Tree, decode};
-use super::zone;
+use super::tree::{Change, Tree, VISUAL_C, Value, decode};
+use super::{SZ, to_bytes, zone};
 use crate::file::{
     CreateDirectoryW, DeleteFileW, FlushFileBuffers, Handle, Request, open, query, set,
 };
@@ -257,6 +258,23 @@ fn factory() -> Tree {
         for change in zone::changes(&zone) {
             tree.apply(change);
         }
+    }
+    for (name, text) in [
+        ("DisplayName", "Visual C++ v14 (incluido en mi-os)"),
+        // Más alta que las de verdad: no hay nada que poner al día.
+        ("DisplayVersion", "14.99.0.0"),
+        ("Publisher", "mi-os"),
+    ] {
+        let (name, data) = (name.encode_utf16().collect(), terminated(text));
+        let data = to_bytes(&data);
+        tree.apply(Change::Set(
+            VISUAL_C,
+            Value {
+                name,
+                kind: SZ,
+                data,
+            },
+        ));
     }
     tree
 }

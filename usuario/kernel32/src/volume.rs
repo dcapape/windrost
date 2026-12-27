@@ -130,7 +130,11 @@ pub unsafe extern "system" fn GetFileInformationByHandleEx(
                     size,
                 )
             }
-            ATTRIBUTE_TAG => put(describe(handle).map(|i| [i.attributes, 0]), buffer, size),
+            ATTRIBUTE_TAG => put(
+                describe(handle).map(|i| [i.attributes, crate::link::tag(i.attributes)]),
+                buffer,
+                size,
+            ),
             IDENTITY => put(
                 describe(handle).map(|i| [SERIAL, 0, i.index_low, i.index_high, 0, 0]),
                 buffer,
@@ -291,7 +295,7 @@ pub unsafe extern "system" fn GetFileAttributesExW(
     _level: u32,
     target: *mut AttributeData,
 ) -> Bool {
-    let handle = unsafe { open_existing(path, file::READ_ATTRIBUTES, 0) };
+    let handle = unsafe { open_existing(path, file::READ_ATTRIBUTES, file::OPEN_REPARSE_POINT) };
     finish(
         handle
             .and_then(|handle| describe(handle.0))
@@ -344,7 +348,7 @@ pub unsafe extern "system" fn MoveFileExW(from: *const u16, to: *const u16, flag
     if to.is_null() {
         return fail(error::NOT_SUPPORTED); // borrarlo al reiniciar
     }
-    let handle = unsafe { open_existing(from, file::DELETE, 0) };
+    let handle = unsafe { open_existing(from, file::DELETE, file::OPEN_REPARSE_POINT) };
     let to = unsafe { wide(to) };
     finish(handle.and_then(|handle| rename(handle.0, to, flags & REPLACE != 0)))
 }

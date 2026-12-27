@@ -2,7 +2,7 @@
 
 use crate::syscalls::{NtClose, NtCreateFile, NtQueryInformationFile};
 use comun::nt::{
-    FileBasicInformation, FileStandardInformation, IoStatus, ObjectAttributes, Status, file,
+    FileBasicInformation, FileStandardInformation, IoStatus, ObjectAttributes, Status, file, link,
 };
 use core::ptr;
 
@@ -23,7 +23,8 @@ struct Stat {
     access: u32,
 }
 
-/// Datos de un archivo por su nombre, sin que el programa lo abra. Solo `Stat`.
+/// Datos de un archivo por su nombre, sin que el programa lo abra. Solo `Stat`. De un enlace,
+/// los del propio enlace.
 #[unsafe(no_mangle)]
 pub unsafe extern "system" fn NtQueryInformationByName(
     attributes: *const ObjectAttributes,
@@ -55,7 +56,7 @@ pub unsafe extern "system" fn NtQueryInformationByName(
             0,
             share,
             file::OPEN,
-            0,
+            file::OPEN_REPARSE_POINT,
             0,
             0,
         );
@@ -96,7 +97,10 @@ pub unsafe extern "system" fn NtQueryInformationByName(
             allocated: standard.allocation_size,
             size: standard.end_of_file,
             attributes: basic.attributes,
-            reparse_tag: 0,
+            reparse_tag: match basic.attributes & file::ATTRIBUTE_REPARSE_POINT {
+                0 => 0,
+                _ => link::TAG,
+            },
             links: standard.links,
             access: FULL_ACCESS,
         });

@@ -43,6 +43,7 @@ rage | str4d/rage | rage.exe | | MIT OR Apache-2.0 | cifrar archivos
 bingrep | m4b/bingrep | - | sin versiones publicadas | MIT | inspeccionar ejecutables
 typst | typst/typst | typst.exe | | Apache-2.0 | generar PDF
 procs | dalance/procs | procs.exe | | MIT | lista de procesos
+pinget | Devolutions/pinget | pinget.exe | | MIT | instalar programas del catálogo de winget
 
 [Consola interactiva]
 edit | microsoft/edit | edit.exe | | MIT | editor de texto de Microsoft

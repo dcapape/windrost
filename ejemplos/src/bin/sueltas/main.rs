@@ -59,6 +59,8 @@ fn main() {
     std::fs::remove_dir_all(&folder).unwrap();
     if !compared {
         println!("--- propias");
-        propias::run();
+        std::fs::create_dir_all(&folder).unwrap();
+        propias::run(&folder);
+        std::fs::remove_dir_all(&folder).unwrap();
     }
 }

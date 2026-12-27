@@ -46,7 +46,7 @@ edition = "2024"
 license = "GPL-3.0-or-later"
 
 # Bibliotecas externas: `fontdue` dibuja las letras, `ttf-parser` es de `dwrite.dll`, `puressh` trae `scp.exe`, `ash` es de
-# `vulkan.exe`, `tokio` es de `tuberias_tokio.exe`, `md-5`, `sha1` y `sha2` son también de `kernel32.dll`,
+# `vulkan.exe`, `unicode-normalization` es de `kernel32.dll`, `tokio` es de `tuberias_tokio.exe`, `md-5`, `sha1` y `sha2` son también de `kernel32.dll`,
 # `miniz_oxide`, de `user32.dll`, y las demás son de `gestor.exe` y `crypt32.dll`. La versión es exacta: se cambia con `cargo xtask componentes actualizar`, que pasa las pruebas antes de aceptarla.
 [workspace.dependencies]
 ash = { version = "=0.38.0", default-features = false, features = ["std"] }
@@ -65,6 +65,7 @@ tar-no-std = { version = "=0.6.0", default-features = false }
 # La última que no necesita `dlltool` para enlazar.
 tokio = { version = "=1.47.1", default-features = false }
 ttf-parser = { version = "=0.25.1", default-features = false }
+unicode-normalization = { version = "=0.1.26", default-features = false }
 webpki-roots = { version = "=1.0.12" }
 
 # El núcleo dibuja píxel a píxel: sin nada de optimización se nota.
