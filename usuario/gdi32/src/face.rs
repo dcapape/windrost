@@ -63,6 +63,40 @@ pub struct Shape {
     pub pixels: Vec<u8>,
 }
 
+impl Shape {
+    /// Inclinada: no hay letras cursivas, así que cada fila se corre según lo alta que está.
+    /// El sitio que ocupa en la línea es el mismo.
+    pub fn slanted(self) -> Self {
+        /// Lo que se corre por cada píxel de altura, en partes de 256: unos doce grados.
+        const SLOPE: i32 = 54;
+        if self.width == 0 || self.height == 0 {
+            return self;
+        }
+        let shift = |row: i32| -(self.top + row) * SLOPE;
+        let first = shift(self.height - 1).div_euclid(256);
+        let last = shift(0).div_euclid(256) + 1;
+        let width = self.width + last - first;
+        let mut pixels = alloc::vec![0; (width * self.height) as usize];
+        for row in 0..self.height {
+            let whole = shift(row).div_euclid(256) - first;
+            // Entre dos píxeles, se reparte.
+            let part = shift(row).rem_euclid(256) as u32;
+            for column in 0..self.width {
+                let covered = self.pixels[(row * self.width + column) as usize] as u32;
+                let at = (row * width + column + whole) as usize;
+                pixels[at] += (covered * (256 - part) / 256) as u8;
+                pixels[at + 1] += (covered * part / 256) as u8;
+            }
+        }
+        Self {
+            left: self.left + first,
+            width,
+            pixels,
+            ..self
+        }
+    }
+}
+
 /// Una de las cuatro fuentes, a un tamaño.
 #[derive(Clone, Copy)]
 pub struct Sized {

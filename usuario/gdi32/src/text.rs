@@ -363,7 +363,10 @@ pub unsafe extern "system" fn ExtTextOutW(
         if is_invisible(c) || c == ' ' {
             continue;
         }
-        let shape = font.letters.shape(c);
+        let shape = match font.log.italic {
+            0 => font.letters.shape(c),
+            _ => font.letters.shape(c).slanted(),
+        };
         let cell = Rect::sized(
             start + shape.left,
             y + ascent + shape.top,

@@ -29,7 +29,7 @@ type Result<T = ()> = std::result::Result<T, Box<dyn Error + Send + Sync>>;
 
 const WINDOWS: &str = "x86_64-pc-windows-gnu";
 /// Paquetes que se compilan, en orden: cada uno usa los anteriores.
-const PACKAGES: [&str; 24] = [
+const PACKAGES: [&str; 25] = [
     "ntdll",
     "kernel32",
     "msvcrt",
@@ -37,6 +37,7 @@ const PACKAGES: [&str; 24] = [
     "msimg32",
     "user32",
     "comctl32",
+    "msftedit",
     "ws2_32",
     "combase",
     "oleaut32",
@@ -67,7 +68,7 @@ const SYSTEM: &str = r"C:\Windows\System32";
 const TESTS: &str = r"C:\Pruebas";
 const MANAGER: &str = r"C:\Windows\System32\gestor.exe";
 /// Nombre y carpeta de destino.
-const PROGRAMS: [(&str, &str); 64] = [
+const PROGRAMS: [(&str, &str); 66] = [
     ("ntdll.dll", SYSTEM),
     ("kernel32.dll", SYSTEM),
     ("msvcrt.dll", SYSTEM),
@@ -77,6 +78,7 @@ const PROGRAMS: [(&str, &str); 64] = [
     ("user32.dll", SYSTEM),
     ("comctl32.dll", SYSTEM),
     ("comdlg32.dll", SYSTEM),
+    ("msftedit.dll", SYSTEM),
     ("combase.dll", SYSTEM),
     ("oleaut32.dll", SYSTEM),
     ("iphlpapi.dll", SYSTEM),
@@ -113,6 +115,7 @@ const PROGRAMS: [(&str, &str); 64] = [
     ("letras.exe", TESTS),
     ("controles.exe", TESTS),
     ("comunes.exe", TESTS),
+    ("enriquecido.exe", TESTS),
     ("cuadros.exe", TESTS),
     ("puertos.exe", TESTS),
     ("sockets.exe", TESTS),
@@ -163,7 +166,7 @@ const CUTS: u64 = 5;
 /// En lugar de una línea de órdenes: ejecuta `COMPARED`.
 const COMPARE: &str = "comparar";
 /// Programas que deben dar el mismo resultado en Windows y en mi-os.
-const COMPARED: [&str; 38] = [
+const COMPARED: [&str; 39] = [
     "hola-nt.exe",
     "hola.exe",
     "pruebas.exe uno  \"dos tres\"",
@@ -185,6 +188,7 @@ const COMPARED: [&str; 38] = [
     "ventanas.exe comparar",
     "controles.exe comparar",
     "comunes.exe comparar",
+    "enriquecido.exe comparar",
     "cuadros.exe comparar",
     "letras.exe medir",
     "puertos.exe",
@@ -731,7 +735,7 @@ struct Scenario<'a> {
     expected: &'static [&'static str],
 }
 
-const SCENARIOS: [Scenario<'static>; 37] = [
+const SCENARIOS: [Scenario<'static>; 38] = [
     Scenario {
         name: WITH_COREUTILS,
         firmware: Firmware::Bios,
@@ -781,6 +785,34 @@ const SCENARIOS: [Scenario<'static>; 37] = [
             ("rama «Mesa»", "<foto comunes-arbol><ir 170,155><clic>"),
             ("cambiando un nombre", "Banco<intro>"),
             ("nuevo nombre «Banco»", "<foto comunes-nombre><alt+f4>"),
+        ],
+        expected: &["adiós", PROGRAMS_DONE],
+    },
+    Scenario {
+        name: "enriquecido",
+        firmware: Firmware::Bios,
+        command_line: r"ejecutar=C:\Pruebas\enriquecido.exe",
+        disk: true,
+        network: false,
+        keys: &[
+            (
+                "ventana lista",
+                "<foto enriquecido-ventana><ir 205,293><clic>",
+            ),
+            ("enlace «http://ejemplo.es/uno»", "<ir 320,293><clic>"),
+            ("enlace «http://ejemplo.es/dos»", "<ir 86,344><doble>"),
+            ("elegido \"Final\"", "<ir 110,92><clic>"),
+            ("botón «Negrita»", "<ir 326,92><clic>"),
+            ("botón «Rojo»", "<ir 542,92><clic>"),
+            ("botón «Centro»", "<fin><intro>nueva<mayús+inicio>"),
+            (
+                "elegido \"nueva\"",
+                "<ctrl+c><fin> y <ctrl+v>x<ctrl+z><foto enriquecido-escrito><ir 635,92><clic>",
+            ),
+            (
+                "guardado y leído, igual: true",
+                "<ir 82,187><arrastrar 200,17><foto enriquecido-elegido><alt+f4>",
+            ),
         ],
         expected: &["adiós", PROGRAMS_DONE],
     },

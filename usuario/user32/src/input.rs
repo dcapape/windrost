@@ -4,6 +4,7 @@ use crate::message::send;
 use crate::native::*;
 use crate::window::{root, with};
 use crate::{Bool, FALSE, TRUE, class, frame, notice, text};
+use alloc::vec::Vec;
 use comun::user::Lock;
 use core::sync::atomic::{AtomicU32, AtomicU64, Ordering::Relaxed};
 
@@ -21,9 +22,39 @@ struct Click {
 
 static LAST_CLICK: Lock<Option<Click>> = Lock::new(None);
 
-fn keys(now: bool) -> [u8; 256] {
+/// Lo que ha puesto un hilo con `SetKeyboardState`.
+struct Chosen {
+    thread: u32,
+    keys: [u8; 256],
+    /// Cómo estaban de verdad: en cuanto una cambia, deja de valer lo puesto.
+    before: [u8; 256],
+}
+
+static CHOSEN: Lock<Vec<Chosen>> = Lock::new(Vec::new());
+
+/// Las teclas según el núcleo: ahora mismo, o hasta el último mensaje.
+fn real_keys(now: bool) -> [u8; 256] {
     let mut keys = [0; 256];
     let _ = request(operation::KEYS, 0, [address(&mut keys), now as u64, 0, 0]);
+    keys
+}
+
+fn keys(now: bool) -> [u8; 256] {
+    let mut keys = real_keys(now);
+    if now {
+        return keys;
+    }
+    let thread = thread_id();
+    let mut all = CHOSEN.lock();
+    if let Some(chosen) = all.iter_mut().find(|chosen| chosen.thread == thread) {
+        for (at, key) in keys.iter_mut().enumerate() {
+            if *key == chosen.before[at] {
+                *key = chosen.keys[at];
+            } else {
+                (chosen.before[at], chosen.keys[at]) = (*key, *key);
+            }
+        }
+    }
     keys
 }
 
@@ -162,8 +193,19 @@ pub unsafe extern "system" fn GetKeyboardState(target: *mut [u8; 256]) -> Bool {
 }
 
 #[unsafe(no_mangle)]
-pub extern "system" fn SetKeyboardState(_: u64) -> Bool {
-    FALSE
+pub unsafe extern "system" fn SetKeyboardState(keys: *const [u8; 256]) -> Bool {
+    let (keys, before) = (unsafe { *keys }, real_keys(false));
+    let thread = thread_id();
+    let mut all = CHOSEN.lock();
+    all.retain(|chosen| chosen.thread != thread);
+    if keys != before {
+        all.push(Chosen {
+            thread,
+            keys,
+            before,
+        });
+    }
+    TRUE
 }
 
 /// Teclas por su posición en un teclado de PC, del código 1 en adelante.

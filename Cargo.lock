@@ -699,6 +699,13 @@ dependencies = [
 ]
 
 [[package]]
+name = "msftedit"
+version = "0.1.0"
+dependencies = [
+ "comun",
+]
+
+[[package]]
 name = "msimg32"
 version = "0.1.0"
 dependencies = [

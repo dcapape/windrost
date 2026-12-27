@@ -16,6 +16,7 @@ members = [
     "usuario/imm32",
     "usuario/iphlpapi",
     "usuario/kernel32",
+    "usuario/msftedit",
     "usuario/msimg32",
     "usuario/msvcrt",
     "usuario/ntdll",

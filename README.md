@@ -176,9 +176,9 @@ Está en `C:\Windows\Notepad0`, con su licencia, y se abre con `notepad`.
 Los `.exe` de 64 bits cuyas funciones estén en las DLL de mi-os: `ntdll.dll`,
 `kernel32.dll`, `msvcrt.dll`, `combase.dll`, `oleaut32.dll`, `shell32.dll`,
 `secur32.dll`, `crypt32.dll`, `ws2_32.dll`, `iphlpapi.dll`, `user32.dll`, `gdi32.dll`,
-`msimg32.dll`, `comctl32.dll`, `comdlg32.dll`, `version.dll`, `imm32.dll`, `dwmapi.dll`,
-`uxtheme.dll`, `winmm.dll` y las que estas sustituyen, como `ole32.dll`, `shlwapi.dll`,
-`advapi32.dll`, `ucrtbase.dll` o `VCRUNTIME140.dll`.
+`msimg32.dll`, `comctl32.dll`, `comdlg32.dll`, `msftedit.dll`, `version.dll`, `imm32.dll`,
+`dwmapi.dll`, `uxtheme.dll`, `winmm.dll` y las que estas sustituyen, como `ole32.dll`,
+`shlwapi.dll`, `advapi32.dll`, `ucrtbase.dll` o `VCRUNTIME140.dll`.
 Entre ellos están los programas corrientes de Rust, los de C++ con excepciones y 42 de
 las 44 apps del gestor (ver más abajo). Si falta una función, la pantalla dice cuál es
 cuando el programa intenta usarla.
@@ -211,6 +211,16 @@ Windows 10.
 de abrir y guardar sirven para `GetOpenFileName` y para la forma nueva, por COM
 (`IFileDialog`), que también elige carpetas; en las dos, los programas pueden añadir sus
 controles. Los de imprimir contestan que no hay impresoras.
+
+`msftedit.dll` tiene el cuadro de texto con formato, `RICHEDIT50W`: letras, colores,
+párrafos, listas, tabuladores, enlaces, deshacer por pasos, zoom, buscar y RTF, que lee,
+guarda y pasa por el portapapeles. Lo que falta:
+
+- No guarda imágenes ni objetos, y las tablas quedan como texto separado por tabuladores.
+- No tiene el modelo de objetos de texto (`ITextDocument`), ni el control sin ventana de
+  `CreateTextServices`.
+- No se puede arrastrar el texto elegido a otro sitio.
+- Las clases antiguas, `RichEdit20W` y `RichEdit20A`, eran de `riched20.dll`, que no está.
 
 `ole32.dll` tiene el portapapeles y arrastrar y soltar, pero solo se arrastra entre
 ventanas de un mismo hilo; las de otros programas no aceptan nada.
@@ -421,8 +431,9 @@ Sin las herramientas de C++ de Visual Studio, Rust necesita el entorno GNU:
   (carpetas, rutas y operaciones con archivos), `secur32.dll`, `crypt32.dll`
   (certificados y firmas), `ws2_32.dll` (sockets y DNS), `iphlpapi.dll` (tarjetas de red),
   `user32.dll` (ventanas), `comctl32.dll` (controles comunes), `comdlg32.dll` (cuadros de
-  abrir, guardar y demás), `gdi32.dll` y `msimg32.dll` (dibujo), `version.dll` (la versión
-  de un archivo), `imm32.dll`, `dwmapi.dll` y `uxtheme.dll` (dicen que no hay), `winmm.dll`
+  abrir, guardar y demás), `msftedit.dll` (texto con formato), `gdi32.dll` y
+  `msimg32.dll` (dibujo), `version.dll` (la versión de un archivo), `imm32.dll`,
+  `dwmapi.dll` y `uxtheme.dll` (dicen que no hay), `winmm.dll`
   (avisos periódicos) y `gestor.exe`, con el `lanzador.exe` que usa para
   las órdenes. `ordenes/` tiene las de Windows, como `dir`, y `tzutil/` elige la zona
   horaria. `scp/` compila el de `puressh`, y `shutdown/` es también `halt`, `poweroff` y
@@ -463,8 +474,8 @@ Sin las herramientas de C++ de Visual Studio, Rust necesita el entorno GNU:
 - Ventanas:
   - Solo hay dos tipos de letra, cada uno con su negrita: los nombres de ancho fijo dan
     Cousine y los demás, Selawik. En las listas de letras salen los dos y los de Windows
-    que miden lo mismo, `Courier New` y `Segoe UI`. No hay cursiva ni texto girado, y un
-    programa no puede añadir las suyas.
+    que miden lo mismo, `Courier New` y `Segoe UI`. La cursiva es la letra normal
+    inclinada, no hay texto girado, y un programa no puede añadir las suyas.
   - La primera letra de ancho fijo de cada programa tarda entre 0,1 y 0,2 segundos.
   - `Edit` no sabe de escritura de derecha a izquierda ni de letras que se unen, solo
     deshace lo último y no da su memoria (`EM_GETHANDLE`). Las listas no se llenan con
