@@ -1,0 +1,13 @@
+<svg xmlns="http://www.w3.org/2000/svg" width="160" height="80" viewBox="0 0 160 80">
+  <defs>
+    <linearGradient id="cielo" x2="0" y2="1">
+      <stop offset="0" stop-color="#0000ff"/>
+      <stop offset="1" stop-color="#00ffff"/>
+    </linearGradient>
+  </defs>
+  <rect width="160" height="80" fill="#ffffff"/>
+  <rect width="40" height="80" fill="#ff0000"/>
+  <rect x="40" width="40" height="80" fill="url(#cielo)"/>
+  <circle cx="100" cy="40" r="20" fill="#00aa00"/>
+  <text x="122" y="52" font-family="Selawik" font-size="36" fill="#000000">Ñ</text>
+</svg>

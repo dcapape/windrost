@@ -43,26 +43,62 @@ fn current_directory() -> Vec<u16> {
     unsafe { units(&(*(*peb()).parameters).current_directory).to_vec() }
 }
 
-/// Con esto empiezan las rutas de los dispositivos, como `\\.\pipe\nombre`.
+/// Prefijo de los dispositivos: `\\.\NUL`.
 const DEVICES: &[u8; 4] = br"\\.\";
 
-fn is_device(path: &[u16]) -> bool {
-    match path {
-        [first, second, dot, last, ..] => {
-            let mut separators = [first, second, last].into_iter();
-            separators.all(|&c| is_separator(c)) && *dot == b'.' as u16
-        }
-        _ => false,
+/// Si empieza por `\\.\` o `\\?\`.
+fn has_prefix(path: &[u16]) -> bool {
+    matches!(path, &[a, b, 0x2E | 0x3F, c, ..] if [a, b, c].into_iter().all(is_separator))
+}
+
+/// El nombre del dispositivo al que se refiere una ruta, como `NUL` o `CONOUT$`. Solo
+/// vale el nombre suelto, salvo `NUL`, que está en todas las carpetas. Un archivo
+/// `nul.txt` es corriente.
+fn device(path: &[u16]) -> Option<&[u16]> {
+    const NAMES: [&str; 6] = ["CON", "PRN", "AUX", "NUL", "CONIN$", "CONOUT$"];
+    let is = |name: &[u16], device: &str| {
+        let upper = |&c: &u16| char::from_u32(c as u32).map(|c| c.to_ascii_uppercase());
+        name.iter().map(upper).eq(device.chars().map(Some))
+    };
+    if has_prefix(path) {
+        return None;
     }
+    // Windows no hace caso de lo que haya detrás: `NUL:`, `nul.`.
+    let mut whole = path;
+    while let [rest @ .., 0x20 | 0x2E | COLON] = whole {
+        whole = rest;
+    }
+    let is_port = match whole {
+        [kind @ .., number] => {
+            // También valen los números pequeños: `COM¹`.
+            let digits = [0x31..=0x39, 0xB2..=0xB3, 0xB9..=0xB9];
+            digits.iter().any(|digits| digits.contains(number))
+                && (is(kind, "COM") || is(kind, "LPT"))
+        }
+        [] => false,
+    };
+    if is_port || NAMES.iter().any(|device| is(whole, device)) {
+        return Some(whole);
+    }
+    let last = whole.rsplit(|&c| is_separator(c) || c == COLON).next()?;
+    is(last, "NUL").then_some(last)
 }
 
 /// Convierte una ruta cualquiera en otra completa, como `C:\carpeta\archivo`.
 fn full_path(path: &[u16]) -> Vec<u16> {
+    if let Some(name) = device(path) {
+        return DEVICES
+            .iter()
+            .map(|&c| c.into())
+            .chain(name.iter().copied())
+            .collect();
+    }
     let current = current_directory();
     let has_drive = path.len() >= 2 && path[1] == COLON;
-    let devices = DEVICES.map(u16::from);
-    let (drive, rest) = if is_device(path) {
-        (&devices[..3], &path[3..])
+    // Tras `\\.\` o `\\?\` no hay unidad: el prefijo hace sus veces, sin la última barra.
+    let has_prefix = has_prefix(path);
+    let (drive, rest) = if has_prefix {
+        path.split_at(3)
     } else if has_drive {
         path.split_at(2)
     } else {
@@ -84,7 +120,8 @@ fn full_path(path: &[u16]) -> Vec<u16> {
         }
     }
 
-    let mut full = drive.to_vec();
+    let slashes = |&c: &u16| if is_separator(c) { SEPARATOR } else { c };
+    let mut full: Vec<u16> = drive.iter().map(slashes).collect();
     for (index, part) in parts.iter().enumerate() {
         full.push(SEPARATOR);
         // A las carpetas intermedias Windows solo les quita un punto final.
@@ -114,8 +151,8 @@ pub fn to_nt(path: &[u16]) -> Vec<u16> {
         Some(rest) => nt.extend(rest),
         None => {
             let full = full_path(path);
-            let start = if is_device(&full) { DEVICES.len() } else { 0 };
-            nt.extend(&full[start..]);
+            let device = full.strip_prefix(&DEVICES.map(u16::from));
+            nt.extend(device.unwrap_or(&full));
         }
     }
     nt.push(0);
@@ -160,11 +197,12 @@ pub unsafe extern "system" fn RtlGetFullPathName_U(
     let full = full_path(path);
     let result = unsafe { copy_out(&full, buffer, size) };
     if !file_part.is_null() {
+        let is_device = device(path).is_some();
         let name = full
             .iter()
             .rposition(|&c| c == SEPARATOR)
             .map_or(0, |i| i + 1);
-        let found = result < size && name < full.len();
+        let found = result < size && name < full.len() && !is_device;
         let pointer = if found {
             buffer.wrapping_add(name)
         } else {

@@ -1,0 +1,4 @@
+harina: 500 g
+agua: 350 g
+sal: 10 g
+levadura: 5 g

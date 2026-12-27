@@ -111,7 +111,8 @@ fn main() -> io::Result<()> {
 
         // Las respuestas del terminal también llegan por la entrada.
         SetConsoleMode(output, 3 | VIRTUAL_OUTPUT);
-        print!("\x1b[2J\x1b[5;9H\x1b[6n");
+        // Los textos de `ESC _` y `ESC P` no se ven, aunque lleven un pitido.
+        print!("\x1b[2J\x1b[5;9H\x1b_Goculto\x07\x1b\\\x1bP$q q\x1b\\\x1b[6n");
         io::stdout().flush()?;
         let mut answer = [0; 6];
         io::stdin().lock().read_exact(&mut answer)?;

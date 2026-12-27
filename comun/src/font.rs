@@ -40,6 +40,11 @@ pub fn glyph(c: char) -> [u8; 8] {
         }
         '▌' => [0x0F; 8],
         '▐' => [0xF0; 8],
+        // De siete octavos de ancho a uno.
+        '▉'..='▏' => [0xFF >> (c as u32 - '▉' as u32 + 1); 8],
+        '▔' => [0xFF, 0, 0, 0, 0, 0, 0, 0],
+        '▕' => [0x80; 8],
+        '▖'..='▟' => quadrants(c),
         '░' => [0x11, 0, 0x44, 0, 0x11, 0, 0x44, 0],
         '▒' => [0x55, 0xAA, 0x55, 0xAA, 0x55, 0xAA, 0x55, 0xAA],
         '▓' => [0xEE, 0xFF, 0xBB, 0xFF, 0xEE, 0xFF, 0xBB, 0xFF],
@@ -48,6 +53,10 @@ pub fn glyph(c: char) -> [u8; 8] {
         '→' => [0, 0x10, 0x30, 0x7E, 0x30, 0x10, 0, 0],
         '↑' => [0x08, 0x1C, 0x3E, 0x08, 0x08, 0x08, 0x08, 0],
         '↓' => [0x08, 0x08, 0x08, 0x08, 0x3E, 0x1C, 0x08, 0],
+        '▸' | '▶' => [0x04, 0x0C, 0x1C, 0x3C, 0x1C, 0x0C, 0x04, 0],
+        '◂' | '◀' => [0x20, 0x30, 0x38, 0x3C, 0x38, 0x30, 0x20, 0],
+        '▴' | '▲' => [0, 0x08, 0x1C, 0x3E, 0x7F, 0, 0, 0],
+        '▾' | '▼' => [0, 0x7F, 0x3E, 0x1C, 0x08, 0, 0, 0],
         '•' | '●' => [0, 0, 0x3C, 0x3C, 0x3C, 0x3C, 0, 0],
         '·' => [0, 0, 0, 0x18, 0x18, 0, 0, 0],
         '…' => [0, 0, 0, 0, 0, 0, 0x49, 0],
@@ -81,6 +90,19 @@ pub fn glyph(c: char) -> [u8; 8] {
         'õ' => accented('o', [0x6E, 0x3B]),
         _ => [0x7F, 0x41, 0x41, 0x41, 0x41, 0x41, 0x7F, 0x00],
     }
+}
+
+/// Un carácter hecho con cuartos de celda.
+fn quadrants(c: char) -> [u8; 8] {
+    // Los que están llenos: arriba a la izquierda, a la derecha, y lo mismo abajo.
+    const FULL: [u8; 10] = [
+        0b0100, 0b1000, 0b0001, 0b1101, 0b1001, 0b0111, 0b1011, 0b0010, 0b0110, 0b1110,
+    ];
+    let full = FULL[c as usize - '▖' as usize];
+    core::array::from_fn(|row| {
+        let pair = full >> (row / 4 * 2);
+        ((pair & 1) * 0x0F) | ((pair >> 1 & 1) * 0xF0)
+    })
 }
 
 /// Una letra con un trazo en la fila de abajo, que está libre.

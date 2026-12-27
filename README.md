@@ -280,18 +280,27 @@ cargo xtask run
 - Si una instalación o actualización se corta, la versión anterior sigue intacta.
 
 `cargo xtask apps [nombre]...` instala y usa cada app en una máquina temporal, según
-`usuario/gestor/pruebas.txt`, y dice cuáles funcionan. De los editores y demás
-programas interactivos guarda una captura en `target/apps`, que hay que mirar.
+`usuario/gestor/pruebas.txt`, y dice cuáles funcionan. Puede dar varias órdenes a cada
+una, teclear en ella y comprobar lo que escribe. De los editores y demás programas
+interactivos guarda una captura en `target/apps`, que hay que mirar.
 
-De las 44 probadas, a 26 de diciembre de 2026:
+De las 44 probadas, a 27 de diciembre de 2026:
 
-- Hacen su trabajo (28): coreutils, ripgrep, grep, fd, findutils, sd, sed, diffutils, bat,
+- Hacen su trabajo (36): coreutils, ripgrep, grep, fd, findutils, sd, sed, diffutils, bat,
   eza, lsd, hexyl, dust, ouch, jaq, xan, choose, fend, hyperfine, difftastic, typst,
-  nushell, brush, zoxide, starship, turso, xh y procs.
+  nushell, brush, zoxide, starship, turso, xh, procs, viu, dfdu, just, rage, skim, boa,
+  wasmi y resvg.
 - Dibujan su pantalla (5): edit, kibi, helix, bottom y yazi, aunque a este le faltan los
   iconos.
-- Arrancan y muestran su ayuda o su versión, sin más pruebas (11): viu, dfdu, just, rage,
-  skim, zellij, boa, wasmi, miniserve, trippy y resvg.
+- En parte (1): zellij enseña su configuración y la lista de sesiones, pero al abrir una
+  se queda parado. Necesita consolas virtuales (`CreatePseudoConsole`).
+- No hacen su trabajo (2): miniserve no puede servir archivos, porque la red no admite
+  conexiones entrantes, y trippy no puede seguir una ruta, porque no hay sockets `RAW`.
+  Los dos lo dicen y acaban.
+
+Lo que hay que saber al usar algunas: skim recibe la lista de otra orden, así que se usa
+desde una consola como brush (`ls | sk`), y en el `justfile` hay que poner
+`set shell := ["brush", "-c"]`, porque just busca por su cuenta `sh` y mi-os no lo trae.
 
 Para ver qué hay en marcha sirven `procs`, que hace una lista, y `btm` (bottom), que se
 actualiza solo y enseña también el procesador, la memoria, el disco y la red. `procs` se
@@ -378,6 +387,8 @@ Sin las herramientas de C++ de Visual Studio, Rust necesita el entorno GNU:
 - `programas/` y `ejemplos/`: programas de prueba; los segundos, enlazados como
   cualquier programa de Rust. `cargo xtask test comparar` los ejecuta en Windows y en
   mi-os, y exige la misma salida y el mismo código. Para el dibujo compara cada píxel.
+- `usuario/gestor/pruebas.txt` y `pruebas/`: cómo se usa cada app en `cargo xtask apps`, y
+  los archivos con los que trabaja.
 - `cortes/`: simula cortes de corriente sobre un disco en memoria.
 - `xtask/`: genera la ISO de arranque y maneja VirtualBox.
 - `limine.conf`: configuración del arrancador.
@@ -386,7 +397,8 @@ Sin las herramientas de C++ de Visual Studio, Rust necesita el entorno GNU:
 
 - Una sola CPU.
 - El planificador no hereda prioridades al esperar un `Mutex`.
-- La red solo admite IPv4 y conexiones salientes: `listen` y `accept` fallan. La
+- La red solo admite IPv4 y conexiones salientes: `listen` y `accept` fallan, y no hay
+  sockets `RAW` ni operaciones de Winsock con `OVERLAPPED`. La
   tarjeta se consulta cien veces por segundo, sin interrupciones.
 - El gestor necesita una CPU con `RDRAND`; sin ella no puede cifrar y se niega.
 - Las pruebas `red` y `gestor` necesitan Internet.

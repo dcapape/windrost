@@ -13,6 +13,8 @@ unsafe extern "system" {
     fn GetLastError() -> u32;
     fn GetStdHandle(which: u32) -> u64;
     fn SetConsoleOutputCP(page: u32) -> i32;
+    fn GetConsoleMode(console: u64, mode: *mut u32) -> i32;
+    fn SetConsoleMode(console: u64, mode: u32) -> i32;
     fn MoveFileExW(from: *const u16, to: *const u16, flags: u32) -> i32;
     fn WriteFile(file: u64, data: *const u8, size: u32, written: *mut u32, overlapped: u64) -> i32;
     fn ReadFile(file: u64, data: *mut u8, size: u32, read: *mut u32, overlapped: u64) -> i32;
@@ -417,8 +419,18 @@ pub fn has_symbol(module: u64, symbol: &Symbol) -> bool {
 /// Ejecuta un programa en esta misma consola y devuelve su código de salida.
 pub fn run(program: &str, arguments: &str) -> Result<u32> {
     const USE_HANDLES: u32 = 0x100;
+    const VIRTUAL_TERMINAL: u32 = 4;
     // SAFETY: no tiene requisitos.
     let handles = [-10_i32, -11, -12].map(|which| unsafe { GetStdHandle(which as u32) });
+    // Como PowerShell: algunas apps, como `viu`, dan por hecho que la consola entiende los
+    // colores y contesta a las preguntas. Si la salida no es una consola, no pasa nada.
+    // SAFETY: el puntero es válido durante la llamada.
+    unsafe {
+        let mut mode = 0;
+        if GetConsoleMode(handles[1], &mut mode) != 0 {
+            SetConsoleMode(handles[1], mode | VIRTUAL_TERMINAL);
+        }
+    }
     let startup = Startup {
         size: size_of::<Startup>() as u32,
         unused: [0; 14],

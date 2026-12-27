@@ -82,6 +82,8 @@ struct Thread {
     time: i64,
     /// Veces que ha empezado a correr.
     switches: u32,
+    /// Puesto en la cola: entre los de igual prioridad corre el que tenga el menor.
+    turn: u64,
 }
 
 struct UserState {
@@ -106,6 +108,8 @@ struct Scheduler {
     threads: Vec<Option<Thread>>,
     current: usize,
     next_id: u64,
+    /// El último puesto que se ha dado.
+    last_turn: u64,
     /// Hasta cuándo se ha apuntado ya el tiempo a alguien.
     charged: i64,
     /// Lo gastado por todos desde el arranque.
@@ -116,6 +120,7 @@ static SCHEDULER: SpinLock<Scheduler> = SpinLock::new(Scheduler {
     threads: Vec::new(),
     current: 0,
     next_id: 0,
+    last_turn: 0,
     charged: 0,
     total: ProcessorPerformanceInformation {
         idle_time: 0,
@@ -135,6 +140,12 @@ impl Scheduler {
         self.threads[self.current]
             .as_mut()
             .expect("el hilo actual siempre existe")
+    }
+
+    /// Un puesto detrás de todos.
+    fn next_turn(&mut self) -> u64 {
+        self.last_turn += 1;
+        self.last_turn
     }
 
     fn add(
@@ -158,6 +169,7 @@ impl Scheduler {
             user,
             time: 0,
             switches: 0,
+            turn: self.next_turn(),
         });
         match self.threads.iter_mut().find(|slot| slot.is_none()) {
             Some(slot) => *slot = thread,
@@ -466,8 +478,10 @@ pub fn switch(frame: *mut TrapFrame) -> *mut TrapFrame {
     let scheduler = &mut *guard;
     // SAFETY: es el marco que acaba de guardar la interrupción.
     scheduler.charge(unsafe { (*frame).cs } & 3 == 3);
+    let turn = scheduler.next_turn();
     let current = scheduler.current();
     current.frame = frame;
+    current.turn = turn;
     if matches!(current.state, State::Running) {
         current.state = State::Ready;
     }
@@ -475,23 +489,25 @@ pub fn switch(frame: *mut TrapFrame) -> *mut TrapFrame {
         user.fpu.save();
     }
 
-    // Se empieza por el siguiente al actual y solo gana una prioridad mayor: así
-    // se turnan los hilos iguales.
-    let count = scheduler.threads.len();
-    let mut best: Option<(usize, u8)> = None;
-    for index in (1..=count).map(|i| (scheduler.current + i) % count) {
-        let Some(thread) = &mut scheduler.threads[index] else {
+    // Entre los de igual prioridad, el que lleva más sin correr. No vale con seguir la
+    // tabla desde el actual: uno de más prioridad que despertara en cada tic haría
+    // que después corriera siempre el mismo.
+    let mut best: Option<(usize, u8, u64)> = None;
+    for (index, slot) in scheduler.threads.iter_mut().enumerate() {
+        let Some(thread) = slot else {
             continue;
         };
         if matches!(thread.state, State::Blocked { until: Some(until), .. } if until <= now) {
             thread.state = State::Ready;
         }
-        if matches!(thread.state, State::Ready) && best.is_none_or(|(_, p)| thread.priority > p) {
-            best = Some((index, thread.priority));
+        let (priority, turn) = (thread.priority, thread.turn);
+        let wins = |(_, p, t)| priority > p || priority == p && turn < t;
+        if matches!(thread.state, State::Ready) && best.is_none_or(wins) {
+            best = Some((index, priority, turn));
         }
     }
 
-    let (next, _) = best.expect("el hilo inactivo siempre está listo");
+    let (next, ..) = best.expect("el hilo inactivo siempre está listo");
     let changes = next != scheduler.current;
     scheduler.current = next;
     let thread = scheduler.current();

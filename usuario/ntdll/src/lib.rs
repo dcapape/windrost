@@ -11,6 +11,7 @@
 extern crate alloc;
 
 mod exception;
+mod file;
 mod heap;
 mod loader;
 mod path;
