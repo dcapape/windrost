@@ -87,14 +87,29 @@ fn wanted(app: &App, installed: &Installed) -> Vec<(String, Target)> {
     wanted
 }
 
+/// La ruta de otro archivo de la misma carpeta.
+pub fn beside(path: &str, name: &str) -> String {
+    match path.rsplit_once('\\') {
+        Some((folder, _)) => alloc::format!("{folder}\\{name}"),
+        None => name.to_string(),
+    }
+}
+
 /// Pone las órdenes de una app que se acaba de instalar o que quizá no las tenga.
 /// Las que ya sean de otra app se respetan.
 pub fn publish(app: &App, installed: &Installed) -> Result {
-    if let Some(name) = app.library {
+    if app.library.is_some() {
         let folder = folder();
         system::create_folder(&folder)?;
-        let data = system::read(&installed.program)?;
-        return system::write(&alloc::format!("{folder}\\{name}"), &data);
+        for (index, name) in app.libraries().enumerate() {
+            let source = match index {
+                0 => installed.program.clone(),
+                _ => beside(&installed.program, name),
+            };
+            let data = system::read(&source)?;
+            system::write(&alloc::format!("{folder}\\{name}"), &data)?;
+        }
+        return Ok(());
     }
     let Some(launcher) = system::find_beside(LAUNCHER) else {
         return Err(
@@ -132,12 +147,14 @@ pub fn publish(app: &App, installed: &Installed) -> Result {
 /// Quita las órdenes de una app.
 pub fn withdraw(app: &App) -> Result {
     let folder = folder();
-    if let Some(name) = app.library {
-        let path = alloc::format!("{folder}\\{name}");
-        return match system::exists(&path) {
-            true => system::delete_file(&path),
-            false => Ok(()),
-        };
+    if app.library.is_some() {
+        for name in app.libraries() {
+            let path = alloc::format!("{folder}\\{name}");
+            if system::exists(&path) {
+                system::delete_file(&path)?;
+            }
+        }
+        return Ok(());
     }
     for name in system::files(&folder) {
         let path = alloc::format!("{folder}\\{name}");

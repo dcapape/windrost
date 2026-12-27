@@ -16,7 +16,7 @@ use comun::nt::{
 use core::ffi::{CStr, c_char};
 use core::mem::{offset_of, transmute};
 use core::ptr;
-use core::sync::atomic::{AtomicU32, Ordering};
+use core::sync::atomic::{AtomicBool, AtomicU32, Ordering};
 
 const DIRECTORY_EXPORTS: usize = 0;
 const DIRECTORY_IMPORTS: usize = 1;
@@ -278,8 +278,6 @@ fn real_name(name: &[u16]) -> Option<&'static str> {
         Some("combase.dll")
     } else if is("shlwapi.dll") {
         Some("shell32.dll")
-    } else if is("dxgi.dll") {
-        Some("gdi32.dll")
     } else if is("sspicli.dll") || is("security.dll") {
         Some("secur32.dll")
     } else if starts("api-ms-win-crt-") || is("ucrtbase.dll") || is("vcruntime140.dll") {
@@ -724,9 +722,18 @@ pub fn notify(reason: u32) {
     }
 }
 
+static SHUTTING_DOWN: AtomicBool = AtomicBool::new(false);
+
+/// Si se está avisando a las DLL de que el programa acaba.
+#[unsafe(no_mangle)]
+pub extern "system" fn RtlDllShutdownInProgress() -> u8 {
+    SHUTTING_DOWN.load(Ordering::Relaxed) as u8
+}
+
 /// Avisa del final del proceso, en orden inverso al de inicio.
 pub fn shut_down() {
     let _locked = Locked::new();
+    SHUTTING_DOWN.store(true, Ordering::Relaxed);
     let started = STARTED.lock().clone();
     for module in started.into_iter().rev() {
         // SAFETY: el módulo está iniciado.

@@ -1,7 +1,7 @@
 //! Un triángulo con Vulkan. Con `comparar`, lo dibuja en memoria y describe el resultado,
 //! que debe ser el mismo en Windows y en mi-os. Sin nada, lo hace girar en una ventana.
 //!
-//! La `vulkan-1.dll` de mi-os es SwiftShader, que dibuja con la CPU.
+//! La `vulkan-1.dll` de mi-os usa lavapipe, la parte de Mesa que lo dibuja con la CPU.
 
 use ash::{Device, Entry, Instance, khr, vk};
 use std::error::Error;
@@ -224,9 +224,7 @@ fn entry() -> Result<Entry> {
     unsafe {
         let library = LoadLibraryW(wide("vulkan-1.dll").as_ptr());
         if library == 0 {
-            return Err(
-                "no hay Vulkan: falta vulkan-1.dll, que pone «gestor instalar swiftshader»".into(),
-            );
+            return Err("no hay Vulkan: falta vulkan-1.dll".into());
         }
         let address = GetProcAddress(library, c"vkGetInstanceProcAddr".as_ptr().cast());
         if address.is_null() {

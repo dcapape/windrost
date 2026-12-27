@@ -44,14 +44,22 @@ const TASKS_FILES: [&str; 2] = ["taskman.exe", "LICENSE"];
 const FONT_VERSION: &str = "version.txt";
 const SELAWIK: &str = "https://github.com/microsoft/Selawik";
 const GOOGLE_FONTS: &str = "https://github.com/google/fonts";
-/// De aquí sale SwiftShader ya compilado: Google solo publica el código.
-const ELECTRON: &str = "https://github.com/electron/electron";
-const SWIFTSHADER_FILES: [&str; 2] = ["vk_swiftshader.dll", "LICENSE.txt"];
-/// Y de aquí Mesa, que tampoco publica programas. Esta solo dibuja con la CPU, y ocupa mucho
-/// menos que las que traen todo.
+/// De aquí sale Mesa ya compilada: ellos solo publican el código. De todo lo que hay se usan
+/// las dos partes que dibujan con la CPU: llvmpipe para OpenGL y lavapipe para Vulkan.
 const MESA: &str = "https://github.com/mmozeiko/build-mesa";
 const MESA_SOURCE: &str = "https://gitlab.freedesktop.org/mesa/mesa";
 const MESA_FILES: [&str; 2] = ["opengl32.dll", "LICENSE.txt"];
+const LAVAPIPE_FILES: [&str; 2] = ["vulkan_lvp.dll", "LICENSE.txt"];
+/// Direct3D, convertido en Vulkan.
+const DXVK: &str = "https://github.com/doitsujin/dxvk";
+const DXVK_FILES: [&str; 6] = [
+    "d3d8.dll",
+    "d3d9.dll",
+    "d3d10core.dll",
+    "d3d11.dll",
+    "dxgi.dll",
+    "LICENSE.txt",
+];
 /// Donde GitHub sirve los archivos sueltos de un repositorio.
 const RAW: &str = "https://raw.githubusercontent.com";
 
@@ -60,8 +68,8 @@ Uso: cargo xtask componentes [orden]
 
   (sin orden)   regenera COMPONENTES.md con todo lo que se usa
   comprobar     falla si COMPONENTES.md no está al día
-  preparar      baja Limine, las fuentes, coreutils, notepad0, taskman, SwiftShader y
-                Mesa, si no están ya
+  preparar      baja Limine, las fuentes, coreutils, notepad0, taskman, Mesa,
+                lavapipe y DXVK, si no están ya
   novedades     muestra qué componentes tienen una versión nueva
   actualizar [nombre [versión]]
                 cambia ese componente, pasa todas las pruebas y, si alguna falla,
@@ -353,14 +361,15 @@ fn limine_is(folder: &Path, version: &str) -> Result<bool> {
 
 /// Lo que se baja y lleva al lado su versión: las fuentes y los programas ajenos.
 fn pinned_files() -> impl Iterator<Item = (&'static str, &'static [&'static str])> {
-    let swiftshader: (_, &'static [_]) = ("swiftshader", &SWIFTSHADER_FILES);
     let mesa: (_, &'static [_]) = ("mesa", &MESA_FILES);
+    let lavapipe: (_, &'static [_]) = ("lavapipe", &LAVAPIPE_FILES);
+    let dxvk: (_, &'static [_]) = ("dxvk", &DXVK_FILES);
     let coreutils: (_, &'static [_]) = ("coreutils", &COREUTILS_FILES);
     let notepad: (_, &'static [_]) = ("notepad0", &NOTEPAD_FILES);
     let tasks: (_, &'static [_]) = ("taskman", &TASKS_FILES);
     FONTS
         .into_iter()
-        .chain([swiftshader, mesa, coreutils, notepad, tasks])
+        .chain([mesa, lavapipe, dxvk, coreutils, notepad, tasks])
 }
 
 /// `coreutils.exe` y su licencia.
@@ -390,28 +399,58 @@ pub fn tasks() -> Result<([PathBuf; 2], String)> {
     Ok((files, origin))
 }
 
-/// La DLL de SwiftShader, que hace de `vulkan-1.dll`, su licencia y de dónde sale.
-pub fn swiftshader() -> Result<([PathBuf; 2], String)> {
-    let version = tool("swiftshader")?.version;
-    let files = SWIFTSHADER_FILES.map(|file| font_folder("swiftshader").join(file));
-    let origin = format!(
-        "SwiftShader, sin cambios, el que lleva dentro Electron {version}, con la licencia \
-         Apache 2.0 (LICENSE.txt).\r\nSu código fuente: https://github.com/google/swiftshader\r\n\
-         De dónde se ha sacado: {ELECTRON}/releases/tag/v{version}\r\n"
-    );
-    Ok((files, origin))
+/// Unas DLL ajenas para dibujar en 3D.
+pub struct Graphics {
+    /// Su carpeta dentro de `C:\Windows`, con la licencia y el origen.
+    pub folder: &'static str,
+    pub libraries: Vec<PathBuf>,
+    pub license: PathBuf,
+    pub origin: String,
 }
 
-/// La `opengl32.dll` de Mesa, su licencia y de dónde sale.
-pub fn mesa() -> Result<([PathBuf; 2], String)> {
-    let version = tool("mesa")?.version;
-    let files = MESA_FILES.map(|file| font_folder("mesa").join(file));
-    let origin = format!(
-        "Mesa {version}, sin cambios, con la licencia MIT, y con LLVM dentro (LICENSE.txt).\r\n\
+impl Graphics {
+    /// La licencia es el último de los archivos.
+    fn new(folder: &'static str, name: &str, files: &[&str], origin: String) -> Self {
+        let mut libraries: Vec<_> = files.iter().map(|f| font_folder(name).join(f)).collect();
+        let license = libraries.pop().expect("al menos la licencia");
+        Self {
+            folder,
+            libraries,
+            license,
+            origin,
+        }
+    }
+}
+
+fn mesa_origin(what: &str, version: &str) -> String {
+    format!(
+        "{what} {version}, sin cambios, con la licencia MIT, y con LLVM dentro (LICENSE.txt).\r\n\
          Su código fuente: {MESA_SOURCE}/-/tree/mesa-{version}\r\n\
          Quién la ha compilado, y cómo: {MESA}/releases/tag/{version}\r\n"
+    )
+}
+
+/// La `opengl32.dll` de Mesa.
+pub fn mesa() -> Result<Graphics> {
+    let origin = mesa_origin("Mesa", &tool("mesa")?.version);
+    Ok(Graphics::new("Mesa", "mesa", &MESA_FILES, origin))
+}
+
+/// Lo que dibuja con Vulkan: lo usa la `vulkan-1.dll` de mi-os.
+pub fn lavapipe() -> Result<Graphics> {
+    let origin = mesa_origin("lavapipe, de Mesa", &tool("lavapipe")?.version);
+    let files = &LAVAPIPE_FILES;
+    Ok(Graphics::new("Lavapipe", "lavapipe", files, origin))
+}
+
+/// Las DLL de Direct3D.
+pub fn dxvk() -> Result<Graphics> {
+    let version = tool("dxvk")?.version;
+    let origin = format!(
+        "DXVK {version}, sin cambios, con la licencia zlib (LICENSE.txt).\r\n\
+         Su código fuente: {DXVK}/tree/v{version}\r\n"
     );
-    Ok((files, origin))
+    Ok(Graphics::new("DXVK", "dxvk", &DXVK_FILES, origin))
 }
 
 fn font_folder(name: &str) -> PathBuf {
@@ -555,8 +594,8 @@ fn latest(name: &str) -> Result<String> {
         "coreutils" => latest_release(COREUTILS),
         "notepad0" => Ok(latest_release(NOTEPAD)?.trim_start_matches('v').into()),
         "taskman" => Ok(latest_release(TASKS)?.trim_start_matches('v').into()),
-        "swiftshader" => Ok(latest_release(ELECTRON)?.trim_start_matches('v').into()),
-        "mesa" => latest_release(MESA),
+        "mesa" | "lavapipe" => latest_release(MESA),
+        "dxvk" => Ok(latest_release(DXVK)?.trim_start_matches('v').into()),
         "cousine" => {
             // Esta lista no gasta las consultas por hora de la API de GitHub.
             let changes = fetch(&format!("{GOOGLE_FONTS}/commits/main/ofl/cousine.atom"))?;
@@ -863,36 +902,49 @@ fn download(name: &str, version: &str) -> Result<PathBuf> {
             let url = format!("{RAW}/microsoft/Selawik/{version}/LICENSE.txt");
             save(&url, &folder.join("LICENSE.txt"))?;
         }
-        "swiftshader" => {
-            let file = format!("electron-v{version}-win32-x64.zip");
-            let release = format!("{ELECTRON}/releases/download/v{version}");
-            let archive = folder.join(&file);
-            save(&format!("{release}/{file}"), &archive)?;
-            check_hash(
-                &archive,
-                &fetch(&format!("{release}/SHASUMS256.txt"))?,
-                &file,
-            )?;
-            // Son 160 MB, y solo hace falta la DLL.
-            extract_only(&archive, &folder, &SWIFTSHADER_FILES[..1])?;
-            let url = format!("{RAW}/google/swiftshader/master/LICENSE.txt");
-            save(&url, &folder.join("LICENSE.txt"))?;
-            fs::remove_file(&archive)?;
-        }
-        "mesa" => {
-            let file = format!("mesa-llvmpipe-x64-{version}.7z");
+        "mesa" | "lavapipe" => {
+            let (kind, library) = match name {
+                "mesa" => ("llvmpipe", MESA_FILES[0]),
+                _ => ("lavapipe", LAVAPIPE_FILES[0]),
+            };
+            let file = format!("mesa-{kind}-x64-{version}.7z");
             let archive = folder.join(&file);
             save(
                 &format!("{MESA}/releases/download/{version}/{file}"),
                 &archive,
             )?;
             check_published(&archive, MESA, version, &file)?;
-            extract_only(&archive, &folder, &MESA_FILES[..1])?;
+            extract_only(&archive, &folder, &[library])?;
             // No lleva licencias: la de Mesa, y la de LLVM, que va dentro de la DLL.
             let mesa = fetch(&format!("{MESA_SOURCE}/-/raw/mesa-{version}/licenses/MIT"))?;
             let llvm = fetch(&format!("{RAW}/llvm/llvm-project/main/llvm/LICENSE.TXT"))?;
             let license = format!("Mesa\n====\n\n{mesa}\n\nLLVM\n====\n\n{llvm}");
-            fs::write(folder.join(MESA_FILES[1]), license)?;
+            fs::write(folder.join("LICENSE.txt"), license)?;
+            fs::remove_file(&archive)?;
+        }
+        "dxvk" => {
+            let tag = format!("v{version}");
+            let file = format!("dxvk-{version}.tar.gz");
+            let archive = folder.join(&file);
+            save(&format!("{DXVK}/releases/download/{tag}/{file}"), &archive)?;
+            check_published(&archive, DXVK, &tag, &file)?;
+            let [libraries @ .., license] = &DXVK_FILES;
+            let inner = format!("dxvk-{version}/x64");
+            for library in libraries {
+                extract_only(&archive, &folder, &[&format!("{inner}/{library}")])?;
+                fs::rename(folder.join(&inner).join(library), folder.join(library))?;
+            }
+            // No lleva licencias: la suya, y las de las dos bibliotecas que van dentro.
+            let mut text = String::new();
+            for (title, place) in [
+                ("DXVK", format!("dxvk/{tag}")),
+                ("dxbc-spirv", "dxbc-spirv/main".into()),
+                ("libdisplay-info", "libdisplay-info/dxvk".into()),
+            ] {
+                let license = fetch(&format!("{RAW}/doitsujin/{place}/LICENSE"))?;
+                writeln!(text, "{title}\n====\n\n{license}\n")?;
+            }
+            fs::write(folder.join(license), text)?;
             fs::remove_file(&archive)?;
         }
         "coreutils" => {
@@ -1097,18 +1149,6 @@ mod tests {
             "zellij-x86_64-pc-windows-msvc.zip",
         ];
         assert_eq!(chosen("zellij", &zellij).as_deref(), Some(zellij[2]));
-        let electron = [
-            "chromedriver-v45.8.2-win32-x64.zip",
-            "electron-v45.8.2-win32-arm64.zip",
-            "electron-v45.8.2-win32-x64-symbols.zip",
-            "electron-v45.8.2-win32-x64-toolchain-profile.zip",
-            "electron-v45.8.2-win32-x64.zip",
-            "ffmpeg-v45.8.2-win32-x64.zip",
-        ];
-        assert_eq!(
-            chosen("swiftshader", &electron).as_deref(),
-            Some(electron[4])
-        );
         let mesa = [
             "mesa-d3d12-x64-26.3.3.7z",
             "mesa-lavapipe-x64-26.3.3.7z",
@@ -1116,6 +1156,12 @@ mod tests {
             "mesa-llvmpipe-x64-26.3.3.7z",
         ];
         assert_eq!(chosen("mesa", &mesa).as_deref(), Some(mesa[3]));
+        assert_eq!(chosen("lavapipe", &mesa).as_deref(), Some(mesa[1]));
+        let dxvk = [
+            "dxvk-native-2.7.1-steamrt-sniper.tar.gz",
+            "dxvk-2.7.1.tar.gz",
+        ];
+        assert_eq!(chosen("dxvk", &dxvk).as_deref(), Some(dxvk[1]));
         let argus = ["Argus_0.9.2_x64-setup.exe", "Argus_0.9.2_x64.exe"];
         assert_eq!(chosen("argus", &argus).as_deref(), Some(argus[1]));
     }

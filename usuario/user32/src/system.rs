@@ -642,3 +642,47 @@ pub extern "system" fn ExitWindowsEx(flags: u32, _reason: u32) -> Bool {
     set_error(unsafe { RtlNtStatusToDosError(NtShutdownSystem(action)) });
     FALSE
 }
+
+/// `DISPLAY_DEVICEA`.
+#[repr(C)]
+pub struct DisplayDevice {
+    size: u32,
+    name: [u8; 32],
+    description: [u8; 128],
+    flags: u32,
+    id: [u8; 128],
+    key: [u8; 128],
+}
+
+/// La única pantalla que hay, o su monitor si se da el nombre de la pantalla.
+#[unsafe(no_mangle)]
+pub unsafe extern "system" fn EnumDisplayDevicesA(
+    adapter: *const u8,
+    index: u32,
+    device: *mut DisplayDevice,
+    _flags: u32,
+) -> Bool {
+    const ATTACHED_AND_PRIMARY: u32 = 5;
+    if index != 0 {
+        return FALSE;
+    }
+    let (suffix, description) = match adapter.is_null() {
+        true => ("", "mi-os"),
+        false => ("\\Monitor0", "Monitor"),
+    };
+    let copy = |target: &mut [u8], texts: &[&str]| {
+        target.fill(0);
+        let bytes = texts.iter().flat_map(|text| text.bytes());
+        target
+            .iter_mut()
+            .zip(bytes)
+            .for_each(|(to, from)| *to = from);
+    };
+    let device = unsafe { &mut *device };
+    copy(&mut device.name, &[NAME, suffix]);
+    copy(&mut device.description, &[description]);
+    device.flags = ATTACHED_AND_PRIMARY;
+    device.id = [0; 128];
+    device.key = [0; 128];
+    TRUE
+}

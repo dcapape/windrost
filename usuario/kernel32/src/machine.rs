@@ -2,6 +2,7 @@
 //! la velocidad del procesador, los aparatos instalados y los usuarios.
 
 use crate::memory::{LocalAlloc, LocalFree};
+use crate::process::GetCurrentProcessId;
 use crate::system::processors;
 use crate::text::wide;
 use crate::{Bool, TRUE, error, fail};
@@ -97,6 +98,30 @@ macro_rules! no_devices {
 no_devices! {
     SetupDiEnumDeviceInfo SetupDiEnumDeviceInterfaces SetupDiGetDeviceInterfaceDetailW
     SetupDiGetDeviceRegistryPropertyW
+}
+
+/// La clave del registro de un dispositivo.
+#[unsafe(no_mangle)]
+pub extern "system" fn SetupDiOpenDevRegKey(
+    _list: u64,
+    _device: u64,
+    _scope: u32,
+    _profile: u32,
+    _kind: u32,
+    _access: u32,
+) -> u64 {
+    const NO_SUCH_DEVINST: u32 = 0xE000_020B;
+    fail(NO_SUCH_DEVINST);
+    u64::MAX
+}
+
+/// Un número que no tiene nadie más: lleva el del proceso en la mitad alta.
+#[unsafe(no_mangle)]
+pub unsafe extern "system" fn AllocateLocallyUniqueId(id: *mut u64) -> Bool {
+    static NEXT: AtomicU32 = AtomicU32::new(1);
+    let own = (GetCurrentProcessId() as u64) << 32;
+    unsafe { *id = own | NEXT.fetch_add(1, Ordering::Relaxed) as u64 };
+    TRUE
 }
 
 // --- `netapi32` ---

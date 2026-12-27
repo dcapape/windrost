@@ -11,6 +11,7 @@ members = [
     "usuario/comdlg32",
     "usuario/crypt32",
     "usuario/dwmapi",
+    "usuario/dxgi",
     "usuario/gdi32",
     "usuario/gestor",
     "usuario/imm32",
@@ -30,6 +31,7 @@ members = [
     "usuario/user32",
     "usuario/uxtheme",
     "usuario/version",
+    "usuario/vulkan",
     "usuario/winmm",
     "usuario/ws2_32",
     "xtask",
@@ -58,6 +60,7 @@ rustls-rustcrypto = { version = "=0.1.0-pre.0", default-features = false, featur
 rustls-webpki = { version = "=0.103.17", default-features = false, features = ["alloc"] }
 sha1 = { version = "=0.11.0", default-features = false }
 sha2 = { version = "=0.11.3", default-features = false }
+tar-no-std = { version = "=0.6.0", default-features = false }
 # La última que no necesita `dlltool` para enlazar.
 tokio = { version = "=1.47.1", default-features = false }
 webpki-roots = { version = "=1.0.12" }

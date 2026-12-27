@@ -77,7 +77,8 @@ trippy | --print-config-template => strategy ;; -m pretty -C 3 1.1.1.1 | 1.1.1.1
 resvg | C:\Pruebas\apps\dibujo.svg C:\Temp\dibujo.png ;; gestor instalar viu ;; orden C:\Apps\bin\viu.exe -b -w 16 C:\Temp\dibujo.png | \e[38;5;196m ;; \e[48;5;21m ;; \e[38;5;34m ;; \e[38;5;51m
 puressh | -V | puressh_0.
 mesa | gestor instalar mesa ;; gestor info mesa ;; orden C:\Pruebas\opengl.exe comparar | triángulo dibujado
-swiftshader | gestor instalar swiftshader ;; gestor info swiftshader ;; orden C:\Pruebas\vulkan.exe comparar | triángulo dibujado
+lavapipe | gestor instalar lavapipe ;; gestor info lavapipe ;; orden C:\Pruebas\vulkan.exe comparar | triángulo dibujado
+dxvk | gestor instalar dxvk ;; gestor info dxvk ;; orden C:\Pruebas\direct3d.exe comparar | triángulos dibujados
 notepad0 | gestor instalar brush notepad0 ;; orden C:\Apps\brush\brush.exe -c "cd C:/Pruebas/apps && notepad receta.txt" | pantalla
 taskman | gestor instalar brush taskman ;; orden C:\Apps\brush\brush.exe -c "taskman --selfcheck" => "error":null ;; orden C:\Apps\brush\brush.exe -c "notepad0 & taskmgr -v" | pantalla
   tras engine started | <foto taskman-procesos><foto taskman-procesos><foto taskman-procesos><foto taskman-procesos><foto taskman-procesos><foto taskman-procesos><ir 340,186><clic><foto taskman-elegido><ir 949,58><clic><foto taskman-parado><foto taskman-parado><foto taskman-parado><foto taskman-parado><foto taskman-parado><ir 873,58><clic><foto taskman-cerrado><foto taskman-cerrado><foto taskman-cerrado><foto taskman-cerrado><ir 763,58><clic><foto taskman-ejecutar><foto taskman-ejecutar><foto taskman-ejecutar>notepad<foto taskman-escrito><intro><foto taskman-abierto><foto taskman-abierto><foto taskman-abierto><foto taskman-abierto><foto taskman-abierto>

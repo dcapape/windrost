@@ -13,12 +13,20 @@ pub struct App {
     pub repository: &'static str,
     /// Ejecutable principal, o por qué no se puede instalar.
     pub program: Result<&'static str, &'static str>,
-    /// Si es una biblioteca y no un programa, el nombre con el que la buscan los demás.
+    /// Si es una biblioteca y no un programa, el nombre con el que la buscan los demás. Detrás
+    /// pueden ir otras que la acompañan (ver `libraries`).
     pub library: Option<&'static str>,
     /// Trozos del nombre del archivo que hay que bajar; vacío si no hay dudas.
     pub asset: &'static str,
     pub license: &'static str,
     pub purpose: &'static str,
+}
+
+impl App {
+    /// Los nombres con los que se buscan sus DLL: la principal y las que están a su lado.
+    pub fn libraries(&self) -> impl Iterator<Item = &'static str> {
+        self.library.unwrap_or_default().split_whitespace()
+    }
 }
 
 pub fn apps() -> impl Iterator<Item = App> {
@@ -64,7 +72,8 @@ pub fn find(name: &str) -> Option<App> {
 }
 
 /// De los archivos publicados, el que sirve para mi-os: Windows de 64 bits, en un
-/// `.zip`, en un `.7z` o como programa suelto, que no sea un instalador.
+/// `.zip`, en un `.7z` o como programa suelto, que no sea un instalador. Un `.tar.gz` hay que
+/// pedirlo: casi siempre es lo de otro sistema.
 pub fn choose<'a>(app: &App, names: impl Iterator<Item = &'a str>) -> Option<usize> {
     const WRONG: [&str; 9] = [
         "aarch64",
@@ -83,7 +92,8 @@ pub fn choose<'a>(app: &App, names: impl Iterator<Item = &'a str>) -> Option<usi
         .filter_map(|(index, name)| {
             let name: String = name.to_ascii_lowercase();
             let seven = name.ends_with(".7z");
-            let packed = seven || name.ends_with(".zip") || name.ends_with(".exe");
+            let tar = name.ends_with(".tar.gz") && hint.ends_with(".tar.gz");
+            let packed = seven || tar || name.ends_with(".zip") || name.ends_with(".exe");
             let has = |words: &[&str]| words.iter().any(|word| name.contains(word));
             let fits = match hint.is_empty() {
                 true => has(&["windows", "win64", "-win-"]) && has(&["x86_64", "x64", "win64"]),

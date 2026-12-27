@@ -13,6 +13,7 @@ mod shortcut;
 mod vbox;
 mod zones;
 
+use components::Graphics;
 use std::error::Error;
 use std::fs;
 use std::io::{BufRead, BufReader};
@@ -29,7 +30,7 @@ type Result<T = ()> = std::result::Result<T, Box<dyn Error + Send + Sync>>;
 
 const WINDOWS: &str = "x86_64-pc-windows-gnu";
 /// Paquetes que se compilan, en orden: cada uno usa los anteriores.
-const PACKAGES: [&str; 25] = [
+const PACKAGES: [&str; 27] = [
     "ntdll",
     "kernel32",
     "msvcrt",
@@ -51,6 +52,8 @@ const PACKAGES: [&str; 25] = [
     "dwmapi",
     "uxtheme",
     "winmm",
+    "dxgi",
+    "vulkan-1",
     "programas",
     "gestor",
     "shutdown",
@@ -68,7 +71,7 @@ const SYSTEM: &str = r"C:\Windows\System32";
 const TESTS: &str = r"C:\Pruebas";
 const MANAGER: &str = r"C:\Windows\System32\gestor.exe";
 /// Nombre y carpeta de destino.
-const PROGRAMS: [(&str, &str); 68] = [
+const PROGRAMS: [(&str, &str); 69] = [
     ("ntdll.dll", SYSTEM),
     ("kernel32.dll", SYSTEM),
     ("msvcrt.dll", SYSTEM),
@@ -121,6 +124,7 @@ const PROGRAMS: [(&str, &str); 68] = [
     ("sockets.exe", TESTS),
     ("certificados.exe", TESTS),
     ("explorador.exe", TESTS),
+    ("direct3d.exe", TESTS),
     ("vulkan.exe", TESTS),
     ("opengl.exe", TESTS),
     ("apagado.exe", TESTS),
@@ -141,6 +145,8 @@ const PROGRAMS: [(&str, &str); 68] = [
 /// Otros nombres de `shutdown.exe`, que mira con cuál lo han llamado.
 const POWER: &str = "shutdown.exe";
 const POWER_NAMES: [&str; 3] = ["halt.exe", "poweroff.exe", "reboot.exe"];
+/// La `vulkan-1.dll` de mi-os. Rust no admite el guion en el nombre de una biblioteca.
+const VULKAN_LIBRARY: (&str, &str) = ("vulkan_1.dll", "vulkan-1.dll");
 /// Las órdenes de `ordenes.exe`. Se llaman como en Windows, menos `clear` y `limpiar`.
 /// No están las que en Unix son otra cosa y ya hace coreutils, como `sort` o `mkdir`.
 const ORDER_NAMES: [&str; 20] = [
@@ -148,7 +154,7 @@ const ORDER_NAMES: [&str; 20] = [
     "rename", "taskkill", "tasklist", "taskmgr", "type", "ver", "where", "winget",
 ];
 
-/// Las órdenes de coreutils, los programas ajenos y las DLL de Vulkan y OpenGL. Es la última
+/// Las órdenes de coreutils, los programas ajenos y las DLL que dibujan en 3D. Es la última
 /// carpeta del `PATH`: si el gestor instala otra versión, vale más la suya.
 const UNIX: &str = r"C:\Windows\Unix";
 /// Prueba que las lleva: a las demás no les hacen falta, y son 17 MB para cada disco.
@@ -230,7 +236,8 @@ const SERVER: &str = "<servidor>";
 /// Con la que VirtualBox lleva a este Windows.
 const HOST_FROM_VM: &str = "10.0.2.2";
 
-/// Las únicas pruebas con las DLL que dibujan en 3D: la de Mesa ocupa 58 MB.
+/// Las únicas pruebas con las DLL que dibujan en 3D: las más grandes ocupan 58 MB cada una.
+const DIRECT3D: &str = "direct3d";
 const VULKAN: &str = "vulkan";
 const OPENGL: &str = "opengl";
 
@@ -467,6 +474,10 @@ fn build_programs() -> Result<Vec<Installed>> {
             data: read(&programs_dir().join(POWER))?,
         })
     });
+    let vulkan = [Ok(Installed {
+        destination: format!("{SYSTEM}\\{}", VULKAN_LIBRARY.1),
+        data: read(&programs_dir().join(VULKAN_LIBRARY.0))?,
+    })];
     let launcher = read(&programs_dir().join("lanzador.exe"))?;
     let orders = ORDER_NAMES.map(|name| {
         let program = match name {
@@ -486,6 +497,7 @@ fn build_programs() -> Result<Vec<Installed>> {
     let programs = PROGRAMS.iter().map(install);
     let files = programs
         .chain(power)
+        .chain(vulkan)
         .chain(orders)
         .chain(fonts)
         .chain([zones]);
@@ -503,50 +515,75 @@ fn build_all() -> Result<Build> {
     })
 }
 
-/// Con las órdenes de Unix, los programas con ventana, Vulkan y OpenGL. Es lo que se
+/// Con las órdenes de Unix, los programas con ventana, Direct3D, Vulkan y OpenGL. Es lo que se
 /// arranca con `run`.
 fn build_complete() -> Result<Build> {
     let mut build = build_all()?;
     build.files.extend(coreutils()?);
     build.files.extend(windowed()?);
-    build.files.extend(graphics(VULKAN)?);
+    build.files.extend(graphics(DIRECT3D)?);
     build.files.extend(graphics(OPENGL)?);
     Ok(build)
 }
 
-/// La DLL con la que dibujan los programas de Vulkan o de OpenGL, con su licencia: qué
-/// archivo es, y con qué nombre lo buscan.
+/// Las DLL ajenas con las que dibujan los programas de Direct3D, de Vulkan o de OpenGL, con su
+/// licencia.
 fn graphics(name: &str) -> Result<Vec<Installed>> {
-    let (folder, library, ([source, license], origin)) = graphics_source(name)?;
-    let folder = format!("C:\\Windows\\{folder}");
     let file = |destination, data| Installed { destination, data };
-    Ok(vec![
-        file(format!("{UNIX}\\{library}"), read(&source)?),
-        file(format!("{folder}\\LICENSE.txt"), read(&license)?),
-        file(format!("{folder}\\ORIGEN.txt"), origin.into_bytes()),
-    ])
+    let mut files = Vec::new();
+    for source in graphics_sources(name)? {
+        for library in &source.libraries {
+            files.push(file(
+                format!("{UNIX}\\{}", file_name(library)),
+                read(library)?,
+            ));
+        }
+        let folder = format!("C:\\Windows\\{}", source.folder);
+        let license = read(&source.license)?;
+        files.push(file(format!("{folder}\\LICENSE.txt"), license));
+        let origin = source.origin.into_bytes();
+        files.push(file(format!("{folder}\\ORIGEN.txt"), origin));
+    }
+    Ok(files)
+}
+
+fn graphics_sources(name: &str) -> Result<Vec<Graphics>> {
+    let sources = match name {
+        // DXVK dibuja con Vulkan.
+        DIRECT3D => vec![components::lavapipe()?, components::dxvk()?],
+        VULKAN => vec![components::lavapipe()?],
+        _ => vec![components::mesa()?],
+    };
+    for Graphics {
+        folder, libraries, ..
+    } in &sources
+    {
+        if !libraries.iter().all(|library| library.exists()) {
+            let order = "cargo xtask componentes preparar";
+            return Err(format!("falta {folder}: ejecuta «{order}»").into());
+        }
+    }
+    Ok(sources)
+}
+
+fn file_name(path: &Path) -> std::borrow::Cow<'_, str> {
+    path.file_name().unwrap_or_default().to_string_lossy()
 }
 
 type Bundled = ([PathBuf; 2], String);
-
-fn graphics_source(name: &str) -> Result<(&'static str, &'static str, Bundled)> {
-    let source = match name {
-        VULKAN => ("SwiftShader", "vulkan-1.dll", components::swiftshader()?),
-        _ => ("Mesa", "opengl32.dll", components::mesa()?),
-    };
-    if !source.2.0[0].exists() {
-        let name = source.0;
-        return Err(format!("falta {name}: ejecuta «cargo xtask componentes preparar»").into());
-    }
-    Ok(source)
-}
 
 /// Los programas con ventana que vienen con mi-os: el bloc de notas y el administrador de
 /// tareas.
 fn windowed() -> Result<Vec<Installed>> {
     let notepad = bundled("Notepad0", "notepad0", components::notepad()?)?;
     let tasks = bundled("Taskman", "taskman", components::tasks()?)?;
-    Ok(notepad.into_iter().chain(tasks).collect())
+    // Solo pregunta qué tarjetas hay: con la de DXVK gastaría el triple de memoria.
+    let no_adapters = Installed {
+        destination: r"C:\Windows\Taskman\dxgi.dll".into(),
+        data: read(&programs_dir().join("dxgi.dll"))?,
+    };
+    let all = notepad.into_iter().chain(tasks).chain([no_adapters]);
+    Ok(all.collect())
 }
 
 /// Un programa ajeno en su carpeta, con su licencia, y un lanzador donde lo encuentran
@@ -781,7 +818,7 @@ struct Scenario<'a> {
     expected: &'static [&'static str],
 }
 
-const SCENARIOS: [Scenario<'static>; 40] = [
+const SCENARIOS: [Scenario<'static>; 41] = [
     Scenario {
         name: WITH_COREUTILS,
         firmware: Firmware::Bios,
@@ -1310,6 +1347,21 @@ const SCENARIOS: [Scenario<'static>; 40] = [
         ],
     },
     Scenario {
+        name: DIRECT3D,
+        firmware: Firmware::Bios,
+        command_line: r"ejecutar=C:\Pruebas\direct3d.exe comparar <nul;C:\Pruebas\direct3d.exe",
+        disk: true,
+        network: false,
+        keys: &[
+            (
+                "en pantalla: 400x300",
+                "<foto direct3d-ventana><ir 300,65><doble>",
+            ),
+            ("en pantalla: 1024x", "<foto direct3d-maximizada><alt+f4>"),
+        ],
+        expected: &["triángulos dibujados", "ventana cerrada", PROGRAMS_DONE],
+    },
+    Scenario {
         name: VULKAN,
         firmware: Firmware::Bios,
         command_line: r"ejecutar=C:\Pruebas\vulkan.exe comparar <nul;C:\Pruebas\vulkan.exe",
@@ -1725,7 +1777,7 @@ fn test_scenario(scenario: &Scenario, build: &Build, folder: &Path) -> Result {
     if [WITH_COREUTILS, WATCHING].contains(&scenario.name) {
         build.files.extend(windowed()?);
     }
-    let draws = [VULKAN, OPENGL].contains(&scenario.name);
+    let draws = [DIRECT3D, VULKAN, OPENGL].contains(&scenario.name);
     if draws {
         build.files.extend(graphics(scenario.name)?);
     }
@@ -1735,10 +1787,10 @@ fn test_scenario(scenario: &Scenario, build: &Build, folder: &Path) -> Result {
             data: read(&programs_dir().join("arranque.exe"))?,
         });
     }
-    let memory = match scenario.name {
-        // La `opengl32.dll` de Mesa está dos veces, en la ISO y en el programa.
-        OPENGL => MEMORY_MEGABYTES,
-        _ => TEST_MEMORY_MEGABYTES,
+    let memory = match draws {
+        // Estas DLL tan grandes están dos veces, en la ISO y en el programa.
+        true => MEMORY_MEGABYTES,
+        false => TEST_MEMORY_MEGABYTES,
     };
     run_temporary(scenario, &build, folder, memory, None, |vm| {
         wait_output(vm, scenario)?;
@@ -1751,11 +1803,19 @@ fn test_scenario(scenario: &Scenario, build: &Build, folder: &Path) -> Result {
         Ok(())
     })?;
     if draws {
-        // Windows puede tener la suya, pero prefiere la que esté junto al programa.
-        let (_, library, ([source, _], _)) = graphics_source(scenario.name)?;
-        fs::copy(source, windows_programs(folder)?.join(library))?;
+        // Windows tiene las suyas, pero prefiere las que estén junto al programa. Cada prueba
+        // usa su carpeta: no se puede reemplazar una DLL que otra esté usando.
+        let programs = windows_programs(&folder.join(scenario.name))?;
+        for library in graphics_sources(scenario.name)?
+            .iter()
+            .flat_map(|source| &source.libraries)
+        {
+            fs::copy(library, programs.join(&*file_name(library)))?;
+        }
+        let (built, name) = VULKAN_LIBRARY;
+        fs::copy(programs_dir().join(built), programs.join(name))?;
         let line = format!("{}.exe comparar", scenario.name);
-        compare_with_windows(scenario, folder, &[&line], None)?;
+        compare_with_windows(scenario, folder, &programs, &[&line], None)?;
     }
     Ok(())
 }
@@ -1772,7 +1832,8 @@ fn test_compared(scenario: &Scenario, build: &Build, folder: &Path) -> Result {
     run_temporary(scenario, build, folder, TEST_MEMORY_MEGABYTES, None, |vm| {
         wait_output(vm, scenario)
     })?;
-    compare_with_windows(scenario, folder, &COMPARED, Some(&server))
+    let programs = windows_programs(folder)?;
+    compare_with_windows(scenario, folder, &programs, &COMPARED, Some(&server))
 }
 
 /// Arranca en una máquina temporal, que se borra al acabar. `watch` espera el
@@ -1874,12 +1935,12 @@ fn windows_programs(folder: &Path) -> Result<PathBuf> {
 fn compare_with_windows(
     scenario: &Scenario,
     folder: &Path,
+    programs: &Path,
     lines: &[&str],
     server: Option<&LocalServer>,
 ) -> Result {
     let bytes = read(&folder.join(format!("{}.log", scenario.name)))?;
     let log = String::from_utf8_lossy(&bytes).replace('\r', "");
-    let programs = windows_programs(folder)?;
     let folder = &folder.join("windows");
     let fill = |line: &str, address| match server {
         Some(server) => server.fill(line, address),

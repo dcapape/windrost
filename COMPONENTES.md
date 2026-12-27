@@ -11,8 +11,9 @@ Todo lo ajeno que usa mi-os. Este archivo lo genera `cargo xtask componentes`: n
 |---|---|---|---|
 | [rust](https://github.com/rust-lang/rust) | 1.101.0 | MIT OR Apache-2.0 | compilador y bibliotecas `core` y `alloc` |
 | [limine](https://github.com/limine-bootloader/limine) | 12.12.0 | BSD-2-Clause | cargador de arranque, dentro de la ISO |
-| [swiftshader](https://github.com/electron/electron) | 45.8.2 | Apache-2.0 | Vulkan dibujado por la CPU, que viene con mi-os como `vulkan-1.dll`: es el que lleva dentro esa versión de Electron |
 | [mesa](https://github.com/mmozeiko/build-mesa) | 26.3.3 | MIT AND Apache-2.0 WITH LLVM-exception | OpenGL dibujado por la CPU, que viene con mi-os como `opengl32.dll`; esa dirección es de quien la compila, y el código es de https://gitlab.freedesktop.org/mesa/mesa |
+| [lavapipe](https://github.com/mmozeiko/build-mesa) | 26.3.3 | MIT AND Apache-2.0 WITH LLVM-exception | Vulkan dibujado por la CPU, también de Mesa, que viene con mi-os como `vulkan_lvp.dll`; lo usa la `vulkan-1.dll` propia |
+| [dxvk](https://github.com/doitsujin/dxvk) | 3.2.1 | Zlib AND MIT | Direct3D 8, 9, 10 y 11, convertido en Vulkan; viene con mi-os |
 | [coreutils](https://github.com/uutils/coreutils) | 0.13.0 | MIT | `ls`, `cp`, `cat`, `sort` y las demás órdenes de Unix, que vienen con mi-os |
 | [notepad0](https://github.com/claudehenchoz/notepad0) | 0.2.0 | GPL-3.0-or-later | el bloc de notas que viene con mi-os, un programa aparte que se abre con `notepad` |
 | [taskman](https://github.com/aufkrawall/taskman) | 0.1.47 | MIT | el administrador de tareas que viene con mi-os, un programa aparte que se abre con `taskmgr` |
@@ -42,12 +43,13 @@ Todo lo ajeno que usa mi-os. Este archivo lo genera `cargo xtask componentes`: n
 | [rustls-webpki](https://github.com/rustls/webpki) | 0.103.17 | ISC | comprobar los certificados en `crypt32.dll`; es la que usa `rustls` |
 | [sha1](https://github.com/RustCrypto/hashes) | 0.11.0 | MIT OR Apache-2.0 | resúmenes SHA-1 de `CryptCreateHash`, en `kernel32.dll` |
 | [sha2](https://github.com/RustCrypto/hashes) | 0.11.3 | MIT OR Apache-2.0 | comprobar el SHA-256 de cada descarga, y los resúmenes SHA-2 de `CryptCreateHash` |
+| [tar-no-std](https://github.com/phip1611/tar-no-std) | 0.6.0 | MIT | leer los tar en el gestor |
 | [tokio](https://github.com/tokio-rs/tokio) | 1.47.1 | MIT | probar las tuberías con nombre desde `tuberias_tokio.exe`, como las usan los programas de Rust |
 | [webpki-roots](https://github.com/rustls/webpki-roots) | 1.0.12 | CDLA-Permissive-2.0 | autoridades de certificación en las que se confía |
 
 ## Bibliotecas que traen las anteriores
 
-Son 85, con la versión exacta fijada en `Cargo.lock`.
+Son 87, con la versión exacta fijada en `Cargo.lock`.
 
 | Nombre | Versión | Licencia |
 |---|---|---|
@@ -59,6 +61,7 @@ Son 85, con la versión exacta fijada en `Cargo.lock`.
 | [autocfg](https://github.com/cuviper/autocfg) | 1.5.2 | Apache-2.0 OR MIT |
 | [base16ct](https://github.com/RustCrypto/formats) | 1.0.0 | Apache-2.0 OR MIT |
 | [base64ct](https://github.com/RustCrypto/formats) | 1.8.3 | Apache-2.0 OR MIT |
+| [bitflags](https://github.com/bitflags/bitflags) | 2.13.2 | MIT OR Apache-2.0 |
 | [block-buffer](https://github.com/RustCrypto/utils) | 0.12.3 | MIT OR Apache-2.0 |
 | [bytes](https://github.com/tokio-rs/bytes) | 1.12.2 | MIT |
 | [cfg-if](https://github.com/rust-lang/cfg-if) | 1.0.5 | MIT OR Apache-2.0 |
@@ -95,6 +98,7 @@ Son 85, con la versión exacta fijada en `Cargo.lock`.
 | [inout](https://github.com/RustCrypto/utils) | 0.2.6 | MIT OR Apache-2.0 |
 | [libc](https://github.com/rust-lang/libc) | 0.2.192 | MIT OR Apache-2.0 |
 | [libm](https://github.com/rust-lang/compiler-builtins) | 0.2.16 | MIT |
+| [log](https://github.com/rust-lang/log) | 0.4.35 | MIT OR Apache-2.0 |
 | [mio](https://github.com/tokio-rs/mio) | 1.0.4 | MIT |
 | [num-traits](https://github.com/rust-num/num-traits) | 0.2.19 | MIT OR Apache-2.0 |
 | [once_cell](https://github.com/matklad/once_cell) | 1.21.4 | MIT OR Apache-2.0 |
@@ -197,6 +201,7 @@ No van dentro de mi-os. `gestor instalar` baja la última versión del repositor
 | [taskman](https://github.com/aufkrawall/taskman) | MIT | administrador de tareas con ventana; se abre con «taskmgr» |
 | [notepad0](https://github.com/claudehenchoz/notepad0) | GPL-3.0-or-later | bloc de notas como el de Windows 7; se abre con «notepad» |
 | [lapce](https://github.com/lapce/lapce) | Apache-2.0 | editor de código |
-| [swiftshader](https://github.com/electron/electron) | Apache-2.0 | Vulkan dibujado por la CPU, de Google; viene dentro de Electron |
 | [mesa](https://github.com/mmozeiko/build-mesa) | MIT | OpenGL dibujado por la CPU, de Mesa |
+| [lavapipe](https://github.com/mmozeiko/build-mesa) | MIT | Vulkan dibujado por la CPU, de Mesa |
+| [dxvk](https://github.com/doitsujin/dxvk) | Zlib | Direct3D 8, 9, 10 y 11, convertido en Vulkan |
 | [servo](https://github.com/servo/servo) | MPL-2.0 | motor web |

@@ -100,13 +100,11 @@ macro_rules! no_adapter {
 }
 
 no_adapter! {
-    D3DKMTOpenAdapterFromLuid D3DKMTQueryAdapterInfo D3DKMTCloseAdapter
-}
-
-/// La única función que hay de `dxgi.dll`: dice que no hay tarjetas para Direct3D.
-#[unsafe(no_mangle)]
-pub unsafe extern "system" fn CreateDXGIFactory1(_interface: u64, factory: *mut u64) -> u32 {
-    const DXGI_ERROR_UNSUPPORTED: u32 = 0x887A_0004;
-    unsafe { *factory = 0 };
-    DXGI_ERROR_UNSUPPORTED
+    D3DKMTOpenAdapterFromLuid D3DKMTQueryAdapterInfo D3DKMTCloseAdapter D3DKMTCreateDevice
+    D3DKMTDestroyDevice D3DKMTEscape D3DKMTCreateDCFromMemory D3DKMTDestroyDCFromMemory
+    D3DKMTCreateKeyedMutex2 D3DKMTDestroyKeyedMutex D3DKMTOpenKeyedMutex
+    D3DKMTDestroyAllocation D3DKMTDestroySynchronizationObject D3DKMTOpenResource2
+    D3DKMTOpenResourceFromNtHandle D3DKMTOpenSyncObjectFromNtHandle
+    D3DKMTOpenSynchronizationObject D3DKMTQueryResourceInfo
+    D3DKMTQueryResourceInfoFromNtHandle D3DKMTShareObjects
 }

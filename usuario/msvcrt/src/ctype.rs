@@ -112,6 +112,25 @@ pub extern "C" fn _iswctype_l(c: u16, mask: u16, _locale: u64) -> i32 {
     iswctype(c, mask)
 }
 
+/// La máscara de una clase por su nombre, para `iswctype`.
+#[unsafe(no_mangle)]
+pub unsafe extern "C" fn wctype(name: *const core::ffi::c_char) -> u16 {
+    match unsafe { core::ffi::CStr::from_ptr(name) }.to_bytes() {
+        b"alpha" => ALPHA,
+        b"upper" => UPPER,
+        b"lower" => LOWER,
+        b"digit" => DIGIT,
+        b"xdigit" => HEX,
+        b"space" => SPACE,
+        b"punct" => PUNCT,
+        b"alnum" => ALPHA | DIGIT,
+        b"print" => BLANK | PUNCT | ALPHA | DIGIT,
+        b"graph" => PUNCT | ALPHA | DIGIT,
+        b"cntrl" => CONTROL,
+        _ => 0,
+    }
+}
+
 macro_rules! classes {
     ($($narrow:ident $wide:ident $narrow_l:ident $wide_l:ident = $mask:expr;)*) => { $(
         #[unsafe(no_mangle)]

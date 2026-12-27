@@ -280,12 +280,15 @@ y la consola, Cousine, con las de Courier New. Están en `C:\Windows\Fonts` y la
 la biblioteca `fontdue`; las de la consola se dibujan al compilar. `letras.exe` las
 muestra a varios tamaños.
 
-## Vulkan y OpenGL
+## Direct3D, Vulkan y OpenGL
 
-mi-os no usa la tarjeta gráfica, pero ejecuta programas con Vulkan y con OpenGL sin
-instalar nada: los dibuja la CPU. Trae SwiftShader, de Google, como `vulkan-1.dll`
-(Vulkan 1.3) y Mesa como `opengl32.dll` (OpenGL 4.6). Hay un programa de prueba de cada
-uno, un triángulo que gira:
+mi-os no usa la tarjeta gráfica, pero ejecuta programas con Direct3D, Vulkan y OpenGL sin
+instalar nada: los dibuja la CPU. Hay un programa de prueba de cada uno, con un triángulo que
+gira:
+
+```powershell
+cargo xtask run target\x86_64-pc-windows-gnu\usuario\direct3d.exe
+```
 
 ```powershell
 cargo xtask run target\x86_64-pc-windows-gnu\usuario\vulkan.exe
@@ -295,19 +298,36 @@ cargo xtask run target\x86_64-pc-windows-gnu\usuario\vulkan.exe
 cargo xtask run target\x86_64-pc-windows-gnu\usuario\opengl.exe
 ```
 
-- Las dos DLL están en `C:\Windows\Unix`, la última carpeta del `PATH`: vale antes la que
-  lleve el programa a su lado, y la que se instale con `gestor instalar swiftshader` o
-  `gestor instalar mesa`, por si hay una versión más nueva. Sus licencias están en
-  `C:\Windows\SwiftShader` y `C:\Windows\Mesa`.
-- La de Mesa ocupa 58 MB, en el disco y en la memoria mientras mi-os está encendido, y
-  otros tantos en cada programa que la use. Con 256 MB de memoria no funciona; con los
-  512 de la máquina «mi-os», sí.
-- Ni Google ni Mesa publican estas DLL compiladas. SwiftShader sale de Electron, que la
-  lleva dentro: por eso el gestor baja 160 MB. Mesa sale de
-  [build-mesa](https://github.com/mmozeiko/build-mesa), que la compila en GitHub.
+| Qué | Quién lo hace | DLL |
+|---|---|---|
+| Direct3D 8, 9, 10 y 11 | [DXVK](https://github.com/doitsujin/dxvk), que lo convierte en Vulkan | `d3d8.dll`, `d3d9.dll`, `d3d10core.dll`, `d3d11.dll` y `dxgi.dll` |
+| Vulkan 1.4 | lavapipe, de Mesa | `vulkan_lvp.dll`, que usa la `vulkan-1.dll` de mi-os |
+| OpenGL 4.6 | llvmpipe, de Mesa | `opengl32.dll` |
+
+- Las DLL ajenas están en `C:\Windows\Unix`, la última carpeta del `PATH`: valen antes las que
+  lleve el programa a su lado, y las que se instalen con `gestor instalar dxvk`, `lavapipe` o
+  `mesa`, por si hay una versión más nueva. Sus licencias están en `C:\Windows\DXVK`,
+  `C:\Windows\Lavapipe` y `C:\Windows\Mesa`.
+- La `vulkan-1.dll` propia pasa casi todo directamente a lavapipe. Solo le quita dos cosas que
+  no le van bien: los formatos de ventana con el rojo delante, que enseña con los colores
+  cambiados, y la extensión `VK_EXT_graphics_pipeline_library`, con la que Direct3D 9 se queda
+  parado.
+- lavapipe ocupa 55 MB y la OpenGL de Mesa, 58, en el disco y en la memoria mientras mi-os
+  está encendido, y otros tantos en cada programa que las use. Con 256 MB de memoria no
+  funcionan; con los 512 de la máquina «mi-os», sí.
+- Mesa no publica estas DLL compiladas. Salen de
+  [build-mesa](https://github.com/mmozeiko/build-mesa), que las compila en GitHub.
+- El administrador de tareas que viene con mi-os lleva al lado, en `C:\Windows\Taskman`, una
+  `dxgi.dll` propia (`usuario/dxgi`) que dice que no hay tarjetas. Con la de DXVK gastaría
+  95 MB en vez de 35, solo para preguntarlo. El que se instala con `gestor instalar taskman`
+  no la lleva, así que sí los gasta.
+- No está Direct3D 12, ni `d3d10.dll`, ni `d3dcompiler_47.dll`: un programa que compile sus
+  sombreadores al arrancar tiene que traerla. Direct3D 8 y 10 vienen en DXVK, pero no se han
+  probado.
+- DXVK no escribe avisos. Para verlos hay que poner `DXVK_LOG_LEVEL=info`, y los deja en un
+  archivo en la carpeta actual.
 - Como en Windows, `gdi32.dll` pasa a `opengl32.dll` la elección del formato y el cambio
   de imagen (`SetPixelFormat`, `SwapBuffers`…).
-- Direct3D no está: `d3d11.dll` y las demás no existen.
 - Los textos de `wglUseFontBitmaps` no salen, porque `GetGlyphOutlineA` siempre falla.
 
 ## Gestor de aplicaciones
@@ -340,9 +360,9 @@ cargo xtask run
   pone uno pequeño por cada orden en `C:\Apps\bin`, que está en el `PATH`; a las
   instaladas antes de que existiera, se las pone `gestor instalar <app>`.
 - De un paquete que trae sus órdenes repetidas, juntas y sueltas, solo guarda las juntas.
-- Abre archivos `.zip` y `.7z`. Para un `.7z` puede necesitar tanta memoria como ocupe lo que
+- Abre archivos `.zip`, `.7z` y `.tar.gz`. Para un `.7z` puede necesitar tanta memoria como ocupe lo que
   lleva dentro.
-- También instala bibliotecas, como `swiftshader` y `mesa`. Se ponen en `C:\Apps\bin`, y las
+- También instala bibliotecas, como `dxvk`, `lavapipe` y `mesa`. Se ponen en `C:\Apps\bin`, y las
   encuentra cualquier programa: las DLL se buscan en su carpeta, en la del sistema y, al
   final, en el `PATH`.
 - Solo instala lo que está en `usuario/gestor/catalogo.txt`. Para añadir una app basta
@@ -425,7 +445,7 @@ exactas: nada cambia sin pedirlo. Para usar una biblioteca nueva hay que fijarla
 ```powershell
 winget install Rustlang.Rustup
 winget install Oracle.VirtualBox
-cargo xtask componentes preparar     # baja Limine, el arrancador, las fuentes, coreutils, notepad0, taskman, SwiftShader y Mesa
+cargo xtask componentes preparar     # baja Limine, el arrancador, las fuentes, coreutils, notepad0, taskman, Mesa, lavapipe y DXVK
 ```
 
 Sin las herramientas de C++ de Visual Studio, Rust necesita el entorno GNU:
@@ -458,7 +478,8 @@ Sin las herramientas de C++ de Visual Studio, Rust necesita el entorno GNU:
   abrir, guardar y demás), `msftedit.dll` (texto con formato), `gdi32.dll` y
   `msimg32.dll` (dibujo), `version.dll` (la versión de un archivo), `imm32.dll`,
   `dwmapi.dll` y `uxtheme.dll` (dicen que no hay), `winmm.dll`
-  (avisos periódicos) y `gestor.exe`, con el `lanzador.exe` que usa para
+  (avisos periódicos), `vulkan-1.dll` (pasa Vulkan a lavapipe), la `dxgi.dll` del
+  administrador de tareas y `gestor.exe`, con el `lanzador.exe` que usa para
   las órdenes. `ordenes/` tiene las de Windows, como `dir`, y `tzutil/` elige la zona
   horaria. `scp/` compila el de `puressh`, y `shutdown/` es también `halt`, `poweroff` y
   `reboot`.

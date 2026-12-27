@@ -375,6 +375,13 @@ dependencies = [
 ]
 
 [[package]]
+name = "dxgi"
+version = "0.1.0"
+dependencies = [
+ "comun",
+]
+
+[[package]]
 name = "ecdsa"
 version = "0.17.1"
 source = "registry+https://github.com/rust-lang/crates.io-index"
@@ -507,6 +514,7 @@ dependencies = [
  "rustls",
  "rustls-rustcrypto",
  "sha2",
+ "tar-no-std",
  "webpki-roots",
 ]
 
@@ -662,6 +670,12 @@ name = "libm"
 version = "0.2.16"
 source = "registry+https://github.com/rust-lang/crates.io-index"
 checksum = "b6d2cec3eae94f9f509c767b45932f1ada8350c4bdb85af2fcab4a3c14807981"
+
+[[package]]
+name = "log"
+version = "0.4.35"
+source = "registry+https://github.com/rust-lang/crates.io-index"
+checksum = "5d15f86d12da44cd8d4ec3c73984537eb7f4cadcb9776a575a0a8a05ca11005c"
 
 [[package]]
 name = "md-5"
@@ -1236,6 +1250,17 @@ dependencies = [
 ]
 
 [[package]]
+name = "tar-no-std"
+version = "0.6.0"
+source = "registry+https://github.com/rust-lang/crates.io-index"
+checksum = "6c282541bcce537197b72bfdd8528af1069b1eb9edc35c46f76cd5399b5cf5e5"
+dependencies = [
+ "bitflags",
+ "log",
+ "num-traits",
+]
+
+[[package]]
 name = "tokio"
 version = "1.47.1"
 source = "registry+https://github.com/rust-lang/crates.io-index"
@@ -1325,6 +1350,13 @@ dependencies = [
 
 [[package]]
 name = "version"
+version = "0.1.0"
+dependencies = [
+ "comun",
+]
+
+[[package]]
+name = "vulkan-1"
 version = "0.1.0"
 dependencies = [
  "comun",

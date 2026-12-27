@@ -7,8 +7,10 @@
 # separados por espacios; vacío, lo elige el gestor. Con «-» como programa no es
 # instalable, y en «archivo» va el motivo.
 #
-# Si el programa es «una.dll = otra.dll», es una biblioteca para los demás programas: del
-# ZIP o del 7z solo se saca una.dll, y se pone con el nombre otra.dll donde todos la encuentran.
+# Si el programa es «una.dll = otra.dll», es una biblioteca para los demás programas: de lo
+# bajado solo se saca una.dll, y se pone con el nombre otra.dll donde todos la encuentran. Si
+# detrás de otra.dll van más, separadas por espacios, también se sacan: ya se llaman así, y
+# están en la misma carpeta que una.dll, que puede llevar delante el nombre de esa carpeta.
 
 [Consola]
 coreutils | uutils/coreutils | coreutils.exe | | MIT | ls, cp, cat, sort y demás órdenes básicas
@@ -91,8 +93,10 @@ wiztree | HuhDept/WinRust | - | solo viene dentro del instalador de WinRust; hay
 notepad0 | claudehenchoz/notepad0 | notepad0.exe | portable.zip | GPL-3.0-or-later | bloc de notas como el de Windows 7; se abre con «notepad»
 lapce | lapce/lapce | lapce.exe | windows-portable.zip | Apache-2.0 | editor de código
 zed | zed-industries/zed | - | solo publica un instalador | GPL-3.0-or-later | editor de código
-swiftshader | electron/electron | vk_swiftshader.dll = vulkan-1.dll | electron-v win32-x64.zip | Apache-2.0 | Vulkan dibujado por la CPU, de Google; viene dentro de Electron
+swiftshader | google/swiftshader | - | le falta lo que necesita Direct3D; en su lugar está lavapipe | Apache-2.0 | Vulkan dibujado por la CPU
 mesa | mmozeiko/build-mesa | opengl32.dll = opengl32.dll | mesa-llvmpipe-x64 .7z | MIT | OpenGL dibujado por la CPU, de Mesa
+lavapipe | mmozeiko/build-mesa | vulkan_lvp.dll = vulkan_lvp.dll | mesa-lavapipe-x64 .7z | MIT | Vulkan dibujado por la CPU, de Mesa
+dxvk | doitsujin/dxvk | x64/d3d11.dll = d3d11.dll d3d8.dll d3d9.dll d3d10core.dll dxgi.dll | dxvk- .tar.gz | Zlib | Direct3D 8, 9, 10 y 11, convertido en Vulkan
 servo | servo/servo | servoshell.exe | windows-msvc.zip | MPL-2.0 | motor web
 
 [Piezas para el sistema]

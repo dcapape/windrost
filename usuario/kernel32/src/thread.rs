@@ -147,6 +147,12 @@ pub unsafe extern "system" fn GetThreadContext(thread: u64, context: *mut Contex
     check(unsafe { NtGetContextThread(thread, context) })
 }
 
+/// Cambiar los registros de otro hilo no se puede.
+#[unsafe(no_mangle)]
+pub extern "system" fn SetThreadContext(_thread: u64, _context: *const Context) -> Bool {
+    check(Status::NOT_SUPPORTED)
+}
+
 pub fn information(thread: u64) -> Result<ThreadBasicInformation, Status> {
     let mut information = ThreadBasicInformation::default();
     let size = size_of::<ThreadBasicInformation>() as u32;

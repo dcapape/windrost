@@ -18,6 +18,7 @@ mod seven;
 mod shortcut;
 mod store;
 mod system;
+mod tar;
 mod tls;
 mod winget;
 mod zip;
@@ -182,7 +183,9 @@ fn list(text: &str, only_installed: bool) {
         let state = match (installed, app.program) {
             (Some(installed), _) => alloc::format!(" [instalada {}]", installed.version),
             (None, Err(reason)) => alloc::format!(" [no instalable: {reason}]"),
-            (None, Ok(program)) if system::is_built_in(app.library.unwrap_or(program)) => {
+            (None, Ok(program))
+                if system::is_built_in(app.libraries().next().unwrap_or(program)) =>
+            {
                 " [ya viene en el sistema]".to_string()
             }
             (None, Ok(_)) => {
@@ -389,6 +392,31 @@ fn unpack(app: &App, asset: &Asset, data: Vec<u8>, folder: &str) -> Result<Strin
             }
         })?;
         program
+    } else if file_name.ends_with(".tar.gz") {
+        // Se lee dos veces: la primera, para saber qué hay.
+        let mut entries = Vec::new();
+        tar::read(&data, |part| {
+            if let tar::Part::File(path, size) = part {
+                entries.push((path, size));
+            }
+            Ok(())
+        })?;
+        let items = entries.iter().map(|(path, size)| (&path[..], false, *size));
+        let (program, wanted) = select(app, items.collect(), folder)?;
+        let mut wanted = wanted.into_iter();
+        let mut current = None;
+        tar::read(&data, |part| match (part, &mut current) {
+            (tar::Part::File(path, _), _) => {
+                current = match wanted.next() {
+                    Some(true) => Some(create_inside(folder, &path)?),
+                    _ => None,
+                };
+                Ok(())
+            }
+            (tar::Part::Content(content), Some(file)) => file.write(content),
+            (tar::Part::Content(_), None) => Ok(()),
+        })?;
+        program
     } else {
         system::write(&alloc::format!("{folder}\\{name}"), &data)?;
         name.to_string()
@@ -399,21 +427,33 @@ fn unpack(app: &App, asset: &Asset, data: Vec<u8>, folder: &str) -> Result<Strin
     Ok(program)
 }
 
-/// De lo que hay en un ZIP o un 7z (ruta, si es una carpeta y lo que ocupa), dice cuál es el
+/// De lo que hay en un ZIP, un 7z o un tar (ruta, si es una carpeta y lo que ocupa), dice cuál es el
 /// programa y qué archivos hay que sacar. Crea ya las carpetas.
 fn select(app: &App, items: Vec<(&str, bool, usize)>, folder: &str) -> Result<(String, Vec<bool>)> {
-    let name = app.program.unwrap_or_default();
+    // Puede llevar delante su carpeta, si hay varios que se llaman igual.
+    let name = app.program.unwrap_or_default().replace('/', "\\");
     let is_main = |&&(path, is_folder, _): &&(&str, bool, usize)| {
-        let file = path.rsplit('\\').next().unwrap_or_default();
-        !is_folder && file.eq_ignore_ascii_case(name)
+        let start = path.len().checked_sub(name.len());
+        let end = start.and_then(|start| path.get(start..));
+        !is_folder
+            && end.is_some_and(|end| end.eq_ignore_ascii_case(&name))
+            && (path.len() == name.len() || path[..path.len() - name.len()].ends_with('\\'))
     };
     let main = items.iter().find(is_main);
     let &(main, ..) = main.ok_or_else(|| alloc::format!("lo bajado no trae {name}"))?;
+    let others = app.libraries().skip(1);
+    let others: Vec<_> = others.map(|name| commands::beside(main, name)).collect();
+    if let Some(missing) = others
+        .iter()
+        .find(|other| !items.iter().any(|(path, ..)| path == other))
+    {
+        return Err(alloc::format!("lo bajado no trae {missing}").into());
+    }
     let (mut wanted, mut used) = (Vec::new(), 0);
     for &(path, is_folder, size) in &items {
         // De una biblioteca no hace falta lo que la acompaña.
         let extra = app.library.is_some() || commands::is_repeated(app, path);
-        let inside = !extra || path == main;
+        let inside = !extra || path == main || others.iter().any(|other| other == path);
         if inside && is_folder {
             system::create_folder(&alloc::format!("{folder}\\{path}"))?;
         } else if inside {

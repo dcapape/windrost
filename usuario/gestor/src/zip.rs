@@ -114,23 +114,7 @@ impl Entry {
         match self.method {
             STORED => packed.chunks(WINDOW).try_for_each(&mut deliver)?,
             DEFLATED => {
-                let mut state = Box::new(DecompressorOxide::new());
-                let mut window = crate::reserve(WINDOW)?;
-                window.resize(WINDOW, 0);
-                let (mut packed, mut at) = (packed, 0);
-                loop {
-                    let (status, read, written) =
-                        decompress(&mut state, packed, &mut window, at, 0);
-                    packed = &packed[read..];
-                    deliver(&window[at..at + written])?;
-                    // La ventana es circular: lo siguiente puede repetir lo ya escrito.
-                    at = (at + written) % WINDOW;
-                    match status {
-                        TINFLStatus::Done => break,
-                        TINFLStatus::HasMoreOutput => {}
-                        _ => return Err(damaged().into()),
-                    }
-                }
+                inflate(packed, &mut deliver)?.ok_or_else(damaged)?;
             }
             other => return Err(alloc::format!("compresión {other} no admitida").into()),
         }
@@ -138,6 +122,27 @@ impl Entry {
             return Err(damaged().into());
         }
         Ok(())
+    }
+}
+
+/// Descomprime unos datos y los va entregando a trozos. Dice cuántos ha usado, o nada si están
+/// dañados.
+pub fn inflate(packed: &[u8], mut deliver: impl FnMut(&[u8]) -> Result) -> Result<Option<usize>> {
+    let mut state = Box::new(DecompressorOxide::new());
+    let mut window = crate::reserve(WINDOW)?;
+    window.resize(WINDOW, 0);
+    let (mut used, mut at) = (0, 0);
+    loop {
+        let (status, read, written) = decompress(&mut state, &packed[used..], &mut window, at, 0);
+        used += read;
+        deliver(&window[at..at + written])?;
+        // La ventana es circular: lo siguiente puede repetir lo ya escrito.
+        at = (at + written) % WINDOW;
+        match status {
+            TINFLStatus::Done => return Ok(Some(used)),
+            TINFLStatus::HasMoreOutput => {}
+            _ => return Ok(None),
+        }
     }
 }
 
