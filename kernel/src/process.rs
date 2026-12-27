@@ -639,6 +639,8 @@ pub fn exit_thread() -> ! {
             // Un proceso sin hilos termina con el código del último.
             process.finish(thread.exit_status());
             process.usage.finish();
+            // Suelta ya su memoria, y con ella los archivos de su programa y sus DLL.
+            process.space.lock().clear();
             process.ended.store(true, Ordering::Release);
             process.detach_console();
         }

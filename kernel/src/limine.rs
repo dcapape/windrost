@@ -141,6 +141,8 @@ impl ProcessorInfo {
 }
 
 pub const MEMORY_USABLE: u64 = 0;
+/// El núcleo y los archivos que ha cargado Limine.
+pub const MEMORY_MODULES: u64 = 6;
 
 const REVISION: u64 = 6;
 

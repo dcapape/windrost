@@ -240,6 +240,43 @@ open_dialogs! {
     GetSaveFileNameA(true, true);
 }
 
+/// Pide un programa para el cuadro de «Abrir con».
+pub fn choose_program(owner: u64) -> Option<Vec<u16>> {
+    const MUST_EXIST: u32 = 0x1000;
+    let mut path = [0u16; 1024];
+    let filter = units("Programas\0*.exe\0");
+    let filter = ended(&filter);
+    let folder = ended(&units("C:\\Apps"));
+    let mut asked = Asked {
+        size: size_of::<Asked>() as u32,
+        owner,
+        instance: 0,
+        filter: filter.as_ptr() as u64,
+        custom_filter: 0,
+        custom_size: 0,
+        filter_index: 1,
+        file: path.as_mut_ptr() as u64,
+        file_size: path.len() as u32,
+        title: 0,
+        title_size: 0,
+        folder: folder.as_ptr() as u64,
+        caption: 0,
+        flags: MUST_EXIST | flag::HIDE_READ_ONLY | flag::KEEP_FOLDER,
+        file_offset: 0,
+        extension_offset: 0,
+        extension: 0,
+        data: 0,
+        hook: None,
+        template: 0,
+        reserved: 0,
+        reserved_number: 0,
+        flags_ex: 0,
+    };
+    // SAFETY: todo lo que lleva vive hasta que se cierra.
+    let accepted = unsafe { GetOpenFileNameW(&mut asked) } != 0;
+    accepted.then(|| crate::dialog::until_end(&path).to_vec())
+}
+
 /// El nombre de una ruta. Si no cabe, devuelve cuánto hace falta.
 unsafe fn file_title(path: u64, target: u64, size: u16, narrow: bool) -> i16 {
     const NOT_VALID: i16 = -10;

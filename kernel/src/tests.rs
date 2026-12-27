@@ -79,7 +79,7 @@ const USER: [Test; 5] = [
     ("PE dañados", damaged_images),
     ("programas", programs),
 ];
-const DISK: [Test; 9] = [
+const DISK: [Test; 10] = [
     ("fechas", dates),
     ("carpetas del sistema", system_folders),
     ("archivos", files),
@@ -89,6 +89,7 @@ const DISK: [Test; 9] = [
     ("disco lleno", full_disk),
     ("archivos al azar", random_files),
     ("archivos a la vez", parallel_files),
+    ("programas compartidos", shared_images),
 ];
 
 fn run_all(tests: &[Test]) {
@@ -598,7 +599,13 @@ fn damaged_images() {
         if let Ok(image) = Image::parse(&file) {
             let mut space = AddressSpace::new().unwrap();
             space.reserve(Some(0x1_4000_0000), 1).unwrap();
-            accepted += image.map(&mut space).is_ok() as u32;
+            if let Ok(mapped) = image.map(&mut space) {
+                accepted += 1;
+                // Lo que contiene no se lee hasta que alguien lo mira.
+                for page in (mapped.base..mapped.base + mapped.size).step_by(0x1000) {
+                    let _ = space.read(page, &mut [0]);
+                }
+            }
         }
         drop(file);
         if round == 1000 {
@@ -909,6 +916,68 @@ fn file_names() {
     assert_eq!(list(r"C:\Carpeta de prueba"), [".", ".."]);
     delete("Carpeta de prueba").unwrap();
     assert_eq!(fs::free_clusters().unwrap(), free, "se pierde espacio");
+}
+
+/// Dos procesos con el mismo ejecutable usan la misma memoria hasta que uno la cambia, y
+/// siguen igual aunque cambie el archivo.
+fn shared_images() {
+    const NAME: &str = "comun.exe";
+    let original = module("minimo.exe");
+    let before = available_frames();
+    create(NAME).write(Some(0), original).unwrap();
+    let open_image = || {
+        let access = file::GENERIC_READ;
+        let file = open(NAME, access, SHARE_ALL, file::OPEN, 0).unwrap();
+        Image::open(&file).unwrap()
+    };
+    let start = |space: &AddressSpace, base| {
+        let mut data = [0; 2];
+        space.read(base, &mut data).unwrap();
+        data
+    };
+    let mut spaces = [(); 2].map(|()| AddressSpace::new().unwrap());
+    let image = open_image();
+    assert!(Arc::ptr_eq(&image, &open_image()));
+    let [first, second] = &mut spaces;
+    let base = image.map(first).unwrap().base;
+    assert_eq!(image.map(second).unwrap().base, base);
+    assert_eq!(first.usage().memory, 0);
+
+    assert_eq!((start(first, base), start(second, base)), (*b"MZ", *b"MZ"));
+    let used = |space: &AddressSpace| (space.usage().memory, space.usage().private);
+    assert_eq!(
+        (used(first), used(second)),
+        ((PAGE_SIZE, 0), (PAGE_SIZE, 0))
+    );
+    first.initialize(base, b"XY").unwrap();
+    assert_eq!((start(first, base), start(second, base)), (*b"XY", *b"MZ"));
+    assert_eq!(used(first), (PAGE_SIZE, PAGE_SIZE));
+    assert_eq!(used(second), (PAGE_SIZE, 0));
+
+    // Lo que aún no se ha leído es lo de antes, aunque ya no esté en el disco. Da igual que se
+    // cambie por un enlace.
+    let link = |access| {
+        let itself = file::OPEN_REPARSE_POINT;
+        open("atajo", access, SHARE_ALL, file::OPEN_IF, itself).unwrap()
+    };
+    link(READ_WRITE).set_link(&link_to(NAME)).unwrap();
+    create("atajo").write(Some(0), b"otra cosa").unwrap();
+    link(file::DELETE).set_delete(true).unwrap();
+    let mut other = AddressSpace::new().unwrap();
+    let mapped = Image::parse(original).unwrap().map(&mut other).unwrap();
+    assert_eq!(mapped.base, base);
+    for page in (base..base + mapped.size).step_by(PAGE_SIZE as usize) {
+        let mut data = [[0; PAGE_SIZE as usize]; 2];
+        second.read(page, &mut data[0]).unwrap();
+        other.read(page, &mut data[1]).unwrap();
+        assert!(data[0] == data[1], "{page:#x} ha cambiado");
+    }
+    let file = open(NAME, file::GENERIC_READ, SHARE_ALL, file::OPEN, 0).unwrap();
+    assert!(Image::open(&file).is_err());
+    drop(file);
+    delete(NAME).unwrap();
+    drop((spaces, other, image));
+    assert!(available_frames() + 8 >= before);
 }
 
 fn sharing() {

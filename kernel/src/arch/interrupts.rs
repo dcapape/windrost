@@ -305,23 +305,20 @@ fn user_exception(vector: u8, frame: &mut TrapFrame) {
     unsafe { cpu::enable_interrupts() };
     let status = match vector {
         PAGE_FAULT => {
-            // Con la página presente (bit 0) el fallo es de permisos.
-            if frame.error & 1 == 0 {
-                match with_space(|space| space.touch(address)) {
-                    Touch::Done => return,
-                    Touch::Overflow => return exception::raise(frame, Status::STACK_OVERFLOW, &[]),
-                    Touch::NotMine => {}
-                }
-            }
-            // Otro hilo del proceso puede haberlo arreglado entre el fallo y ahora.
-            if with_space(|space| space.allows(address, frame.error)) {
-                return;
-            }
             let action = match frame.error {
                 e if e & 16 != 0 => 8, // ejecutar
                 e if e & 2 != 0 => 1,  // escribir
                 _ => 0,
             };
+            match with_space(|space| space.touch(address, frame.error)) {
+                Touch::Done => return,
+                Touch::Overflow => return exception::raise(frame, Status::STACK_OVERFLOW, &[]),
+                Touch::Failed(error) => {
+                    let details = [action, address, error.0 as u64];
+                    return exception::raise(frame, Status::IN_PAGE_ERROR, &details);
+                }
+                Touch::NotMine => {}
+            }
             return exception::raise(frame, Status::ACCESS_VIOLATION, &[action, address]);
         }
         PROTECTION_FAULT if !is_privileged(frame.rip) => {

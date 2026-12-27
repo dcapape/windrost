@@ -789,7 +789,11 @@ fn child_at(key: u64, index: u32) -> Result<(Vec<u16>, Vec<u16>, i64)> {
         let children = children(&store.tree, &places);
         let child = children.get(index as usize).ok_or(NO_MORE_ITEMS)?;
         let child = store.tree.get(*child).ok_or(NO_MORE_ITEMS)?;
-        Ok((child.name.clone(), child.class.clone(), child.modified))
+        Ok((
+            child.name.clone(),
+            child.class.clone(),
+            child.trace.modified.time,
+        ))
     })
 }
 
@@ -956,7 +960,56 @@ pub unsafe extern "system" fn RegQueryInfoKeyW(
             );
             // Las claves no tienen permisos propios.
             put(security, 0);
-            put(modified, own.modified);
+            put(modified, own.trace.modified.time);
+        }
+        Ok(())
+    }))
+}
+
+/// Quién y cuándo creó y cambió una clave (sin `name`) o uno de sus valores (el
+/// predeterminado se llama ""). No es de Windows: la usa la orden `autoria`.
+///
+/// En `times` van la fecha de creación y la del último cambio, a cero si no se saben. En
+/// `texts`, seguidos y cada uno con su nulo: el programa que lo creó, el que lo cambió, el
+/// usuario que lo creó y el que lo cambió (su SID). Los que no se saben, vacíos. El tamaño
+/// entra y sale en caracteres; si no cabe, da `ERROR_MORE_DATA`.
+#[unsafe(no_mangle)]
+pub unsafe extern "system" fn MiosRegQueryAuthors(
+    key: u64,
+    name: *const u16,
+    times: *mut [i64; 2],
+    texts: *mut u16,
+    size: *mut u32,
+) -> u32 {
+    if size.is_null() {
+        return error::INVALID_PARAMETER;
+    }
+    let name = unsafe { given(name) };
+    finish(with(|store| {
+        let tree = &store.tree;
+        let places = places(tree, key, QUERY_VALUE)?;
+        let trace = match name {
+            Some(name) => value(tree, &places, &name)?.trace,
+            None => tree.get(places[0]).ok_or(KEY_DELETED)?.trace,
+        };
+        let (created, modified) = (trace.created, trace.modified);
+        let mut all = Vec::new();
+        for name in [
+            created.program,
+            modified.program,
+            created.user,
+            modified.user,
+        ] {
+            all.extend(tree.name(name));
+            all.push(0);
+        }
+        unsafe {
+            put(times, [created.time, modified.time]);
+            let room = size.replace(all.len() as u32) as usize;
+            if texts.is_null() || room < all.len() {
+                return Err(error::MORE_DATA);
+            }
+            texts.copy_from_nonoverlapping(all.as_ptr(), all.len());
         }
         Ok(())
     }))
@@ -997,6 +1050,11 @@ fn set_value(store: &mut Store, places: &[Id], value: Value) -> Result {
         return Err(error::INVALID_PARAMETER);
     }
     let id = places[0];
+    let old = store.tree.get(id).and_then(|key| key.value(&value.name));
+    // Si ya estaba así, en Windows tampoco cambia la fecha de la clave ni se avisa a nadie.
+    if old.is_some_and(|old| old.holds(&value)) {
+        return Ok(());
+    }
     store.commit(alloc::vec![
         Change::Set(id, value),
         Change::Touch(id, time::now()),
@@ -1017,7 +1075,7 @@ pub unsafe extern "system" fn RegSetValueExW(
     finish(with(|store| {
         let places = places(&store.tree, key, SET_VALUE)?;
         let data = data?;
-        set_value(store, &places, Value { name, kind, data })
+        set_value(store, &places, Value::new(name, kind, data))
     }))
 }
 
@@ -1042,7 +1100,7 @@ pub unsafe extern "system" fn RegSetValueExA(
     finish(with(|store| {
         let places = places(&store.tree, key, SET_VALUE)?;
         let data = data?;
-        set_value(store, &places, Value { name, kind, data })
+        set_value(store, &places, Value::new(name, kind, data))
     }))
 }
 
@@ -1070,7 +1128,7 @@ pub unsafe extern "system" fn RegSetKeyValueW(
             .iter()
             .any(|&id| store.tree.get(id).is_some_and(|key| key.volatile));
         let (places, _) = create(store, places, &path, &[], volatile)?;
-        set_value(store, &places, Value { name, kind, data })
+        set_value(store, &places, Value::new(name, kind, data))
     }))
 }
 

@@ -65,6 +65,24 @@ fn files(header: &Header, data: &[u8]) -> Vec<Vec<u16>> {
     names.map(<[u16]>::to_vec).collect()
 }
 
+/// Lo que lleva dentro un bloque con esas rutas.
+pub fn block(paths: &[Vec<u16>]) -> Vec<u8> {
+    const HEADER: u32 = size_of::<Header>() as u32;
+    // Dónde empiezan, el punto, si es de la pantalla y si los textos son de dos bytes.
+    let header = [HEADER, 0, 0, 0, 1];
+    let mut data: Vec<u8> = header.into_iter().flat_map(u32::to_le_bytes).collect();
+    for path in paths {
+        data.extend(path.iter().chain([&0]).flat_map(|unit| unit.to_le_bytes()));
+    }
+    data.extend([0, 0]);
+    data
+}
+
+/// Las rutas de un bloque.
+pub unsafe fn all(drop: u64) -> Vec<Vec<u16>> {
+    unsafe { read(drop, files) }.unwrap_or_default()
+}
+
 /// Apunta si una ventana quiere que le suelten archivos. De momento nadie los manda.
 #[unsafe(no_mangle)]
 pub unsafe extern "system" fn DragAcceptFiles(window: u64, accept: i32) {

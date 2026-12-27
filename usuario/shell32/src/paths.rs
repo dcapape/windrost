@@ -298,6 +298,16 @@ pub unsafe extern "system" fn PathAppendW(path: *mut u16, more: *const u16) -> B
     unsafe { !PathCombineW(path, path, more.add(skipped)).is_null() as Bool }
 }
 
+pub fn exists(path: &[u16]) -> bool {
+    // SAFETY: el texto acaba en nulo.
+    unsafe { PathFileExistsW(crate::text::terminated(path).as_ptr()) != 0 }
+}
+
+pub fn is_folder(path: &[u16]) -> bool {
+    // SAFETY: igual que arriba.
+    unsafe { PathIsDirectoryW(crate::text::terminated(path).as_ptr()) != 0 }
+}
+
 #[unsafe(no_mangle)]
 pub unsafe extern "system" fn PathFileExistsW(path: *const u16) -> Bool {
     if path.is_null() {

@@ -91,8 +91,18 @@ extern "C" fn kmain() -> ! {
         Ok(size) => {
             println!("Disco: C:, {} MiB", size >> 20);
             match fs::install(limine::modules()) {
-                Ok(0) => {}
-                Ok(count) => println!("Archivos del sistema actualizados: {count}"),
+                Ok(count) => {
+                    if count > 0 {
+                        println!("Archivos del sistema actualizados: {count}");
+                    }
+                    // Ya están en el disco. Las pruebas del núcleo sí los vuelven a usar.
+                    if !limine::command_line().starts_with("prueba=") {
+                        for (_, data) in limine::modules() {
+                            // SAFETY: nadie más los mira.
+                            unsafe { frames::reclaim(data) };
+                        }
+                    }
+                }
                 Err(error) => println!("No se pueden instalar los archivos: {:#x}", error.0),
             }
         }

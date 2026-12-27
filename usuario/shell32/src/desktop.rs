@@ -7,9 +7,6 @@ use alloc::vec::Vec;
 use comun::user::Lock;
 use core::ptr;
 
-/// No hay ningún programa asociado.
-const NO_ASSOCIATION: i32 = 0x8007_0483_u32 as i32;
-
 #[link(name = "kernel32")]
 unsafe extern "system" {
     fn SetLastError(error: u32);
@@ -46,21 +43,6 @@ pub extern "system" fn SHAddToRecentDocs(_flags: u32, _item: u64) {}
 #[unsafe(no_mangle)]
 pub extern "system" fn SHGetIconOverlayIndexW(_path: u64, _index: i32) -> i32 {
     -1
-}
-
-#[unsafe(no_mangle)]
-pub unsafe extern "system" fn AssocQueryStringW(
-    _flags: u32,
-    _kind: u32,
-    name: *const u16,
-    _extra: *const u16,
-    _target: *mut u16,
-    size: *mut u32,
-) -> i32 {
-    if name.is_null() || size.is_null() {
-        return E_INVALIDARG;
-    }
-    NO_ASSOCIATION
 }
 
 /// Con qué nombre agrupa la barra de tareas las ventanas del programa.

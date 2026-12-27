@@ -27,7 +27,7 @@ static ITEM_TABLE: Table<8> = Table([
     item_query as *const (),
     Item::add_reference as *const (),
     Item::release as *const (),
-    not_done as *const (),
+    item_as as *const (),
     item_parent as *const (),
     item_name as *const (),
     item_attributes as *const (),
@@ -71,18 +71,37 @@ unsafe extern "system" fn item_query(this: u64, id: *const u8, target: *mut u64)
     unsafe { query(this, id, target, &[ITEM, OWN_ITEM]) }
 }
 
-/// Abrir la cosa con otro objeto: no hay ninguno que lo haga.
-unsafe extern "system" fn not_done(
-    _: u64,
+/// La cosa como otro objeto. Solo como datos.
+unsafe extern "system" fn item_as(
+    this: u64,
     _context: u64,
-    _kind: *const u8,
-    _id: *const u8,
+    kind: *const u8,
+    id: *const u8,
     target: *mut u64,
 ) -> i32 {
-    if !target.is_null() {
-        unsafe { *target = 0 };
+    unsafe { as_data(&[this], kind, id, target) }
+}
+
+unsafe fn as_data(items: &[u64], kind: *const u8, id: *const u8, target: *mut u64) -> i32 {
+    /// `BHID_DataObject`.
+    const DATA: u128 = 0xB8C0BD9F_ED24_455C_83E6_D5390C4FE8C4;
+    if target.is_null() || kind.is_null() {
+        return E_INVALIDARG;
     }
-    E_NOTIMPL
+    unsafe {
+        *target = 0;
+        if object::guid(kind) != DATA {
+            return E_NOTIMPL;
+        }
+        let paths = items.iter().map(|&item| match place_of(item) {
+            Some(Place::Path(path)) => Some(path),
+            _ => None,
+        });
+        match paths.collect::<Option<Vec<_>>>() {
+            Some(paths) => hand_over(crate::data::of_files(&paths), id, target),
+            None => E_NOTIMPL,
+        }
+    }
 }
 
 unsafe fn place_of(this: u64) -> Option<Place> {
@@ -304,7 +323,7 @@ static ARRAY_TABLE: Table<10> = Table([
     array_query as *const (),
     Array::add_reference as *const (),
     Array::release as *const (),
-    not_done as *const (),
+    array_as as *const (),
     no_properties as *const (),
     no_properties as *const (),
     array_attributes as *const (),
@@ -315,6 +334,16 @@ static ARRAY_TABLE: Table<10> = Table([
 
 unsafe extern "system" fn array_query(this: u64, id: *const u8, target: *mut u64) -> i32 {
     unsafe { query(this, id, target, &[ITEM_ARRAY]) }
+}
+
+unsafe extern "system" fn array_as(
+    this: u64,
+    _context: u64,
+    kind: *const u8,
+    id: *const u8,
+    target: *mut u64,
+) -> i32 {
+    unsafe { as_data(&Array::at(this).data.items, kind, id, target) }
 }
 
 unsafe extern "system" fn no_properties(
