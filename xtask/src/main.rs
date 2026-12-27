@@ -146,7 +146,7 @@ const ORDER_NAMES: [&str; 20] = [
     "rename", "taskkill", "tasklist", "taskmgr", "type", "ver", "where", "winget",
 ];
 
-/// Las órdenes de coreutils y el bloc de notas. Es la última carpeta del `PATH`: si el gestor instala otra
+/// Las órdenes de coreutils y los programas ajenos. Es la última carpeta del `PATH`: si el gestor instala otra
 /// versión, vale más la suya.
 const UNIX: &str = r"C:\Windows\Unix";
 /// Prueba que las lleva: a las demás no les hacen falta, y son 17 MB para cada disco.
@@ -498,23 +498,34 @@ fn build_all() -> Result<Build> {
     })
 }
 
-/// Con las órdenes de Unix y el bloc de notas. Es lo que se arranca con `run`.
+/// Con las órdenes de Unix y los programas con ventana. Es lo que se arranca con `run`.
 fn build_complete() -> Result<Build> {
     let mut build = build_all()?;
     build.files.extend(coreutils()?);
-    build.files.extend(notepad()?);
+    build.files.extend(windowed()?);
     Ok(build)
 }
 
-/// `notepad0.exe` en su carpeta, con su licencia, y un lanzador donde lo encuentra
-/// `notepad` si el gestor no ha instalado otra versión.
-fn notepad() -> Result<Vec<Installed>> {
-    const FOLDER: &str = r"C:\Windows\Notepad0";
-    let ([executable, license], origin) = components::notepad()?;
+/// Los programas con ventana que vienen con mi-os: el bloc de notas y el administrador de
+/// tareas.
+fn windowed() -> Result<Vec<Installed>> {
+    let notepad = bundled("Notepad0", "notepad0", components::notepad()?)?;
+    let tasks = bundled("Taskman", "taskman", components::tasks()?)?;
+    Ok(notepad.into_iter().chain(tasks).collect())
+}
+
+/// Un programa ajeno en su carpeta, con su licencia, y un lanzador donde lo encuentran
+/// `notepad` y `taskmgr` si el gestor no ha instalado otra versión.
+fn bundled(
+    folder: &str,
+    name: &str,
+    ([executable, license], origin): ([PathBuf; 2], String),
+) -> Result<Vec<Installed>> {
+    let folder = format!("C:\\Windows\\{folder}");
     if !executable.exists() {
-        return Err("falta notepad0: ejecuta «cargo xtask componentes preparar»".into());
+        return Err(format!("falta {name}: ejecuta «cargo xtask componentes preparar»").into());
     }
-    let program = format!("{FOLDER}\\notepad0.exe");
+    let program = format!("{folder}\\{name}.exe");
     let target = shortcut::Target {
         program: program.clone(),
         argument: None,
@@ -523,10 +534,10 @@ fn notepad() -> Result<Vec<Installed>> {
     let file = |destination, data| Installed { destination, data };
     Ok(vec![
         file(program, read(&executable)?),
-        file(format!("{FOLDER}\\LICENSE.txt"), read(&license)?),
-        file(format!("{FOLDER}\\ORIGEN.txt"), origin.into_bytes()),
+        file(format!("{folder}\\LICENSE.txt"), read(&license)?),
+        file(format!("{folder}\\ORIGEN.txt"), origin.into_bytes()),
         file(
-            format!("{UNIX}\\notepad0.exe"),
+            format!("{UNIX}\\{name}.exe"),
             shortcut::create(&launcher, &target),
         ),
     ])
@@ -740,7 +751,7 @@ const SCENARIOS: [Scenario<'static>; 38] = [
         name: WITH_COREUTILS,
         firmware: Firmware::Bios,
         // `env` busca las otras por el `PATH`, y `where` dice dónde están.
-        command_line: r"ejecutar=C:\Windows\Unix\env.exe ls C:\Windows;C:\Windows\Unix\env.exe seq 41 42;C:\Windows\System32\where.exe sort;C:\Windows\System32\gestor.exe lista coreutils;C:\Windows\System32\where.exe notepad0;C:\Windows\System32\gestor.exe lista notepad0",
+        command_line: r"ejecutar=C:\Windows\Unix\env.exe ls C:\Windows;C:\Windows\Unix\env.exe seq 41 42;C:\Windows\System32\where.exe sort;C:\Windows\System32\gestor.exe lista coreutils;C:\Windows\System32\where.exe notepad0;C:\Windows\System32\gestor.exe lista notepad0;C:\Windows\System32\where.exe taskman;C:\Windows\System32\gestor.exe lista taskman;C:\Windows\System32\taskmgr.exe --selfcheck",
         disk: true,
         network: false,
         keys: &[],
@@ -752,6 +763,9 @@ const SCENARIOS: [Scenario<'static>; 38] = [
             "[ya viene en el sistema]",
             r"C:\Windows\Unix\notepad0.exe",
             "[ya viene en el sistema]",
+            r"C:\Windows\Unix\taskman.exe",
+            "[ya viene en el sistema]",
+            "\"error\":null",
             "[código de salida: 0x0]",
             PROGRAMS_DONE,
         ],
@@ -1618,7 +1632,7 @@ fn test_scenario(scenario: &Scenario, build: &Build, folder: &Path) -> Result {
     let mut build = build.clone();
     if scenario.name == WITH_COREUTILS {
         build.files.extend(coreutils()?);
-        build.files.extend(notepad()?);
+        build.files.extend(windowed()?);
     }
     if scenario.name == VULKAN {
         build.files.push(Installed {

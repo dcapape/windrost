@@ -111,6 +111,26 @@ unsupported! {
     SetWaitableTimer SetWaitableTimerEx CancelWaitableTimer
     ReadDirectoryChangesW
     SetSystemTime SetLocalTime SetComputerNameExW ReOpenFile GetLogicalProcessorInformationEx
+    GetSystemFirmwareTable
+    OpenThread QueryThreadCycleTime
+    GetProcessInformation GetProcessDEPPolicy GetProcessMitigationPolicy MiniDumpWriteDump
+    SetTokenInformation ImpersonateAnonymousToken
+}
+
+/// No hay programas de la tienda de Windows: ninguno es de un paquete.
+macro_rules! no_package {
+    ($($name:ident = $error:literal)*) => { $(
+        #[unsafe(no_mangle)]
+        pub extern "system" fn $name() -> u32 {
+            $error
+        }
+    )* };
+}
+
+no_package! {
+    GetPackageFullName = 15700
+    GetPackagePathByFullName = 1168
+    GetApplicationUserModelId = 15703
 }
 
 #[unsafe(no_mangle)]

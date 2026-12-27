@@ -82,6 +82,20 @@ pub unsafe extern "system" fn CreateRemoteThreadEx(
     thread
 }
 
+/// Sin atributos adicionales es la misma.
+#[unsafe(no_mangle)]
+pub unsafe extern "system" fn CreateRemoteThread(
+    process: u64,
+    security: *const Security,
+    stack_size: usize,
+    start: u64,
+    argument: u64,
+    flags: u32,
+    id: *mut u32,
+) -> u64 {
+    unsafe { CreateRemoteThreadEx(process, security, stack_size, start, argument, flags, 0, id) }
+}
+
 #[unsafe(no_mangle)]
 pub extern "system" fn ExitThread(code: u32) -> ! {
     // SAFETY: no tiene requisitos.
@@ -136,6 +150,14 @@ pub unsafe extern "system" fn GetExitCodeThread(thread: u64, code: *mut u32) -> 
 pub extern "system" fn GetThreadId(thread: u64) -> u32 {
     match information(thread) {
         Ok(found) => found.thread_id as u32,
+        Err(status) => check(status) as u32,
+    }
+}
+
+#[unsafe(no_mangle)]
+pub extern "system" fn GetProcessIdOfThread(thread: u64) -> u32 {
+    match information(thread) {
+        Ok(found) => found.process_id as u32,
         Err(status) => check(status) as u32,
     }
 }
@@ -197,6 +219,11 @@ pub extern "system" fn GetThreadPriority(_thread: u64) -> i32 {
 
 #[unsafe(no_mangle)]
 pub extern "system" fn SetThreadPriorityBoost(_thread: u64, _disable: Bool) -> Bool {
+    TRUE
+}
+
+#[unsafe(no_mangle)]
+pub extern "system" fn SetThreadInformation(_thread: u64, _: u32, _: u64, _size: u32) -> Bool {
     TRUE
 }
 

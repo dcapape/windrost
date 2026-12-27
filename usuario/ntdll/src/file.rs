@@ -107,3 +107,9 @@ pub unsafe extern "system" fn NtQueryInformationByName(
     }
     Status::SUCCESS
 }
+
+/// Aún no se cuenta nada de los objetos.
+#[unsafe(no_mangle)]
+pub extern "system" fn NtQueryObject(_: u64, _: u32, _: u64, _: u32, _: u64) -> Status {
+    Status::INVALID_INFO_CLASS
+}

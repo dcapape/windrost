@@ -297,6 +297,8 @@ pub mod operation {
     pub const CLIPBOARD_VIEWER: u32 = 38;
     /// Entrada de un ratón fingido, como en `mouse_event`. `(opciones, x, y, rueda)`
     pub const MOUSE: u32 = 39;
+    /// Un `WM_PAINT` aunque no falte nada por dibujar.
+    pub const REPAINT: u32 = 40;
 
     /// De `GET_MESSAGE`.
     pub const WAIT: u32 = 1;

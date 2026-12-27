@@ -128,7 +128,7 @@ carpeta. Admiten las opciones de Windows más usadas y terminan con sus mismos c
 | `tasklist`, `taskkill` | lista y cierra procesos: `/fo`, `/fi`, `/im`, `/pid`, `/t` |
 | `winget` | el gestor de aplicaciones: `install`, `uninstall`, `upgrade`, `list`, `search` |
 | `notepad` | abre el bloc de notas, `notepad0`, que viene con mi-os |
-| `taskmgr` | abre `bottom`, si se ha instalado con el gestor |
+| `taskmgr` | abre el administrador de tareas, `taskman`, que viene con mi-os |
 
 Dentro de brush hay que tener en cuenta que:
 
@@ -169,7 +169,12 @@ carpeta es la última del `PATH`, así que si instalas otra versión con
 `gestor instalar coreutils` se usa la tuya, y al quitarla vuelve la de mi-os.
 
 Lo mismo pasa con el bloc de notas, [notepad0](https://github.com/claudehenchoz/notepad0).
-Está en `C:\Windows\Notepad0`, con su licencia, y se abre con `notepad`.
+Está en `C:\Windows\Notepad0`, con su licencia, y se abre con `notepad`. Y con el
+administrador de tareas, [taskman](https://github.com/aufkrawall/taskman), que está en
+`C:\Windows\Taskman` y se abre con `taskmgr`: enseña los procesos, los cierra y dibuja lo que
+se usa del procesador, la memoria y la red. No ve la actividad del disco, ni la tarjeta
+gráfica, ni qué programa usa la red, y su lista de servicios sale vacía, porque mi-os no
+tiene.
 
 ## Qué programas funcionan
 
@@ -337,14 +342,14 @@ cargo xtask run
 una, teclear en ella y comprobar lo que escribe. De los editores y demás programas
 interactivos guarda una captura en `target/apps`, que hay que mirar.
 
-De las 45 probadas, a 27 de diciembre de 2026:
+De las 46 probadas, a 27 de diciembre de 2026:
 
 - Hacen su trabajo (36): coreutils, ripgrep, grep, fd, findutils, sd, sed, diffutils, bat,
   eza, lsd, hexyl, dust, ouch, jaq, xan, choose, fend, hyperfine, difftastic, typst,
   nushell, brush, zoxide, starship, turso, xh, procs, viu, dfdu, just, rage, skim, boa,
   wasmi y resvg.
-- Dibujan su pantalla (6): edit, kibi, helix, notepad0, bottom y yazi, aunque a este le
-  faltan los iconos.
+- Dibujan su pantalla (7): edit, kibi, helix, notepad0, taskman, bottom y yazi, aunque a
+  este le faltan los iconos.
 - En parte (1): zellij enseña su configuración y la lista de sesiones, pero al abrir una
   se queda parado. Necesita consolas virtuales (`CreatePseudoConsole`).
 - No hacen su trabajo (2): miniserve no puede servir archivos, porque la red no admite
@@ -401,7 +406,7 @@ exactas: nada cambia sin pedirlo. Para usar una biblioteca nueva hay que fijarla
 ```powershell
 winget install Rustlang.Rustup
 winget install Oracle.VirtualBox
-cargo xtask componentes preparar     # baja Limine, el arrancador, las fuentes, coreutils, notepad0 y SwiftShader
+cargo xtask componentes preparar     # baja Limine, el arrancador, las fuentes, coreutils, notepad0, taskman y SwiftShader
 ```
 
 Sin las herramientas de C++ de Visual Studio, Rust necesita el entorno GNU:

@@ -544,6 +544,7 @@ pub unsafe extern "system" fn CreateIconFromResource(
 
 /// `ICONINFO`.
 #[repr(C)]
+#[derive(Default)]
 pub struct IconInfo {
     is_icon: Bool,
     hot_x: u32,
@@ -675,6 +676,36 @@ pub unsafe extern "system" fn GetIconInfo(icon: u64, target: *mut IconInfo) -> B
             color: CreateBitmap(icon.width, icon.height, 1, 32, pixels),
         }
     };
+    TRUE
+}
+
+/// `ICONINFOEXW`: lo mismo entre su tamaño y de qué archivo salió, que no se recuerda.
+#[repr(C)]
+pub struct IconInfoEx {
+    size: u32,
+    is_icon: Bool,
+    hot_x: u32,
+    hot_y: u32,
+    mask: u64,
+    color: u64,
+    number: u16,
+    module: [u16; 260],
+    name: [u16; 260],
+}
+
+#[unsafe(no_mangle)]
+pub unsafe extern "system" fn GetIconInfoExW(icon: u64, target: *mut IconInfoEx) -> Bool {
+    let target = unsafe { &mut *target };
+    if target.size as usize != size_of::<IconInfoEx>() {
+        return FALSE;
+    }
+    let mut info = IconInfo::default();
+    if unsafe { GetIconInfo(icon, &mut info) } == FALSE {
+        return FALSE;
+    }
+    (target.is_icon, target.hot_x, target.hot_y) = (info.is_icon, info.hot_x, info.hot_y);
+    (target.mask, target.color, target.number) = (info.mask, info.color, 0);
+    (target.module[0], target.name[0]) = (0, 0);
     TRUE
 }
 

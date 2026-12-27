@@ -19,6 +19,7 @@ mod draw;
 mod face;
 mod fonts;
 mod objects;
+mod opengl;
 mod printing;
 mod region;
 mod text;

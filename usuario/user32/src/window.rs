@@ -1634,6 +1634,17 @@ pub unsafe extern "system" fn GetWindowTextW(window: u64, target: *mut u16, size
     unsafe { text::give(&title, target, size) }
 }
 
+/// Sin preguntar a la ventana.
+#[unsafe(no_mangle)]
+pub unsafe extern "system" fn InternalGetWindowText(
+    window: u64,
+    target: *mut u16,
+    size: i32,
+) -> i32 {
+    let title = kernel_text(window, false).unwrap_or_default();
+    unsafe { text::give(&title, target, size) }
+}
+
 #[unsafe(no_mangle)]
 pub unsafe extern "system" fn GetWindowTextA(window: u64, target: *mut u8, size: i32) -> i32 {
     if is_wide(window).is_some() && size > 0 {

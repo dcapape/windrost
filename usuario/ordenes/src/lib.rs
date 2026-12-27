@@ -155,7 +155,13 @@ pub fn run(order: &str, arguments: &[String]) -> Result<u8> {
         "ren" | "rename" => files::rename(arguments)?,
         "taskkill" => processes::kill(arguments)?,
         "tasklist" => processes::list(arguments)?,
-        "taskmgr" => return open(order, &[("bottom", "btm")], arguments),
+        "taskmgr" => {
+            return open(
+                order,
+                &[("taskman", "taskman"), ("bottom", "btm")],
+                arguments,
+            );
+        }
         "type" => files::show(arguments)?,
         "ver" => {
             let (major, minor, build) = processes::version();

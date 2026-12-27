@@ -9,6 +9,7 @@
 
 extern crate alloc;
 
+mod automation;
 mod class;
 mod clipboard;
 mod combo;

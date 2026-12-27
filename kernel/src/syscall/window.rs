@@ -58,6 +58,7 @@ impl Call<'_> {
                 )?;
             }
             INVALIDATE => window::invalidate(window, self.optional_rect(a)?, b as u32 != 0)?,
+            REPAINT => window::repaint(window)?,
             VALIDATE => window::validate(window, self.optional_rect(a)?)?,
             GET_MESSAGE => {
                 let range = (b as u32, c as u32);

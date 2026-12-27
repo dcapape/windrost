@@ -2,6 +2,7 @@
 //! la velocidad del procesador, los aparatos instalados y los usuarios.
 
 use crate::memory::{LocalAlloc, LocalFree};
+use crate::system::processors;
 use crate::text::wide;
 use crate::{Bool, TRUE, error, fail};
 use alloc::vec::Vec;
@@ -43,7 +44,7 @@ fn processor_speed() -> u32 {
     speed
 }
 
-/// Solo la velocidad: `PROCESSOR_POWER_INFORMATION`.
+/// Solo la velocidad: un `PROCESSOR_POWER_INFORMATION` por procesador.
 #[unsafe(no_mangle)]
 pub unsafe extern "system" fn CallNtPowerInformation(
     level: u32,
@@ -57,12 +58,15 @@ pub unsafe extern "system" fn CallNtPowerInformation(
     if level != PROCESSOR_INFORMATION {
         return Status::NOT_SUPPORTED.0;
     }
-    if size < 24 || target.is_null() {
+    let processors = processors();
+    if size < 24 * processors || target.is_null() {
         return BUFFER_TOO_SMALL;
     }
     let speed = processor_speed();
-    // Número, velocidad máxima, actual y límite, y estados de reposo.
-    unsafe { *target = [0, speed, speed, speed, 0, 0] };
+    for number in 0..processors {
+        // Número, velocidad máxima, actual y límite, y estados de reposo.
+        unsafe { *target.add(number as usize) = [number, speed, speed, speed, 0, 0] };
+    }
     0
 }
 

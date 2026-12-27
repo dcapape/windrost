@@ -293,6 +293,8 @@ pub unsafe extern "system" fn RedrawWindow(
     flags: u32,
 ) -> Bool {
     const INVALIDATE: u32 = 1;
+    /// Un `WM_PAINT` aunque no falte nada por dibujar.
+    const INTERNAL_PAINT: u32 = 2;
     const ERASE: u32 = 4;
     const VALIDATE: u32 = 8;
     const ALL_CHILDREN: u32 = 0x80;
@@ -318,8 +320,16 @@ pub unsafe extern "system" fn RedrawWindow(
     if flags & FRAME != 0 {
         crate::frame::refresh(window);
     }
-    if flags & UPDATE_NOW != 0 {
-        UpdateWindow(window);
+    match flags & (INTERNAL_PAINT | UPDATE_NOW) {
+        INTERNAL_PAINT => return request(operation::REPAINT, window, [0; 4]).is_ok() as Bool,
+        UPDATE_NOW => drop(UpdateWindow(window)),
+        0 => {}
+        // Las dos cosas: ya, le falte algo o no.
+        _ => {
+            if info(window).is_some_and(|info| info.visible != 0) {
+                send(window, wm::PAINT, 0, 0);
+            }
+        }
     }
     TRUE
 }

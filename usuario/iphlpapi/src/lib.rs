@@ -23,6 +23,7 @@ mod error {
     pub const INSUFFICIENT_BUFFER: u32 = 122;
     pub const CALL_NOT_IMPLEMENTED: u32 = 120;
     pub const NO_DATA: u32 = 232;
+    pub const SERVICE_NOT_ACTIVE: u32 = 1062;
 }
 
 const AF_UNSPEC: u32 = 0;
@@ -561,6 +562,50 @@ pub unsafe extern "system" fn GetTcp6Table2(target: *mut u32, size: *mut u32, _s
     // SAFETY: igual que arriba.
     unsafe { empty_table(target, size) }
 }
+
+/// La cuenta va delante en todas las clases de tabla.
+#[unsafe(no_mangle)]
+pub unsafe extern "system" fn GetExtendedTcpTable(
+    target: *mut u32,
+    size: *mut u32,
+    _sorted: i32,
+    _family: u32,
+    _class: u32,
+    _reserved: u32,
+) -> u32 {
+    // SAFETY: igual que arriba.
+    unsafe { empty_table(target, size) }
+}
+
+#[unsafe(no_mangle)]
+pub unsafe extern "system" fn GetExtendedUdpTable(
+    target: *mut u32,
+    size: *mut u32,
+    _sorted: i32,
+    _family: u32,
+    _class: u32,
+    _reserved: u32,
+) -> u32 {
+    // SAFETY: igual que arriba.
+    unsafe { empty_table(target, size) }
+}
+
+// --- `wlanapi.dll` ---
+
+/// No hay redes inalámbricas: lo mismo que contesta un Windows sin su servicio.
+macro_rules! no_wireless {
+    ($($name:ident)*) => { $(
+        #[unsafe(no_mangle)]
+        pub extern "system" fn $name() -> u32 {
+            error::SERVICE_NOT_ACTIVE
+        }
+    )* };
+}
+
+no_wireless! { WlanOpenHandle WlanCloseHandle WlanEnumInterfaces WlanQueryInterface }
+
+#[unsafe(no_mangle)]
+pub extern "system" fn WlanFreeMemory(_block: u64) {}
 
 // --- `sensapi.dll` ---
 

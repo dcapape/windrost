@@ -129,6 +129,7 @@ unsafe extern "system" {
     fn EndPaint(window: Handle, paint: *const Paint) -> i32;
     fn InvalidateRect(window: Handle, area: *const Rect, erase: i32) -> i32;
     fn ValidateRect(window: Handle, area: *const Rect) -> i32;
+    fn RedrawWindow(window: Handle, area: *const Rect, region: Handle, flags: u32) -> i32;
     fn GetUpdateRect(window: Handle, area: *mut Rect, erase: i32) -> i32;
     fn SetWindowPos(w: Handle, after: Handle, x: i32, y: i32, w: i32, h: i32, f: u32) -> i32;
     fn MoveWindow(window: Handle, x: i32, y: i32, w: i32, h: i32, repaint: i32) -> i32;
@@ -590,6 +591,11 @@ unsafe fn messages() {
         let mut area = Rect::default();
         println!("{} {area:?}", GetUpdateRect(window, &mut area, 0));
         pump();
+        // Pedirlo sin que falte nada: llega una vez, con la zona vacía.
+        println!("{}", RedrawWindow(window, null(), 0, 2));
+        println!("atendidos: {}", pump());
+        println!("atendidos: {}", pump());
+        println!("{}", RedrawWindow(window, null(), 0, 0x102));
         InvalidateRect(window, null(), 0);
         ValidateRect(window, null());
         println!("validado: {} {area:?}", GetUpdateRect(window, &mut area, 0));

@@ -28,7 +28,7 @@ pub struct SystemInfo {
 }
 
 /// Cuántos procesadores hay.
-fn processors() -> u32 {
+pub fn processors() -> u32 {
     // SAFETY: el bloque del proceso siempre es válido.
     unsafe { *(((*teb()).peb + Peb::PROCESSORS) as *const u32) }
 }
@@ -143,7 +143,7 @@ fixed_paths! {
     GetSystemWindowsDirectoryW GetSystemWindowsDirectoryA = "C:\\Windows";
 }
 
-const COMPUTER: &str = "MI-OS";
+pub const COMPUTER: &str = "MI-OS";
 
 #[unsafe(no_mangle)]
 pub unsafe extern "system" fn GetComputerNameW(buffer: *mut u16, size: *mut u32) -> Bool {

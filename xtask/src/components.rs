@@ -37,6 +37,9 @@ const COREUTILS_FILES: [&str; 2] = ["coreutils.exe", "LICENSE"];
 /// El bloc de notas, que también viene con mi-os.
 const NOTEPAD: &str = "https://github.com/claudehenchoz/notepad0";
 const NOTEPAD_FILES: [&str; 2] = ["notepad0.exe", "LICENSE"];
+/// Y el administrador de tareas.
+const TASKS: &str = "https://github.com/aufkrawall/taskman";
+const TASKS_FILES: [&str; 2] = ["taskman.exe", "LICENSE"];
 /// Al lado de cada fuente y de los programas ajenos, la versión que se bajó.
 const FONT_VERSION: &str = "version.txt";
 const SELAWIK: &str = "https://github.com/microsoft/Selawik";
@@ -52,7 +55,7 @@ Uso: cargo xtask componentes [orden]
 
   (sin orden)   regenera COMPONENTES.md con todo lo que se usa
   comprobar     falla si COMPONENTES.md no está al día
-  preparar      baja Limine, las fuentes, coreutils, notepad0 y SwiftShader, si no
+  preparar      baja Limine, las fuentes, coreutils, notepad0, taskman y SwiftShader, si no
                 están ya
   novedades     muestra qué componentes tienen una versión nueva
   actualizar [nombre [versión]]
@@ -348,7 +351,10 @@ fn pinned_files() -> impl Iterator<Item = (&'static str, &'static [&'static str]
     let swiftshader: (_, &'static [_]) = ("swiftshader", &SWIFTSHADER_FILES);
     let coreutils: (_, &'static [_]) = ("coreutils", &COREUTILS_FILES);
     let notepad: (_, &'static [_]) = ("notepad0", &NOTEPAD_FILES);
-    FONTS.into_iter().chain([swiftshader, coreutils, notepad])
+    let tasks: (_, &'static [_]) = ("taskman", &TASKS_FILES);
+    FONTS
+        .into_iter()
+        .chain([swiftshader, coreutils, notepad, tasks])
 }
 
 /// `coreutils.exe` y su licencia.
@@ -363,6 +369,17 @@ pub fn notepad() -> Result<([PathBuf; 2], String)> {
     let origin = format!(
         "Notepad Zero {version}, sin cambios. Es software libre, con la licencia GPL, versión 3 \
          o posterior (LICENSE.txt).\r\nSu código fuente: {NOTEPAD}/tree/v{version}\r\n"
+    );
+    Ok((files, origin))
+}
+
+/// `taskman.exe`, su licencia y de dónde sale.
+pub fn tasks() -> Result<([PathBuf; 2], String)> {
+    let version = tool("taskman")?.version;
+    let files = TASKS_FILES.map(|file| font_folder("taskman").join(file));
+    let origin = format!(
+        "TRusty Task Man {version}, sin cambios, con la licencia MIT (LICENSE.txt).\r\n\
+         Su código fuente: {TASKS}/tree/v{version}\r\n"
     );
     Ok((files, origin))
 }
@@ -512,6 +529,7 @@ fn latest(name: &str) -> Result<String> {
         "selawik" => latest_release(SELAWIK),
         "coreutils" => latest_release(COREUTILS),
         "notepad0" => Ok(latest_release(NOTEPAD)?.trim_start_matches('v').into()),
+        "taskman" => Ok(latest_release(TASKS)?.trim_start_matches('v').into()),
         "swiftshader" => Ok(latest_release(ELECTRON)?.trim_start_matches('v').into()),
         "cousine" => {
             // Esta lista no gasta las consultas por hora de la API de GitHub.
@@ -861,6 +879,17 @@ fn download(name: &str, version: &str) -> Result<PathBuf> {
             )?;
             check_published(&archive, NOTEPAD, &tag, &file)?;
             extract_only(&archive, &folder, &NOTEPAD_FILES)?;
+        }
+        "taskman" => {
+            let tag = format!("v{version}");
+            let file = format!("taskman-{tag}-windows-x86_64.zip");
+            let archive = folder.join(&file);
+            save(&format!("{TASKS}/releases/download/{tag}/{file}"), &archive)?;
+            check_published(&archive, TASKS, &tag, &file)?;
+            // Lleva además su servicio, que mi-os no puede tener, y no la licencia.
+            extract_only(&archive, &folder, &TASKS_FILES[..1])?;
+            let url = format!("{RAW}/aufkrawall/taskman/{tag}/LICENSE");
+            save(&url, &folder.join(TASKS_FILES[1]))?;
         }
         "cousine" => {
             for (_, files) in FONTS.iter().filter(|font| font.0 == name) {

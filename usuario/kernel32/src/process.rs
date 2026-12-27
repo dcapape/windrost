@@ -79,6 +79,19 @@ pub extern "system" fn SetPriorityClass(_process: u64, _class: u32) -> Bool {
     TRUE
 }
 
+/// Se acepta, como la prioridad.
+#[unsafe(no_mangle)]
+pub extern "system" fn SetProcessInformation(_process: u64, _: u32, _: u64, _size: u32) -> Bool {
+    TRUE
+}
+
+/// Ninguno se lleva el sistema por delante al terminar.
+#[unsafe(no_mangle)]
+pub unsafe extern "system" fn IsProcessCritical(_process: u64, critical: *mut Bool) -> Bool {
+    unsafe { *critical = FALSE };
+    TRUE
+}
+
 #[unsafe(no_mangle)]
 pub unsafe extern "system" fn GetProcessAffinityMask(
     process: u64,

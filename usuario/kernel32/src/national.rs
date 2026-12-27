@@ -588,7 +588,24 @@ pub unsafe extern "system" fn GetLocaleInfoA(
     unsafe { locale_data(kind, |text| text.into(), target, size) }
 }
 
-/// Con el idioma por su nombre: solo está el que hay, el del usuario (nulo) y el neutro.
+/// Solo está el idioma que hay, el del usuario (nulo) y el neutro.
+unsafe fn known_locale(name: *const u16) -> bool {
+    let name = String::from_utf16_lossy(unsafe { crate::text::wide(name) });
+    let known = ["", "en-US", "!x-sys-default-locale"];
+    known.iter().any(|known| known.eq_ignore_ascii_case(&name))
+}
+
+/// El número de un idioma, o cero si no se conoce.
+#[unsafe(no_mangle)]
+pub unsafe extern "system" fn LocaleNameToLCID(name: *const u16, _flags: u32) -> u32 {
+    const ENGLISH: u32 = 0x409;
+    match unsafe { known_locale(name) } {
+        true => ENGLISH,
+        false => fail(error::INVALID_PARAMETER) as u32,
+    }
+}
+
+/// Con el idioma por su nombre.
 #[unsafe(no_mangle)]
 pub unsafe extern "system" fn GetLocaleInfoEx(
     locale: *const u16,
@@ -596,9 +613,7 @@ pub unsafe extern "system" fn GetLocaleInfoEx(
     target: *mut u16,
     size: i32,
 ) -> i32 {
-    let name = String::from_utf16_lossy(unsafe { crate::text::wide(locale) });
-    let known = ["", "en-US", "!x-sys-default-locale"];
-    if !known.iter().any(|known| known.eq_ignore_ascii_case(&name)) {
+    if !unsafe { known_locale(locale) } {
         return fail(error::INVALID_PARAMETER);
     }
     unsafe { GetLocaleInfoW(0, kind, target, size) }

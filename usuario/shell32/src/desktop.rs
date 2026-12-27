@@ -98,3 +98,52 @@ pub unsafe extern "system" fn GetCurrentProcessExplicitAppUserModelID(
         }
     }
 }
+
+/// No hay barra de tareas a la que preguntar.
+#[unsafe(no_mangle)]
+pub extern "system" fn SHAppBarMessage(_message: u32, _data: u64) -> usize {
+    0
+}
+
+#[unsafe(no_mangle)]
+pub extern "system" fn Shell_NotifyIconGetRect(_icon: u64, _target: u64) -> i32 {
+    E_FAIL
+}
+
+/// Se puede molestar a quien usa el equipo.
+#[unsafe(no_mangle)]
+pub unsafe extern "system" fn SHQueryUserNotificationState(state: *mut u32) -> i32 {
+    const ACCEPTS_NOTIFICATIONS: u32 = 5;
+    unsafe { *state = ACCEPTS_NOTIFICATIONS };
+    S_OK
+}
+
+#[unsafe(no_mangle)]
+pub unsafe extern "system" fn SHGetPropertyStoreForWindow(
+    _window: u64,
+    _interface: u64,
+    target: *mut u64,
+) -> i32 {
+    unsafe { *target = 0 };
+    E_FAIL
+}
+
+/// Un texto que puede estar dentro de una DLL (`@archivo,-número`). Esos no se buscan;
+/// los demás se devuelven como están.
+#[unsafe(no_mangle)]
+pub unsafe extern "system" fn SHLoadIndirectString(
+    source: *const u16,
+    target: *mut u16,
+    size: u32,
+    _reserved: u64,
+) -> i32 {
+    let text = unsafe { units(source) };
+    if text.first() == Some(&(b'@' as u16)) {
+        return E_FAIL;
+    }
+    if size == 0 {
+        return E_INVALIDARG;
+    }
+    unsafe { put(target, &text[..text.len().min(size as usize - 1)]) };
+    S_OK
+}

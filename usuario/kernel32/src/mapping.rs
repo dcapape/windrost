@@ -140,6 +140,21 @@ pub unsafe extern "system" fn CreateFileMappingW(
 }
 
 #[unsafe(no_mangle)]
+pub unsafe extern "system" fn OpenFileMappingW(
+    _access: u32,
+    _inherit: Bool,
+    name: *const u16,
+) -> u64 {
+    let name = unsafe { wide(name) };
+    let state = STATE.lock();
+    let mut named = state.mappings.iter().filter(|m| !m.name.is_empty());
+    match named.find(|m| m.name == name) {
+        Some(existing) => duplicate(existing.handle),
+        None => fail(error::FILE_NOT_FOUND) as u64,
+    }
+}
+
+#[unsafe(no_mangle)]
 pub unsafe extern "system" fn CreateFileMappingA(
     file: u64,
     security: *const Security,

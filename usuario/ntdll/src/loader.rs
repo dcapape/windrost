@@ -314,10 +314,16 @@ fn real_name(name: &[u16]) -> Option<&'static str> {
 fn stand_in(name: &[u16]) -> Option<&'static str> {
     let is = |other: &str| same_name(name, &other.encode_utf16().collect::<Vec<_>>());
     let known = [
+        ("d2d1.dll", "gdi32.dll"),
         ("dbghelp.dll", "kernel32.dll"),
+        ("dwrite.dll", "gdi32.dll"),
+        ("opengl32.dll", "gdi32.dll"),
         ("sensapi.dll", "iphlpapi.dll"),
+        ("uiautomationcore.dll", "user32.dll"),
         ("wininet.dll", "shell32.dll"),
         ("wintrust.dll", "crypt32.dll"),
+        ("wlanapi.dll", "iphlpapi.dll"),
+        ("wtsapi32.dll", "kernel32.dll"),
     ];
     let found = known.into_iter().find(|(asked, _)| is(asked));
     found.map(|(_, real)| real)
@@ -325,14 +331,16 @@ fn stand_in(name: &[u16]) -> Option<&'static str> {
 
 /// DLL de Windows que mi-os puede no tener. Un programa que las pide arranca igual, y
 /// solo termina si llega a usar una de sus funciones.
-const OPTIONAL: [&str; 29] = [
+const OPTIONAL: [&str; 33] = [
     "cfgmgr32",
     "comctl32",
     "comdlg32",
     "credui",
     "crypt32",
+    "d2d1",
     "dbghelp",
     "dnsapi",
+    "dwrite",
     "gdi32",
     "iphlpapi",
     "mpr",
@@ -348,11 +356,13 @@ const OPTIONAL: [&str; 29] = [
     "sensapi",
     "shell32",
     "shlwapi",
+    "uiautomationcore",
     "user32",
     "vcruntime140_1",
     "winhttp",
     "wininet",
     "wintrust",
+    "wlanapi",
     "ws2_32",
     "wtsapi32",
 ];

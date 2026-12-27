@@ -200,6 +200,64 @@ pub unsafe extern "system" fn SystemParametersInfoA(
 #[unsafe(no_mangle)]
 pub extern "system" fn NotifyWinEvent(_event: u32, _window: u64, _object: i32, _child: i32) {}
 
+/// Tampoco se pueden pedir: devuelve que no hay aviso.
+#[unsafe(no_mangle)]
+pub extern "system" fn SetWinEventHook(
+    _first: u32,
+    _last: u32,
+    _module: u64,
+    _function: u64,
+    _process: u32,
+    _thread: u32,
+    _flags: u32,
+) -> u64 {
+    set_error(NOT_SUPPORTED);
+    0
+}
+
+/// Lo que nadie ha podido abrir o apuntar antes.
+macro_rules! unsupported {
+    ($($name:ident)*) => { $(
+        #[unsafe(no_mangle)]
+        pub extern "system" fn $name() -> Bool {
+            set_error(NOT_SUPPORTED);
+            FALSE
+        }
+    )* };
+}
+
+unsupported! {
+    UnhookWinEvent RegisterShellHookWindow DeregisterShellHookWindow
+    GetTouchInputInfo CloseTouchInputHandle
+    SendInput
+}
+
+/// Estas devuelven el error en vez de anotarlo. El monitor que hay ya lo cuentan las
+/// funciones de antes.
+macro_rules! no_paths {
+    ($($name:ident)*) => { $(
+        #[unsafe(no_mangle)]
+        pub extern "system" fn $name() -> u32 {
+            NOT_SUPPORTED
+        }
+    )* };
+}
+
+no_paths! { GetDisplayConfigBufferSizes QueryDisplayConfig DisplayConfigGetDeviceInfo }
+
+/// El ratón y el teclado solo llegan como mensajes corrientes.
+#[unsafe(no_mangle)]
+pub extern "system" fn GetRawInputData(_: u64, _: u32, _: u64, _: u64, _: u32) -> u32 {
+    set_error(NOT_SUPPORTED);
+    u32::MAX
+}
+
+/// Aún no se mira si una ventana ha dejado de atender sus mensajes.
+#[unsafe(no_mangle)]
+pub extern "system" fn IsHungAppWindow(_window: u64) -> Bool {
+    FALSE
+}
+
 #[unsafe(no_mangle)]
 pub unsafe extern "system" fn SystemParametersInfoForDpi(
     action: u32,

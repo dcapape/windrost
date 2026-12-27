@@ -81,3 +81,11 @@ pub unsafe extern "system" fn CoGetObjectContext(id: *const u8, target: *mut u64
         result
     }
 }
+
+/// Los objetos no se pasan de un hilo a otro así.
+#[unsafe(no_mangle)]
+pub unsafe extern "system" fn CoCreateFreeThreadedMarshaler(_outer: u64, target: *mut u64) -> i32 {
+    const E_NOTIMPL: i32 = 0x8000_4001_u32 as i32;
+    unsafe { *target = 0 };
+    E_NOTIMPL
+}

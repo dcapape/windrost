@@ -88,6 +88,8 @@ struct Window {
     /// Respecto a la zona de dibujo.
     update: Rect,
     erase: bool,
+    /// Quiere un `WM_PAINT` aunque no le falte nada por dibujar.
+    repaint: bool,
 }
 
 #[derive(Clone, Copy)]
@@ -941,6 +943,9 @@ impl Desktop {
         if in_range(message::PAINT)
             && let Some(window) = self.unpainted(thread, &is_for)
         {
+            if !keep && let Ok(window) = self.window_mut(window) {
+                window.repaint = false;
+            }
             let message = self.message(window, message::PAINT, 0, 0);
             return retrieved(message, Retrieved::POSTED);
         }
@@ -971,7 +976,8 @@ impl Desktop {
             if window.style & style::VISIBLE == 0 || window.style & style::MINIMIZED != 0 {
                 continue;
             }
-            if window.thread == thread && !window.update.is_empty() && is_for(handle as u64) {
+            let pending = window.repaint || !window.update.is_empty();
+            if window.thread == thread && pending && is_for(handle as u64) {
                 return Some(handle);
             }
             list.extend(&window.children);
@@ -1237,6 +1243,7 @@ pub fn create(thread: &UserThread, new: Creation) -> Result<u32> {
         margin: 0,
         update: Rect::default(),
         erase: true,
+        repaint: false,
     }));
     // Una hija nueva queda debajo de sus hermanas; una principal, encima.
     let place = if new.parent == 0 {
@@ -1411,7 +1418,15 @@ pub fn invalidate(handle: u32, area: Option<Rect>, erase: bool) -> Result {
     Ok(())
 }
 
-/// Lo contrario. De una zona que no cubra lo pendiente no se quita nada, salvo que
+/// Pide un `WM_PAINT` sin que falte nada por dibujar.
+pub fn repaint(handle: u32) -> Result {
+    let mut desktop = DESKTOP.lock();
+    desktop.window_mut(handle)?.repaint = true;
+    desktop.wake_painter(handle);
+    Ok(())
+}
+
+/// Lo contrario de `invalidate`. De una zona que no cubra lo pendiente no se quita nada, salvo que
 /// quede un rectángulo.
 pub fn validate(handle: u32, area: Option<Rect>) -> Result {
     let mut desktop = DESKTOP.lock();

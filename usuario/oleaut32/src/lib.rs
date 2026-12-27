@@ -32,10 +32,12 @@ comun::numbered! {
     SysStringLen: SysStringLen = 7;
     VariantInit: VariantInit = 8;
     VariantClear: VariantClear = 9;
+    SafeArrayPutElement: SafeArrayPutElement = 26;
     SysStringByteLen: SysStringByteLen = 149;
     SysAllocStringByteLen: SysAllocStringByteLen = 150;
     GetErrorInfo: GetErrorInfo = 200;
     SetErrorInfo: SetErrorInfo = 201;
+    SafeArrayCreateVector: SafeArrayCreateVector = 411;
 }
 
 #[unsafe(no_mangle)]
@@ -138,4 +140,15 @@ unsafe extern "system" fn GetErrorInfo(_reserved: u32, target: *mut u64) -> i32 
 
 extern "system" fn SetErrorInfo(_reserved: u32, _error: u64) -> i32 {
     S_OK
+}
+
+// Las listas de COM aún no están: es como si no quedara memoria para ellas.
+
+extern "system" fn SafeArrayCreateVector(_kind: u16, _first: i32, _count: u32) -> u64 {
+    0
+}
+
+extern "system" fn SafeArrayPutElement(_list: u64, _index: *const i32, _value: u64) -> i32 {
+    const E_INVALIDARG: i32 = 0x8007_0057_u32 as i32;
+    E_INVALIDARG
 }

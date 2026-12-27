@@ -40,6 +40,8 @@ mod resource;
 mod restart;
 mod search;
 mod security;
+mod services;
+mod sessions;
 mod sync;
 mod system;
 mod text;

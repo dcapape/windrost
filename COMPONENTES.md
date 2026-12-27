@@ -14,6 +14,7 @@ Todo lo ajeno que usa mi-os. Este archivo lo genera `cargo xtask componentes`: n
 | [swiftshader](https://github.com/electron/electron) | 45.8.2 | Apache-2.0 | Vulkan dibujado por la CPU, para las pruebas: es el que lleva dentro esa versión de Electron, y en mi-os lo instala el gestor |
 | [coreutils](https://github.com/uutils/coreutils) | 0.13.0 | MIT | `ls`, `cp`, `cat`, `sort` y las demás órdenes de Unix, que vienen con mi-os |
 | [notepad0](https://github.com/claudehenchoz/notepad0) | 0.2.0 | GPL-3.0-or-later | el bloc de notas que viene con mi-os, un programa aparte que se abre con `notepad` |
+| [taskman](https://github.com/aufkrawall/taskman) | 0.1.47 | MIT | el administrador de tareas que viene con mi-os, un programa aparte que se abre con `taskmgr` |
 
 ## Fuentes
 
@@ -192,7 +193,7 @@ No van dentro de mi-os. `gestor instalar` baja la última versión del repositor
 | [arke](https://github.com/Koimsurai/Arke) | AGPL-3.0-only | explorador de archivos |
 | [rustyfiles](https://github.com/gelenmedya/rustyfiles) | MIT | explorador de archivos |
 | [argus](https://github.com/Ray-lea/Argus) | AGPL-3.0-or-later | administrador de tareas |
-| [taskman](https://github.com/aufkrawall/taskman) | MIT | administrador de tareas; dibuja por CPU con TASKMAN_RENDERER=cpu |
+| [taskman](https://github.com/aufkrawall/taskman) | MIT | administrador de tareas con ventana; se abre con «taskmgr» |
 | [notepad0](https://github.com/claudehenchoz/notepad0) | GPL-3.0-or-later | bloc de notas como el de Windows 7; se abre con «notepad» |
 | [lapce](https://github.com/lapce/lapce) | Apache-2.0 | editor de código |
 | [swiftshader](https://github.com/electron/electron) | Apache-2.0 | Vulkan dibujado por la CPU, de Google; viene dentro de Electron |
