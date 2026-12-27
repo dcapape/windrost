@@ -220,6 +220,8 @@ unsafe extern "system" {
 
 #[link(name = "kernel32")]
 unsafe extern "system" {
+    fn GlobalMemoryStatusEx(status: *mut [u64; 8]) -> i32;
+    fn K32GetPerformanceInfo(target: *mut [u64; 13], size: u32) -> i32;
     fn QueryDosDeviceW(name: *const u16, target: *mut u16, size: u32) -> u32;
 }
 
@@ -255,8 +257,55 @@ fn image_name() {
     }
 }
 
+/// La memoria que hay y la que queda: todos deben decir la de la máquina, no la que se puede
+/// pedir, que es más.
+fn memory() {
+    const BASIC: u32 = 0;
+    const TOUCHED: usize = 32 << 20;
+    let ask = || {
+        let (mut status, mut counts) = ([64u64, 0, 0, 0, 0, 0, 0, 0], [0u64; 13]);
+        // SAFETY: cada uno mide lo que se dice.
+        unsafe {
+            GlobalMemoryStatusEx(&mut status);
+            K32GetPerformanceInfo(&mut counts, size_of_val(&counts) as u32);
+        }
+        (status, counts)
+    };
+    let mut basic = [0u32; 16];
+    // SAFETY: igual que arriba.
+    unsafe {
+        let size = size_of_val(&basic) as u32;
+        NtQuerySystemInformation(BASIC, (&raw mut basic).cast(), size, ptr::null_mut());
+    }
+    let real = basic[3] as u64 * 4096;
+    let (status, counts) = ask();
+    let [load, total, free, limit, ..] = status;
+    let percent = (total - free) * 100 / total;
+    println!("memoria: {} de {} MB", free >> 20, total >> 20);
+    check("memoria que hay", total == real && counts[4] * 4096 == real);
+    check(
+        "lo que se puede pedir",
+        limit >= total && counts[2] * 4096 == limit,
+    );
+    check(
+        "memoria que queda",
+        free < total && (load >> 32).abs_diff(percent) <= 1,
+    );
+    let kernel = counts[9] * 4096;
+    check("la del núcleo", kernel > 0 && kernel < total - free);
+
+    let block = std::hint::black_box(vec![1u8; TOUCHED]);
+    let used = free.saturating_sub(ask().0[2]) as usize;
+    check(
+        "la que se usa",
+        (TOUCHED * 9 / 10..TOUCHED * 2).contains(&used),
+    );
+    drop(block);
+}
+
 pub fn run(server: Option<SocketAddrV4>) {
     image_name();
+    memory();
     connections(server);
     disk();
 }

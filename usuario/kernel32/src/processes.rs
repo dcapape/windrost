@@ -10,9 +10,9 @@ use alloc::string::String;
 use alloc::vec::Vec;
 use comun::nt::{
     ClientId, IoCounters, MemoryBasicInformation, ObjectAttributes, Peb, ProcessBasicInformation,
-    ProcessTimes, ProcessorPerformanceInformation, Status, SystemPerformanceInformation,
-    SystemProcessInformation, SystemThreadInformation, UnicodeString, VmCounters, object, process,
-    system,
+    ProcessTimes, ProcessorPerformanceInformation, Status, SystemBasicInformation,
+    SystemPerformanceInformation, SystemProcessInformation, SystemThreadInformation, UnicodeString,
+    VmCounters, object, process, system,
 };
 use comun::user::Lock;
 use core::{ptr, slice};
@@ -884,17 +884,17 @@ pub unsafe extern "system" fn K32GetPerformanceInfo(
     let gather = || -> Result<PerformanceInformation> {
         let memory: SystemPerformanceInformation = ask_system(system::PERFORMANCE)?;
         let processes = all()?;
-        let used = processes.iter().map(|p| p.information.memory.working_set);
-        let kernel = (memory.committed_pages as u64).saturating_sub(used.sum::<u64>() / 4096);
+        let basic: SystemBasicInformation = ask_system(system::BASIC)?;
+        let kernel = [memory.paged_pool as u64, memory.non_paged_pool as u64];
         Ok(PerformanceInformation {
             size: size_of::<PerformanceInformation>() as u32,
             commit_total: memory.committed_pages as u64,
             commit_limit: memory.commit_limit as u64,
             commit_peak: memory.peak_commitment as u64,
-            physical_total: memory.commit_limit as u64,
+            physical_total: basic.physical_pages as u64,
             physical_available: memory.available_pages as u64,
             cache: 0,
-            kernel: [kernel, 0, kernel],
+            kernel: [kernel[0] + kernel[1], kernel[0], kernel[1]],
             page_size: 4096,
             handles: processes.iter().map(|p| p.information.handles).sum(),
             processes: processes.len() as u32,
