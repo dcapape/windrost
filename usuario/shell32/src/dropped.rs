@@ -1,6 +1,7 @@
 //! Los archivos que se sueltan en una ventana o van en el portapapeles (`HDROP`): un
 //! bloque con una cabecera y, detrás, las rutas.
 
+use crate::lazy::lazy;
 use crate::text::wide;
 use alloc::string::String;
 use alloc::vec::Vec;
@@ -11,6 +12,11 @@ unsafe extern "system" {
     fn GlobalLock(block: u64) -> *const u8;
     fn GlobalSize(block: u64) -> usize;
     fn GlobalUnlock(block: u64) -> i32;
+}
+
+lazy! { c"user32.dll":
+    fn GetWindowLongPtrW(window: u64, at: i32) -> i64;
+    fn SetWindowLongPtrW(window: u64, at: i32, value: i64) -> i64;
 }
 
 /// `DROPFILES`.
@@ -57,6 +63,21 @@ fn files(header: &Header, data: &[u8]) -> Vec<Vec<u16>> {
     let names = units.split(|&unit| unit == 0);
     let names = names.take_while(|name| !name.is_empty());
     names.map(<[u16]>::to_vec).collect()
+}
+
+/// Apunta si una ventana quiere que le suelten archivos. De momento nadie los manda.
+#[unsafe(no_mangle)]
+pub unsafe extern "system" fn DragAcceptFiles(window: u64, accept: i32) {
+    const EXTENDED_STYLE: i32 = -20;
+    const ACCEPT_FILES: i64 = 0x10;
+    unsafe {
+        let style = GetWindowLongPtrW(window, EXTENDED_STYLE);
+        let new = match accept {
+            0 => style & !ACCEPT_FILES,
+            _ => style | ACCEPT_FILES,
+        };
+        SetWindowLongPtrW(window, EXTENDED_STYLE, new);
+    }
 }
 
 /// Con el número `0xFFFFFFFF` dice cuántos hay. Si no, copia una ruta y devuelve lo que

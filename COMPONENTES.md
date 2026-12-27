@@ -192,6 +192,7 @@ No van dentro de mi-os. `gestor instalar` baja la última versión del repositor
 | [rustyfiles](https://github.com/gelenmedya/rustyfiles) | MIT | explorador de archivos |
 | [argus](https://github.com/Ray-lea/Argus) | AGPL-3.0-or-later | administrador de tareas |
 | [taskman](https://github.com/aufkrawall/taskman) | MIT | administrador de tareas; dibuja por CPU con TASKMAN_RENDERER=cpu |
+| [notepad0](https://github.com/claudehenchoz/notepad0) | GPL-3.0-or-later | bloc de notas como el de Windows 7; se abre con «notepad» |
 | [lapce](https://github.com/lapce/lapce) | Apache-2.0 | editor de código |
 | [swiftshader](https://github.com/electron/electron) | Apache-2.0 | Vulkan dibujado por la CPU, de Google; viene dentro de Electron |
 | [servo](https://github.com/servo/servo) | MPL-2.0 | motor web |

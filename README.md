@@ -127,7 +127,8 @@ carpeta. Admiten las opciones de Windows más usadas y terminan con sus mismos c
 | `type`, `where`, `ver` | enseña un archivo, busca un programa y dice la versión |
 | `tasklist`, `taskkill` | lista y cierra procesos: `/fo`, `/fi`, `/im`, `/pid`, `/t` |
 | `winget` | el gestor de aplicaciones: `install`, `uninstall`, `upgrade`, `list`, `search` |
-| `notepad`, `taskmgr` | abren `edit` y `bottom`, si se han instalado con el gestor |
+| `notepad` | abre `notepad0`, un bloc de notas con ventana, o si no `edit`; se instalan con el gestor |
+| `taskmgr` | abre `bottom`, si se ha instalado con el gestor |
 
 Dentro de brush hay que tener en cuenta que:
 
@@ -318,14 +319,14 @@ cargo xtask run
 una, teclear en ella y comprobar lo que escribe. De los editores y demás programas
 interactivos guarda una captura en `target/apps`, que hay que mirar.
 
-De las 44 probadas, a 27 de diciembre de 2026:
+De las 45 probadas, a 27 de diciembre de 2026:
 
 - Hacen su trabajo (36): coreutils, ripgrep, grep, fd, findutils, sd, sed, diffutils, bat,
   eza, lsd, hexyl, dust, ouch, jaq, xan, choose, fend, hyperfine, difftastic, typst,
   nushell, brush, zoxide, starship, turso, xh, procs, viu, dfdu, just, rage, skim, boa,
   wasmi y resvg.
-- Dibujan su pantalla (5): edit, kibi, helix, bottom y yazi, aunque a este le faltan los
-  iconos.
+- Dibujan su pantalla (6): edit, kibi, helix, notepad0, bottom y yazi, aunque a este le
+  faltan los iconos.
 - En parte (1): zellij enseña su configuración y la lista de sesiones, pero al abrir una
   se queda parado. Necesita consolas virtuales (`CreatePseudoConsole`).
 - No hacen su trabajo (2): miniserve no puede servir archivos, porque la red no admite

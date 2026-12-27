@@ -88,6 +88,7 @@ taskman | aufkrawall/taskman | taskman.exe | | MIT | administrador de tareas; di
 photoview | HuhDept/WinRust | - | solo viene dentro del instalador de WinRust; hay que compilarla | MIT OR Apache-2.0 | visor de imágenes
 rtaskmgr-win32 | HuhDept/WinRust | - | solo viene dentro del instalador de WinRust; hay que compilarla | MIT OR Apache-2.0 | administrador de tareas
 wiztree | HuhDept/WinRust | - | solo viene dentro del instalador de WinRust; hay que compilarla | MIT OR Apache-2.0 | mapa de lo que ocupa el disco
+notepad0 | claudehenchoz/notepad0 | notepad0.exe | portable.zip | GPL-3.0-or-later | bloc de notas como el de Windows 7; se abre con «notepad»
 lapce | lapce/lapce | lapce.exe | windows-portable.zip | Apache-2.0 | editor de código
 zed | zed-industries/zed | - | solo publica un instalador | GPL-3.0-or-later | editor de código
 swiftshader | electron/electron | vk_swiftshader.dll = vulkan-1.dll | electron-v win32-x64.zip | Apache-2.0 | Vulkan dibujado por la CPU, de Google; viene dentro de Electron

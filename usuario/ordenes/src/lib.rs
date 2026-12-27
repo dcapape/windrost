@@ -119,16 +119,18 @@ fn clear() {
     }
 }
 
-/// Un nombre de Windows para una app del gestor.
-fn open(name: &str, app: &str, program: &str, arguments: &[String]) -> Result<u8> {
-    match Command::new(program).args(arguments).status() {
-        Ok(status) => Ok(status.code().unwrap_or(1) as u8),
-        Err(error) if error.kind() == io::ErrorKind::NotFound => Err(format!(
-            "en mi-os, {name} abre {app}, que no está instalada: gestor instalar {app}"
-        )
-        .into()),
-        Err(error) => Err(format!("no se puede abrir {program}: {error}").into()),
+/// Un nombre de Windows para una app del gestor: la primera de `apps`, cada una con su
+/// programa, que esté instalada.
+fn open(name: &str, apps: &[(&str, &str)], arguments: &[String]) -> Result<u8> {
+    for (_, program) in apps {
+        match Command::new(program).args(arguments).status() {
+            Ok(status) => return Ok(status.code().unwrap_or(1) as u8),
+            Err(error) if error.kind() == io::ErrorKind::NotFound => {}
+            Err(error) => return Err(format!("no se puede abrir {program}: {error}").into()),
+        }
     }
+    let app = apps[0].0;
+    Err(format!("en mi-os, {name} abre {app}, que no está instalada: gestor instalar {app}").into())
 }
 
 /// Hace una orden y devuelve su código.
@@ -142,12 +144,18 @@ pub fn run(order: &str, arguments: &[String]) -> Result<u8> {
         "dir" => folders::list(arguments)?,
         "md" | "mkdir" => folders::create(arguments)?,
         "move" => files::transfer(arguments)?,
-        "notepad" => return open(order, "edit", "edit", arguments),
+        "notepad" => {
+            return open(
+                order,
+                &[("notepad0", "notepad0"), ("edit", "edit")],
+                arguments,
+            );
+        }
         "rd" | "rmdir" => folders::remove(arguments)?,
         "ren" | "rename" => files::rename(arguments)?,
         "taskkill" => processes::kill(arguments)?,
         "tasklist" => processes::list(arguments)?,
-        "taskmgr" => return open(order, "bottom", "btm", arguments),
+        "taskmgr" => return open(order, &[("bottom", "btm")], arguments),
         "type" => files::show(arguments)?,
         "ver" => {
             let (major, minor, build) = processes::version();

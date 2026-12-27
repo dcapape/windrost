@@ -206,6 +206,10 @@ unsafe extern "system" {
     fn GetLastError() -> u32;
     fn SetLastError(error: u32);
     fn GetModuleHandleW(name: *const u16) -> Handle;
+    fn LocalAlloc(flags: u32, size: usize) -> Handle;
+    fn LocalFree(block: Handle) -> Handle;
+    fn LocalLock(block: Handle) -> *mut u16;
+    fn LocalUnlock(block: Handle) -> i32;
 }
 
 const POPUP: u32 = 0x8000_0000;
@@ -330,6 +334,7 @@ fn main() {
             lists();
             combos();
             edits();
+            edit_blocks();
             own_classes();
         } else {
             interactive();
@@ -2155,6 +2160,85 @@ unsafe extern "system" fn own_procedure(window: Handle, message: u32, w: u64, l:
         0x87 => 1234, // WM_GETDLGCODE
         // SAFETY: son los datos que manda Windows.
         _ => unsafe { DefWindowProcW(window, message, w, l) },
+    }
+}
+
+/// El texto de un cuadro visto como el bloque de memoria en el que está, que es como lo
+/// cambian los editores para no copiarlo.
+unsafe fn edit_blocks() {
+    const GET_BLOCK: u32 = 0xBD;
+    const SET_BLOCK: u32 = 0xBC;
+    const MOVABLE: u32 = 2;
+    unsafe fn read(block: Handle) -> String {
+        unsafe {
+            let start = LocalLock(block);
+            if start.is_null() {
+                return "nada".into();
+            }
+            let length = (0..).take_while(|&at| *start.add(at) != 0).count();
+            let text = String::from_utf16_lossy(std::slice::from_raw_parts(start, length));
+            LocalUnlock(block);
+            text
+        }
+    }
+    unsafe fn block(text: &str) -> Handle {
+        unsafe {
+            let text = wide(text);
+            let block = LocalAlloc(MOVABLE, text.len() * 2);
+            LocalLock(block).copy_from_nonoverlapping(text.as_ptr(), text.len());
+            LocalUnlock(block);
+            block
+        }
+    }
+    unsafe {
+        println!("el texto como bloque");
+        let parent = create("madre", "", POPUP, [-4000, -3000, 400, 300], 0, 0);
+        LOGGING.set(true);
+        let style = MULTILINE | AUTO_VERTICAL | VERTICAL_SCROLL | BORDER | AUTO_HORIZONTAL;
+        let edit = create_in(parent, "Edit", style, [10, 10, 120, 80], 13);
+        println!("vacío {:?}", read(SendMessageW(edit, GET_BLOCK, 0, 0)));
+        send_text(edit, 0x0C, 0, "uno\r\ndos");
+        send(edit, 0xC5, 12, 0);
+        send(edit, 0xB1, 3, 3);
+        send_text(edit, 0xC2, 1, "!");
+        edit_state(edit);
+        let old = SendMessageW(edit, GET_BLOCK, 0, 0);
+        println!("leído {:?}", read(old));
+
+        println!("cambiado");
+        let new = block("un texto\r\nmás largo\r\nque el límite");
+        println!("{}", SendMessageW(edit, SET_BLOCK, new, 0));
+        println!("{}", LocalFree(old));
+        edit_state(edit);
+        println!("{} líneas", send(edit, 0xBA, 0, 0));
+        println!("límite {}", send(edit, 0xD5, 0, 0));
+        println!(
+            "es el mismo: {}",
+            SendMessageW(edit, GET_BLOCK, 0, 0) == new
+        );
+        send(edit, 0xC5, 0, 0);
+        send(edit, 0xB1, 2, 2);
+        type_text(edit, "a");
+        println!("escrito {:?}", read(SendMessageW(edit, GET_BLOCK, 0, 0)));
+
+        println!("cambiado por dentro");
+        let same = SendMessageW(edit, GET_BLOCK, 0, 0);
+        *LocalLock(same) = u16::from(b'U');
+        LocalUnlock(same);
+        SendMessageW(edit, SET_BLOCK, same, 0);
+        edit_state(edit);
+        SetFocus(0);
+        DestroyWindow(edit);
+
+        println!("de una línea");
+        let edit = create_in(parent, "Edit", AUTO_HORIZONTAL, [10, 10, 120, 23], 14);
+        send_text(edit, 0x0C, 0, "corto");
+        println!("{}", SendMessageW(edit, GET_BLOCK, 0, 0));
+        let new = block("otro");
+        println!("{}", SendMessageW(edit, SET_BLOCK, new, 0));
+        edit_state(edit);
+        LocalFree(new);
+        DestroyWindow(edit);
     }
 }
 

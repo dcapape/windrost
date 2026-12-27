@@ -32,6 +32,9 @@ unsafe extern "system" {
     pub fn GetCurrentThreadId() -> u32;
     pub fn GetModuleHandleW(name: *const u16) -> u64;
     pub fn GetTickCount() -> u32;
+    pub fn LocalAlloc(flags: u32, size: usize) -> u64;
+    pub fn LocalFree(block: u64) -> u64;
+    pub fn LocalSize(block: u64) -> usize;
     pub fn CompareStringW(
         locale: u32,
         flags: u32,

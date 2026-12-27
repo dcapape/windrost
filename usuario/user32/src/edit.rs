@@ -33,6 +33,8 @@ pub mod em {
     pub const SET_MODIFIED: u32 = 0xB9;
     pub const LINE_COUNT: u32 = 0xBA;
     pub const LINE_START: u32 = 0xBB;
+    pub const SET_BLOCK: u32 = 0xBC;
+    pub const GET_BLOCK: u32 = 0xBD;
     pub const THUMB: u32 = 0xBE;
     pub const LINE_LENGTH: u32 = 0xC1;
     pub const REPLACE: u32 = 0xC2;
@@ -149,6 +151,8 @@ struct Edit {
     widths: BTreeMap<u16, i32>,
     tabs: Vec<i32>,
     redraw: bool,
+    /// Copia del texto en un bloque de `LocalAlloc`, si el programa lo ha pedido así.
+    block: u64,
 }
 
 static EDITS: Lock<BTreeMap<u64, Edit>> = Lock::new(BTreeMap::new());
@@ -497,6 +501,25 @@ impl Edit {
             }
         }
         text
+    }
+
+    /// El bloque con el texto de ahora. Es del cuadro hasta que el programa le da otro.
+    fn fill_block(&mut self) -> u64 {
+        let mut text = self.given_text();
+        text.push(0);
+        // SAFETY: el bloque es de `LocalAlloc` y se mira que quepa el texto.
+        unsafe {
+            if self.block == 0 || LocalSize(self.block) < size_of_val(&text[..]) {
+                let new = LocalAlloc(0, size_of_val(&text[..]));
+                if new == 0 {
+                    return 0;
+                }
+                LocalFree(self.block);
+                self.block = new;
+            }
+            (self.block as *mut u16).copy_from_nonoverlapping(text.as_ptr(), text.len());
+        }
+        self.block
     }
 }
 
@@ -1199,6 +1222,7 @@ fn create(window: u64, lparam: u64) {
         widths: BTreeMap::new(),
         tabs: Vec::new(),
         redraw: true,
+        block: 0,
     };
     EDITS.lock().insert(window, edit);
     with(window, |window| window.flat = true);
@@ -1217,6 +1241,31 @@ fn set_text(window: u64, text: &[u16]) {
         tell(window, en::UPDATED);
         tell(window, en::CHANGED);
     }
+}
+
+/// Cambia el texto por el de un bloque, que pasa a ser del cuadro. El de antes lo suelta
+/// el programa. No avisa a nadie ni mira el límite.
+fn set_block(window: u64, block: u64) -> bool {
+    let is_changed = with_edit(window, |edit| {
+        if !edit.is_multiline() || block == 0 {
+            return false;
+        }
+        // SAFETY: quien manda el mensaje responde del bloque, y no se lee fuera de él.
+        let text = unsafe {
+            core::slice::from_raw_parts(block as *const u16, LocalSize(block) / size_of::<u16>())
+        };
+        let end = text.iter().position(|&unit| unit == 0);
+        edit.text = text[..end.unwrap_or(text.len())].to_vec();
+        edit.block = block;
+        (edit.anchor, edit.caret, edit.top, edit.x) = (0, 0, 0, 0);
+        (edit.undo, edit.modified) = (None, false);
+        edit.arrange(window);
+        true
+    });
+    if is_changed == Some(true) {
+        update(window);
+    }
+    is_changed == Some(true)
 }
 
 fn edit_message(window: u64, message: u32, wparam: u64, lparam: u64) -> u64 {
@@ -1322,6 +1371,14 @@ fn edit_message(window: u64, message: u32, wparam: u64, lparam: u64) -> u64 {
                 None => ERROR,
             },
         }),
+        em::SET_BLOCK => set_block(window, wparam) as u64,
+        em::GET_BLOCK => {
+            let block = with_edit(window, |edit| match edit.is_multiline() {
+                true => edit.fill_block(),
+                false => 0,
+            });
+            block.unwrap_or(0)
+        }
         em::LINE_LENGTH => read(&|edit| {
             let length = |line: usize| edit.line_end(line) - edit.lines[line];
             match at {
@@ -1534,7 +1591,9 @@ pub unsafe extern "system" fn procedure(
             0
         }
         wm::NC_DESTROY => {
-            EDITS.lock().remove(&window);
+            let edit = EDITS.lock().remove(&window);
+            // SAFETY: el bloque es del cuadro, que ya no está.
+            unsafe { LocalFree(edit.map_or(0, |edit| edit.block)) };
             common(window, message, wparam, lparam)
         }
         wm::PAINT | wm::PRINT_CLIENT => {
