@@ -2,7 +2,7 @@
 
 use crate::native::*;
 use crate::window::with;
-use crate::{Bool, FALSE, Procedure, TRUE, frame, hooks, input, narrow, notice, window};
+use crate::{Bool, FALSE, Procedure, TRUE, frame, hooks, input, narrow, notice, raw, window};
 use alloc::collections::BTreeMap;
 use alloc::vec::Vec;
 use comun::nt::Status;
@@ -259,6 +259,7 @@ fn next(window: u64, (first, last): (u32, u32), flags: u32) -> Result<Option<Mes
                 notice::handle(&retrieved.message);
                 continue;
             }
+            Retrieved::MOUSE if !keep && raw::mouse(&retrieved.message) => continue,
             Retrieved::MOUSE => match input::locate(retrieved.message, keep) {
                 Some(message)
                     if (first, last) == (0, 0) || (first..=last).contains(&message.message) =>
@@ -290,6 +291,7 @@ fn next(window: u64, (first, last): (u32, u32), flags: u32) -> Result<Option<Mes
                 }
                 continue;
             }
+            _ if !keep && raw::key(&retrieved.message) => continue,
             _ => retrieved.message,
         };
         if hooks::discards(&message, retrieved.kind == Retrieved::MOUSE, keep) {

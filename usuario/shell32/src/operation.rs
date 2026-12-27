@@ -65,12 +65,12 @@ pub const TARGET_IS_FOLDER: u32 = 0x80;
 pub struct FileOperation {
     window: u64,
     action: u32,
-    from: *const u16,
-    to: *const u16,
+    pub from: *const u16,
+    pub to: *const u16,
     flags: u16,
     aborted: i32,
     mappings: u64,
-    title: *const u16,
+    pub title: *const u16,
 }
 
 pub type Done<T = ()> = Result<T, u32>;

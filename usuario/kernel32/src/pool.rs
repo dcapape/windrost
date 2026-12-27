@@ -3,32 +3,83 @@
 
 use crate::file::CloseHandle;
 use crate::module::FreeLibrary;
+use crate::native::{RtlWaitOnAddress, RtlWakeAddressAll};
 use crate::sync::{
-    CreateEventW, CreateSemaphoreW, ReleaseSemaphore, SetEvent, WaitForSingleObject,
+    CreateEventW, CreateSemaphoreW, INFINITE, LeaveCriticalSection, ReleaseMutex, ReleaseSemaphore,
+    SetEvent, WaitForMultipleObjects, WaitForSingleObject,
 };
 use crate::thread::CreateThread;
 use crate::time::{now, uptime};
-use crate::{Bool, FALSE, TRUE};
+use crate::{Bool, FALSE, INVALID_HANDLE, TRUE, error, fail};
 use alloc::collections::VecDeque;
 use alloc::sync::Arc;
 use alloc::vec::Vec;
 use comun::user::Lock;
 use core::ptr;
+use core::sync::atomic::{AtomicU32, AtomicU64, Ordering};
 
-/// Lo que recibe la función de un trabajo para pedir cosas al acabar.
+/// Lo que recibe la función de un trabajo para pedir cosas al acabar. Lo que no se ha pedido
+/// es cero.
+#[derive(Default)]
 pub struct Instance {
-    /// DLL que hay que soltar cuando vuelva, o cero.
+    /// DLL que hay que soltar cuando vuelva.
     library: u64,
+    event: u64,
+    mutex: u64,
+    semaphore: u64,
+    count: u32,
+    section: u64,
 }
 
-/// Recibe lo que se le dio y el trabajo o el temporizador del que viene.
-type Callback = extern "system" fn(*mut Instance, u64, u64);
+impl Drop for Instance {
+    fn drop(&mut self) {
+        // SAFETY: son del programa, que ha pedido que se haga esto cuando su función vuelva.
+        unsafe {
+            if self.section != 0 {
+                LeaveCriticalSection(self.section);
+            }
+            if self.semaphore != 0 {
+                ReleaseSemaphore(self.semaphore, self.count as i32, ptr::null_mut());
+            }
+        }
+        if self.mutex != 0 {
+            ReleaseMutex(self.mutex);
+        }
+        if self.event != 0 {
+            SetEvent(self.event);
+        }
+        if self.library != 0 {
+            FreeLibrary(self.library);
+        }
+    }
+}
+
+/// Recibe lo que se le dio y el trabajo del que viene. Lo último solo es para las esperas:
+/// cómo ha acabado. Las demás funciones no miran ese registro.
+type Callback = extern "system" fn(*mut Instance, u64, u64, u32);
+
+/// Las funciones que puede tener un trabajo, según con qué se haya creado.
+#[derive(Clone, Copy)]
+enum Action {
+    Modern(Callback),
+    /// `QueueUserWorkItem`.
+    Item(extern "system" fn(u64) -> u32),
+    /// `CreateTimerQueueTimer`. Le dice que ha sido la hora.
+    Clock(extern "system" fn(u64, u8)),
+}
 
 pub struct Work {
-    callback: Callback,
+    action: Action,
     context: u64,
     /// Cuándo toca, si es un temporizador.
     alarm: Lock<Alarm>,
+    /// Qué objeto mira, si es una espera.
+    watch: Lock<Watch>,
+    /// Las veces que está pedido o en marcha.
+    active: AtomicU32,
+    /// Suceso que hay que activar cuando no quede ninguna, o cero.
+    notify: AtomicU64,
+    group: Option<Arc<Group>>,
 }
 
 #[derive(Clone, Copy)]
@@ -39,22 +90,137 @@ struct Alarm {
     period: i64,
 }
 
+/// `TP_CALLBACK_ENVIRON`, hasta lo que se usa. El grupo de hilos propio se admite, pero
+/// todos los trabajos van al mismo.
+#[repr(C)]
+pub struct Environment {
+    version: u32,
+    pool: u64,
+    group: *const Group,
+    cancelled: Option<extern "system" fn(u64, u64)>,
+}
+
+/// Trabajos que se cierran todos a la vez.
+pub struct Group {
+    members: Lock<Vec<Member>>,
+}
+
+struct Member {
+    work: *const Work,
+    cancelled: Option<extern "system" fn(u64, u64)>,
+}
+
+// SAFETY: solo es la referencia del programa, que se puede soltar desde cualquier hilo.
+unsafe impl Send for Member {}
+
 impl Work {
-    fn create(callback: Callback, context: u64) -> Arc<Self> {
-        let alarm = Lock::new(Alarm {
-            due: None,
-            period: 0,
-        });
+    fn new(action: Action, context: u64, group: Option<Arc<Group>>) -> Arc<Self> {
         Arc::new(Self {
-            callback,
+            action,
             context,
-            alarm,
+            alarm: Lock::new(Alarm {
+                due: None,
+                period: 0,
+            }),
+            watch: Lock::new(Watch::default()),
+            active: AtomicU32::new(0),
+            notify: AtomicU64::new(0),
+            group,
         })
+    }
+
+    /// Con la referencia que se queda el programa.
+    unsafe fn create(action: Action, context: u64, environment: *const Environment) -> *const Self {
+        let environment = unsafe { environment.as_ref() };
+        let group = environment.filter(|environment| !environment.group.is_null());
+        let shared = group.map(|environment| unsafe {
+            Arc::increment_strong_count(environment.group);
+            Arc::from_raw(environment.group)
+        });
+        let work = Arc::into_raw(Self::new(action, context, shared.clone()));
+        if let (Some(shared), Some(environment)) = (shared, environment) {
+            shared.members.lock().push(Member {
+                work,
+                cancelled: environment.cancelled,
+            });
+        }
+        work
+    }
+
+    fn call(&self, instance: &mut Instance, result: u32) {
+        match self.action {
+            Action::Modern(callback) => {
+                callback(instance, self.context, ptr::from_ref(self) as u64, result);
+            }
+            Action::Item(callback) => {
+                callback(self.context);
+            }
+            Action::Clock(callback) => callback(self.context, TRUE as u8),
+        }
+    }
+
+    /// Ha acabado una de las veces que estaba pedido.
+    fn finished(&self) {
+        if self.active.fetch_sub(1, Ordering::AcqRel) == 1 {
+            let event = self.notify.swap(0, Ordering::AcqRel);
+            if event != 0 {
+                SetEvent(event);
+            }
+        }
+        // SAFETY: la dirección es de este trabajo, que sigue vivo.
+        unsafe { RtlWakeAddressAll(self.active.as_ptr() as u64) };
+    }
+
+    /// Olvida las veces que está pedido y aún no ha empezado. Dice si había alguna.
+    fn forget(&self) -> bool {
+        let mut pool = POOL.lock();
+        let before = pool.pending.len();
+        pool.pending.retain(|(work, _)| !ptr::eq(&**work, self));
+        let forgotten = before - pool.pending.len();
+        drop(pool);
+        for _ in 0..forgotten {
+            self.finished();
+        }
+        forgotten > 0
+    }
+
+    /// Espera a que no quede ninguna.
+    fn settle(&self) {
+        loop {
+            let active = self.active.load(Ordering::Acquire);
+            if active == 0 {
+                return;
+            }
+            // SAFETY: las dos direcciones son válidas durante la espera.
+            unsafe {
+                let undesired = &raw const active as u64;
+                RtlWaitOnAddress(self.active.as_ptr() as u64, undesired, 4, ptr::null());
+            }
+        }
+    }
+
+    /// Ni la hora ni el objeto que esperaba lo ponen ya en marcha.
+    fn disarm(&self) {
+        CLOCK.lock().timers.retain(|other| !ptr::eq(&**other, self));
+        let mut watch = self.watch.lock();
+        watch.closed = true;
+        watch.object = 0;
+        if watch.changed != 0 {
+            SetEvent(watch.changed);
+        }
+    }
+
+    fn leave_group(&self) {
+        if let Some(group) = &self.group {
+            let mut members = group.members.lock();
+            members.retain(|member| !ptr::eq(member.work, self));
+        }
     }
 }
 
 struct Pool {
-    pending: VecDeque<Arc<Work>>,
+    /// Cada uno con lo que haya que decirle.
+    pending: VecDeque<(Arc<Work>, u32)>,
     threads: usize,
     /// Los que esperan un trabajo.
     idle: usize,
@@ -92,32 +258,33 @@ extern "system" fn run(semaphore: u64) -> u32 {
             }
             pool.pending.pop_front()
         };
-        let Some(work) = work else {
+        // Puede que lo hayan olvidado entretanto.
+        let Some((work, result)) = work else {
             continue;
         };
-        let mut instance = Instance { library: 0 };
-        (work.callback)(&mut instance, work.context, Arc::as_ptr(&work) as u64);
-        if instance.library != 0 {
-            FreeLibrary(instance.library);
-        }
+        let mut instance = Instance::default();
+        work.call(&mut instance, result);
+        drop(instance);
+        work.finished();
     }
 }
 
-/// Las opciones de `_environment` (prioridad, grupo propio) no se tienen en cuenta.
+/// Las opciones de `environment` (prioridad, grupo de hilos propio) no se tienen en cuenta,
+/// salvo el grupo con el que se cierra.
 #[unsafe(no_mangle)]
-pub extern "system" fn CreateThreadpoolWork(
+pub unsafe extern "system" fn CreateThreadpoolWork(
     callback: Callback,
     context: u64,
-    _environment: u64,
+    environment: *const Environment,
 ) -> *const Work {
-    Arc::into_raw(Work::create(callback, context))
+    unsafe { Work::create(Action::Modern(callback), context, environment) }
 }
 
 /// Se puede pedir varias veces, y se hace otras tantas.
 #[unsafe(no_mangle)]
 pub unsafe extern "system" fn SubmitThreadpoolWork(work: *const Work) {
     // SAFETY: quien llama tiene una referencia y aquí se toma otra.
-    submit(unsafe { shared(work) });
+    submit(unsafe { shared(work) }, 0);
 }
 
 /// Otra referencia a un trabajo del programa, que tiene la suya.
@@ -128,42 +295,151 @@ unsafe fn shared(work: *const Work) -> Arc<Work> {
     }
 }
 
-fn submit(work: Arc<Work>) {
+fn submit(work: Arc<Work>, result: u32) {
+    work.active.fetch_add(1, Ordering::AcqRel);
     let mut pool = POOL.lock();
     if pool.semaphore == 0 {
         // SAFETY: no se le pasa ningún puntero.
         pool.semaphore = unsafe { CreateSemaphoreW(ptr::null(), 0, i32::MAX, ptr::null()) };
     }
-    pool.pending.push_back(work);
+    pool.pending.push_back((work, result));
     // SAFETY: igual que arriba.
     unsafe { ReleaseSemaphore(pool.semaphore, 1, ptr::null_mut()) };
-    if pool.pending.len() > pool.idle && pool.threads < MAXIMUM_THREADS {
-        let entry = run as *const () as u64;
-        // SAFETY: el hilo solo recibe el identificador, que no se cierra nunca.
-        let thread =
-            unsafe { CreateThread(ptr::null(), 0, entry, pool.semaphore, 0, ptr::null_mut()) };
-        if thread != 0 {
-            pool.threads += 1;
-            CloseHandle(thread);
-        }
+    if pool.pending.len() > pool.idle
+        && pool.threads < MAXIMUM_THREADS
+        && launch(run, pool.semaphore)
+    {
+        pool.threads += 1;
     }
 }
 
-/// Lo que ya se ha pedido se hace igual, y hasta entonces no desaparece.
-#[unsafe(no_mangle)]
-pub unsafe extern "system" fn CloseThreadpoolWork(work: *const Work) {
+/// Un hilo que se cuida solo. Dice si se ha podido crear.
+fn launch(entry: extern "system" fn(u64) -> u32, argument: u64) -> bool {
+    let entry = entry as *const () as u64;
+    // SAFETY: el hilo solo recibe el argumento, y sabe qué hacer con él.
+    let thread = unsafe { CreateThread(ptr::null(), 0, entry, argument, 0, ptr::null_mut()) };
+    if thread != 0 {
+        CloseHandle(thread);
+    }
+    thread != 0
+}
+
+/// Deja de ser del programa. Lo que ya se ha pedido se hace igual, y hasta entonces no
+/// desaparece.
+unsafe fn close(work: *const Work) -> Arc<Work> {
     // SAFETY: el programa devuelve la referencia que se le dio.
-    drop(unsafe { Arc::from_raw(work) });
+    let work = unsafe { Arc::from_raw(work) };
+    work.leave_group();
+    work.disarm();
+    work
+}
+
+unsafe fn wait_for_callbacks(work: *const Work, cancel: Bool) {
+    // SAFETY: el programa tiene una referencia.
+    let work = unsafe { shared(work) };
+    if cancel != FALSE {
+        work.forget();
+    }
+    work.settle();
+}
+
+macro_rules! same_for_each_kind {
+    ($($close:ident $wait:ident)*) => { $(
+        #[unsafe(no_mangle)]
+        pub unsafe extern "system" fn $close(work: *const Work) {
+            drop(unsafe { close(work) });
+        }
+
+        /// Espera a que vuelvan sus funciones. Con `cancel`, las que no hayan empezado ya no
+        /// lo harán.
+        #[unsafe(no_mangle)]
+        pub unsafe extern "system" fn $wait(work: *const Work, cancel: Bool) {
+            unsafe { wait_for_callbacks(work, cancel) };
+        }
+    )* };
+}
+
+same_for_each_kind! {
+    CloseThreadpoolWork WaitForThreadpoolWorkCallbacks
+    CloseThreadpoolTimer WaitForThreadpoolTimerCallbacks
+    CloseThreadpoolWait WaitForThreadpoolWaitCallbacks
 }
 
 /// Un trabajo de una sola vez, sin nada que cerrar después.
 #[unsafe(no_mangle)]
 pub extern "system" fn TrySubmitThreadpoolCallback(
-    callback: Callback,
+    callback: extern "system" fn(*mut Instance, u64),
     context: u64,
-    _environment: u64,
+    _environment: *const Environment,
 ) -> Bool {
-    submit(Work::create(callback, context));
+    // SAFETY: solo cambian los argumentos que sobran, que van en registros que no mira.
+    let callback = unsafe { core::mem::transmute::<*const (), Callback>(callback as *const ()) };
+    submit(Work::new(Action::Modern(callback), context, None), 0);
+    TRUE
+}
+
+/// Lo mismo desde antes de que hubiera grupos. Las opciones no cambian nada.
+#[unsafe(no_mangle)]
+pub extern "system" fn QueueUserWorkItem(
+    callback: extern "system" fn(u64) -> u32,
+    context: u64,
+    _flags: u32,
+) -> Bool {
+    submit(Work::new(Action::Item(callback), context, None), 0);
+    TRUE
+}
+
+// --- Grupos ---
+
+#[unsafe(no_mangle)]
+pub extern "system" fn CreateThreadpoolCleanupGroup() -> *const Group {
+    Arc::into_raw(Arc::new(Group {
+        members: Lock::new(Vec::new()),
+    }))
+}
+
+/// Espera a todos los trabajos del grupo y los cierra. De los que no hayan empezado, si se
+/// cancelan, avisa a la función que diera el programa.
+#[unsafe(no_mangle)]
+pub unsafe extern "system" fn CloseThreadpoolCleanupGroupMembers(
+    group: *const Group,
+    cancel: Bool,
+    context: u64,
+) {
+    // Al cerrar cada uno se vuelve a pedir el cerrojo.
+    let members = core::mem::take(&mut *unsafe { &*group }.members.lock());
+    for member in members {
+        // SAFETY: la referencia del programa pasa a ser esta.
+        let work = unsafe { close(member.work) };
+        if cancel != FALSE
+            && work.forget()
+            && let Some(cancelled) = member.cancelled
+        {
+            cancelled(work.context, context);
+        }
+        work.settle();
+    }
+}
+
+#[unsafe(no_mangle)]
+pub unsafe extern "system" fn CloseThreadpoolCleanupGroup(group: *const Group) {
+    drop(unsafe { Arc::from_raw(group) });
+}
+
+/// Todos los trabajos van al mismo grupo de hilos: este solo sirve para no ser nulo.
+#[unsafe(no_mangle)]
+pub extern "system" fn CreateThreadpool(_reserved: u64) -> u64 {
+    1
+}
+
+#[unsafe(no_mangle)]
+pub extern "system" fn CloseThreadpool(_pool: u64) {}
+
+#[unsafe(no_mangle)]
+pub extern "system" fn SetThreadpoolThreadMaximum(_pool: u64, _count: u32) {}
+
+#[unsafe(no_mangle)]
+pub extern "system" fn SetThreadpoolThreadMinimum(_pool: u64, _count: u32) -> Bool {
     TRUE
 }
 
@@ -191,7 +467,7 @@ fn ring() -> u32 {
     clock.timers.retain(|timer| {
         let mut alarm = timer.alarm.lock();
         if alarm.due.is_some_and(|due| due <= time) {
-            submit(timer.clone());
+            submit(timer.clone(), 0);
             // Las veces que se hayan pasado no se recuperan.
             let again = |due: i64| (due + alarm.period).max(time);
             alarm.due = alarm.due.filter(|_| alarm.period > 0).map(again);
@@ -215,63 +491,331 @@ extern "system" fn keep_time(changed: u64) -> u32 {
 }
 
 #[unsafe(no_mangle)]
-pub extern "system" fn CreateThreadpoolTimer(
+pub unsafe extern "system" fn CreateThreadpoolTimer(
     callback: Callback,
     context: u64,
-    _environment: u64,
+    environment: *const Environment,
 ) -> *const Work {
-    Arc::into_raw(Work::create(callback, context))
+    unsafe { Work::create(Action::Modern(callback), context, environment) }
 }
 
-/// La hora es como la de `FILETIME` o, si es negativa, lo que falta. Nula, lo para.
+/// Lo pone para dentro de `due`, o lo para. Dice si ya estaba puesto.
+fn set_timer(timer: &Arc<Work>, due: Option<i64>, period_ms: u32) -> bool {
+    let mut clock = CLOCK.lock();
+    let before = clock.timers.len();
+    clock.timers.retain(|other| !Arc::ptr_eq(other, timer));
+    let was_set = clock.timers.len() != before;
+    *timer.alarm.lock() = Alarm {
+        due: due.map(|due| uptime() + due),
+        period: period_ms as i64 * 10_000,
+    };
+    if due.is_none() {
+        return was_set;
+    }
+    clock.timers.push(timer.clone());
+    if clock.changed == 0 {
+        // SAFETY: no se le pasa ningún puntero.
+        clock.changed = unsafe { CreateEventW(ptr::null(), FALSE, FALSE, ptr::null()) };
+        launch(keep_time, clock.changed);
+    }
+    SetEvent(clock.changed);
+    was_set
+}
+
+/// Lo que falta para una hora como la de `FILETIME`, que si es negativa ya es lo que falta.
+/// Nula, no hay hora.
+unsafe fn remaining(due: *const i64) -> Option<i64> {
+    // SAFETY: es nula o válida, quizá sin alinear.
+    let due = (!due.is_null()).then(|| unsafe { due.read_unaligned() })?;
+    Some(match due {
+        ..=0 => -due,
+        _ => (due - now()).max(0),
+    })
+}
+
+/// Con la hora nula, lo para.
 #[unsafe(no_mangle)]
 pub unsafe extern "system" fn SetThreadpoolTimer(
     timer: *const Work,
     due: *const i64,
     period_ms: u32,
-    _window: u32,
+    window: u32,
 ) {
-    // SAFETY: el programa tiene una referencia, y `due` es nulo o válido, quizá sin alinear.
-    let (timer, due) = unsafe {
-        let due = (!due.is_null()).then(|| due.read_unaligned());
-        (shared(timer), due)
-    };
-    let mut clock = CLOCK.lock();
-    clock.timers.retain(|other| !Arc::ptr_eq(other, &timer));
-    *timer.alarm.lock() = Alarm {
-        due: due.map(|due| match due {
-            ..=0 => uptime() - due,
-            _ => uptime() + due - now(),
-        }),
-        period: period_ms as i64 * 10_000,
-    };
-    if due.is_none() {
-        return;
-    }
-    clock.timers.push(timer);
-    if clock.changed == 0 {
-        // SAFETY: no se le pasa ningún puntero.
-        clock.changed = unsafe { CreateEventW(ptr::null(), FALSE, FALSE, ptr::null()) };
-        let entry = keep_time as *const () as u64;
-        // SAFETY: el hilo solo recibe el aviso, que no se cierra nunca.
-        let thread =
-            unsafe { CreateThread(ptr::null(), 0, entry, clock.changed, 0, ptr::null_mut()) };
-        CloseHandle(thread);
-    }
-    SetEvent(clock.changed);
+    unsafe { SetThreadpoolTimerEx(timer, due, period_ms, window) };
 }
 
-/// Si estaba puesto, ya no llama. Puede cerrarse él mismo desde su función.
 #[unsafe(no_mangle)]
-pub unsafe extern "system" fn CloseThreadpoolTimer(timer: *const Work) {
-    // SAFETY: el programa devuelve la referencia que se le dio.
-    let timer = unsafe { Arc::from_raw(timer) };
-    let mut clock = CLOCK.lock();
-    clock.timers.retain(|other| !Arc::ptr_eq(other, &timer));
+pub unsafe extern "system" fn SetThreadpoolTimerEx(
+    timer: *const Work,
+    due: *const i64,
+    period_ms: u32,
+    _window: u32,
+) -> Bool {
+    // SAFETY: el programa tiene una referencia.
+    unsafe { set_timer(&shared(timer), remaining(due), period_ms) as Bool }
 }
+
+#[unsafe(no_mangle)]
+pub unsafe extern "system" fn IsThreadpoolTimerSet(timer: *const Work) -> Bool {
+    unsafe { &*timer }.alarm.lock().due.is_some() as Bool
+}
+
+// --- Temporizadores de antes de los grupos ---
+
+/// La cola solo sirve para borrarlos todos a la vez.
+#[unsafe(no_mangle)]
+pub extern "system" fn CreateTimerQueue() -> *const Group {
+    CreateThreadpoolCleanupGroup()
+}
+
+/// En milisegundos. Sin cola, usa la de todos. Las opciones solo dicen en qué hilo se llama a
+/// la función, salvo la de una sola vez.
+#[unsafe(no_mangle)]
+pub unsafe extern "system" fn CreateTimerQueueTimer(
+    result: *mut *const Work,
+    queue: *const Group,
+    callback: extern "system" fn(u64, u8),
+    context: u64,
+    due_ms: u32,
+    period_ms: u32,
+    flags: u32,
+) -> Bool {
+    const ONLY_ONCE: u32 = 8;
+    let environment = Environment {
+        version: 1,
+        pool: 0,
+        group: queue,
+        cancelled: None,
+    };
+    let period = if flags & ONLY_ONCE == 0 { period_ms } else { 0 };
+    unsafe {
+        let timer = Work::create(Action::Clock(callback), context, &environment);
+        // Antes de ponerlo: su función puede usarlo.
+        *result = timer;
+        set_timer(&shared(timer), Some(due_ms as i64 * 10_000), period);
+    }
+    TRUE
+}
+
+/// Uno de una sola vez que ya haya llamado no vuelve a hacerlo.
+#[unsafe(no_mangle)]
+pub unsafe extern "system" fn ChangeTimerQueueTimer(
+    _queue: *const Group,
+    timer: *const Work,
+    due_ms: u32,
+    period_ms: u32,
+) -> Bool {
+    if timer.is_null() {
+        return fail(error::INVALID_PARAMETER);
+    }
+    const FOREVER: u32 = u32::MAX;
+    let due = (due_ms != FOREVER).then_some(due_ms as i64 * 10_000);
+    unsafe { set_timer(&shared(timer), due, period_ms) };
+    TRUE
+}
+
+/// Con `INVALID_HANDLE` espera a que vuelva la función, si está en marcha. Con un suceso, lo
+/// activa entonces.
+unsafe fn finish_deleting(work: &Work, event: u64) -> Bool {
+    work.forget();
+    if event == INVALID_HANDLE {
+        work.settle();
+        return TRUE;
+    }
+    work.notify.store(event, Ordering::Release);
+    if work.active.load(Ordering::Acquire) != 0 {
+        return fail(error::IO_PENDING);
+    }
+    // Si acaba de volver, puede que ya lo haya activado ella.
+    let event = work.notify.swap(0, Ordering::AcqRel);
+    if event != 0 {
+        SetEvent(event);
+    }
+    TRUE
+}
+
+#[unsafe(no_mangle)]
+pub unsafe extern "system" fn DeleteTimerQueueTimer(
+    _queue: *const Group,
+    timer: *const Work,
+    event: u64,
+) -> Bool {
+    if timer.is_null() {
+        return fail(error::INVALID_PARAMETER);
+    }
+    unsafe { finish_deleting(&close(timer), event) }
+}
+
+/// Borra también sus temporizadores.
+#[unsafe(no_mangle)]
+pub unsafe extern "system" fn DeleteTimerQueueEx(queue: *const Group, event: u64) -> Bool {
+    if queue.is_null() {
+        return fail(error::INVALID_HANDLE);
+    }
+    let queue = unsafe { Arc::from_raw(queue) };
+    let members = core::mem::take(&mut *queue.members.lock());
+    let mut busy = false;
+    for member in members {
+        let wait = if event == INVALID_HANDLE { event } else { 0 };
+        busy |= unsafe { finish_deleting(&close(member.work), wait) } == FALSE;
+    }
+    if event != 0 && event != INVALID_HANDLE {
+        SetEvent(event);
+    }
+    if busy { fail(error::IO_PENDING) } else { TRUE }
+}
+
+#[unsafe(no_mangle)]
+pub unsafe extern "system" fn DeleteTimerQueue(queue: *const Group) -> Bool {
+    unsafe { DeleteTimerQueueEx(queue, 0) }
+}
+
+// --- Esperas ---
+
+#[derive(Default)]
+struct Watch {
+    /// Lo que se espera, o cero.
+    object: u64,
+    /// Hasta cuándo, en unidades de 100 ns desde el arranque.
+    until: Option<i64>,
+    /// Avisa al hilo de que hay cambios. Cero hasta que lo hay.
+    changed: u64,
+    closed: bool,
+}
+
+#[unsafe(no_mangle)]
+pub unsafe extern "system" fn CreateThreadpoolWait(
+    callback: Callback,
+    context: u64,
+    environment: *const Environment,
+) -> *const Work {
+    unsafe { Work::create(Action::Modern(callback), context, environment) }
+}
+
+/// Cada espera tiene su hilo, que se crea la primera vez que se pone.
+extern "system" fn keep_watch(work: u64) -> u32 {
+    const CHANGED: u32 = 0;
+    const SIGNALED: u32 = 1;
+    const TIMEOUT: u32 = 258;
+    // SAFETY: `SetThreadpoolWaitEx` cede una referencia a este hilo.
+    let work = unsafe { Arc::from_raw(work as *const Work) };
+    loop {
+        let (objects, until) = {
+            let watch = work.watch.lock();
+            if watch.closed {
+                CloseHandle(watch.changed);
+                return 0;
+            }
+            ([watch.changed, watch.object], watch.until)
+        };
+        let count = if objects[1] == 0 { 1 } else { 2 };
+        let ms = match until {
+            Some(until) if count == 2 => {
+                let ms = ((until - uptime()).max(0) + 9999) / 10_000;
+                ms.min(INFINITE as i64 - 1) as u32
+            }
+            _ => INFINITE,
+        };
+        // SAFETY: los identificadores están en `objects`.
+        let result = unsafe { WaitForMultipleObjects(count, objects.as_ptr(), FALSE, ms) };
+        if result == CHANGED {
+            continue;
+        }
+        let mut watch = work.watch.lock();
+        // Puede que justo ahora la hayan cambiado.
+        if watch.closed || watch.object != objects[1] || watch.until != until {
+            continue;
+        }
+        // Solo avisa una vez, hasta que la vuelvan a poner.
+        watch.object = 0;
+        drop(watch);
+        match result {
+            SIGNALED => submit(work.clone(), 0),
+            TIMEOUT => submit(work.clone(), TIMEOUT),
+            // El objeto ya no existe.
+            _ => {}
+        }
+    }
+}
+
+/// Con el objeto cero, deja de esperar.
+#[unsafe(no_mangle)]
+pub unsafe extern "system" fn SetThreadpoolWait(work: *const Work, object: u64, due: *const i64) {
+    unsafe { SetThreadpoolWaitEx(work, object, due, 0) };
+}
+
+#[unsafe(no_mangle)]
+pub unsafe extern "system" fn SetThreadpoolWaitEx(
+    work: *const Work,
+    object: u64,
+    due: *const i64,
+    _reserved: u64,
+) -> Bool {
+    // SAFETY: el programa tiene una referencia.
+    let (work, due) = unsafe { (shared(work), remaining(due)) };
+    let mut watch = work.watch.lock();
+    let was_set = watch.object != 0;
+    watch.object = object;
+    watch.until = due.map(|due| uptime() + due);
+    if watch.changed != 0 {
+        SetEvent(watch.changed);
+    } else if object != 0 {
+        // SAFETY: no se le pasa ningún puntero.
+        watch.changed = unsafe { CreateEventW(ptr::null(), FALSE, FALSE, ptr::null()) };
+        let given = Arc::into_raw(work.clone());
+        if !launch(keep_watch, given as u64) {
+            // SAFETY: el hilo no ha llegado a existir.
+            drop(unsafe { Arc::from_raw(given) });
+        }
+    }
+    was_set as Bool
+}
+
+// --- Lo que puede pedir la función de un trabajo ---
+
+// SAFETY de todas: es el que se le ha dado a la función del trabajo, que está en marcha.
 
 #[unsafe(no_mangle)]
 pub unsafe extern "system" fn FreeLibraryWhenCallbackReturns(instance: *mut Instance, module: u64) {
-    // SAFETY: es el que se le ha dado a la función del trabajo, que está en marcha.
     unsafe { (*instance).library = module };
 }
+
+#[unsafe(no_mangle)]
+pub unsafe extern "system" fn SetEventWhenCallbackReturns(instance: *mut Instance, event: u64) {
+    unsafe { (*instance).event = event };
+}
+
+#[unsafe(no_mangle)]
+pub unsafe extern "system" fn ReleaseMutexWhenCallbackReturns(instance: *mut Instance, mutex: u64) {
+    unsafe { (*instance).mutex = mutex };
+}
+
+#[unsafe(no_mangle)]
+pub unsafe extern "system" fn ReleaseSemaphoreWhenCallbackReturns(
+    instance: *mut Instance,
+    semaphore: u64,
+    count: u32,
+) {
+    unsafe {
+        (*instance).semaphore = semaphore;
+        (*instance).count = count;
+    }
+}
+
+#[unsafe(no_mangle)]
+pub unsafe extern "system" fn LeaveCriticalSectionWhenCallbackReturns(
+    instance: *mut Instance,
+    section: u64,
+) {
+    unsafe { (*instance).section = section };
+}
+
+/// Siempre hay otro hilo para lo demás, o se crea.
+#[unsafe(no_mangle)]
+pub extern "system" fn CallbackMayRunLong(_instance: *mut Instance) -> Bool {
+    TRUE
+}
+
+/// Solo cuenta para quien espere a que se vacíe, que espera también a este.
+#[unsafe(no_mangle)]
+pub extern "system" fn DisassociateCurrentThreadFromCallback(_instance: *mut Instance) {}

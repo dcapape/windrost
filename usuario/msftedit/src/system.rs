@@ -8,7 +8,6 @@ unsafe extern "system" {
     pub fn SetCaretPos(x: i32, y: i32) -> i32;
     pub fn ShowCaret(window: u64) -> i32;
     pub fn GetSysColor(index: i32) -> u32;
-    pub fn GetWindowDC(window: u64) -> u64;
     pub fn IsWindowVisible(window: u64) -> i32;
     pub fn GetDoubleClickTime() -> u32;
     pub fn CharUpperBuffW(text: *mut u16, count: u32) -> u32;

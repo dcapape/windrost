@@ -16,8 +16,19 @@ use core::ptr;
 
 comun::runtime!();
 
+mod changes;
+mod echo;
+mod interfaces;
+mod old;
+mod routes;
+
 mod error {
+    pub const FILE_NOT_FOUND: u32 = 2;
+    pub const NOT_SUPPORTED: u32 = 50;
     pub const INVALID_PARAMETER: u32 = 87;
+    pub const IO_PENDING: u32 = 997;
+    pub const NOT_FOUND: u32 = 1168;
+    pub const NETWORK_UNREACHABLE: u32 = 1231;
     pub const BUFFER_OVERFLOW: u32 = 111;
     pub const NOT_ENOUGH_MEMORY: u32 = 8;
     pub const INSUFFICIENT_BUFFER: u32 = 122;
@@ -220,6 +231,11 @@ fn cards(limit: i64) -> Vec<Card> {
 }
 
 impl Card {
+    /// El identificador, con forma de GUID.
+    fn id(&self) -> alloc::string::String {
+        alloc::format!("{{00000000-0000-0000-0000-{:012X}}}", self.index)
+    }
+
     /// `base` es dónde quedará, para calcular los punteros.
     fn entry(&self, base: u64, next: u64, flags: u32) -> Entry {
         const SKIP_UNICAST: u32 = 0x1;
@@ -262,7 +278,7 @@ impl Card {
         };
 
         let mut name = [0; 40];
-        let id = alloc::format!("{{00000000-0000-0000-0000-{:012X}}}", self.index);
+        let id = self.id();
         name[..id.len()].copy_from_slice(id.as_bytes());
         // El último es siempre un nulo, y sirve también de texto vacío.
         let mut text = [0; 24];
@@ -385,21 +401,6 @@ pub unsafe extern "system" fn ConvertLengthToIpv4Mask(length: u32, mask: *mut [u
     result
 }
 
-#[unsafe(no_mangle)]
-pub unsafe extern "system" fn ConvertInterfaceLuidToIndex(id: *const u64, index: *mut u32) -> u32 {
-    // SAFETY: lo garantiza quien llama.
-    let id = unsafe { id.read_unaligned() };
-    let found = [(TYPE_LOOPBACK, 1), (TYPE_ETHERNET, 2)]
-        .into_iter()
-        .find(|&(kind, index)| luid(kind, index) == id);
-    // SAFETY: igual que arriba.
-    unsafe { index.write_unaligned(found.map_or(0, |(_, index)| index)) };
-    match found {
-        Some(_) => 0,
-        None => error::INVALID_PARAMETER,
-    }
-}
-
 // --- Tráfico ---
 
 /// `MIB_IF_ROW2`: una tarjeta y lo que ha pasado por ella.
@@ -442,16 +443,9 @@ pub struct Row {
     queue: u64,
 }
 
-/// `MIB_IF_TABLE2`; las tarjetas van detrás.
-#[repr(C, align(8))]
-pub struct Table {
-    count: u32,
-}
-
 const _: () = {
     assert!(size_of::<Row>() == 1352 && offset_of!(Row, received_bytes) == 1208);
     assert!(offset_of!(Row, status) == 1156 && offset_of!(Row, sent_bytes) == 1280);
-    assert!(size_of::<Table>() == 8);
 };
 
 impl Card {
@@ -506,37 +500,87 @@ impl Card {
     }
 }
 
-fn table_layout(count: usize) -> Layout {
-    let size = size_of::<Table>() + count * size_of::<Row>();
-    Layout::from_size_align(size, align_of::<Table>()).expect("son pocas tarjetas")
+/// Delante de cada tabla que se da va lo que mide, para soltarla.
+const BEFORE: usize = 16;
+
+fn table_layout(size: usize) -> Layout {
+    Layout::from_size_align(BEFORE + size, BEFORE).expect("son pocas filas")
 }
 
-#[unsafe(no_mangle)]
-pub unsafe extern "system" fn GetIfTable2(target: *mut *mut Table) -> u32 {
-    let cards = cards(NO_WAIT);
+/// Da una tabla nueva: cuántas filas tiene y, en el siguiente múltiplo de ocho, las filas.
+unsafe fn new_table<T: Copy>(rows: &[T], target: *mut *mut u8) -> u32 {
+    const HEAD: usize = 8;
+    if target.is_null() {
+        return error::INVALID_PARAMETER;
+    }
+    let size = HEAD + size_of_val(rows);
     // SAFETY: el bloque es de ese tamaño, y quien llama da dónde guardar el puntero.
     unsafe {
-        let table: *mut Table = alloc::alloc::alloc(table_layout(cards.len())).cast();
-        if table.is_null() {
+        let block = alloc::alloc::alloc_zeroed(table_layout(size));
+        if block.is_null() {
             return error::NOT_ENOUGH_MEMORY;
         }
-        (*table).count = cards.len() as u32;
-        let rows: *mut Row = table.add(1).cast();
-        for (index, card) in cards.iter().enumerate() {
-            rows.add(index).write(card.row());
-        }
+        block.cast::<usize>().write(size);
+        let table = block.add(BEFORE);
+        table.cast::<u32>().write(rows.len() as u32);
+        table
+            .add(HEAD)
+            .copy_from(rows.as_ptr().cast(), size_of_val(rows));
         *target = table;
     }
     0
 }
 
-/// La única tabla que se da así es la de `GetIfTable2`.
+/// La suelta.
 #[unsafe(no_mangle)]
-pub unsafe extern "system" fn FreeMibTable(table: *mut Table) {
+pub unsafe extern "system" fn FreeMibTable(table: *mut u8) {
     if !table.is_null() {
-        // SAFETY: es de `GetIfTable2`, que la reservó con ese tamaño.
-        unsafe { alloc::alloc::dealloc(table.cast(), table_layout((*table).count as usize)) };
+        // SAFETY: es de `new_table`, que apuntó delante lo que mide.
+        unsafe {
+            let block = table.sub(BEFORE);
+            alloc::alloc::dealloc(block, table_layout(block.cast::<usize>().read()));
+        }
     }
+}
+
+/// Las tarjetas y su tráfico.
+#[unsafe(no_mangle)]
+pub unsafe extern "system" fn GetIfTable2(target: *mut *mut u8) -> u32 {
+    let rows: Vec<Row> = cards(NO_WAIT).iter().map(Card::row).collect();
+    // SAFETY: lo garantiza quien llama.
+    unsafe { new_table(&rows, target) }
+}
+
+/// Pide más o menos detalle; siempre se da todo.
+#[unsafe(no_mangle)]
+pub unsafe extern "system" fn GetIfTable2Ex(_level: u32, target: *mut *mut u8) -> u32 {
+    // SAFETY: lo garantiza quien llama.
+    unsafe { GetIfTable2(target) }
+}
+
+/// La tarjeta que tenga el identificador o, si es cero, el número.
+fn find(id: u64, index: u32) -> Option<Card> {
+    let mut cards = cards(NO_WAIT).into_iter();
+    cards.find(|card| match id {
+        0 => card.index == index,
+        id => luid(card.kind, card.index) == id,
+    })
+}
+
+/// Rellena una fila que trae puesto de qué tarjeta es.
+#[unsafe(no_mangle)]
+pub unsafe extern "system" fn GetIfEntry2(row: *mut Row) -> u32 {
+    if row.is_null() {
+        return error::INVALID_PARAMETER;
+    }
+    // SAFETY: lo garantiza quien llama.
+    unsafe {
+        match find((*row).luid, (*row).index) {
+            Some(card) => row.write(card.row()),
+            None => return error::FILE_NOT_FOUND,
+        }
+    }
+    0
 }
 
 // --- Las conexiones de cada proceso ---

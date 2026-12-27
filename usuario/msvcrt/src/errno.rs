@@ -39,6 +39,8 @@ pub struct ThreadData {
     /// Excepción sin atender y su contexto (`__current_exception`).
     pub exception: [u64; 2],
     pub catches: Vec<crate::cxx::Catching>,
+    /// Las excepciones de C++ que ha lanzado y aún nadie ha capturado.
+    pub flying: i32,
 }
 
 static INDEX: AtomicU32 = AtomicU32::new(u32::MAX);
@@ -74,6 +76,7 @@ pub fn thread_data() -> &'static mut ThreadData {
                 wide_date_text: [0; 32],
                 exception: [0; 2],
                 catches: Vec::new(),
+                flying: 0,
             }));
             FlsSetValue(index, data as u64);
         }
@@ -219,6 +222,16 @@ pub static _sys_errlist: Pointers<44> = {
     }
     Pointers(list)
 };
+
+#[unsafe(no_mangle)]
+pub extern "C" fn __sys_nerr() -> *const i32 {
+    &_sys_nerr
+}
+
+#[unsafe(no_mangle)]
+pub extern "C" fn __sys_errlist() -> *const *const u8 {
+    _sys_errlist.0.as_ptr().cast()
+}
 
 pub fn message(error: i32) -> &'static [u8] {
     let index = usize::try_from(error).unwrap_or(43).min(43);

@@ -7,7 +7,7 @@ use crate::narrow;
 use crate::native::*;
 use crate::scroll::Bar;
 use crate::text::{self, is_number, units, wide};
-use crate::{Bool, FALSE, Procedure, TRUE, frame, menu, notice, paint};
+use crate::{Bool, FALSE, Procedure, TRUE, frame, mdi, menu, notice, paint};
 use alloc::collections::BTreeMap;
 use alloc::sync::Arc;
 use alloc::vec::Vec;
@@ -197,6 +197,18 @@ pub unsafe extern "system" fn CreateWindowExW(
         [0xFFFF, ..] => &[],
         title => title,
     };
+    let document = (ex_style & mdi::EX_CHILD != 0).then(|| {
+        let names = (class.name.as_ptr() as u64, title.as_ptr() as u64, instance);
+        mdi::Created::new(parent, names, style, [x, y, width, height], parameter)
+    });
+    let (style, x, y, width, height, menu, parameter) = match &document {
+        Some(made) => {
+            let [x, y, width, height] = made.area;
+            let id = mdi::Created::id(parent);
+            (made.style, x, y, width, height, id, made.parameter())
+        }
+        None => (style, x, y, width, height, menu, parameter),
+    };
     let (mut style, ex_style) = fix_styles(style, ex_style);
     let is_child = style & style::CHILD != 0;
     let hidden = parent == MESSAGE_ONLY;
@@ -359,6 +371,9 @@ pub unsafe extern "system" fn CreateWindowExW(
         };
         let show = if is_child && state == 0 { 8 } else { show };
         ShowWindow(window, show);
+    }
+    if document.is_some() {
+        mdi::Created::done(parent, window);
     }
     window
 }
@@ -746,6 +761,7 @@ pub extern "system" fn SetWindowPos(
     }
     let ordered = flags & (swp::NO_ORDER | swp::SHOW) != swp::NO_ORDER;
     if flags & swp::NO_ACTIVATE == 0
+        && before.ex_style & style::EX_NO_ACTIVATE == 0
         && before.parent == 0
         && visible
         && ordered
@@ -945,7 +961,9 @@ pub extern "system" fn ShowWindow(window: u64, command: i32) -> Bool {
         // Mostrar como esté.
         5 => set(0, Rect::default(), swp::SHOW | keep_place | quiet),
         8 => {
-            set(0, Rect::default(), swp::SHOW | keep_place | keep_active);
+            // Una hija se queda en su sitio entre las demás, también al crearla.
+            let quiet = keep_active | quiet;
+            set(0, Rect::default(), swp::SHOW | keep_place | quiet);
         }
         // Devolver a su tamaño.
         _ => {

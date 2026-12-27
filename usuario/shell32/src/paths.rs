@@ -58,7 +58,7 @@ fn drive_length(path: &[u16]) -> usize {
 }
 
 /// Cuántos caracteres ocupa la raíz, que no se puede quitar: `C:\`, `\`, `\\`…
-fn root_length(path: &[u16]) -> usize {
+pub fn root_length(path: &[u16]) -> usize {
     match path {
         _ if drive_length(path) > 0 => drive_length(path),
         [BACKSLASH, BACKSLASH, ..] => 2,

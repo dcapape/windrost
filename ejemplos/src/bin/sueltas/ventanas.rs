@@ -46,7 +46,7 @@ struct ItemInfo {
 
 /// `BITMAP`.
 #[repr(C)]
-struct Bitmap {
+pub struct Bitmap {
     kind: i32,
     width: i32,
     height: i32,
@@ -91,7 +91,7 @@ unsafe extern "system" {
     fn SystemParametersInfoW(action: u32, parameter: u32, target: *mut u8, flags: u32) -> i32;
     fn ToAscii(key: u32, scan: u32, state: *const [u8; 256], target: *mut u16, flags: u32) -> i32;
     fn NotifyWinEvent(event: u32, window: Handle, object: i32, child: i32);
-    fn CreateWindowExW(
+    pub fn CreateWindowExW(
         extended: u32,
         class: *const u16,
         name: *const u16,
@@ -139,7 +139,7 @@ unsafe extern "system" {
         bits: *const u8,
     ) -> Handle;
     fn DeleteObject(object: Handle) -> i32;
-    fn GetObjectW(object: Handle, size: i32, target: *mut Bitmap) -> i32;
+    pub fn GetObjectW(object: Handle, size: i32, target: *mut Bitmap) -> i32;
     fn GetDIBits(
         context: Handle,
         bitmap: Handle,

@@ -50,6 +50,18 @@ pub extern "system" fn RemoveVectoredExceptionHandler(handler: u64) -> u32 {
     unsafe { RtlRemoveVectoredExceptionHandler(handler) }
 }
 
+#[unsafe(no_mangle)]
+pub extern "system" fn AddVectoredContinueHandler(first: u32, handler: u64) -> u64 {
+    // SAFETY: no tiene requisitos.
+    unsafe { RtlAddVectoredContinueHandler(first, handler) }
+}
+
+#[unsafe(no_mangle)]
+pub extern "system" fn RemoveVectoredContinueHandler(handler: u64) -> u32 {
+    // SAFETY: no tiene requisitos.
+    unsafe { RtlRemoveVectoredContinueHandler(handler) }
+}
+
 // Estas dependen de quién las llama, así que no pueden pasar por otra función: la
 // tabla de exportaciones remite a las de `ntdll`.
 macro_rules! forward {
@@ -62,8 +74,8 @@ macro_rules! forward {
     };
 }
 
-forward!("RtlCaptureContext" "RtlUnwindEx" "RtlUnwind" "RtlRestoreContext" "RtlVirtualUnwind"
-    "RtlLookupFunctionEntry" "RtlAddFunctionTable" "RtlDeleteFunctionTable" "RtlPcToFileHeader"
+forward!("RtlCaptureStackBackTrace" "RtlCaptureContext" "RtlUnwindEx" "RtlUnwind" "RtlRestoreContext" "RtlVirtualUnwind"
+    "RtlLookupFunctionEntry" "RtlAddFunctionTable" "RtlDeleteFunctionTable" "RtlInstallFunctionTableCallback" "RtlPcToFileHeader"
     "__C_specific_handler");
 
 #[unsafe(no_mangle)]
@@ -101,17 +113,4 @@ pub extern "system" fn EncodePointer(pointer: u64) -> u64 {
 #[unsafe(no_mangle)]
 pub extern "system" fn DecodePointer(pointer: u64) -> u64 {
     pointer
-}
-
-#[unsafe(no_mangle)]
-pub unsafe extern "system" fn RtlCaptureStackBackTrace(
-    _skip: u32,
-    _count: u32,
-    _frames: *mut u64,
-    hash: *mut u32,
-) -> u16 {
-    if !hash.is_null() {
-        unsafe { *hash = 0 };
-    }
-    0
 }

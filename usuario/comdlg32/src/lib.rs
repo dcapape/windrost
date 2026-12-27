@@ -26,6 +26,7 @@ mod print;
 use core::sync::atomic::{AtomicU64, Ordering};
 
 comun::runtime!();
+comun::numbers_above!(1000);
 
 static MODULE: AtomicU64 = AtomicU64::new(0);
 

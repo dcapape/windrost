@@ -225,6 +225,12 @@ fn draw_button(context: u64, button: (i32, Rect, bool), info: &WindowInfo, activ
         true => color::TEXT,
         false => color::INACTIVE_TEXT,
     };
+    let maximized = info.style & ws::MAXIMIZED != 0;
+    draw_symbol(context, zone, &area, maximized, color);
+}
+
+/// El dibujo de un botón del título, sin el fondo.
+fn draw_symbol(context: u64, zone: i32, area: &Rect, maximized: bool, color: u32) {
     let (x, y) = (
         (area.left + area.right) / 2 - 5,
         (area.top + area.bottom) / 2 - 5,
@@ -241,7 +247,7 @@ fn draw_button(context: u64, button: (i32, Rect, bool), info: &WindowInfo, activ
     };
     match zone {
         hit::MINIMIZE => fill(context, &Rect::sized(x, y + 5, 10, 1), color),
-        hit::MAXIMIZE if info.style & ws::MAXIMIZED != 0 => {
+        hit::MAXIMIZE if maximized => {
             frame(x, y + 2, 8);
             fill(context, &Rect::sized(x + 2, y, 8, 1), color);
             fill(context, &Rect::sized(x + 9, y, 1, 8), color);
@@ -253,6 +259,50 @@ fn draw_button(context: u64, button: (i32, Rect, bool), info: &WindowInfo, activ
                 fill(context, &Rect::sized(x + 9 - at, y + at, 1, 1), color);
             }
         }
+    }
+}
+
+/// Un botón del título suelto, para `DrawFrameControl`.
+pub fn draw_loose_button(context: u64, area: &Rect, state: u32) {
+    const KIND: u32 = 0xF;
+    const INACTIVE: u32 = 0x100;
+    const PRESSED: u32 = 0x200;
+    const HOT: u32 = 0x1000;
+    const HOT_BACK: u32 = 0xE5_E5E5;
+    const HOT_CLOSE: u32 = 0x23_11E8;
+    let (zone, maximized) = match state & KIND {
+        0 => (hit::CLOSE, false),
+        1 => (hit::MINIMIZE, false),
+        2 => (hit::MAXIMIZE, false),
+        3 => (hit::MAXIMIZE, true),
+        // El de la ayuda.
+        _ => (hit::CAPTION, false),
+    };
+    let is_close = zone == hit::CLOSE;
+    let (back, ink) = match () {
+        _ if state & PRESSED != 0 && is_close => (color::CLOSE_PRESSED, color::TITLE),
+        _ if state & PRESSED != 0 => (color::PRESSED, color::TEXT),
+        _ if state & HOT != 0 && is_close => (HOT_CLOSE, color::TITLE),
+        _ if state & HOT != 0 => (HOT_BACK, color::TEXT),
+        _ if state & INACTIVE != 0 => (
+            graphics::GetSysColor(graphics::BUTTON_FACE),
+            color::INACTIVE_TEXT,
+        ),
+        _ => (graphics::GetSysColor(graphics::BUTTON_FACE), color::TEXT),
+    };
+    fill(context, area, back);
+    if zone != hit::CAPTION {
+        draw_symbol(context, zone, area, maximized, ink);
+        return;
+    }
+    // SAFETY: el contexto es del programa, y se deja como estaba.
+    unsafe {
+        let old = SetTextColor(context, ink);
+        let mode = SetBkMode(context, 1);
+        const CENTERED: u32 = 0x25;
+        draw_text(context, &[b'?' as u16], area, CENTERED);
+        SetBkMode(context, mode);
+        SetTextColor(context, old);
     }
 }
 

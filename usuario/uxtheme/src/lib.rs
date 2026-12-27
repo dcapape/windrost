@@ -12,9 +12,13 @@
 
 extern crate alloc;
 
+mod buffer;
+mod system;
+
 use alloc::vec::Vec;
 
 comun::runtime!();
+comun::numbers_above!(1000);
 
 const S_OK: i32 = 0;
 const E_HANDLE: i32 = 0x8007_0006_u32 as i32;
@@ -26,6 +30,7 @@ const INVALID_WINDOW: i32 = 0x8007_0578_u32 as i32;
 const NOT_FOUND: u32 = 0x8007_0490;
 
 #[repr(C)]
+#[derive(Clone, Copy)]
 pub struct Rect {
     left: i32,
     top: i32,
@@ -104,13 +109,18 @@ pub extern "system" fn SetWindowTheme(
     S_OK
 }
 
+/// Lo que lleva apuntado una ventana que va dentro de una pestaña.
+fn page_name() -> Vec<u16> {
+    let name = "mi-os: en una pestaña".encode_utf16().chain([0]);
+    name.collect()
+}
+
 /// Un diálogo que va dentro de una pestaña tiene su mismo fondo: lo pinta `user32.dll`.
 #[unsafe(no_mangle)]
 pub extern "system" fn EnableThemeDialogTexture(window: u64, flags: u32) -> i32 {
     const DISABLE: u32 = 1;
     const LIKE_A_TAB: u32 = 4;
-    let name = "mi-os: en una pestaña".encode_utf16().chain([0]);
-    let name: Vec<u16> = name.collect();
+    let name = page_name();
     let is_page = flags & LIKE_A_TAB != 0 && flags & DISABLE == 0;
     // SAFETY: el nombre acaba en nulo.
     unsafe {
@@ -139,6 +149,53 @@ no_theme! {
     GetThemePartSize(u64, u64, i32, i32, u64, i32, u64);
     GetThemeFont(u64, u64, i32, i32, i32, u64);
     GetThemeBackgroundContentRect(u64, u64, i32, i32, u64, u64);
+    GetThemeBackgroundExtent(u64, u64, i32, i32, u64, u64);
+    GetThemeBackgroundRegion(u64, u64, i32, i32, u64, u64);
+    HitTestThemeBackground(u64, u64, i32, i32, u32, u64, u64, u64, u64);
+    DrawThemeText(u64, u64, i32, i32, u64, i32, u32, u32, u64);
+    DrawThemeEdge(u64, u64, i32, i32, u64, u32, u32, u64);
+    DrawThemeIcon(u64, u64, i32, i32, u64, u64, i32);
+    GetThemeTextExtent(u64, u64, i32, i32, u64, i32, u32, u64, u64);
+    GetThemeTextMetrics(u64, u64, i32, i32, u64);
+    GetThemeColor(u64, i32, i32, i32, u64);
+    GetThemeMetric(u64, u64, i32, i32, i32, u64);
+    GetThemeString(u64, i32, i32, i32, u64, i32);
+    GetThemeBool(u64, i32, i32, i32, u64);
+    GetThemeInt(u64, i32, i32, i32, u64);
+    GetThemeEnumValue(u64, i32, i32, i32, u64);
+    GetThemePosition(u64, i32, i32, i32, u64);
+    GetThemeRect(u64, i32, i32, i32, u64);
+    GetThemeMargins(u64, u64, i32, i32, i32, u64, u64);
+    GetThemeIntList(u64, i32, i32, i32, u64);
+    GetThemePropertyOrigin(u64, i32, i32, i32, u64);
+    GetThemeFilename(u64, i32, i32, i32, u64, i32);
+    GetThemeSysString(u64, i32, u64, i32);
+    GetThemeSysInt(u64, i32, u64);
+    GetThemeBitmap(u64, i32, i32, i32, u32, u64);
+    GetThemeStream(u64, i32, i32, i32, u64, u64, u64);
+    GetThemeAnimationProperty(u64, i32, i32, i32, u64, u32, u64);
+    GetThemeAnimationTransform(u64, i32, i32, u32, u64, u32, u64);
+    GetThemeTimingFunction(u64, i32, u64, u32, u64);
+}
+
+/// La misma, con más opciones. Hay programas que la piden por su número.
+pub extern "system" fn draw_background(_: u64, _: u64, _: i32, _: i32, _: u64, _: u64) -> i32 {
+    E_HANDLE
+}
+
+comun::numbered! {
+    DrawThemeBackgroundEx: draw_background = 47;
+}
+
+/// Ninguna parte está en un tema que no hay.
+#[unsafe(no_mangle)]
+pub extern "system" fn IsThemePartDefined(_theme: u64, _part: i32, _state: i32) -> i32 {
+    0
+}
+
+#[unsafe(no_mangle)]
+pub extern "system" fn IsThemeBackgroundPartiallyTransparent(_: u64, _: i32, _: i32) -> i32 {
+    0
 }
 
 /// Hay programas que usan la duración sin mirar si ha fallado.
@@ -193,6 +250,16 @@ pub unsafe extern "system" fn DrawThemeParentBackground(
         RestoreDC(context, saved);
     }
     S_OK
+}
+
+#[unsafe(no_mangle)]
+pub unsafe extern "system" fn DrawThemeParentBackgroundEx(
+    window: u64,
+    context: u64,
+    _flags: u32,
+    area: *const Rect,
+) -> i32 {
+    unsafe { DrawThemeParentBackground(window, context, area) }
 }
 
 // --- Animaciones ---

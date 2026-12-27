@@ -3,6 +3,7 @@
 use crate::module::GetModuleHandleW;
 use crate::text::wide;
 use crate::{Bool, FALSE, error, fail};
+use alloc::vec::Vec;
 
 /// Lee del módulo, que está entero en memoria.
 unsafe fn read<T: Copy>(at: u64) -> T {
@@ -72,6 +73,273 @@ unsafe fn entry(root: u64, level: u64, name: u64) -> Option<u32> {
     None
 }
 
+/// Los nombres o los números de un nivel del árbol.
+unsafe fn each(root: u64, level: u64) -> Vec<(Label, u32)> {
+    const HEADER: u64 = 16;
+    const IS_NAME: u32 = 0x8000_0000;
+    // SAFETY: lo garantiza quien llama.
+    unsafe {
+        let count = read::<u16>(level + 12) as u64 + read::<u16>(level + 14) as u64;
+        let entry = |index| {
+            let at = level + HEADER + index * 8;
+            let (id, target) = (read::<u32>(at), read::<u32>(at + 4));
+            if id & IS_NAME == 0 {
+                return (Label::Number(id as u16), target);
+            }
+            let string = root + (id & !IS_NAME) as u64;
+            let length = read::<u16>(string) as u64;
+            let units = (0..length).map(|index| read::<u16>(string + 2 + index * 2));
+            (Label::Name(units.chain([0]).collect()), target)
+        };
+        (0..count).map(entry).collect()
+    }
+}
+
+/// Cómo se llama un recurso o un tipo. El nombre lleva su nulo.
+enum Label {
+    Number(u16),
+    Name(Vec<u16>),
+}
+
+impl Label {
+    /// Como se le da a una función: el número o la dirección del texto.
+    fn wide(&self) -> u64 {
+        match self {
+            Self::Number(number) => *number as u64,
+            Self::Name(name) => name.as_ptr() as u64,
+        }
+    }
+}
+
+/// Un argumento de una función acabada en `A`, que si es un texto hay que convertir.
+unsafe fn widened(name: u64) -> Label {
+    match name >> 16 {
+        0 => Label::Number(name as u16),
+        _ => Label::Name(unsafe { crate::text::to_wide(name as *const u8) }),
+    }
+}
+
+/// Un nombre para una función acabada en `A`. El texto hay que conservarlo mientras se use.
+fn narrowed(label: &Label) -> (Vec<u8>, u64) {
+    match label {
+        Label::Number(number) => (Vec::new(), *number as u64),
+        Label::Name(name) => {
+            let text = alloc::string::String::from_utf16_lossy(name).into_bytes();
+            let address = text.as_ptr() as u64;
+            (text, address)
+        }
+    }
+}
+
+const RESOURCE_DATA_NOT_FOUND: u32 = 1812;
+const RESOURCE_TYPE_NOT_FOUND: u32 = 1813;
+const RESOURCE_NAME_NOT_FOUND: u32 = 1814;
+const IS_DIRECTORY: u32 = 0x8000_0000;
+
+/// Baja por el árbol: el tipo y, si se da, el nombre. Da lo que cuelga de ahí.
+unsafe fn children(module: u64, path: &[u64]) -> Result<Vec<(Label, u32)>, u32> {
+    const MISSING: [u32; 2] = [RESOURCE_TYPE_NOT_FOUND, RESOURCE_NAME_NOT_FOUND];
+    unsafe {
+        let module = match module & !3 {
+            0 => GetModuleHandleW(core::ptr::null()),
+            module => module,
+        };
+        let root = directory(module).ok_or(RESOURCE_DATA_NOT_FOUND)?;
+        let mut level = root;
+        for (&wanted, missing) in path.iter().zip(MISSING) {
+            let target = entry(root, level, wanted.max(1)).ok_or(missing)?;
+            level = root + (target & !IS_DIRECTORY) as u64;
+        }
+        Ok(each(root, level))
+    }
+}
+
+/// Llama a la función con cada uno, hasta que diga que basta.
+unsafe fn enumerate(module: u64, path: &[u64], mut callback: impl FnMut(&Label) -> Bool) -> Bool {
+    match unsafe { children(module, path) } {
+        Ok(found) => {
+            // Lo que se contesta si es el programa el que no quiere más.
+            let go_on = found.iter().all(|(label, _)| callback(label) != FALSE);
+            go_on as Bool
+        }
+        Err(code) => fail(code),
+    }
+}
+
+#[unsafe(no_mangle)]
+pub unsafe extern "system" fn EnumResourceTypesW(
+    module: u64,
+    callback: extern "system" fn(u64, u64, u64) -> Bool,
+    context: u64,
+) -> Bool {
+    unsafe { enumerate(module, &[], |kind| callback(module, kind.wide(), context)) }
+}
+
+#[unsafe(no_mangle)]
+pub unsafe extern "system" fn EnumResourceTypesA(
+    module: u64,
+    callback: extern "system" fn(u64, u64, u64) -> Bool,
+    context: u64,
+) -> Bool {
+    let call = |kind: &Label| {
+        let (_text, kind) = narrowed(kind);
+        callback(module, kind, context)
+    };
+    unsafe { enumerate(module, &[], call) }
+}
+
+#[unsafe(no_mangle)]
+pub unsafe extern "system" fn EnumResourceNamesW(
+    module: u64,
+    kind: u64,
+    callback: extern "system" fn(u64, u64, u64, u64) -> Bool,
+    context: u64,
+) -> Bool {
+    let call = |name: &Label| callback(module, kind, name.wide(), context);
+    unsafe { enumerate(module, &[kind], call) }
+}
+
+/// Los idiomas y las opciones solo eligen dónde buscar, y aquí solo hay un sitio.
+#[unsafe(no_mangle)]
+pub unsafe extern "system" fn EnumResourceNamesExW(
+    module: u64,
+    kind: u64,
+    callback: extern "system" fn(u64, u64, u64, u64) -> Bool,
+    context: u64,
+    _flags: u32,
+    _language: u16,
+) -> Bool {
+    unsafe { EnumResourceNamesW(module, kind, callback, context) }
+}
+
+#[unsafe(no_mangle)]
+pub unsafe extern "system" fn EnumResourceNamesA(
+    module: u64,
+    kind: u64,
+    callback: extern "system" fn(u64, u64, u64, u64) -> Bool,
+    context: u64,
+) -> Bool {
+    let call = |name: &Label| {
+        let (_text, name) = narrowed(name);
+        callback(module, kind, name, context)
+    };
+    unsafe {
+        let wanted = widened(kind);
+        enumerate(module, &[wanted.wide()], call)
+    }
+}
+
+#[unsafe(no_mangle)]
+pub unsafe extern "system" fn EnumResourceLanguagesW(
+    module: u64,
+    kind: u64,
+    name: u64,
+    callback: extern "system" fn(u64, u64, u64, u16, u64) -> Bool,
+    context: u64,
+) -> Bool {
+    let call = |language: &Label| callback(module, kind, name, language.wide() as u16, context);
+    unsafe { enumerate(module, &[kind, name], call) }
+}
+
+#[unsafe(no_mangle)]
+pub unsafe extern "system" fn EnumResourceLanguagesA(
+    module: u64,
+    kind: u64,
+    name: u64,
+    callback: extern "system" fn(u64, u64, u64, u16, u64) -> Bool,
+    context: u64,
+) -> Bool {
+    let call = |language: &Label| callback(module, kind, name, language.wide() as u16, context);
+    unsafe {
+        let (wanted_kind, wanted_name) = (widened(kind), widened(name));
+        enumerate(module, &[wanted_kind.wide(), wanted_name.wide()], call)
+    }
+}
+
+/// Un texto de los recursos. Con tamaño cero deja en `target` la dirección del original, que
+/// no acaba en nulo. Van en grupos de dieciséis.
+#[unsafe(no_mangle)]
+pub unsafe extern "system" fn LoadStringW(
+    module: u64,
+    id: u32,
+    target: *mut u16,
+    size: i32,
+) -> i32 {
+    const STRINGS: u64 = 6;
+    let id = id as u16;
+    unsafe {
+        let group = FindResourceW(module, (id / 16 + 1) as u64, STRINGS);
+        if group == 0 {
+            return 0;
+        }
+        let mut at = LoadResource(module, group);
+        for _ in 0..id % 16 {
+            at += 2 + read::<u16>(at) as u64 * 2;
+        }
+        let length = read::<u16>(at) as usize;
+        let text = (at + 2) as *const u16;
+        if size == 0 {
+            *target.cast::<*const u16>() = text;
+            return length as i32;
+        }
+        let count = length.min(size.max(1) as usize - 1);
+        target.copy_from_nonoverlapping(text, count);
+        *target.add(count) = 0;
+        count as i32
+    }
+}
+
+#[unsafe(no_mangle)]
+pub unsafe extern "system" fn LoadStringA(module: u64, id: u32, target: *mut u8, size: i32) -> i32 {
+    if size <= 0 {
+        return 0;
+    }
+    let mut start: *const u16 = core::ptr::null();
+    unsafe {
+        let length = LoadStringW(module, id, (&raw mut start).cast(), 0);
+        if length == 0 {
+            return 0;
+        }
+        let text = core::slice::from_raw_parts(start, length as usize);
+        let text = alloc::string::String::from_utf16_lossy(text);
+        // Sin partir un carácter por la mitad.
+        let end = text.floor_char_boundary(size as usize - 1);
+        crate::text::copy_text(&text.as_bytes()[..end], target, size as u32) as i32
+    }
+}
+
+macro_rules! no_updates {
+    ($($name:ident -> $result:ty;)*) => { $(
+        /// Cambiar los recursos de un programa que está en el disco aún no se puede.
+        #[unsafe(no_mangle)]
+        pub extern "system" fn $name() -> $result {
+            fail(error::NOT_SUPPORTED) as $result
+        }
+    )* };
+}
+
+no_updates! {
+    BeginUpdateResourceW -> u64;
+    BeginUpdateResourceA -> u64;
+    UpdateResourceW -> Bool;
+    UpdateResourceA -> Bool;
+    EndUpdateResourceW -> Bool;
+    EndUpdateResourceA -> Bool;
+}
+
+#[unsafe(no_mangle)]
+pub unsafe extern "system" fn FindResourceExA(
+    module: u64,
+    kind: u64,
+    name: u64,
+    language: u16,
+) -> u64 {
+    unsafe {
+        let (kind, name) = (widened(kind), widened(name));
+        FindResourceExW(module, kind.wide(), name.wide(), language)
+    }
+}
+
 /// Devuelve la dirección de la descripción: dónde está y cuánto mide.
 #[unsafe(no_mangle)]
 pub unsafe extern "system" fn FindResourceExW(
@@ -80,9 +348,6 @@ pub unsafe extern "system" fn FindResourceExW(
     name: u64,
     _language: u16,
 ) -> u64 {
-    const RESOURCE_DATA_NOT_FOUND: u32 = 1812;
-    const RESOURCE_NAME_NOT_FOUND: u32 = 1814;
-    const IS_DIRECTORY: u32 = 0x8000_0000;
     let module = match module & !3 {
         0 => unsafe { GetModuleHandleW(core::ptr::null()) },
         module => module,

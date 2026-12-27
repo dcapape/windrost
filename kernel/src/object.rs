@@ -51,6 +51,7 @@ impl Object {
         Ok(match self {
             Self::ConsoleInput(console) => Waitable::ConsoleInput(console.clone()),
             Self::Pipe(pipe) if pipe.is_asynchronous() => Waitable::Event(pipe.done().clone()),
+            Self::File(file) if let Some(event) = file.changed() => Waitable::Event(event),
             Self::File(_) | Self::ConsoleOutput(_) | Self::Null | Self::Pipe(_) | Self::Afd(_) => {
                 Waitable::Always
             }

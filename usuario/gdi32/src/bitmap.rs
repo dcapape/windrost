@@ -1,7 +1,7 @@
 //! Mapas de bits, propios o en la memoria del programa.
 
 use crate::objects::{Object, table};
-use crate::{Bool, INVALID_PARAMETER, fail};
+use crate::{INVALID_PARAMETER, Point, fail};
 use alloc::vec::Vec;
 use comun::window::Rect;
 use core::ops::Deref;
@@ -26,12 +26,41 @@ pub struct Surface {
     masks: Option<[u32; 3]>,
 }
 
+#[link(name = "kernel32")]
+unsafe extern "system" {
+    fn MapViewOfFile(section: u64, access: u32, high: u32, low: u32, size: usize) -> *mut u8;
+    fn UnmapViewOfFile(address: *const u8) -> i32;
+}
+
+/// De dónde sale la memoria de los píxeles.
+enum Storage {
+    Own {
+        _pixels: Vec<u64>,
+    },
+    /// Una parte de una sección que ha dado el programa.
+    Section {
+        view: *mut u8,
+        section: u64,
+        offset: u32,
+    },
+}
+
+impl Drop for Storage {
+    fn drop(&mut self) {
+        if let Self::Section { view, .. } = *self {
+            // SAFETY: es una proyección propia, y el mapa de bits ya no existe.
+            unsafe { UnmapViewOfFile(view) };
+        }
+    }
+}
+
 pub struct Bitmap {
     surface: Surface,
-    /// Los píxeles, salvo que sean del programa.
-    _storage: Vec<u64>,
+    storage: Storage,
     /// Lo ha creado `CreateDIBSection`, así que el programa ve los píxeles.
     shared: bool,
+    /// `SetBitmapDimensionEx`: solo se guarda.
+    pub dimension: Point,
 }
 
 impl Deref for Bitmap {
@@ -238,8 +267,39 @@ impl Bitmap {
         surface.data = storage.as_mut_ptr().cast();
         Some(Self {
             surface,
-            _storage: storage,
+            storage: Storage::Own { _pixels: storage },
             shared: false,
+            dimension: Point::default(),
+        })
+    }
+
+    /// Con los píxeles en una sección, desde `offset`. Puede cerrarse antes que el mapa de
+    /// bits.
+    fn in_section(mut surface: Surface, section: u64, offset: u32) -> Option<Self> {
+        const WRITE: u32 = 2;
+        /// Solo se puede empezar a ver en un múltiplo de esto.
+        const STEP: u32 = 0x1_0000;
+        let start = offset % STEP;
+        let size = surface.stride.checked_mul(surface.height as usize)?;
+        let whole = size.checked_add(start as usize)?;
+        if size == 0 || !offset.is_multiple_of(4) {
+            return None;
+        }
+        // SAFETY: si la sección no vale o es más pequeña, da nulo.
+        let view = unsafe { MapViewOfFile(section, WRITE, 0, offset - start, whole) };
+        if view.is_null() {
+            return None;
+        }
+        surface.data = view.wrapping_add(start as usize);
+        Some(Self {
+            surface,
+            storage: Storage::Section {
+                view,
+                section,
+                offset,
+            },
+            shared: true,
+            dimension: Point::default(),
         })
     }
 
@@ -281,12 +341,18 @@ impl Bitmap {
             return SHORT;
         }
         if self.shared && size >= size_of::<Section>() as i32 {
+            let (section, offset) = match self.storage {
+                Storage::Own { .. } => (0, 0),
+                Storage::Section {
+                    section, offset, ..
+                } => (section, offset),
+            };
             let section = Section {
                 bitmap,
                 header: self.header(),
                 masks: self.masks.unwrap_or_default(),
-                section: 0,
-                offset: 0,
+                section,
+                offset,
             };
             unsafe { target.cast::<Section>().write_unaligned(section) };
             return size_of::<Section>() as i32;
@@ -313,6 +379,60 @@ impl Bitmap {
             ..InfoHeader::default()
         }
     }
+}
+
+/// Lo que ocupan la cabecera y los colores de un `BITMAPINFO`: detrás van los píxeles.
+pub unsafe fn bits_offset(info: *const InfoHeader) -> usize {
+    // SAFETY: lo garantiza quien llama.
+    let header = unsafe { info.read_unaligned() };
+    let colors = match (header.used, header.depth) {
+        (0, 1..=8) => 1 << header.depth,
+        (used, _) => used.min(256) as usize,
+    };
+    let masks =
+        header.compression == BI_BITFIELDS && header.size as usize == size_of::<InfoHeader>();
+    header.size as usize + colors * 4 + if masks { 12 } else { 0 }
+}
+
+/// Lo que ocupan los píxeles de un `BITMAPINFO` sin comprimir.
+pub unsafe fn bits_size(info: *const InfoHeader) -> usize {
+    // SAFETY: lo garantiza quien llama.
+    let header = unsafe { info.read_unaligned() };
+    let stride = dib_stride(header.width.max(0), header.depth as u32);
+    stride * header.height.unsigned_abs() as usize
+}
+
+/// Un mapa de bits con una copia de esos píxeles, o cero.
+pub unsafe fn bitmap_of(info: *const InfoHeader, bits: *const u8) -> u64 {
+    let Some(source) = (unsafe { dib(info, bits) }) else {
+        return 0;
+    };
+    let Some(bitmap) = Bitmap::new(source.width, source.height, 32) else {
+        return 0;
+    };
+    for y in 0..source.height {
+        for x in 0..source.width {
+            bitmap.write(x, y, source.read(x, y));
+        }
+    }
+    table().add(Object::Bitmap(bitmap))
+}
+
+/// Unos píxeles como un `BITMAPINFO` de 32 bits, con ellos detrás.
+pub fn packed(width: i32, height: i32, pixels: &[u32]) -> (InfoHeader, Vec<u8>) {
+    let header = InfoHeader {
+        size: size_of::<InfoHeader>() as u32,
+        width,
+        // La primera fila es la de abajo.
+        height,
+        planes: 1,
+        depth: 32,
+        image_size: pixels.len() as u32 * 4,
+        ..InfoHeader::default()
+    };
+    let rows = pixels.chunks_exact(width.max(1) as usize).rev();
+    let bytes = rows.flatten().flat_map(|pixel| pixel.to_le_bytes());
+    (header, bytes.collect())
 }
 
 /// Interpreta un `BITMAPINFO` y los píxeles que describe.
@@ -366,17 +486,16 @@ pub unsafe extern "system" fn CreateDIBSection(
     _: u32,
     bits: *mut *mut u8,
     section: u64,
-    _: u32,
+    offset: u32,
 ) -> u64 {
     let surface = unsafe { dib(info, core::ptr::null()) };
-    // Con una sección de por medio haría falta compartir memoria entre procesos.
-    let bitmap = surface
-        .filter(|_| section == 0)
-        .and_then(Bitmap::allocate)
-        .map(|bitmap| Bitmap {
+    let bitmap = surface.and_then(|surface| match section {
+        0 => Bitmap::allocate(surface).map(|bitmap| Bitmap {
             shared: true,
             ..bitmap
-        });
+        }),
+        _ => Bitmap::in_section(surface, section, offset),
+    });
     let Some(bitmap) = bitmap else {
         if !bits.is_null() {
             unsafe { *bits = core::ptr::null_mut() };
@@ -636,15 +755,4 @@ pub unsafe extern "system" fn SetDIBColorTable(
         taken += 1;
     }
     taken
-}
-
-/// No hay paletas del sistema: con 32 bits por píxel no hacen falta.
-#[unsafe(no_mangle)]
-pub extern "system" fn RealizePalette(_: u64) -> u32 {
-    0
-}
-
-#[unsafe(no_mangle)]
-pub extern "system" fn SelectPalette(_: u64, _: u64, _: Bool) -> u64 {
-    0
 }

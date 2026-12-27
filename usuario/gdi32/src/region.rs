@@ -1,7 +1,10 @@
 //! Regiones: listas de rectángulos que no se tocan entre sí.
 
+use crate::context::Context;
+use crate::matrix::{Matrix, Spot, spot};
 use crate::objects::{Object, table};
-use crate::{Bool, FALSE, INVALID_HANDLE, Point, TRUE, fail};
+use crate::path::{EVERYWHERE, Path, fill};
+use crate::{Bool, FALSE, INVALID_HANDLE, INVALID_PARAMETER, Point, TRUE, fail};
 use alloc::vec::Vec;
 use comun::window::Rect;
 
@@ -94,6 +97,43 @@ impl Region {
 
     pub fn contains(&self, x: i32, y: i32) -> bool {
         self.0.iter().any(|area| area.contains(x, y))
+    }
+
+    /// Los mismos píxeles en franjas: ordenados de arriba abajo y de izquierda a derecha, con
+    /// los de una misma franja igual de altos. Es como los da Windows.
+    pub fn banded(&self) -> Vec<Rect> {
+        let mut edges: Vec<i32> = self.0.iter().flat_map(|r| [r.top, r.bottom]).collect();
+        edges.sort_unstable();
+        edges.dedup();
+        let mut all: Vec<Rect> = Vec::new();
+        let mut above = 0;
+        for band in edges.windows(2) {
+            let (top, bottom) = (band[0], band[1]);
+            let inside = self.0.iter().filter(|r| r.top <= top && bottom <= r.bottom);
+            let mut spans: Vec<(i32, i32)> = inside.map(|r| (r.left, r.right)).collect();
+            spans.sort_unstable();
+            let first = all.len();
+            for (left, right) in spans {
+                match all[first..].last_mut() {
+                    Some(last) if last.right >= left => last.right = last.right.max(right),
+                    _ => all.push(Rect::new(left, top, right, bottom)),
+                }
+            }
+            let same = all.len() - first == first - above
+                && (0..first - above).all(|at| {
+                    let (old, new) = (&all[above + at], &all[first + at]);
+                    old.bottom == top && (old.left, old.right) == (new.left, new.right)
+                });
+            if same {
+                all.truncate(first);
+                all[above..]
+                    .iter_mut()
+                    .for_each(|area| area.bottom = bottom);
+            } else {
+                above = first;
+            }
+        }
+        all
     }
 
     /// Una por filas: para cada una, dónde empieza y dónde acaba.
@@ -244,18 +284,25 @@ pub unsafe extern "system" fn RectInRegion(region: u64, area: *const Rect) -> Bo
     region.is_some_and(|region| !region.intersect(&area).0.is_empty()) as Bool
 }
 
-fn with_clip(context: u64, change: impl FnOnce(&Region, (i32, i32)) -> Region) -> i32 {
+/// Cambia lo que se puede dibujar. `change` recibe lo de ahora, en las coordenadas del
+/// contexto.
+fn with_clip(context: u64, change: impl FnOnce(&Region, &Context) -> Region) -> i32 {
     let mut table = table();
     let Some(context) = table.context(context) else {
         return ERROR;
     };
-    let origin = context.offset();
     let clip = match &context.state.clip {
         Some(clip) => clip.clone(),
         None => Region::rectangle(context.area.offset(-context.area.left, -context.area.top)),
     };
-    let clip = change(&clip, origin);
+    let clip = change(&clip, context);
     context.select_clip(Some(clip))
+}
+
+/// Los píxeles que toca un rectángulo del programa, en las coordenadas del contexto.
+fn placed(context: &Context, area: &Rect) -> Region {
+    let region = context.place_region(area);
+    region.offset(-context.area.left, -context.area.top)
 }
 
 #[unsafe(no_mangle)]
@@ -266,8 +313,9 @@ pub extern "system" fn IntersectClipRect(
     right: i32,
     bottom: i32,
 ) -> i32 {
-    let area = Region::rectangle(Rect::new(left, top, right, bottom));
-    with_clip(context, |clip, (x, y)| clip.intersect(&area.offset(x, y)))
+    let area = Rect::new(left, top, right, bottom);
+    crate::record::clip_area(context, crate::record::INTERSECT_CLIP_RECT, &area);
+    with_clip(context, |clip, at| clip.intersect(&placed(at, &area)))
 }
 
 #[unsafe(no_mangle)]
@@ -278,8 +326,19 @@ pub extern "system" fn ExcludeClipRect(
     right: i32,
     bottom: i32,
 ) -> i32 {
-    let area = Region::rectangle(Rect::new(left, top, right, bottom));
-    with_clip(context, |clip, (x, y)| clip.subtract(&area.offset(x, y)))
+    let area = Rect::new(left, top, right, bottom);
+    crate::record::clip_area(context, crate::record::EXCLUDE_CLIP_RECT, &area);
+    with_clip(context, |clip, at| clip.subtract(&placed(at, &area)))
+}
+
+#[unsafe(no_mangle)]
+pub extern "system" fn OffsetClipRgn(context: u64, x: i32, y: i32) -> i32 {
+    crate::record::point(context, crate::record::OFFSET_CLIP_RGN, x, y);
+    with_clip(context, |clip, at| {
+        let linear = at.state.mapping.matrix().linear();
+        let moved = linear.point(Point { x, y });
+        clip.offset(moved.x, moved.y)
+    })
 }
 
 #[unsafe(no_mangle)]
@@ -291,6 +350,7 @@ pub extern "system" fn SelectClipRgn(context: u64, region: u64) -> i32 {
 pub extern "system" fn ExtSelectClipRgn(context: u64, region: u64, mode: i32) -> i32 {
     const COPY: i32 = 5;
     if region == 0 {
+        crate::record::clip(context, None, mode);
         return match table().context(context) {
             Some(context) if mode == COPY => {
                 context.select_clip(None);
@@ -302,6 +362,12 @@ pub extern "system" fn ExtSelectClipRgn(context: u64, region: u64, mode: i32) ->
     let Some(region) = table().region(region).cloned() else {
         return ERROR;
     };
+    crate::record::clip(context, Some(&region), mode);
+    combine_clip(context, region, mode)
+}
+
+/// Junta una región con lo que se puede dibujar.
+pub fn combine_clip(context: u64, region: Region, mode: i32) -> i32 {
     with_clip(context, |clip, _| match mode {
         1 => clip.intersect(&region),
         2 => clip.union(&region),
@@ -311,15 +377,32 @@ pub extern "system" fn ExtSelectClipRgn(context: u64, region: u64, mode: i32) ->
     })
 }
 
+/// Lo que se puede dibujar pasa a ser el límite, y se empieza de nuevo.
+#[unsafe(no_mangle)]
+pub extern "system" fn SetMetaRgn(context: u64) -> i32 {
+    crate::record::simple(context, crate::record::SET_META_RGN);
+    let mut table = table();
+    let Some(context) = table.context(context) else {
+        return ERROR;
+    };
+    let state = &mut context.state;
+    let meta = match (state.meta.take(), state.clip.take()) {
+        (Some(meta), Some(clip)) => Some(meta.intersect(&clip)),
+        (meta, clip) => meta.or(clip),
+    };
+    let complexity = meta.as_ref().map_or(SIMPLE, Region::complexity);
+    state.meta = meta;
+    complexity
+}
+
 #[unsafe(no_mangle)]
 pub unsafe extern "system" fn GetClipBox(context: u64, area: *mut Rect) -> i32 {
     let mut table = table();
     let Some(context) = table.context(context) else {
         return ERROR;
     };
-    let (x, y) = context.origin();
     let visible = Region(context.visible());
-    unsafe { *area = visible.bounds().offset(-x, -y) };
+    unsafe { *area = context.back(&visible.bounds()) };
     visible.complexity()
 }
 
@@ -346,8 +429,7 @@ pub unsafe extern "system" fn RectVisible(context: u64, area: *const Rect) -> Bo
     let Some(context) = table.context(context) else {
         return ERROR;
     };
-    let (x, y) = context.origin();
-    let area = unsafe { *area }.offset(x, y);
+    let area = context.place_area(unsafe { &*area });
     let visible = context.visible();
     visible.iter().any(|part| !part.intersect(&area).is_empty()) as Bool
 }
@@ -358,7 +440,209 @@ pub extern "system" fn PtVisible(context: u64, x: i32, y: i32) -> Bool {
     let Some(context) = table.context(context) else {
         return FALSE;
     };
-    let origin = context.origin();
-    let visible = Region(context.visible());
-    visible.contains(x + origin.0, y + origin.1) as Bool
+    let at = context.place(Point { x, y });
+    Region(context.visible()).contains(at.x, at.y) as Bool
+}
+
+#[unsafe(no_mangle)]
+pub unsafe extern "system" fn CreateEllipticRgnIndirect(area: *const Rect) -> u64 {
+    // SAFETY: lo garantiza quien llama.
+    add(crate::draw::ellipse(unsafe { *area }))
+}
+
+#[unsafe(no_mangle)]
+pub unsafe extern "system" fn CreatePolyPolygonRgn(
+    points: *const Point,
+    counts: *const i32,
+    count: i32,
+    mode: i32,
+) -> u64 {
+    const WINDING: i32 = 2;
+    if points.is_null() || counts.is_null() || count <= 0 {
+        return fail(INVALID_PARAMETER) as u64;
+    }
+    let mut points = points;
+    let mut all: Vec<Vec<Spot>> = Vec::new();
+    for index in 0..count as usize {
+        // SAFETY: quien llama garantiza que están todos.
+        unsafe {
+            let count = (*counts.add(index)).max(0) as usize;
+            let these = core::slice::from_raw_parts(points, count);
+            all.push(these.iter().copied().map(spot).collect());
+            points = points.add(count);
+        }
+    }
+    let polygons = all.iter().map(|points| &points[..]);
+    add(fill(polygons, mode == WINDING, &EVERYWHERE))
+}
+
+/// `RGNDATAHEADER`, que va delante de los rectángulos.
+#[repr(C)]
+#[derive(Clone, Copy)]
+struct Header {
+    size: u32,
+    kind: u32,
+    count: u32,
+    bytes: u32,
+    bounds: Rect,
+}
+
+const HEADER: usize = size_of::<Header>();
+const RECTANGLES: u32 = 1;
+
+/// Una región como `RGNDATA`.
+pub fn data_of(region: &Region) -> Vec<u8> {
+    let areas = region.banded();
+    let header = Header {
+        size: HEADER as u32,
+        kind: RECTANGLES,
+        count: areas.len() as u32,
+        bytes: (areas.len() * size_of::<Rect>()) as u32,
+        bounds: region.bounds(),
+    };
+    let bounds = header.bounds;
+    let mut data = Vec::with_capacity(HEADER + header.bytes as usize);
+    for part in [header.size, header.kind, header.count, header.bytes] {
+        data.extend(part.to_le_bytes());
+    }
+    for area in core::iter::once(&bounds).chain(&areas) {
+        for side in [area.left, area.top, area.right, area.bottom] {
+            data.extend(side.to_le_bytes());
+        }
+    }
+    data
+}
+
+/// Lo contrario. Los rectángulos pueden pisarse.
+pub fn from_data(data: &[u8]) -> Option<Region> {
+    let part = |at: usize| Some(i32::from_le_bytes(data.get(at..at + 4)?.try_into().ok()?));
+    let (start, count) = (part(0)? as usize, part(8)? as usize);
+    if start < HEADER || count > data.len() / size_of::<Rect>() {
+        return None;
+    }
+    let mut region = Region::default();
+    let mut last = Rect::default();
+    for index in 0..count {
+        let at = start + index * size_of::<Rect>();
+        let area = Rect::new(part(at)?, part(at + 4)?, part(at + 8)?, part(at + 12)?);
+        if area.is_empty() {
+            continue;
+        }
+        // En franjas no se pisan, que es como llegan casi siempre.
+        let follows = area.top >= last.bottom || (area.top == last.top && area.left >= last.right);
+        match follows {
+            true => region.0.push(area),
+            false => region = region.union(&Region::rectangle(area)),
+        }
+        last = area;
+    }
+    Some(region)
+}
+
+#[unsafe(no_mangle)]
+pub unsafe extern "system" fn GetRegionData(region: u64, size: u32, target: *mut u8) -> u32 {
+    let Some(data) = table().region(region).map(data_of) else {
+        return fail(INVALID_HANDLE) as u32;
+    };
+    if target.is_null() {
+        return data.len() as u32;
+    }
+    if (size as usize) < data.len() {
+        return fail(INVALID_PARAMETER) as u32;
+    }
+    // SAFETY: cabe entera.
+    unsafe { target.copy_from_nonoverlapping(data.as_ptr(), data.len()) };
+    data.len() as u32
+}
+
+#[unsafe(no_mangle)]
+pub unsafe extern "system" fn ExtCreateRegion(
+    change: *const [f32; 6],
+    size: u32,
+    data: *const u8,
+) -> u64 {
+    if data.is_null() {
+        return fail(INVALID_PARAMETER) as u64;
+    }
+    // SAFETY: quien llama garantiza el tamaño.
+    let data = unsafe { core::slice::from_raw_parts(data, size as usize) };
+    let Some(region) = from_data(data) else {
+        return fail(INVALID_PARAMETER) as u64;
+    };
+    if change.is_null() {
+        return add(region);
+    }
+    // SAFETY: lo garantiza quien llama.
+    let matrix = Matrix::from_xform(unsafe { change.read_unaligned() });
+    let paths: Vec<Vec<Spot>> = region
+        .0
+        .iter()
+        .flat_map(|area| Path::rectangle(area).moved(&matrix).flat())
+        .map(|line| line.points)
+        .collect();
+    // Todos giran hacia el mismo lado, así que valen juntos.
+    add(fill(
+        paths.iter().map(|points| &points[..]),
+        true,
+        &EVERYWHERE,
+    ))
+}
+
+#[unsafe(no_mangle)]
+pub extern "system" fn GetMetaRgn(context: u64, target: u64) -> i32 {
+    let mut table = table();
+    let meta = match table.context(context) {
+        Some(context) => context.state.meta.clone(),
+        None => return -1,
+    };
+    give_region(&mut table, target, meta)
+}
+
+fn give_region(table: &mut crate::objects::Table, target: u64, given: Option<Region>) -> i32 {
+    match (given, table.get_mut(target)) {
+        (Some(given), Some(Object::Region(region))) => {
+            *region = given;
+            1
+        }
+        (None, _) => 0,
+        _ => -1,
+    }
+}
+
+/// Las regiones de un contexto: 1 y 2, las del programa; 3, las dos juntas; y 4, lo que deja
+/// dibujar el sistema, en coordenadas de la pantalla.
+#[unsafe(no_mangle)]
+pub extern "system" fn GetRandomRgn(context: u64, target: u64, which: i32) -> i32 {
+    let mut table = table();
+    let Some(context) = table.context(context) else {
+        return -1;
+    };
+    let state = &context.state;
+    let given = match which {
+        1 => state.clip.clone(),
+        2 => state.meta.clone(),
+        3 => match (&state.clip, &state.meta) {
+            (Some(clip), Some(meta)) => Some(clip.intersect(meta)),
+            (clip, meta) => clip.clone().or(meta.clone()),
+        },
+        4 => {
+            let origin = context.screen_origin();
+            Some(Region::rectangle(context.allowed()).offset(origin.x, origin.y))
+        }
+        _ => return -1,
+    };
+    give_region(&mut table, target, given)
+}
+
+/// Dónde está en la pantalla.
+#[unsafe(no_mangle)]
+pub unsafe extern "system" fn GetDCOrgEx(context: u64, target: *mut Point) -> Bool {
+    match table().context(context) {
+        Some(context) if !target.is_null() => {
+            // SAFETY: lo garantiza quien llama.
+            unsafe { target.write_unaligned(context.screen_origin()) };
+            TRUE
+        }
+        _ => fail(INVALID_HANDLE),
+    }
 }

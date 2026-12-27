@@ -12,23 +12,38 @@
 
 extern crate alloc;
 
+mod address;
+mod animate;
 mod arrows;
 mod base;
+mod calendar;
+mod combo_ex;
+mod dates;
 mod drag;
 mod draw;
+mod flat;
 mod header;
 mod images;
 mod label;
 mod link;
 mod list;
 mod native;
+mod pager;
+mod picker;
 mod pointers;
 mod progress;
 mod rebar;
+mod sheet;
+mod shortcut;
 mod slider;
 mod status;
 mod subclass;
+#[allow(dead_code)] // tiene también lo que solo usa `user32`
+#[path = "../../user32/src/symbol.rs"]
+mod symbol;
 mod tab;
+mod task;
+mod template;
 mod tip;
 mod toolbar;
 mod tree;
@@ -36,6 +51,7 @@ mod tree;
 use native::*;
 
 comun::runtime!();
+comun::numbers_above!(1000);
 
 type Bool = i32;
 const TRUE: Bool = 1;
@@ -68,6 +84,13 @@ fn register(module: u64) {
         ("msctls_trackbar32", slider::procedure, REDRAW),
         ("tooltips_class32", tip::procedure, REDRAW),
         ("SysLink", link::procedure, REDRAW),
+        ("SysIPAddress32", address::procedure, REDRAW),
+        ("msctls_hotkey32", shortcut::procedure, REDRAW),
+        ("SysPager", pager::procedure, REDRAW),
+        ("SysMonthCal32", calendar::procedure, DOUBLE | REDRAW),
+        ("SysDateTimePick32", picker::procedure, REDRAW),
+        ("ComboBoxEx32", combo_ex::procedure, 0),
+        ("SysAnimate32", animate::procedure, REDRAW),
     ] {
         let name = base::wide(name);
         // SAFETY: el nombre es válido durante la llamada, y la función es de esta DLL.

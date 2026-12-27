@@ -9,7 +9,7 @@ use crate::notice::{ReleaseCapture, SetCapture};
 use crate::paint::{BeginPaint, EndPaint, GetDC, GetWindowDC, ReleaseDC};
 use crate::text::{give, units, wide};
 use crate::window::{self, CreateWindowExW, DestroyWindow, SetWindowPos, ShowWindow, with};
-use crate::{Bool, FALSE, TRUE, class, input};
+use crate::{Bool, FALSE, TRUE, class, input, menu_info};
 use alloc::collections::BTreeMap;
 use alloc::vec::Vec;
 use comun::user::{Guard, Lock};
@@ -63,6 +63,13 @@ fn menus() -> Guard<'static, BTreeMap<u64, Vec<Item>>> {
 
 fn items(menu: u64) -> Vec<Item> {
     menus().get(&menu).cloned().unwrap_or_default()
+}
+
+/// Los que cuelgan de sus elementos.
+pub fn submenus(menu: u64) -> Vec<u64> {
+    let items = items(menu);
+    let submenus = items.iter().map(|item| item.submenu);
+    submenus.filter(|&submenu| submenu != 0).collect()
 }
 
 fn create(items: Vec<Item>) -> u64 {
@@ -135,6 +142,7 @@ pub extern "system" fn DestroyMenu(menu: u64) -> Bool {
         set_error(error::INVALID_MENU);
         return FALSE;
     };
+    menu_info::forget(menu);
     for item in items.iter().filter(|item| item.submenu != 0) {
         DestroyMenu(item.submenu);
     }
@@ -386,9 +394,22 @@ pub struct ItemInfo {
     checked: u64,
     unchecked: u64,
     data: u64,
-    text: u64,
-    count: u32,
+    pub text: u64,
+    pub count: u32,
     bitmap: u64,
+}
+
+impl ItemInfo {
+    /// Lleva un texto que poner.
+    pub fn carries_text(&self) -> bool {
+        let is_text = self.kind & (mf::NOT_TEXT | mf::SEPARATOR) == 0;
+        self.text != 0 && (self.mask & mask::TEXT != 0 || self.mask & mask::TYPE != 0 && is_text)
+    }
+
+    /// Quiere el texto que haya.
+    pub fn asks_text(&self) -> bool {
+        self.mask & (mask::TYPE | mask::TEXT) != 0
+    }
 }
 
 mod mask {
@@ -498,6 +519,51 @@ pub extern "system" fn SetMenuItemBitmaps(
         _ => error::MENU_ITEM_NOT_FOUND,
     });
     FALSE
+}
+
+/// La marca de un elemento mide quince por quince.
+#[unsafe(no_mangle)]
+pub extern "system" fn GetMenuCheckMarkDimensions() -> i32 {
+    15 << 16 | 15
+}
+
+/// Resalta un elemento de la barra o deja de hacerlo. Aquí solo resalta el ratón.
+#[unsafe(no_mangle)]
+pub extern "system" fn HiliteMenuItem(_window: u64, menu: u64, item: u32, flags: u32) -> Bool {
+    with_item(menu, item, flags, |_| ()).is_some() as Bool
+}
+
+/// Dónde está en la pantalla un elemento de la barra de una ventana.
+#[unsafe(no_mangle)]
+pub unsafe extern "system" fn GetMenuItemRect(
+    window: u64,
+    menu: u64,
+    item: u32,
+    target: *mut Rect,
+) -> Bool {
+    let places = bar_of(window)
+        .filter(|&bar| bar == menu)
+        .and(frame::bar_area(window))
+        .map(|area| screen_places(&items(menu), &area));
+    let Some(place) = places.and_then(|places| places.get(item as usize).copied()) else {
+        return FALSE;
+    };
+    // SAFETY: lo garantiza quien llama.
+    unsafe { *target = place };
+    TRUE
+}
+
+#[unsafe(no_mangle)]
+pub extern "system" fn MenuItemFromPoint(window: u64, menu: u64, point: Point) -> i32 {
+    let places = bar_of(window)
+        .filter(|&bar| bar == menu)
+        .and(frame::bar_area(window))
+        .map(|area| screen_places(&items(menu), &area))
+        .unwrap_or_default();
+    let at = places
+        .iter()
+        .position(|place| place.contains(point.x, point.y));
+    at.map_or(-1, |at| at as i32)
 }
 
 // Menús de los recursos.
@@ -782,9 +848,20 @@ const ONE_LINE_RIGHT: u32 = 0x26;
 const HOVERED: u32 = 0xF7_E8D9;
 const BACK: u32 = 0xF9_F9F9;
 
+/// El fondo, con el pincel que haya puesto el programa.
+fn fill_back(context: u64, area: &Rect, menu: u64, color: u32) {
+    match menu_info::background(menu) {
+        // SAFETY: es un identificador; si no vale, se rechaza.
+        Some(brush) => unsafe {
+            crate::graphics::FillRect(context, area, brush);
+        },
+        None => fill(context, area, color),
+    }
+}
+
 pub fn draw_bar(context: u64, menu: u64, area: &Rect, selected: Option<usize>) {
     let items = items(menu);
-    fill(context, area, 0xFF_FFFF);
+    fill_back(context, area, menu, 0xFF_FFFF);
     let font = use_font(context);
     let places = bar_places(context, &items, area);
     for (at, (item, place)) in items.iter().zip(places).enumerate() {
@@ -881,7 +958,7 @@ fn draw_popup(window: u64, context: u64) {
     };
     let mut area = Rect::default();
     unsafe { window::GetClientRect(window, &mut area) };
-    fill(context, &area, BACK);
+    fill_back(context, &area, menu, BACK);
     graphics::frame(context, &area, 0xA0_A0A0);
     let font = use_font(context);
     let items = items(menu);

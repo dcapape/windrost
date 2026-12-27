@@ -515,8 +515,8 @@ pub extern "system" fn CancelWaitableTimer(timer: u64) -> Bool {
 /// `SLIST_HEADER`: una pila de elementos enlazados.
 #[repr(C, align(16))]
 pub struct ListHeader {
-    lock: u64,
-    first: *mut *mut u8,
+    pub lock: u64,
+    pub first: *mut *mut u8,
 }
 
 #[unsafe(no_mangle)]
@@ -552,6 +552,22 @@ pub unsafe extern "system" fn InterlockedPushEntrySList(
         change_list(list, |first| {
             *entry = first.cast();
             entry
+        })
+    }
+}
+
+/// Varios ya enlazados, del primero al último.
+#[unsafe(no_mangle)]
+pub unsafe extern "system" fn InterlockedPushListSListEx(
+    list: *mut ListHeader,
+    first_entry: *mut *mut u8,
+    last_entry: *mut *mut u8,
+    _count: u32,
+) -> *mut *mut u8 {
+    unsafe {
+        change_list(list, |first| {
+            *last_entry = first.cast();
+            first_entry
         })
     }
 }

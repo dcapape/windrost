@@ -73,6 +73,12 @@ fn activated(window: u64, before: u64, foreground: u64, by_mouse: bool) {
     let minimized = info(window).is_some_and(|info| info.style & style::MINIMIZED != 0);
     let how = if by_mouse { 2 } else { 1 };
     send(window, wm::ACTIVATE, how | (minimized as u64) << 16, before);
+    // El teclado no se queda en otra ventana, aunque el programa no pase el aviso a
+    // `DefWindowProcW`, que es quien lo trae.
+    let now = state();
+    if now.active == window && (now.focus == 0 || root(now.focus) != window) {
+        SetFocus(window);
+    }
 }
 
 fn inactive(window: u64, next: u64) {

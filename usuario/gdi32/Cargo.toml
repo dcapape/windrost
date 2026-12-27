@@ -7,6 +7,8 @@ license.workspace = true
 [dependencies]
 comun = { path = "../../comun" }
 fontdue = { workspace = true, features = ["hashbrown", "simd"] }
+libm = { workspace = true }
+ttf-parser = { workspace = true, features = ["no-std-float", "opentype-layout"] }
 
 [lib]
 crate-type = ["cdylib"]

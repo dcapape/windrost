@@ -34,13 +34,13 @@ static ITEM_TABLE: Table<8> = Table([
     item_compare as *const (),
 ]);
 
-fn new_item(list: &[u8]) -> u64 {
+pub fn from_list(list: &[u8]) -> u64 {
     Item::create(&ITEM_TABLE, [list, &[0, 0]].concat())
 }
 
 /// La cosa que hay en una ruta completa.
 pub fn from_whole_path(path: &[u16]) -> Result<u64, i32> {
-    from_path(path).map(|list| new_item(&list))
+    from_path(path).map(|list| from_list(&list))
 }
 
 /// La ruta de una cosa, que puede ser un objeto del programa.
@@ -120,7 +120,7 @@ unsafe extern "system" fn item_parent(this: u64, target: *mut u64) -> i32 {
         let Some(last) = elements(list).last() else {
             return NO_PARENT;
         };
-        *target = new_item(&list[..list.len() - last.len()]);
+        *target = from_list(&list[..list.len() - last.len()]);
     }
     S_OK
 }
@@ -526,7 +526,7 @@ pub unsafe extern "system" fn SHCreateItemFromIDList(
     }
     unsafe {
         *target = 0;
-        hand_over(new_item(content(list)), id, target)
+        hand_over(from_list(content(list)), id, target)
     }
 }
 
@@ -541,7 +541,7 @@ pub unsafe extern "system" fn SHCreateShellItemArrayFromIDLists(
     }
     unsafe {
         let lists = core::slice::from_raw_parts(lists, count as usize);
-        let items = lists.iter().map(|&list| new_item(content(list))).collect();
+        let items = lists.iter().map(|&list| from_list(content(list))).collect();
         *target = Array::create(&ARRAY_TABLE, Several::new(items, 0));
     }
     S_OK
@@ -597,7 +597,7 @@ pub unsafe extern "system" fn SHGetNameFromIDList(
         return E_INVALIDARG;
     }
     unsafe {
-        let item = new_item(content(list));
+        let item = from_list(content(list));
         let status = item_name(item, form, target);
         release(item);
         status
@@ -624,7 +624,7 @@ pub unsafe extern "system" fn SHGetKnownFolderItem(
         let mut path = crate::place(folder, true);
         path.pop(); // el nulo
         match from_path(&path) {
-            Ok(list) => hand_over(new_item(&list), id, target),
+            Ok(list) => hand_over(from_list(&list), id, target),
             Err(status) => status,
         }
     }

@@ -54,6 +54,85 @@ no_context! {
     ImmSetCandidateWindow(u64, u64);
     ImmSetOpenStatus(u64, Bool);
     ImmSetConversionStatus(u64, u32, u32);
+    ImmDestroyContext(u64);
+    ImmGetCandidateWindow(u64, u32, u64);
+    ImmGetCompositionWindow(u64, u64);
+    ImmGetCompositionFontW(u64, u64);
+    ImmGetCompositionFontA(u64, u64);
+    ImmSetCompositionFontA(u64, u64);
+    ImmSetCompositionStringA(u64, u32, u64, u32, u64, u32);
+    ImmSetStatusWindowPos(u64, u64);
+    ImmGetStatusWindowPos(u64, u64);
+}
+
+/// Sin editor que lo use, un contexto propio no serviría de nada: no se da.
+#[unsafe(no_mangle)]
+pub extern "system" fn ImmCreateContext() -> u64 {
+    0
+}
+
+/// Preguntas sobre el editor de un teclado. El que hay no tiene, y la respuesta es cero:
+/// ni ventana, ni nombre, ni archivo, ni opciones.
+macro_rules! no_editor {
+    ($($name:ident($($kind:ty),*);)*) => { $(
+        #[unsafe(no_mangle)]
+        pub extern "system" fn $name($(_: $kind),*) -> u32 {
+            0
+        }
+    )* };
+}
+
+no_editor! {
+    ImmGetIMEFileNameW(u64, u64, u32);
+    ImmGetIMEFileNameA(u64, u64, u32);
+    ImmGetDescriptionW(u64, u64, u32);
+    ImmGetDescriptionA(u64, u64, u32);
+    ImmGetProperty(u64, u32);
+    ImmIsIME(u64);
+    ImmConfigureIMEW(u64, u64, u32, u64);
+    ImmConfigureIMEA(u64, u64, u32, u64);
+    ImmRegisterWordW(u64, u64, u32, u64);
+    ImmRegisterWordA(u64, u64, u32, u64);
+    ImmUnregisterWordW(u64, u64, u32, u64);
+    ImmUnregisterWordA(u64, u64, u32, u64);
+    ImmIsUIMessageW(u64, u32, u64, u64);
+    ImmIsUIMessageA(u64, u32, u64, u64);
+    ImmGetCandidateListW(u64, u32, u64, u32);
+    ImmGetCandidateListA(u64, u32, u64, u32);
+    ImmGetCandidateListCountW(u64, u64);
+    ImmGetCandidateListCountA(u64, u64);
+    ImmGetGuideLineW(u64, u32, u64, u32);
+    ImmGetGuideLineA(u64, u32, u64, u32);
+    ImmGetConversionListW(u64, u64, u64, u64, u32, u32);
+    ImmGetConversionListA(u64, u64, u64, u64, u32, u32);
+}
+
+#[unsafe(no_mangle)]
+pub extern "system" fn ImmGetDefaultIMEWnd(_window: u64) -> u64 {
+    0
+}
+
+/// La tecla que se ha quedado el editor. No se queda ninguna: es la que lo dice.
+#[unsafe(no_mangle)]
+pub extern "system" fn ImmGetVirtualKey(_window: u64) -> u32 {
+    const PROCESS_KEY: u32 = 0xE5;
+    PROCESS_KEY
+}
+
+#[unsafe(no_mangle)]
+pub extern "system" fn ImmGetCompositionStringA(_: u64, _: u32, _: u64, _: u32) -> i32 {
+    0
+}
+
+#[unsafe(no_mangle)]
+pub extern "system" fn ImmEscapeA(_: u64, _: u64, _: u32, _: u64) -> i64 {
+    no_context() as i64
+}
+
+/// Lo que pide ya es así.
+#[unsafe(no_mangle)]
+pub extern "system" fn ImmDisableLegacyIME() -> Bool {
+    TRUE
 }
 
 #[unsafe(no_mangle)]

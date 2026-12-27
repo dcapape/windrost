@@ -24,12 +24,14 @@ mod math;
 mod memory;
 mod process;
 mod scan;
+mod seldom;
 mod sort;
 mod start;
 mod streams;
 mod strings;
 mod sys;
 mod time;
+mod types;
 
 comun::runtime!();
 

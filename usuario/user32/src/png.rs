@@ -1,12 +1,10 @@
-//! Lectura de imágenes PNG, para los iconos que las llevan. Lo comprimido lo deshace
+//! Lectura de imágenes PNG, para los iconos que las llevan y para `gdiplus.dll`. Lo comprimido lo deshace
 //! `miniz_oxide`; aquí están las cabeceras, los filtros y las formas de guardar el color.
 
 use alloc::vec::Vec;
 use miniz_oxide::inflate::decompress_to_vec_zlib_with_limit;
 
 pub const SIGNATURE: [u8; 8] = *b"\x89PNG\r\n\x1A\n";
-/// El lado más largo que se admite.
-const LARGEST: usize = 1024;
 
 /// Dónde empiezan y cada cuánto van los puntos de cada pasada en una imagen entrelazada:
 /// (x, y, salto en x, salto en y).
@@ -137,8 +135,9 @@ fn unfilter(filter: u8, row: &mut [u8], above: &[u8], size: usize) -> Option<()>
     Some(())
 }
 
-/// Ancho, alto y puntos, de arriba abajo, con la opacidad en el byte alto.
-pub fn decode(data: &[u8]) -> Option<(usize, usize, Vec<u32>)> {
+/// Ancho, alto y puntos, de arriba abajo, con la opacidad en el byte alto. No se admiten lados
+/// más largos que `largest`.
+pub fn decode(data: &[u8], largest: usize) -> Option<(usize, usize, Vec<u32>)> {
     let mut rest = data.strip_prefix(&SIGNATURE)?;
     let word = |bytes: &[u8], at: usize| -> Option<usize> {
         Some(u32::from_be_bytes(*bytes.get(at..)?.first_chunk()?) as usize)
@@ -188,7 +187,7 @@ pub fn decode(data: &[u8]) -> Option<(usize, usize, Vec<u32>)> {
         palette,
         transparent,
     };
-    let sides = 1..=LARGEST;
+    let sides = 1..=largest;
     if !format.is_known() || !sides.contains(&width) || !sides.contains(&height) {
         return None;
     }

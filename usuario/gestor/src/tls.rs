@@ -50,7 +50,7 @@ pub fn config() -> Result<Arc<ClientConfig>> {
     };
     let provider = Arc::new(rustls_rustcrypto::provider());
     let mut config = ClientConfig::builder_with_details(provider, Arc::new(Clock))
-        .with_safe_default_protocol_versions()?
+        .with_protocol_versions(&[&rustls::version::TLS13])?
         .with_root_certificates(roots)
         .with_no_client_auth();
     config.alpn_protocols = [b"http/1.1".to_vec()].into();

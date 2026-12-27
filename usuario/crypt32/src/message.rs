@@ -1,19 +1,68 @@
 //! `CryptMsg…` y `CryptQueryObject`: abrir algo firmado y preguntar por sus partes.
 
+use crate::bcrypt::Pair;
 use crate::certificate::{self, Certificate, Data, X509};
 use crate::der::Reader;
 use crate::layout::Layout;
 use crate::signed::{Algorithm, Attribute, Signed, Signer, embedded};
 use crate::store::Store;
-use crate::{Blob, Bool, Result, der, error, file, finish, release, text};
+use crate::{Blob, Bool, Result, der, duplicate, error, file, finish, keys, release, text};
 use alloc::sync::Arc;
 use alloc::vec::Vec;
+use comun::user::Lock;
+use core::sync::atomic::{AtomicBool, Ordering::Relaxed};
 use core::{ptr, slice};
 
 const PKCS7: u32 = 0x1_0000;
 
 /// Lo que hay detrás de un `HCRYPTMSG`: el mensaje entero, que se trocea al preguntar.
-pub struct Message(Vec<u8>);
+#[derive(Default)]
+pub struct Message {
+    data: Lock<Vec<u8>>,
+    /// Es una firma suelta: lo firmado va aparte.
+    is_detached: bool,
+    detached: Lock<Option<Vec<u8>>>,
+    complete: AtomicBool,
+}
+
+impl Message {
+    fn whole(data: Vec<u8>) -> Self {
+        Self {
+            data: Lock::new(data),
+            complete: AtomicBool::new(true),
+            ..Self::default()
+        }
+    }
+
+    pub fn certificates(&self) -> Option<Vec<Arc<Data>>> {
+        let data = self.data.lock().clone();
+        let list = Signed::parse(&data)?.certificates.into_iter();
+        Some(list.filter_map(Data::parse).collect())
+    }
+
+    /// Comprueba una firma con la clave de un certificado o con el propio certificado.
+    fn verify(&self, index: usize, key: &Pair) -> Result {
+        let data = self.data.lock().clone();
+        let message = Signed::parse(&data).ok_or(error::UNEXPECTED_ENCODING)?;
+        let signer = message.signers.get(index).ok_or(error::INVALID_INDEX)?;
+        let detached = self.detached.lock().clone();
+        let content = detached.as_deref().unwrap_or(message.hashed());
+        keys::verify_signer(signer, content, key)
+    }
+
+    /// Lo que se firmó, comparado con su resumen: no dice nada de quién lo hizo.
+    fn verify_hash(&self) -> Result {
+        let data = self.data.lock().clone();
+        let message = Signed::parse(&data).ok_or(error::UNEXPECTED_ENCODING)?;
+        let signer = message.signers.first().ok_or(error::NO_SIGNER)?;
+        let detached = self.detached.lock().clone();
+        let content = detached.as_deref().unwrap_or(message.hashed());
+        match keys::content_matches(signer, content)? {
+            true => Ok(()),
+            false => Err(error::BAD_HASH),
+        }
+    }
+}
 
 /// Por qué se puede preguntar.
 mod parameter {
@@ -33,23 +82,23 @@ mod parameter {
     pub const ENCODED: u32 = 29;
 }
 
-fn oid(id: &[u8]) -> alloc::string::String {
+pub fn oid(id: &[u8]) -> alloc::string::String {
     der::oid_to_text(id).unwrap_or_else(|| "\0".into())
 }
 
 /// Los números de serie van en Windows del byte menos importante al más importante.
-fn reversed(serial: &[u8]) -> Vec<u8> {
+pub fn reversed(serial: &[u8]) -> Vec<u8> {
     serial.iter().rev().copied().collect()
 }
 
 /// `CRYPT_ALGORITHM_IDENTIFIER`.
-fn put_algorithm(layout: &mut Layout, at: usize, algorithm: &Algorithm) {
+pub fn put_algorithm(layout: &mut Layout, at: usize, algorithm: &Algorithm) {
     layout.text(at, &oid(algorithm.id));
     layout.blob(at + 8, algorithm.parameters);
 }
 
 /// `CRYPT_ATTRIBUTES`: cuántos y dónde. Cada uno, su nombre y sus valores.
-fn put_attributes(layout: &mut Layout, at: usize, attributes: &[Attribute]) {
+pub fn put_attributes(layout: &mut Layout, at: usize, attributes: &[Attribute]) {
     const SIZE: usize = 24;
     const BLOB: usize = size_of::<Blob>();
     if attributes.is_empty() {
@@ -71,7 +120,7 @@ fn put_attributes(layout: &mut Layout, at: usize, attributes: &[Attribute]) {
 }
 
 /// `CMSG_SIGNER_INFO`.
-fn put_signer(layout: &mut Layout, signer: &Signer) {
+pub fn put_signer(layout: &mut Layout, signer: &Signer) {
     let at = layout.reserve(136);
     layout.number(at, signer.version as u32);
     layout.blob(at + 8, signer.issuer);
@@ -86,7 +135,8 @@ fn put_signer(layout: &mut Layout, signer: &Signer) {
 impl Message {
     fn answer(&self, kind: u32, index: usize) -> Result<Layout> {
         const SIGNED: u32 = 2;
-        let message = Signed::parse(&self.0).ok_or(error::UNEXPECTED_ENCODING)?;
+        let data = self.data.lock().clone();
+        let message = Signed::parse(&data).ok_or(error::UNEXPECTED_ENCODING)?;
         let mut layout = Layout::default();
         let signer = || message.signers.get(index).ok_or(error::INVALID_INDEX);
         let number = |layout: &mut Layout, value: u32| {
@@ -128,7 +178,7 @@ impl Message {
             }
             parameter::SIGNATURE => bytes(&mut layout, signer()?.signature),
             parameter::ENCODED_SIGNER => bytes(&mut layout, signer()?.whole),
-            parameter::ENCODED => bytes(&mut layout, &self.0),
+            parameter::ENCODED => bytes(&mut layout, &data),
             _ => return Err(error::INVALID_MESSAGE_TYPE),
         }
         Ok(layout)
@@ -280,7 +330,7 @@ pub unsafe extern "system" fn CryptQueryObject(
             store.write(opened.unwrap_or(ptr::null()));
         }
         if !message.is_null() {
-            let opened = content.map(|content| Arc::into_raw(Arc::new(Message(content))));
+            let opened = content.map(|content| Arc::into_raw(Arc::new(Message::whole(content))));
             message.write(opened.unwrap_or(ptr::null()));
         }
         if !context.is_null() {
@@ -288,5 +338,283 @@ pub unsafe extern "system" fn CryptQueryObject(
             context.write(opened.unwrap_or(ptr::null()));
         }
         finish(result)
+    }
+}
+
+// --- Ir dando el mensaje a trozos ---
+
+const DETACHED: u32 = 4;
+
+/// Solo se entienden los firmados. La clase se sabe al leerlo.
+#[unsafe(no_mangle)]
+pub extern "system" fn CryptMsgOpenToDecode(
+    _encoding: u32,
+    flags: u32,
+    kind: u32,
+    _provider: u64,
+    _recipient: u64,
+    stream: u64,
+) -> *const Message {
+    const ANY: u32 = 0;
+    const SIGNED: u32 = 2;
+    // Avisar según llega no se sabe: hace falta entero.
+    if !matches!(kind, ANY | SIGNED) || stream != 0 {
+        finish(Err(error::NOT_SUPPORTED));
+        return ptr::null();
+    }
+    Arc::into_raw(Arc::new(Message {
+        is_detached: flags & DETACHED != 0,
+        ..Message::default()
+    }))
+}
+
+/// Con la última parte se comprueba que se entiende. Si es una firma suelta, lo que se da
+/// después es lo firmado.
+#[unsafe(no_mangle)]
+pub unsafe extern "system" fn CryptMsgUpdate(
+    message: *const Message,
+    data: *const u8,
+    size: u32,
+    is_last: Bool,
+) -> Bool {
+    // SAFETY: lo garantiza quien llama.
+    let (message, data) = unsafe { (message.as_ref(), Blob { size, data }.bytes()) };
+    let Some(message) = message else {
+        return finish(Err(error::INVALID_ARGUMENT));
+    };
+    if message.complete.load(Relaxed) {
+        if !message.is_detached {
+            return finish(Err(error::INVALID_MESSAGE_TYPE));
+        }
+        let mut detached = message.detached.lock();
+        detached.get_or_insert_default().extend_from_slice(data);
+        return finish(Ok(()));
+    }
+    let mut whole = message.data.lock();
+    whole.extend_from_slice(data);
+    if is_last != 0 {
+        if Signed::parse(&whole).is_none() {
+            return finish(Err(error::BAD_TAG));
+        }
+        message.complete.store(true, Relaxed);
+    }
+    finish(Ok(()))
+}
+
+#[unsafe(no_mangle)]
+pub unsafe extern "system" fn CryptMsgDuplicate(message: *const Message) -> *const Message {
+    // SAFETY: lo garantiza quien llama.
+    unsafe { duplicate(message) }
+}
+
+/// Cómo se dice con qué clave: `CMSG_CTRL_VERIFY_SIGNATURE_EX_PARA`.
+#[repr(C)]
+struct VerifyWith {
+    size: u32,
+    provider: u64,
+    index: u32,
+    kind: u32,
+    signer: *const u8,
+}
+
+#[unsafe(no_mangle)]
+pub unsafe extern "system" fn CryptMsgControl(
+    message: *const Message,
+    _flags: u32,
+    control: u32,
+    parameter: *const u8,
+) -> Bool {
+    const VERIFY_SIGNATURE: u32 = 1;
+    const DECRYPT: u32 = 2;
+    const VERIFY_HASH: u32 = 5;
+    const VERIFY_SIGNATURE_EX: u32 = 19;
+    // SAFETY: lo garantiza quien llama.
+    unsafe {
+        let Some(message) = message.as_ref() else {
+            return finish(Err(error::INVALID_ARGUMENT));
+        };
+        finish(match control {
+            VERIFY_HASH => message.verify_hash(),
+            _ if parameter.is_null() => Err(error::INVALID_ARGUMENT),
+            VERIFY_SIGNATURE => {
+                // El certificado de quién es, que se busca entre los firmantes.
+                let info = &*parameter.cast::<certificate::Info>();
+                keys::from_info(&info.key_algorithm, &info.key).and_then(|key| {
+                    let data = message.data.lock().clone();
+                    let signed = Signed::parse(&data).ok_or(error::UNEXPECTED_ENCODING)?;
+                    let is_it = |signer: &Signer| {
+                        signer.issuer == info.issuer.bytes()
+                            && reversed(signer.serial) == info.serial.bytes()
+                    };
+                    let at = signed.signers.iter().position(is_it);
+                    message.verify(at.ok_or(error::SIGNER_NOT_FOUND)?, &key)
+                })
+            }
+            VERIFY_SIGNATURE_EX => {
+                let with = &*parameter.cast::<VerifyWith>();
+                keys::signer(with.kind, with.signer)
+                    .and_then(|key| message.verify(with.index as usize, &key))
+            }
+            DECRYPT => Err(error::KEY_NOT_SUPPORTED),
+            _ => Err(error::NOT_SUPPORTED),
+        })
+    }
+}
+
+/// Busca el certificado de quien firma y comprueba la firma con él.
+fn check(
+    message: &Message,
+    index: usize,
+    others: &[Arc<Data>],
+    only_find: bool,
+) -> Result<Arc<Data>> {
+    let data = message.data.lock().clone();
+    let signed = Signed::parse(&data).ok_or(error::UNEXPECTED_ENCODING)?;
+    if signed.signers.is_empty() {
+        return Err(error::NO_SIGNER);
+    }
+    let signer = signed.signers.get(index).ok_or(error::INVALID_INDEX)?;
+    let own = message.certificates().unwrap_or_default();
+    let mut known = others.iter().chain(&own);
+    let serial = reversed(signer.serial);
+    let found = known.find(|one| one.is_of(signer.issuer, &serial));
+    let found = found.ok_or(error::NOT_FOUND)?.clone();
+    if !only_find {
+        message.verify(index, &keys::of(&found)?)?;
+    }
+    Ok(found)
+}
+
+#[unsafe(no_mangle)]
+pub unsafe extern "system" fn CryptMsgGetAndVerifySigner(
+    message: *const Message,
+    count: u32,
+    stores: *const *const Store,
+    flags: u32,
+    target: *mut *const Certificate,
+    index: *mut u32,
+) -> Bool {
+    const TRUSTED_ONLY: u32 = 1;
+    const ONLY_FIND: u32 = 2;
+    const USE_INDEX: u32 = 4;
+    // SAFETY: lo garantiza quien llama.
+    unsafe {
+        let Some(message) = message.as_ref() else {
+            return finish(Err(error::INVALID_ARGUMENT));
+        };
+        let stores = (0..count as usize).filter_map(|at| (*stores.add(at)).as_ref());
+        let others: Vec<Arc<Data>> = stores.flat_map(|store| store.certificates()).collect();
+        let first = if flags & USE_INDEX != 0 && !index.is_null() {
+            *index
+        } else {
+            0
+        };
+        let only_find = flags & ONLY_FIND != 0;
+        let found = check(message, first as usize, &others, only_find).and_then(|found| {
+            let is_other = others.iter().any(|other| other.is_same(&found));
+            let trusted = flags & TRUSTED_ONLY == 0 || is_other;
+            trusted.then_some(found).ok_or(error::NOT_FOUND)
+        });
+        if !target.is_null() {
+            let context = found
+                .as_ref()
+                .ok()
+                .map(|data| Certificate::new(data.clone(), None));
+            *target = context.map_or(ptr::null(), Arc::into_raw);
+        }
+        if !index.is_null() {
+            *index = first;
+        }
+        finish(found.map(|_| ()))
+    }
+}
+
+/// Todo de una vez: abre el mensaje, comprueba quién lo firma y da lo firmado.
+#[unsafe(no_mangle)]
+pub unsafe extern "system" fn CryptVerifyMessageSignature(
+    _parameters: u64,
+    index: u32,
+    data: *const u8,
+    size: u32,
+    target: *mut u8,
+    target_size: *mut u32,
+    signer: *mut *const Certificate,
+) -> Bool {
+    // SAFETY: lo garantiza quien llama.
+    unsafe {
+        let data = Blob { size, data }.bytes().to_vec();
+        let message = Message::whole(data.clone());
+        let found = check(&message, index as usize, &[], false);
+        if !signer.is_null() {
+            let context = found
+                .as_ref()
+                .ok()
+                .map(|data| Certificate::new(data.clone(), None));
+            *signer = context.map_or(ptr::null(), Arc::into_raw);
+        }
+        if let Err(error) = found {
+            return finish(Err(error));
+        }
+        match Signed::parse(&data) {
+            Some(signed) if !target_size.is_null() => {
+                finish(crate::layout::give(signed.payload(), target, target_size))
+            }
+            _ => finish(Ok(())),
+        }
+    }
+}
+
+/// Una firma sobre otra: la de quien pone la fecha.
+#[unsafe(no_mangle)]
+pub unsafe extern "system" fn CryptMsgVerifyCountersignatureEncodedEx(
+    _provider: u64,
+    _encoding: u32,
+    signer: *const u8,
+    signer_size: u32,
+    counter: *const u8,
+    counter_size: u32,
+    kind: u32,
+    with: *const u8,
+    _flags: u32,
+    _extra: u64,
+) -> Bool {
+    // SAFETY: lo garantiza quien llama.
+    unsafe {
+        let read = |data, size| Reader(Blob { size, data }.bytes()).next();
+        let first = read(signer, signer_size).and_then(crate::signed::signer);
+        let second = read(counter, counter_size).and_then(crate::signed::signer);
+        let (Some(first), Some(second)) = (first, second) else {
+            return finish(Err(error::BAD_TAG));
+        };
+        let key = keys::signer(kind, with);
+        finish(key.and_then(|key| keys::verify_signer(&second, first.signature, &key)))
+    }
+}
+
+#[unsafe(no_mangle)]
+pub unsafe extern "system" fn CryptMsgVerifyCountersignatureEncoded(
+    provider: u64,
+    encoding: u32,
+    signer: *const u8,
+    signer_size: u32,
+    counter: *const u8,
+    counter_size: u32,
+    with: *const certificate::Info,
+) -> Bool {
+    // SAFETY: lo garantiza quien llama.
+    unsafe {
+        let key = (&raw const (*with).key_algorithm).cast();
+        CryptMsgVerifyCountersignatureEncodedEx(
+            provider,
+            encoding,
+            signer,
+            signer_size,
+            counter,
+            counter_size,
+            keys::PUBLIC_KEY,
+            key,
+            0,
+            0,
+        )
     }
 }

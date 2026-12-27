@@ -1,0 +1,506 @@
+//! La conexión con el servidor: un socket y, si es HTTPS, el cifrado de `secur32.dll`.
+
+use super::{Result, error};
+use crate::text::wide;
+use alloc::string::String;
+use alloc::vec::Vec;
+use core::ptr;
+
+crate::lazy::lazy! { c"ws2_32.dll":
+    fn WSAStartup(version: u16, data: *mut u8) -> i32;
+    fn WSAGetLastError() -> i32;
+    fn GetAddrInfoW(name: *const u16, service: *const u16, hints: *const Address, target: *mut *mut Address) -> i32;
+    fn FreeAddrInfoW(list: *mut Address);
+    fn socket(family: i32, kind: i32, protocol: i32) -> u64;
+    fn connect(socket: u64, address: *const u8, size: i32) -> i32;
+    fn setsockopt(socket: u64, level: i32, option: i32, value: *const u8, size: i32) -> i32;
+    fn send(socket: u64, data: *const u8, size: i32, flags: i32) -> i32;
+    fn recv(socket: u64, target: *mut u8, size: i32, flags: i32) -> i32;
+    fn closesocket(socket: u64) -> i32;
+}
+
+crate::lazy::lazy! { c"secur32.dll":
+    fn AcquireCredentialsHandleW(who: *const u16, package: *const u16, uses: u32, logon: u64, data: *const Wanted, get_key: u64, argument: u64, target: *mut Handle, expires: *mut u64) -> u32;
+    fn FreeCredentialsHandle(handle: *mut Handle) -> u32;
+    fn InitializeSecurityContextW(credential: *const Handle, old: *const Handle, name: *const u16, wanted: u32, reserved: u32, representation: u32, input: *const Buffers, more: u32, new: *mut Handle, output: *mut Buffers, attributes: *mut u32, expires: *mut u64) -> u32;
+    fn DeleteSecurityContext(handle: *mut Handle) -> u32;
+    fn EncryptMessage(handle: *const Handle, quality: u32, message: *mut Buffers, number: u32) -> u32;
+    fn DecryptMessage(handle: *const Handle, message: *mut Buffers, number: u32, quality: *mut u32) -> u32;
+    fn FreeContextBuffer(block: *mut u8) -> u32;
+    fn QueryContextAttributesW(handle: *const Handle, attribute: u32, target: *mut u8) -> u32;
+}
+
+/// `ADDRINFOW`.
+#[repr(C)]
+#[derive(Default)]
+pub struct Address {
+    flags: i32,
+    family: i32,
+    kind: i32,
+    protocol: i32,
+    size: usize,
+    name: u64,
+    address: u64,
+    next: u64,
+}
+
+/// `CredHandle` y `CtxtHandle`.
+#[repr(C)]
+#[derive(Default)]
+pub struct Handle([u64; 2]);
+
+/// `SCHANNEL_CRED`.
+#[repr(C)]
+#[derive(Default)]
+pub struct Wanted {
+    version: u32,
+    others: [u64; 6],
+    protocols: u32,
+    strengths: [u32; 3],
+    flags: u32,
+    format: u32,
+}
+
+/// `SecBuffer`.
+#[repr(C)]
+#[derive(Clone, Copy)]
+struct Buffer {
+    size: u32,
+    kind: u32,
+    data: *mut u8,
+}
+
+/// `SecBufferDesc`.
+#[repr(C)]
+pub struct Buffers {
+    version: u32,
+    count: u32,
+    list: *mut Buffer,
+}
+
+impl Buffers {
+    fn new(list: &mut [Buffer]) -> Self {
+        Self {
+            version: 0,
+            count: list.len() as u32,
+            list: list.as_mut_ptr(),
+        }
+    }
+}
+
+const EMPTY: u32 = 0;
+const DATA: u32 = 1;
+const TOKEN: u32 = 2;
+const EXTRA: u32 = 5;
+const TRAILER: u32 = 6;
+const HEADER: u32 = 7;
+const INCOMPLETE_MESSAGE: u32 = 0x8009_0318;
+const CONTINUE_NEEDED: u32 = 0x0009_0312;
+const CONTEXT_EXPIRED: u32 = 0x0009_0317;
+
+struct Socket(u64);
+
+impl Drop for Socket {
+    fn drop(&mut self) {
+        // SAFETY: es suyo.
+        unsafe { closesocket(self.0) };
+    }
+}
+
+fn network_error() -> u32 {
+    const TIMED_OUT: i32 = 10060;
+    // SAFETY: no tiene requisitos.
+    match unsafe { WSAGetLastError() } {
+        TIMED_OUT => error::TIMEOUT,
+        _ => error::CONNECTION_ABORTED,
+    }
+}
+
+impl Socket {
+    fn open(host: &str, port: u16, timeouts: [u32; 3]) -> Result<Self> {
+        const VERSION: u16 = 0x202;
+        const STREAM: i32 = 1;
+        const TCP: i32 = 6;
+        const OPTIONS: i32 = 0xFFFF;
+        const SEND_TIMEOUT: i32 = 0x1005;
+        const RECEIVE_TIMEOUT: i32 = 0x1006;
+        // Las direcciones de la versión 6 van entre corchetes solo en los textos.
+        let host = host.trim_start_matches('[').trim_end_matches(']');
+        let name: Vec<u16> = host.encode_utf16().chain([0]).collect();
+        let service: Vec<u16> = alloc::format!("{port}\0").encode_utf16().collect();
+        let hints = Address {
+            kind: STREAM,
+            protocol: TCP,
+            ..Address::default()
+        };
+        // SAFETY: los textos acaban en nulo, y la lista se suelta al acabar.
+        unsafe {
+            let mut data = [0u8; 512];
+            WSAStartup(VERSION, data.as_mut_ptr());
+            let mut list = ptr::null_mut();
+            if GetAddrInfoW(name.as_ptr(), service.as_ptr(), &hints, &mut list) != 0 {
+                return Err(error::NAME_NOT_RESOLVED);
+            }
+            let mut result = Err(error::CANNOT_CONNECT);
+            let mut next: *const Address = list;
+            while let Some(address) = next.as_ref() {
+                next = address.next as *const Address;
+                let made = socket(address.family, STREAM, TCP);
+                if made == u64::MAX {
+                    continue;
+                }
+                let made = Self(made);
+                for (option, timeout) in [(SEND_TIMEOUT, 1), (RECEIVE_TIMEOUT, 2)] {
+                    let timeout = &raw const timeouts[timeout];
+                    setsockopt(made.0, OPTIONS, option, timeout.cast(), 4);
+                }
+                if connect(made.0, address.address as *const u8, address.size as i32) == 0 {
+                    result = Ok(made);
+                    break;
+                }
+            }
+            FreeAddrInfoW(list);
+            result
+        }
+    }
+
+    fn send(&self, mut data: &[u8]) -> Result {
+        while !data.is_empty() {
+            let size = data.len().min(1 << 20) as i32;
+            // SAFETY: se dice cuánto mide.
+            match unsafe { send(self.0, data.as_ptr(), size, 0) } {
+                ..=0 => return Err(network_error()),
+                sent => data = &data[sent as usize..],
+            }
+        }
+        Ok(())
+    }
+
+    /// Añade lo que llegue. `false` si no va a llegar más.
+    fn receive(&self, target: &mut Vec<u8>) -> Result<bool> {
+        const PIECE: usize = 16 * 1024;
+        let start = target.len();
+        target.resize(start + PIECE, 0);
+        // SAFETY: se dice cuánto cabe.
+        let count = unsafe { recv(self.0, target[start..].as_mut_ptr(), PIECE as i32, 0) };
+        target.truncate(start + count.max(0) as usize);
+        match count {
+            ..0 => Err(network_error()),
+            count => Ok(count > 0),
+        }
+    }
+}
+
+struct Secure {
+    credential: Handle,
+    context: Handle,
+    /// Lo que ha llegado sin descifrar.
+    incoming: Vec<u8>,
+}
+
+impl Drop for Secure {
+    fn drop(&mut self) {
+        // SAFETY: son suyos. Los que no llegaron a abrirse se rechazan sin más.
+        unsafe {
+            DeleteSecurityContext(&mut self.context);
+            FreeCredentialsHandle(&mut self.credential);
+        }
+    }
+}
+
+pub struct Channel {
+    socket: Socket,
+    secure: Option<Secure>,
+}
+
+/// El fallo del certificado como lo dice esta DLL.
+fn certificate_error(status: u32) -> u32 {
+    match status {
+        0x800B_0101 => error::CERTIFICATE_DATE,
+        0x800B_010F => error::CERTIFICATE_NAME,
+        _ => error::CERTIFICATE_AUTHORITY,
+    }
+}
+
+impl Channel {
+    /// `ignored` son los fallos del certificado que se perdonan.
+    pub fn open(
+        host: &str,
+        port: u16,
+        secure: bool,
+        ignored: u32,
+        timeouts: [u32; 3],
+    ) -> Result<Self> {
+        let mut channel = Self {
+            socket: Socket::open(host, port, timeouts)?,
+            secure: None,
+        };
+        if secure {
+            channel.present(host, ignored)?;
+        }
+        Ok(channel)
+    }
+
+    fn present(&mut self, host: &str, ignored: u32) -> Result {
+        const OUTGOING: u32 = 2;
+        const VERSION: u32 = 4;
+        /// El certificado se mira aquí, que sabe lo que se perdona.
+        const MANUAL: u32 = 8;
+        const ALLOCATE: u32 = 0x100;
+        const STREAM: u32 = 0x8000;
+        const FAILED: u32 = 0x8000_0000;
+        let package: Vec<u16> = "Schannel\0".encode_utf16().collect();
+        let name = [&wide(host)[..], &[0]].concat();
+        let wanted = Wanted {
+            version: VERSION,
+            flags: MANUAL,
+            ..Wanted::default()
+        };
+        let mut secure = Secure {
+            credential: Handle::default(),
+            context: Handle::default(),
+            incoming: Vec::new(),
+        };
+        let mut expires = 0;
+        // SAFETY: todo dura hasta el final de cada llamada.
+        unsafe {
+            let status = AcquireCredentialsHandleW(
+                ptr::null(),
+                package.as_ptr(),
+                OUTGOING,
+                0,
+                &wanted,
+                0,
+                0,
+                &mut secure.credential,
+                &mut expires,
+            );
+            if status != 0 {
+                return Err(error::SECURITY_CHANNEL);
+            }
+            let mut is_first = true;
+            loop {
+                let mut given = [
+                    Buffer {
+                        size: secure.incoming.len() as u32,
+                        kind: TOKEN,
+                        data: secure.incoming.as_mut_ptr(),
+                    },
+                    Buffer {
+                        size: 0,
+                        kind: EMPTY,
+                        data: ptr::null_mut(),
+                    },
+                ];
+                let mut answer = [Buffer {
+                    size: 0,
+                    kind: TOKEN,
+                    data: ptr::null_mut(),
+                }];
+                let input = Buffers::new(&mut given);
+                let mut output = Buffers::new(&mut answer);
+                let mut attributes = 0;
+                let old: *const Handle = if is_first {
+                    ptr::null()
+                } else {
+                    &secure.context
+                };
+                let new: *mut Handle = if is_first {
+                    &mut secure.context
+                } else {
+                    ptr::null_mut()
+                };
+                let status = InitializeSecurityContextW(
+                    &secure.credential,
+                    old,
+                    name.as_ptr(),
+                    ALLOCATE | STREAM,
+                    0,
+                    0,
+                    if is_first { ptr::null() } else { &input },
+                    0,
+                    new,
+                    &mut output,
+                    &mut attributes,
+                    &mut expires,
+                );
+                if status & FAILED != 0 && status != INCOMPLETE_MESSAGE {
+                    return Err(error::SECURITY_CHANNEL);
+                }
+                is_first = false;
+                if !answer[0].data.is_null() {
+                    let data = core::slice::from_raw_parts(answer[0].data, answer[0].size as usize);
+                    let sent = self.socket.send(data);
+                    FreeContextBuffer(answer[0].data);
+                    sent?;
+                }
+                if status != INCOMPLETE_MESSAGE {
+                    let left = match given[1].kind {
+                        EXTRA => given[1].size as usize,
+                        _ => 0,
+                    };
+                    secure.incoming.drain(..secure.incoming.len() - left);
+                }
+                match status {
+                    0 => break,
+                    CONTINUE_NEEDED if !secure.incoming.is_empty() => {}
+                    _ => {
+                        if !self.socket.receive(&mut secure.incoming)? {
+                            return Err(error::SECURITY_CHANNEL);
+                        }
+                    }
+                }
+            }
+        }
+        let problem = certificate_problem(&secure.context, &name, ignored);
+        if problem != 0 {
+            return Err(certificate_error(problem));
+        }
+        self.secure = Some(secure);
+        Ok(())
+    }
+
+    pub fn send(&mut self, data: &[u8]) -> Result {
+        const LARGEST: usize = 16384;
+        const BEFORE: usize = 13;
+        const AFTER: usize = 64;
+        let Some(secure) = &self.secure else {
+            return self.socket.send(data);
+        };
+        for piece in data.chunks(LARGEST) {
+            let mut message = alloc::vec![0u8; BEFORE + piece.len() + AFTER];
+            message[BEFORE..BEFORE + piece.len()].copy_from_slice(piece);
+            let start = message.as_mut_ptr();
+            let part = |kind, at: usize, size: usize| Buffer {
+                size: size as u32,
+                kind,
+                data: start.wrapping_add(at),
+            };
+            let mut parts = [
+                part(HEADER, 0, BEFORE),
+                part(DATA, BEFORE, piece.len()),
+                part(TRAILER, BEFORE + piece.len(), AFTER),
+                part(EMPTY, 0, 0),
+            ];
+            let mut buffers = Buffers::new(&mut parts);
+            // SAFETY: los tres huecos están dentro de `message`.
+            if unsafe { EncryptMessage(&secure.context, 0, &mut buffers, 0) } != 0 {
+                return Err(error::SECURITY_CHANNEL);
+            }
+            let size: u32 = parts[..3].iter().map(|part| part.size).sum();
+            self.socket.send(&message[..size as usize])?;
+        }
+        Ok(())
+    }
+
+    /// Añade lo que llegue. `false` si no va a llegar más.
+    pub fn receive(&mut self, target: &mut Vec<u8>) -> Result<bool> {
+        let Some(secure) = &mut self.secure else {
+            return self.socket.receive(target);
+        };
+        loop {
+            let none = Buffer {
+                size: 0,
+                kind: EMPTY,
+                data: ptr::null_mut(),
+            };
+            let whole = Buffer {
+                size: secure.incoming.len() as u32,
+                kind: DATA,
+                data: secure.incoming.as_mut_ptr(),
+            };
+            let mut parts = [whole, none, none, none];
+            let mut buffers = Buffers::new(&mut parts);
+            // SAFETY: se descifra en su sitio.
+            let status =
+                unsafe { DecryptMessage(&secure.context, &mut buffers, 0, ptr::null_mut()) };
+            match status {
+                0 => {}
+                CONTEXT_EXPIRED => return Ok(false),
+                INCOMPLETE_MESSAGE => {
+                    if !self.socket.receive(&mut secure.incoming)? {
+                        // Se ha cortado sin despedirse: lo sabe quien mira el tamaño.
+                        return Ok(false);
+                    }
+                    continue;
+                }
+                _ => return Err(error::SECURITY_CHANNEL),
+            }
+            let before = target.len();
+            let mut left = 0;
+            for part in &parts {
+                match part.kind {
+                    // SAFETY: está dentro de `incoming`.
+                    DATA => target.extend_from_slice(unsafe {
+                        core::slice::from_raw_parts(part.data, part.size as usize)
+                    }),
+                    EXTRA => left = part.size as usize,
+                    _ => {}
+                }
+            }
+            secure.incoming.drain(..secure.incoming.len() - left);
+            if target.len() > before {
+                return Ok(true);
+            }
+        }
+    }
+}
+
+crate::lazy::lazy! { c"crypt32.dll":
+    fn CertFreeCertificateChain(chain: u64);
+    fn CertFreeCertificateContext(certificate: u64) -> i32;
+    fn CertGetCertificateChain(engine: u64, certificate: u64, time: u64, more: u64, wanted: *const [u64; 4], flags: u32, reserved: u64, chain: *mut u64) -> i32;
+    fn CertVerifyCertificateChainPolicy(policy: usize, chain: u64, parameters: *const [u64; 2], status: *mut [u32; 6]) -> i32;
+}
+
+/// Cero si el certificado del servidor vale, quitando lo que se perdona.
+fn certificate_problem(context: &Handle, name: &[u16], ignored: u32) -> u32 {
+    const REMOTE_CERTIFICATE: u32 = 0x53;
+    const TLS_POLICY: usize = 4;
+    const NOT_TRUSTED: u32 = 0x800B_010A;
+    /// `CERT_CONTEXT`, hasta el almacén en el que está.
+    const STORE: usize = 32;
+    /// `HTTPSPolicyCallbackData`.
+    #[repr(C)]
+    struct Tls {
+        size: u32,
+        kind: u32,
+        ignored: u32,
+        name: *const u16,
+    }
+    const SERVER: u32 = 2;
+    let tls = Tls {
+        size: size_of::<Tls>() as u32,
+        kind: SERVER,
+        ignored,
+        name: name.as_ptr(),
+    };
+    // Las estructuras llevan su tamaño delante; lo demás se queda en cero.
+    let wanted = [32u64, 0, 0, 0];
+    let parameters = [16u64, &raw const tls as u64];
+    let mut status = [24u32, NOT_TRUSTED, 0, 0, 0, 0];
+    // SAFETY: todo dura hasta el final, y se suelta lo que se ha pedido.
+    unsafe {
+        let (mut certificate, mut chain) = (0u64, 0u64);
+        let target = (&raw mut certificate).cast();
+        if QueryContextAttributesW(context, REMOTE_CERTIFICATE, target) != 0 {
+            return NOT_TRUSTED;
+        }
+        let store = ((certificate as *const u8).add(STORE).cast::<u64>()).read_unaligned();
+        if CertGetCertificateChain(0, certificate, 0, store, &wanted, 0, 0, &mut chain) != 0 {
+            CertVerifyCertificateChainPolicy(TLS_POLICY, chain, &parameters, &mut status);
+            CertFreeCertificateChain(chain);
+        }
+        CertFreeCertificateContext(certificate);
+    }
+    status[1]
+}
+
+/// El servidor como se escribe en la cabecera `Host`.
+pub fn host_header(host: &str, port: u16, secure: bool) -> String {
+    let usual = if secure { 443 } else { 80 };
+    match port == usual {
+        true => host.into(),
+        false => alloc::format!("{host}:{port}"),
+    }
+}

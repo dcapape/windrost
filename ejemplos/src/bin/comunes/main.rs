@@ -1,6 +1,7 @@
 //! Controles comunes (`comctl32.dll`). Con `comparar`, escribe cómo contestan y qué avisos
 //! mandan, para compararlo con Windows sin que se vea nada en la pantalla. Sin nada, abre
-//! una ventana con todos y cuenta lo que hace el usuario con ella.
+//! una ventana con todos y cuenta lo que hace el usuario con ella. Con `otros`, hace lo mismo
+//! con los menos corrientes, después de comprobar lo que contestan.
 //!
 //! Para que Windows use la versión 6, la de los programas modernos, `cargo xtask test` deja
 //! junto a este programa un `comunes.exe.manifest`.
@@ -10,6 +11,7 @@ mod hooks;
 mod images;
 mod limits;
 mod lists;
+mod others;
 mod tabs;
 mod trees;
 mod window;
@@ -491,6 +493,9 @@ fn main() {
     register("madre", listener, 16);
     let arguments: Vec<String> = std::env::args().skip(1).collect();
     let only = arguments.get(1).map(String::as_str);
+    if arguments.first().map(String::as_str) == Some("otros") {
+        return others::run();
+    }
     if arguments.first().map(String::as_str) != Some("comparar") {
         return window::interactive();
     }

@@ -1,7 +1,10 @@
 //! Líneas y figuras.
 
 use crate::blit::{combine, pattern};
+use crate::matrix::{Matrix, spot};
 use crate::objects::{Pen, Table, table};
+use crate::path::{Paint, Path, capture, extend, paint};
+use crate::record;
 use crate::region::Region;
 use crate::{Bool, FALSE, INVALID_HANDLE, Point, TRUE, fail};
 use alloc::vec::Vec;
@@ -80,7 +83,7 @@ pub fn rop_of(mode: i32) -> u8 {
 }
 
 /// Rellena con el pincel y el modo del contexto.
-fn fill_region(table: &mut Table, context: u64, region: &Region) -> Bool {
+pub fn fill_region(table: &mut Table, context: u64, region: &Region) -> Bool {
     let mode = match table.context(context) {
         Some(context) => context.state.rop,
         None => return fail(INVALID_HANDLE),
@@ -89,7 +92,7 @@ fn fill_region(table: &mut Table, context: u64, region: &Region) -> Bool {
 }
 
 /// El lápiz de un contexto con su color, o `None` si no pinta.
-fn pen_of(table: &mut Table, context: u64) -> Option<Pen> {
+pub fn pen_of(table: &mut Table, context: u64) -> Option<Pen> {
     let state = &table.context(context)?.state;
     let (pen, color) = (state.pen, state.pen_color);
     let mut pen = table.pen(pen)?;
@@ -136,7 +139,7 @@ fn plot(
 }
 
 /// Pinta una zona con el color del lápiz.
-fn plot_region(table: &mut Table, context: u64, pen: &Pen, region: &Region) {
+pub fn plot_region(table: &mut Table, context: u64, pen: &Pen, region: &Region) {
     let Some(target) = table.context(context) else {
         return;
     };
@@ -165,22 +168,16 @@ fn line(from: Point, to: Point) -> impl Iterator<Item = (i32, i32)> {
     (0..length).map(move |step| (along(from.x, dx, step), along(from.y, dy, step)))
 }
 
-/// Tramos pintados y huecos de las líneas a trazos.
-fn dashes(style: u32) -> &'static [u32] {
-    match style {
-        1 => &[18, 6],
-        2 => &[3, 3],
-        3 => &[9, 6, 3, 6],
-        4 => &[9, 3, 3, 3, 3, 3],
-        _ => &[],
-    }
-}
-
 /// Dibuja líneas unidas, con los puntos ya en el mapa de bits.
 fn polyline(table: &mut Table, context: u64, points: &[Point]) {
     let Some(pen) = pen_of(table, context) else {
         return;
     };
+    let is_plain = table.context(context).is_some_and(|c| c.plain().is_some());
+    if pen.width > 1 && (pen.extended || !is_plain) {
+        let path = Path::lines(points.iter().copied().map(spot), false);
+        return paint(table, context, &path, Paint::Stroke);
+    }
     let segments = points.windows(2);
     if pen.width > 1 {
         // Pasa un círculo del ancho del lápiz por toda la línea.
@@ -234,7 +231,13 @@ fn polyline(table: &mut Table, context: u64, points: &[Point]) {
         plot_region(table, context, &pen, &whole);
         return;
     }
-    let dashes = dashes(pen.style);
+    thin(table, context, &pen, points);
+}
+
+/// Lo mismo, de un píxel de ancho.
+pub fn thin(table: &mut Table, context: u64, pen: &Pen, points: &[Point]) {
+    let segments = points.windows(2);
+    let dashes = pen.thin_dashes();
     let period: u32 = dashes.iter().sum();
     let is_on = |step: usize| {
         if period == 0 {
@@ -251,7 +254,7 @@ fn polyline(table: &mut Table, context: u64, points: &[Point]) {
     };
     let pixels = segments.flat_map(|pair| line(pair[0], pair[1])).enumerate();
     let pixels = pixels.map(|(step, (x, y))| (x, y, is_on(step)));
-    plot(table, context, &pen, pixels);
+    plot(table, context, pen, pixels);
 }
 
 /// Píxeles de cada fila cuyo centro cae en la elipse que llena `area`.
@@ -372,25 +375,84 @@ fn shrink(region: &Region) -> Region {
     Region::rows(bounds.top, rows)
 }
 
-/// Rellena una figura con el pincel y le pone el borde con el lápiz.
-fn figure(context: u64, shape: impl Fn(Rect) -> Region, area: Rect) -> Bool {
-    let mut table = table();
-    let Some(target) = table.context(context) else {
-        return fail(INVALID_HANDLE);
-    };
-    let (left, top) = target.origin();
-    let area = Rect::new(
+/// Las figuras que llenan un rectángulo.
+#[derive(Clone, Copy)]
+enum Shape {
+    Rectangle,
+    /// Con las esquinas de una elipse de ese ancho y alto.
+    Rounded(i32, i32),
+    Ellipse,
+}
+
+impl Shape {
+    fn region(&self, area: Rect) -> Region {
+        match *self {
+            Self::Rectangle => Region::rectangle(area),
+            Self::Rounded(width, height) => rounded(area, width, height),
+            Self::Ellipse => ellipse(area),
+        }
+    }
+
+    fn path(&self, area: &Rect) -> Path {
+        match *self {
+            Self::Rectangle => Path::rectangle(area),
+            Self::Rounded(width, height) => Path::rounded(area, width, height),
+            Self::Ellipse => Path::ellipse(area),
+        }
+    }
+}
+
+/// Con los bordes en orden.
+fn ordered(area: Rect) -> Rect {
+    Rect::new(
         area.left.min(area.right),
         area.top.min(area.bottom),
         area.left.max(area.right),
         area.top.max(area.bottom),
     )
-    .offset(left, top);
-    let Some(pen) = pen_of(&mut table, context) else {
+}
+
+/// Rellena una figura con el pincel y le pone el borde con el lápiz.
+fn figure(context: u64, shape: Shape, area: Rect) -> Bool {
+    let mut table = table();
+    let Some(target) = table.context(context) else {
+        return fail(INVALID_HANDLE);
+    };
+    // En el modo de siempre no se dibujan el borde derecho ni el de abajo.
+    let less = !target.state.mapping.advanced as i32;
+    let inside = |area: Rect| {
+        let area = ordered(area);
+        Rect::new(area.left, area.top, area.right - less, area.bottom - less)
+    };
+    let (matrix, is_plain) = (target.matrix(), target.plain().is_some());
+    let placed = target.place_area(&area);
+    let make = |matrix: &Matrix| shape.path(&inside(area)).moved(matrix);
+    if capture(&mut table, context, make) {
+        return TRUE;
+    }
+    let pen = pen_of(&mut table, context);
+    let wide = pen.is_some_and(|pen| pen.geometric && pen.width > 1);
+    if !matrix.is_straight() || wide {
+        let path = shape.path(&inside(area)).moved(&matrix);
+        paint(&mut table, context, &path, Paint::Both);
+        return TRUE;
+    }
+    let shape = match shape {
+        Shape::Rounded(width, height) if !is_plain => {
+            let scaled = |size: i32, by: f64| crate::matrix::round(size as f64 * by);
+            Shape::Rounded(scaled(width, matrix.a), scaled(height, matrix.d))
+        }
+        shape => shape,
+    };
+    let area = ordered(placed);
+    let Some(mut pen) = pen else {
         // Sin borde, la figura es un píxel más pequeña.
         let area = Rect::new(area.left, area.top, area.right - 1, area.bottom - 1);
-        return fill_region(&mut table, context, &shape(area));
+        return fill_region(&mut table, context, &shape.region(area));
     };
+    if !is_plain {
+        pen.width = crate::matrix::round(pen.width as f64 * matrix.growth());
+    }
     let before = pen.width.max(1) / 2;
     let after = (pen.width.max(1) - 1) / 2;
     let area = match pen.width {
@@ -405,7 +467,7 @@ fn figure(context: u64, shape: impl Fn(Rect) -> Region, area: Rect) -> Bool {
             area.bottom + after,
         ),
     };
-    let outer = shape(area);
+    let outer = shape.region(area);
     let mut inner = outer.clone();
     for _ in 0..pen.width.max(1) {
         inner = if inner.0.is_empty() {
@@ -428,7 +490,8 @@ pub extern "system" fn Rectangle(
     bottom: i32,
 ) -> Bool {
     let area = Rect::new(left, top, right, bottom);
-    figure(context, Region::rectangle, area)
+    record::area(context, record::RECTANGLE, &area, &[]);
+    figure(context, Shape::Rectangle, area)
 }
 
 #[unsafe(no_mangle)]
@@ -442,62 +505,316 @@ pub extern "system" fn RoundRect(
     height: i32,
 ) -> Bool {
     let area = Rect::new(left, top, right, bottom);
-    figure(context, |area| rounded(area, width, height), area)
+    record::area(context, record::ROUND_RECT, &area, &[width, height]);
+    figure(context, Shape::Rounded(width, height), area)
 }
 
 #[unsafe(no_mangle)]
 pub extern "system" fn Ellipse(context: u64, left: i32, top: i32, right: i32, bottom: i32) -> Bool {
-    figure(context, ellipse, Rect::new(left, top, right, bottom))
+    let area = Rect::new(left, top, right, bottom);
+    record::area(context, record::ELLIPSE, &area, &[]);
+    figure(context, Shape::Ellipse, area)
 }
 
-#[unsafe(no_mangle)]
-pub extern "system" fn LineTo(context: u64, x: i32, y: i32) -> Bool {
+/// Cómo acaban los arcos.
+#[derive(Clone, Copy, PartialEq)]
+enum Ending {
+    Open,
+    /// Unidos por una recta.
+    Chord,
+    /// Con dos rectas al centro.
+    Pie,
+}
+
+/// El arco de una elipse entre las rectas que van del centro a dos puntos.
+fn arc_path(area: &Rect, from: Point, to: Point, clockwise: bool, ending: Ending) -> Path {
+    use core::f64::consts::TAU;
+    let (rx, ry) = (area.width() as f64 / 2.0, area.height() as f64 / 2.0);
+    let center = (area.left as f64 + rx, area.top as f64 + ry);
+    let angle = |point: Point| {
+        let (x, y) = (point.x as f64 - center.0, point.y as f64 - center.1);
+        libm::atan2(-y / ry.max(1e-9), x / rx.max(1e-9))
+    };
+    let start = angle(from);
+    let mut sweep = libm::fmod(angle(to) - start, TAU);
+    if clockwise && sweep >= 0.0 {
+        sweep -= TAU;
+    } else if !clockwise && sweep <= 0.0 {
+        sweep += TAU;
+    }
+    let mut path = Path::default();
+    path.arc(area, start, sweep, false);
+    if ending == Ending::Pie {
+        path.line(center);
+    }
+    if ending != Ending::Open {
+        path.close();
+    }
+    path
+}
+
+fn arc(context: u64, area: Rect, from: Point, to: Point, ending: Ending) -> Bool {
     let mut table = table();
     let Some(target) = table.context(context) else {
         return fail(INVALID_HANDLE);
     };
-    let (left, top) = target.origin();
-    let from = core::mem::replace(&mut target.state.position, Point { x, y });
-    let moved = |point: Point| Point {
-        x: point.x + left,
-        y: point.y + top,
+    let less = !target.state.mapping.advanced as i32;
+    let area = ordered(area);
+    let area = Rect::new(area.left, area.top, area.right - less, area.bottom - less);
+    if area.is_empty() {
+        return TRUE;
+    }
+    let path = arc_path(&area, from, to, target.state.clockwise, ending);
+    let matrix = target.matrix();
+    if capture(&mut table, context, |matrix| path.clone().moved(matrix)) {
+        return TRUE;
+    }
+    let how = match ending {
+        Ending::Open => Paint::Stroke,
+        _ => Paint::Both,
     };
-    polyline(&mut table, context, &[moved(from), moved(Point { x, y })]);
+    paint(&mut table, context, &path.moved(&matrix), how);
     TRUE
 }
 
-/// Puntos del programa, en el mapa de bits.
-unsafe fn moved(
-    table: &mut Table,
-    context: u64,
-    points: *const Point,
-    count: i32,
-) -> Option<Vec<Point>> {
-    let (left, top) = table.context(context)?.origin();
-    let points = unsafe { core::slice::from_raw_parts(points, count.max(0) as usize) };
-    let moved = points.iter().map(|point| Point {
-        x: point.x + left,
-        y: point.y + top,
+/// Las que dan el arco con un rectángulo y dos puntos.
+macro_rules! arcs {
+    ($($name:ident $record:ident $ending:ident;)*) => { $(
+        #[unsafe(no_mangle)]
+        pub extern "system" fn $name(
+            context: u64,
+            left: i32,
+            top: i32,
+            right: i32,
+            bottom: i32,
+            x1: i32,
+            y1: i32,
+            x2: i32,
+            y2: i32,
+        ) -> Bool {
+            let area = Rect::new(left, top, right, bottom);
+            record::area(context, record::$record, &area, &[x1, y1, x2, y2]);
+            let (from, to) = (Point { x: x1, y: y1 }, Point { x: x2, y: y2 });
+            arc(context, area, from, to, Ending::$ending)
+        }
+    )* };
+}
+
+arcs! {
+    Arc ARC Open;
+    Chord CHORD Chord;
+    Pie PIE Pie;
+}
+
+/// Une la posición actual con un trayecto que empieza en otro sitio, y deja la posición en
+/// `end`.
+fn continue_with(context: u64, path: Path, end: Point) -> Bool {
+    let mut table = table();
+    let Some(target) = table.context(context) else {
+        return fail(INVALID_HANDLE);
+    };
+    let (matrix, inner) = (target.matrix(), target.state.mapping.matrix());
+    let from = target.state.position;
+    let captured = extend(&mut table, context, |to, _| {
+        // El primer punto deja de abrir una figura: se llega a él con una recta.
+        let placed = path.clone().moved(&inner);
+        let mut points = placed.points.into_iter();
+        if let Some(first) = points.next() {
+            to.line(first.0);
+        }
+        to.points.extend(points);
     });
-    Some(moved.collect())
+    if !captured {
+        let mut whole = Path::default();
+        whole.start(spot(from));
+        let mut points = path.points.iter();
+        if let Some(first) = points.next() {
+            whole.line(first.0);
+        }
+        whole.points.extend(points);
+        paint(&mut table, context, &whole.moved(&matrix), Paint::Stroke);
+    }
+    if let Some(target) = table.context(context) {
+        target.state.position = end;
+    }
+    TRUE
 }
 
 #[unsafe(no_mangle)]
-pub unsafe extern "system" fn Polyline(context: u64, points: *const Point, count: i32) -> Bool {
+pub extern "system" fn ArcTo(
+    context: u64,
+    left: i32,
+    top: i32,
+    right: i32,
+    bottom: i32,
+    x1: i32,
+    y1: i32,
+    x2: i32,
+    y2: i32,
+) -> Bool {
+    let area = Rect::new(left, top, right, bottom);
+    record::area(context, record::ARC_TO, &area, &[x1, y1, x2, y2]);
+    let clockwise = {
+        let mut table = table();
+        let Some(target) = table.context(context) else {
+            return fail(INVALID_HANDLE);
+        };
+        target.state.clockwise
+    };
+    let (from, to) = (Point { x: x1, y: y1 }, Point { x: x2, y: y2 });
+    let area = ordered(area);
+    if area.is_empty() {
+        return TRUE;
+    }
+    let path = arc_path(&area, from, to, clockwise, Ending::Open);
+    let end = path
+        .points
+        .last()
+        .map_or(from, |last| crate::matrix::whole(last.0));
+    continue_with(context, path, end)
+}
+
+/// Una recta y un arco de círculo, con los ángulos en grados.
+#[unsafe(no_mangle)]
+pub extern "system" fn AngleArc(
+    context: u64,
+    x: i32,
+    y: i32,
+    radius: u32,
+    start: f32,
+    sweep: f32,
+) -> Bool {
+    record::angle_arc(context, x, y, radius, start, sweep);
+    let radius = radius.min(1 << 28) as i32;
+    let area = Rect::new(x - radius, y - radius, x + radius, y + radius);
+    let mut path = Path::default();
+    let (start, sweep) = ((start as f64).to_radians(), (sweep as f64).to_radians());
+    path.arc(&area, start, sweep, false);
+    let end = path
+        .points
+        .last()
+        .map_or(Point { x, y }, |last| crate::matrix::whole(last.0));
+    continue_with(context, path, end)
+}
+
+#[unsafe(no_mangle)]
+pub extern "system" fn SetArcDirection(context: u64, direction: i32) -> i32 {
+    const COUNTER: i32 = 1;
+    const CLOCKWISE: i32 = 2;
+    if !matches!(direction, COUNTER | CLOCKWISE) {
+        return fail(crate::INVALID_PARAMETER);
+    }
+    record::number(context, record::SET_ARC_DIRECTION, direction as u32);
     let mut table = table();
-    match unsafe { moved(&mut table, context, points, count) } {
-        Some(points) if points.len() >= 2 => {
-            polyline(&mut table, context, &points);
-            TRUE
+    match table.context(context) {
+        Some(context) => {
+            let clockwise = direction == CLOCKWISE;
+            COUNTER + core::mem::replace(&mut context.state.clockwise, clockwise) as i32
         }
-        _ => FALSE,
+        None => fail(INVALID_HANDLE),
     }
 }
 
 #[unsafe(no_mangle)]
+pub extern "system" fn GetArcDirection(context: u64) -> i32 {
+    match table().context(context) {
+        Some(context) => 1 + context.state.clockwise as i32,
+        None => fail(INVALID_HANDLE),
+    }
+}
+
+#[unsafe(no_mangle)]
+pub unsafe extern "system" fn SetMiterLimit(context: u64, limit: f32, old: *mut f32) -> Bool {
+    if limit < 1.0 {
+        return fail(crate::INVALID_PARAMETER);
+    }
+    record::number(context, record::SET_MITER_LIMIT, limit.to_bits());
+    let mut table = table();
+    let Some(context) = table.context(context) else {
+        return fail(INVALID_HANDLE);
+    };
+    let before = core::mem::replace(&mut context.state.miter, limit);
+    if !old.is_null() {
+        // SAFETY: lo garantiza quien llama.
+        unsafe { old.write_unaligned(before) };
+    }
+    TRUE
+}
+
+#[unsafe(no_mangle)]
+pub unsafe extern "system" fn GetMiterLimit(context: u64, target: *mut f32) -> Bool {
+    match table().context(context) {
+        Some(context) if !target.is_null() => {
+            // SAFETY: lo garantiza quien llama.
+            unsafe { target.write_unaligned(context.state.miter) };
+            TRUE
+        }
+        _ => fail(INVALID_HANDLE),
+    }
+}
+
+#[unsafe(no_mangle)]
+pub extern "system" fn LineTo(context: u64, x: i32, y: i32) -> Bool {
+    record::point(context, record::LINE_TO, x, y);
+    let mut table = table();
+    let to = Point { x, y };
+    let captured = extend(&mut table, context, |path, place| path.line(place(to)));
+    let Some(target) = table.context(context) else {
+        return fail(INVALID_HANDLE);
+    };
+    let from = core::mem::replace(&mut target.state.position, to);
+    if !captured {
+        let ends = [target.place(from), target.place(to)];
+        polyline(&mut table, context, &ends);
+    }
+    TRUE
+}
+
+unsafe fn all_points<'a>(points: *const Point, count: i32) -> &'a [Point] {
+    if points.is_null() || count <= 0 {
+        return &[];
+    }
+    // SAFETY: quien llama garantiza que hay `count`.
+    unsafe { core::slice::from_raw_parts(points, count as usize) }
+}
+
+/// Puntos del programa, en el mapa de bits.
+fn placed(table: &mut Table, context: u64, points: &[Point]) -> Vec<Point> {
+    match table.context(context) {
+        Some(context) => points.iter().map(|&point| context.place(point)).collect(),
+        None => Vec::new(),
+    }
+}
+
+/// Las rectas de unos puntos, en un trayecto.
+fn lines(points: &[Point], closed: bool) -> impl FnOnce(&Matrix) -> Path {
+    move |matrix| Path::lines(points.iter().copied().map(spot), closed).moved(matrix)
+}
+
+#[unsafe(no_mangle)]
+pub unsafe extern "system" fn Polyline(context: u64, points: *const Point, count: i32) -> Bool {
+    let points = unsafe { all_points(points, count) };
+    record::points(context, record::POLYLINE, points);
+    let mut table = table();
+    if table.context(context).is_none() {
+        return fail(INVALID_HANDLE);
+    }
+    if points.len() < 2 {
+        return fail(crate::INVALID_PARAMETER);
+    }
+    if !capture(&mut table, context, lines(points, false)) {
+        let points = placed(&mut table, context, points);
+        polyline(&mut table, context, &points);
+    }
+    TRUE
+}
+
+#[unsafe(no_mangle)]
 pub unsafe extern "system" fn PolylineTo(context: u64, points: *const Point, count: u32) -> Bool {
-    for index in 0..count as usize {
-        let point = unsafe { *points.add(index) };
+    let points = unsafe { all_points(points, count as i32) };
+    record::points(context, record::POLYLINE_TO, points);
+    let _paused = record::pause(context);
+    for point in points {
         if LineTo(context, point.x, point.y) == FALSE {
             return FALSE;
         }
@@ -507,17 +824,226 @@ pub unsafe extern "system" fn PolylineTo(context: u64, points: *const Point, cou
 
 #[unsafe(no_mangle)]
 pub unsafe extern "system" fn Polygon(context: u64, points: *const Point, count: i32) -> Bool {
+    let points = unsafe { all_points(points, count) };
+    record::points(context, record::POLYGON, points);
+    polygons(context, points, &[count])
+}
+
+/// Dibuja varios polígonos a la vez: `counts` dice cuántos puntos tiene cada uno.
+fn polygons(context: u64, points: &[Point], counts: &[i32]) -> Bool {
     let mut table = table();
-    let Some(mut points) = (unsafe { moved(&mut table, context, points, count) }) else {
+    let Some(target) = table.context(context) else {
         return fail(INVALID_HANDLE);
     };
-    if points.len() < 2 {
-        return FALSE;
+    let (winding, limit) = (target.state.fill_winding, target.area);
+    let mut all = Vec::new();
+    let mut rest = points;
+    for &count in counts {
+        let count = count.max(0) as usize;
+        if count < 2 || count > rest.len() {
+            return fail(crate::INVALID_PARAMETER);
+        }
+        let (these, others) = rest.split_at(count);
+        all.push(these);
+        rest = others;
     }
-    let winding = table.context(context).is_some_and(|c| c.state.fill_winding);
-    fill_region(&mut table, context, &polygon(&points, winding));
-    points.push(points[0]);
-    polyline(&mut table, context, &points);
+    let whole = |matrix: &Matrix| {
+        let mut path = Path::default();
+        all.iter()
+            .for_each(|points| path.add(lines(points, true)(matrix)));
+        path
+    };
+    if capture(&mut table, context, whole) {
+        return TRUE;
+    }
+    let mut all: Vec<Vec<Point>> = all
+        .iter()
+        .map(|points| placed(&mut table, context, points))
+        .collect();
+    let region = match &all[..] {
+        [points] => polygon(points, winding),
+        _ => {
+            let spots: Vec<Vec<_>> = all
+                .iter()
+                .map(|points| points.iter().copied().map(spot).collect())
+                .collect();
+            crate::path::fill(spots.iter().map(|points| &points[..]), winding, &limit)
+        }
+    };
+    fill_region(&mut table, context, &region);
+    for points in &mut all {
+        points.push(points[0]);
+        polyline(&mut table, context, points);
+    }
+    TRUE
+}
+
+/// Cuántos puntos hay en total.
+fn total(counts: &[i32]) -> i32 {
+    counts
+        .iter()
+        .fold(0, |all, &count| all.saturating_add(count.max(0)))
+}
+
+unsafe fn all_counts<'a>(counts: *const i32, count: i32) -> &'a [i32] {
+    if counts.is_null() || count <= 0 {
+        return &[];
+    }
+    // SAFETY: quien llama garantiza que hay `count`.
+    unsafe { core::slice::from_raw_parts(counts, count as usize) }
+}
+
+#[unsafe(no_mangle)]
+pub unsafe extern "system" fn PolyPolygon(
+    context: u64,
+    points: *const Point,
+    counts: *const i32,
+    count: i32,
+) -> Bool {
+    let counts = unsafe { all_counts(counts, count) };
+    let points = unsafe { all_points(points, total(counts)) };
+    if counts.is_empty() {
+        return fail(crate::INVALID_PARAMETER);
+    }
+    record::many(context, record::POLY_POLYGON, points, counts);
+    polygons(context, points, counts)
+}
+
+#[unsafe(no_mangle)]
+pub unsafe extern "system" fn PolyPolyline(
+    context: u64,
+    points: *const Point,
+    counts: *const i32,
+    count: u32,
+) -> Bool {
+    let counts = unsafe { all_counts(counts, count as i32) };
+    let mut points = unsafe { all_points(points, total(counts)) };
+    record::many(context, record::POLY_POLYLINE, points, counts);
+    let _paused = record::pause(context);
+    for &count in counts {
+        let (these, others) = points.split_at(count.max(0) as usize);
+        // SAFETY: es una parte de lo de antes.
+        if unsafe { Polyline(context, these.as_ptr(), count) } == FALSE {
+            return FALSE;
+        }
+        points = others;
+    }
+    TRUE
+}
+
+#[unsafe(no_mangle)]
+pub unsafe extern "system" fn PolyBezier(context: u64, points: *const Point, count: u32) -> Bool {
+    let points = unsafe { all_points(points, count as i32) };
+    // El primero y luego de tres en tres.
+    if points.len() < 4 || points.len() % 3 != 1 {
+        return fail(crate::INVALID_PARAMETER);
+    }
+    record::points(context, record::POLY_BEZIER, points);
+    let mut path = Path::default();
+    path.start(spot(points[0]));
+    for curve in points[1..].as_chunks::<3>().0.iter() {
+        path.curve([spot(curve[0]), spot(curve[1]), spot(curve[2])]);
+    }
+    let mut table = table();
+    let Some(target) = table.context(context) else {
+        return fail(INVALID_HANDLE);
+    };
+    let matrix = target.matrix();
+    if !capture(&mut table, context, |matrix| path.clone().moved(matrix)) {
+        paint(&mut table, context, &path.moved(&matrix), Paint::Stroke);
+    }
+    TRUE
+}
+
+#[unsafe(no_mangle)]
+pub unsafe extern "system" fn PolyBezierTo(context: u64, points: *const Point, count: u32) -> Bool {
+    let points = unsafe { all_points(points, count as i32) };
+    if points.is_empty() || !points.len().is_multiple_of(3) {
+        return fail(crate::INVALID_PARAMETER);
+    }
+    record::points(context, record::POLY_BEZIER_TO, points);
+    let kinds = alloc::vec![4; points.len()];
+    draw_mixed(context, points, &kinds)
+}
+
+/// Rectas, curvas y saltos, como los da `GetPath`.
+fn draw_mixed(context: u64, points: &[Point], kinds: &[u8]) -> Bool {
+    const CLOSE: u8 = 1;
+    const MOVE: u8 = 6;
+    let mut table = table();
+    let Some(target) = table.context(context) else {
+        return fail(INVALID_HANDLE);
+    };
+    let matrix = target.matrix();
+    let add = |path: &mut Path, place: &dyn Fn(Point) -> crate::matrix::Spot| {
+        for (&point, &kind) in points.iter().zip(kinds) {
+            match kind & !CLOSE {
+                MOVE => path.start(place(point)),
+                _ => path.points.push((place(point), kind)),
+            }
+        }
+    };
+    if !extend(&mut table, context, add) {
+        let from = table
+            .context(context)
+            .map_or(Point::default(), |c| c.state.position);
+        let mut path = Path::default();
+        path.start(spot(from));
+        add(&mut path, &spot);
+        paint(&mut table, context, &path.moved(&matrix), Paint::Stroke);
+    }
+    if let (Some(target), Some(&last)) = (table.context(context), points.last()) {
+        target.state.position = last;
+    }
+    TRUE
+}
+
+#[unsafe(no_mangle)]
+pub unsafe extern "system" fn PolyDraw(
+    context: u64,
+    points: *const Point,
+    kinds: *const u8,
+    count: i32,
+) -> Bool {
+    let points = unsafe { all_points(points, count) };
+    if points.is_empty() || kinds.is_null() {
+        return fail(crate::INVALID_PARAMETER);
+    }
+    // SAFETY: hay tantos como puntos.
+    let kinds = unsafe { core::slice::from_raw_parts(kinds, points.len()) };
+    // Las curvas, de tres en tres.
+    let mut left = 0;
+    for &kind in kinds {
+        let is_curve = kind & !1 == 4;
+        if !is_curve && (left != 0 || !matches!(kind, 2 | 3 | 6)) {
+            return fail(crate::INVALID_PARAMETER);
+        }
+        left = if is_curve { (left + 1) % 3 } else { 0 };
+    }
+    if left != 0 {
+        return fail(crate::INVALID_PARAMETER);
+    }
+    record::mixed(context, points, kinds);
+    draw_mixed(context, points, kinds)
+}
+
+/// Llama a una función del programa con cada punto de una recta.
+#[unsafe(no_mangle)]
+pub unsafe extern "system" fn LineDDA(
+    x1: i32,
+    y1: i32,
+    x2: i32,
+    y2: i32,
+    told: Option<unsafe extern "system" fn(i32, i32, u64)>,
+    data: u64,
+) -> Bool {
+    let Some(told) = told else {
+        return fail(crate::INVALID_PARAMETER);
+    };
+    for (x, y) in line(Point { x: x1, y: y1 }, Point { x: x2, y: y2 }) {
+        // SAFETY: es la función del programa.
+        unsafe { told(x, y, data) };
+    }
     TRUE
 }
 
@@ -529,14 +1055,14 @@ fn with_brush(context: u64, brush: u64, region: u64, change: impl Fn(&Region) ->
     let Some(target) = table.context(context) else {
         return fail(INVALID_HANDLE);
     };
-    let (left, top) = target.origin();
+    let region = target.place_whole(&region);
     let brush = if brush == 0 {
         target.state.brush
     } else {
         brush
     };
     let old = core::mem::replace(&mut target.state.brush, brush);
-    let result = fill_region(&mut table, context, &region.offset(left, top));
+    let result = fill_region(&mut table, context, &region);
     if let Some(target) = table.context(context) {
         target.state.brush = old;
     }
@@ -545,11 +1071,13 @@ fn with_brush(context: u64, brush: u64, region: u64, change: impl Fn(&Region) ->
 
 #[unsafe(no_mangle)]
 pub extern "system" fn FillRgn(context: u64, region: u64, brush: u64) -> Bool {
+    record::region(context, record::FILL_RGN, region, Some(brush), &[]);
     with_brush(context, brush, region, Region::clone)
 }
 
 #[unsafe(no_mangle)]
 pub extern "system" fn PaintRgn(context: u64, region: u64) -> Bool {
+    record::region(context, record::PAINT_RGN, region, None, &[]);
     with_brush(context, 0, region, Region::clone)
 }
 
@@ -561,6 +1089,8 @@ pub extern "system" fn FrameRgn(
     width: i32,
     height: i32,
 ) -> Bool {
+    let size = [width, height];
+    record::region(context, record::FRAME_RGN, region, Some(brush), &size);
     with_brush(context, brush, region, |region| {
         let mut inner = region.clone();
         for (x, y) in [(width, 0), (-width, 0), (0, height), (0, -height)] {
@@ -573,6 +1103,7 @@ pub extern "system" fn FrameRgn(
 #[unsafe(no_mangle)]
 pub extern "system" fn InvertRgn(context: u64, region: u64) -> Bool {
     const INVERT: u8 = 0x55;
+    record::region(context, record::INVERT_RGN, region, None, &[]);
     let mut table = table();
     let Some(region) = table.region(region).cloned() else {
         return fail(INVALID_HANDLE);
@@ -580,6 +1111,6 @@ pub extern "system" fn InvertRgn(context: u64, region: u64) -> Bool {
     let Some(target) = table.context(context) else {
         return fail(INVALID_HANDLE);
     };
-    let (left, top) = target.origin();
-    fill(&mut table, context, &region.offset(left, top).0, INVERT)
+    let region = target.place_whole(&region);
+    fill(&mut table, context, &region.0, INVERT)
 }

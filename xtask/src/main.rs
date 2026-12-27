@@ -79,7 +79,7 @@ const SYSTEM: &str = r"C:\Windows\System32";
 const TESTS: &str = r"C:\Pruebas";
 const MANAGER: &str = r"C:\Windows\System32\gestor.exe";
 /// Nombre y carpeta de destino.
-const PROGRAMS: [(&str, &str); 76] = [
+const PROGRAMS: [(&str, &str); 77] = [
     ("consola.exe", SYSTEM),
     ("ntdll.dll", SYSTEM),
     ("kernel32.dll", SYSTEM),
@@ -150,6 +150,7 @@ const PROGRAMS: [(&str, &str); 76] = [
     ("interprete.exe", TESTS),
     ("lotes.exe", TESTS),
     ("sueltas.exe", TESTS),
+    ("completas.exe", TESTS),
     ("vigilancia.exe", TESTS),
     ("tzutil.exe", SYSTEM),
     ("zona.exe", TESTS),
@@ -193,6 +194,10 @@ const CUTS: u64 = 5;
 const COMPARE: &str = "comparar";
 /// La otra que se conecta con este Windows. Su programa solo se ejecuta en mi-os.
 const WATCHING: &str = "vigilancia";
+/// Lo que se compara con Windows de las funciones que completan varias DLL. Va aparte de
+/// `COMPARED` para poder probarlo solo.
+const COMPLETED: &str = "completas";
+const COMPLETED_LINE: &str = "completas.exe comparar <servidor>";
 /// La prueba del registro. Solo se ejecuta en mi-os, y se compara con `REGISTRY_OUTPUT`.
 const REGISTRY: &str = "registro";
 /// Lo que respondía Windows. Ya no se le pregunta: probar el registro en el de verdad puede
@@ -878,7 +883,7 @@ struct Scenario<'a> {
     expected: &'static [&'static str],
 }
 
-const SCENARIOS: [Scenario<'static>; 48] = [
+const SCENARIOS: [Scenario; 50] = [
     Scenario {
         name: REGISTRY,
         firmware: Firmware::Bios,
@@ -1044,6 +1049,47 @@ const SCENARIOS: [Scenario<'static>; 48] = [
         expected: &["adiós", PROGRAMS_DONE],
     },
     Scenario {
+        name: "comunes-otros",
+        firmware: Firmware::Bios,
+        command_line: r"ejecutar=C:\Pruebas\comunes.exe otros",
+        disk: true,
+        network: false,
+        keys: &[
+            (
+                "ventana lista",
+                "<foto comunes-otros-ventana><ir 150,85><clic><foto comunes-otros-meses><ir 297,227><clic><ir 173,178><clic>",
+            ),
+            (
+                "días (2026, 12, 15) a (2026, 12, 15)",
+                "<ir 530,93><clic><foto comunes-otros-fecha><ir 545,213><clic>",
+            ),
+            ("se cierra el calendario", "<ir 370,127><clic><arriba>"),
+            (
+                "fecha 3: true (2026, 12, 27) 17:06",
+                "<ir 372,195><doble>172",
+            ),
+            ("dirección 172.0.2.15", "<ir 370,229><clic><ctrl+c>"),
+            (
+                "tecla rápida 0x243",
+                "<ir 420,297><clic><fin><mayús+inicio>Documentos<intro>",
+            ),
+            (
+                "escrito «Documentos»",
+                "<foto comunes-otros-escrito><ir 530,264><clic><foto comunes-otros-iconos><abajo><abajo><intro>",
+            ),
+            (
+                "icono «Imágenes»",
+                "<ir 311,405><clic><clic><foto comunes-otros-final><alt+f4>",
+            ),
+        ],
+        expected: &[
+            "fallos: 0",
+            "fecha 2: true (2026, 12, 18) 17:05",
+            "adiós",
+            PROGRAMS_DONE,
+        ],
+    },
+    Scenario {
         name: "cuadros",
         firmware: Firmware::Bios,
         command_line: r"ejecutar=C:\Pruebas\cuadros.exe guardar;C:\Pruebas\cuadros.exe abrir",
@@ -1105,7 +1151,7 @@ const SCENARIOS: [Scenario<'static>; 48] = [
     Scenario {
         name: "cuadros-otros",
         firmware: Firmware::Bios,
-        command_line: r"ejecutar=C:\Pruebas\cuadros.exe color;C:\Pruebas\cuadros.exe letra;C:\Pruebas\cuadros.exe buscar;C:\Pruebas\cuadros.exe reemplazar",
+        command_line: r"ejecutar=C:\Pruebas\cuadros.exe color;C:\Pruebas\cuadros.exe letra;C:\Pruebas\cuadros.exe buscar;C:\Pruebas\cuadros.exe reemplazar;C:\Pruebas\cuadros.exe tareas",
         disk: true,
         network: false,
         keys: &[
@@ -1119,12 +1165,18 @@ const SCENARIOS: [Scenario<'static>; 48] = [
                 "cuadro de reemplazar",
                 "casa<tab>nido<foto cuadros-reemplazar><intro><esc>",
             ),
+            // La primera vez que se pulsa «Guardar», el programa no deja cerrar.
+            (
+                "cuadro de tareas",
+                "<foto cuadros-tareas><alt+o><alt+v><alt+g><foto cuadros-tareas-elegido><alt+g>",
+            ),
         ],
         expected: &[
             "1 «Segoe UI»",
             "«casa» «»",
             "«casa» «nido»",
             "cuadro cerrado",
+            "tareas: 0x0 100 201 1",
             PROGRAMS_DONE,
         ],
     },
@@ -1240,12 +1292,25 @@ const SCENARIOS: [Scenario<'static>; 48] = [
             "ratón fingido y última ventana activa: bien",
             "ventana de otro programa: bien",
             "dibujos de los menús: bien",
+            "atajos del registro: bien",
+            "teclado en la ventana activa: bien",
+            "dibujos del programa: bien",
             r#"letras: 106 ["Courier New", "Cousine", "Segoe Fluent Icons", "Segoe MDL2 Assets", "Segoe UI", "Selawik"]"#,
             r#"[("Segoe UI", "Normal", 400, 4), ("Segoe UI", "Cursiva", 400, 4), ("Segoe UI", "Negrita", 700, 4)"#,
             "hay red: 1 1",
             "[código de salida: 0x0]",
             PROGRAMS_DONE,
         ],
+    },
+    Scenario {
+        name: COMPLETED,
+        firmware: Firmware::Bios,
+        command_line: r"ejecutar=C:\Pruebas\completas.exe comparar <servidor> <nul;C:\Pruebas\completas.exe propias",
+        disk: true,
+        network: true,
+        keys: &[],
+        // Lo demás lo mira `compare_with_windows`.
+        expected: &["todo bien", PROGRAMS_DONE],
     },
     Scenario {
         name: WATCHING,
@@ -1830,11 +1895,11 @@ const SCENARIOS: [Scenario<'static>; 48] = [
     Scenario {
         name: "red",
         firmware: Firmware::Bios,
-        command_line: r"ejecutar=C:\Pruebas\red.exe",
+        command_line: r"ejecutar=C:\Pruebas\red.exe;C:\Pruebas\completas.exe internet",
         disk: true,
         network: true,
         keys: &[],
-        expected: &["[ok] red", PROGRAMS_DONE],
+        expected: &["[ok] red", "descarga cifrada: 200 true", PROGRAMS_DONE],
     },
     Scenario {
         name: "gestor",
@@ -2026,6 +2091,16 @@ fn test_scenario(scenario: &Scenario, build: &Build, folder: &Path) -> Result {
     if scenario.name == REGISTRY {
         compare_registry(folder)?;
     }
+    if scenario.name == COMPLETED {
+        let programs = windows_programs(&folder.join(scenario.name))?;
+        compare_with_windows(
+            scenario,
+            folder,
+            &programs,
+            &[COMPLETED_LINE],
+            server.as_ref(),
+        )?;
+    }
     if draws {
         // Windows tiene las suyas, pero prefiere las que estén junto al programa. Cada prueba
         // usa su carpeta: no se puede reemplazar una DLL que otra esté usando.
@@ -2113,7 +2188,7 @@ fn run_temporary(
         }
         let disk = scenario.disk.then_some(disk);
         vm.configure(&iso, disk, scenario.firmware, scenario.network)?;
-        if scenario.name == COMPARE || scenario.name == WATCHING {
+        if [COMPARE, WATCHING, COMPLETED].contains(&scenario.name) {
             vm.reach_localhost()?;
         }
         let started = vm.start("headless");

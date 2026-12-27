@@ -260,11 +260,20 @@ dependencies = [
 name = "crypt32"
 version = "0.1.0"
 dependencies = [
+ "aes",
  "comun",
  "getrandom 0.4.4",
+ "ghash",
+ "hmac",
+ "md-5",
+ "p256",
+ "p384",
+ "rsa",
  "rustls",
  "rustls-rustcrypto",
  "rustls-webpki",
+ "sha1",
+ "sha2",
  "webpki-roots",
 ]
 
@@ -516,6 +525,8 @@ version = "0.1.0"
 dependencies = [
  "comun",
  "fontdue",
+ "libm",
+ "ttf-parser",
 ]
 
 [[package]]
@@ -1119,6 +1130,9 @@ name = "secur32"
 version = "0.1.0"
 dependencies = [
  "comun",
+ "getrandom 0.4.4",
+ "rustls",
+ "rustls-rustcrypto",
 ]
 
 [[package]]

@@ -5,6 +5,7 @@
 mod files;
 mod modern;
 mod others;
+mod tasks;
 
 use std::ptr::null;
 
@@ -132,6 +133,7 @@ fn main() {
         ["comparar", "otros"] => others::compare(),
         ["comparar", "nuevos"] => modern::compare(None),
         ["comparar", "nuevos", part] => modern::compare(Some(part)),
+        ["tareas"] => tasks::interactive(),
         ["nuevo", ..] => modern::interactive(&arguments[1..]),
         ["color" | "letra" | "buscar" | "reemplazar", ..] => others::interactive(arguments[0]),
         _ => files::interactive(&arguments),

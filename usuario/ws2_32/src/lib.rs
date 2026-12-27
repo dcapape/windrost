@@ -1,5 +1,6 @@
 //! `ws2_32.dll` de mi-os: Winsock 2 para programas que se conectan a otros
-//! equipos. Solo IPv4, y sin operaciones solapadas ni servidores.
+//! equipos, con avisos de lo que pasa en cada conexión. Solo IPv4, y sin operaciones
+//! solapadas ni servidores.
 
 #![no_std]
 #![allow(non_snake_case)]
@@ -8,8 +9,11 @@
 
 extern crate alloc;
 
+mod events;
 mod names;
 mod native;
+mod providers;
+mod records;
 mod socket;
 
 use comun::nt::Status;
@@ -50,6 +54,7 @@ mod error {
 type Result<T = ()> = core::result::Result<T, i32>;
 
 comun::runtime!();
+comun::numbers_above!(1000);
 
 comun::numbered! {
     accept: socket::accept = 1;
@@ -63,7 +68,7 @@ comun::numbered! {
     htons: htons = 9;
     ioctlsocket: socket::ioctlsocket = 10;
     inet_addr: names::inet_addr = 11;
-    inet_ntoa: names::inet_ntoa = 12;
+    inet_ntoa: records::inet_ntoa = 12;
     listen: socket::listen = 13;
     ntohl: ntohl = 14;
     ntohs: ntohs = 15;
@@ -75,16 +80,42 @@ comun::numbered! {
     setsockopt: socket::setsockopt = 21;
     shutdown: socket::shutdown = 22;
     socket: socket::socket = 23;
+    gethostbyaddr: records::gethostbyaddr = 51;
+    gethostbyname: records::gethostbyname = 52;
+    getprotobyname: records::getprotobyname = 53;
+    getprotobynumber: records::getprotobynumber = 54;
+    getservbyname: records::getservbyname = 55;
+    getservbyport: records::getservbyport = 56;
     gethostname: names::gethostname = 57;
+    WSAEnumNetworkEvents: events::WSAEnumNetworkEvents = 64;
+    WSAEnumProtocolsA: socket::WSAEnumProtocolsA = 65;
+    WSAEnumProtocolsW: socket::WSAEnumProtocolsW = 66;
+    WSAEventSelect: events::WSAEventSelect = 67;
+    WSAGetOverlappedResult: events::WSAGetOverlappedResult = 68;
+    WSARecvFrom: socket::WSARecvFrom = 93;
+    WSAResetEvent: events::WSAResetEvent = 95;
+    WSASendTo: socket::WSASendTo = 99;
+    WSASetEvent: events::WSASetEvent = 100;
+    WSAAsyncSelect: events::WSAAsyncSelect = 101;
     WSAGetLastError: WSAGetLastError = 111;
     WSASetLastError: WSASetLastError = 112;
     WSAStartup: WSAStartup = 115;
     WSACleanup: WSACleanup = 116;
+    WSAStringToAddressA: records::WSAStringToAddressA = 121;
+    WSAStringToAddressW: records::WSAStringToAddressW = 122;
+    WSAWaitForMultipleEvents: events::WSAWaitForMultipleEvents = 124;
     __WSAFDIsSet: socket::__WSAFDIsSet = 151;
 }
 
 #[unsafe(no_mangle)]
-pub extern "system" fn inicio_ws2_32(_module: u64, _reason: u32, _reserved: u64) -> i32 {
+pub extern "system" fn inicio_ws2_32(_module: u64, reason: u32, _reserved: u64) -> i32 {
+    const PROCESS_ATTACH: u32 = 1;
+    const THREAD_DETACH: u32 = 3;
+    match reason {
+        PROCESS_ATTACH => records::start(),
+        THREAD_DETACH => records::finish_thread(),
+        _ => {}
+    }
     1
 }
 

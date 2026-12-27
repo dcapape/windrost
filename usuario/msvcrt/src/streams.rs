@@ -1212,3 +1212,28 @@ pub extern "C" fn _get_output_format() -> u32 {
 pub extern "C" fn _set_output_format(_format: u32) -> u32 {
     0
 }
+
+/// Dónde guarda un flujo lo que lleva leído, para que la biblioteca de C++ lo lea sin
+/// llamar. Aquí siempre parece vacío, y entonces lo pide de uno en uno.
+#[unsafe(no_mangle)]
+pub unsafe extern "C" fn _get_stream_buffer_pointers(
+    _file: *mut File,
+    base: *mut *mut u64,
+    next: *mut *mut u64,
+    count: *mut *mut i32,
+) -> i32 {
+    static EMPTY: Global<(u64, u64, i32)> = Global::new((0, 0, 0));
+    let empty = EMPTY.get();
+    unsafe {
+        if !base.is_null() {
+            *base = &raw mut (*empty).0;
+        }
+        if !next.is_null() {
+            *next = &raw mut (*empty).1;
+        }
+        if !count.is_null() {
+            *count = &raw mut (*empty).2;
+        }
+    }
+    0
+}

@@ -13,6 +13,7 @@ const BAD_HASH_STATE: u32 = 0x8009_000C;
 const BAD_ALGORITHM: u32 = 0x8009_0008;
 const BAD_PARAMETER_KIND: u32 = 0x8009_000A;
 
+#[derive(Clone)]
 enum Kind {
     Md5(Md5),
     Sha1(Sha1),
@@ -22,6 +23,7 @@ enum Kind {
 }
 
 /// Lo que hay detrás de un `HCRYPTHASH`.
+#[derive(Clone)]
 struct Hash {
     algorithm: u32,
     kind: Kind,
@@ -155,6 +157,30 @@ pub unsafe extern "system" fn CryptGetHashParam(
     TRUE
 }
 
+/// Solo se puede poner el resultado, para firmar uno hecho en otro sitio.
+#[unsafe(no_mangle)]
+pub unsafe extern "system" fn CryptSetHashParam(
+    hash: u64,
+    parameter: u32,
+    data: *const u8,
+    _flags: u32,
+) -> Bool {
+    const VALUE: u32 = 2;
+    if hash == 0 || data.is_null() {
+        return fail(error::INVALID_PARAMETER);
+    }
+    if parameter != VALUE {
+        return fail(BAD_PARAMETER_KIND);
+    }
+    // SAFETY: igual que arriba, y los datos ocupan lo que ese resumen.
+    unsafe {
+        let hash = &mut *(hash as *mut Hash);
+        let size = hash.kind.size() as usize;
+        hash.result = Some(core::slice::from_raw_parts(data, size).to_vec());
+    }
+    TRUE
+}
+
 #[unsafe(no_mangle)]
 pub unsafe extern "system" fn CryptDestroyHash(hash: u64) -> Bool {
     if hash == 0 {
@@ -162,5 +188,24 @@ pub unsafe extern "system" fn CryptDestroyHash(hash: u64) -> Bool {
     }
     // SAFETY: es de `CryptCreateHash`, y no se vuelve a usar.
     drop(unsafe { Box::from_raw(hash as *mut Hash) });
+    TRUE
+}
+
+/// Otro igual, que sigue por su cuenta.
+#[unsafe(no_mangle)]
+pub unsafe extern "system" fn CryptDuplicateHash(
+    hash: u64,
+    _reserved: u64,
+    _flags: u32,
+    result: *mut u64,
+) -> Bool {
+    if hash == 0 || result.is_null() {
+        return fail(error::INVALID_PARAMETER);
+    }
+    // SAFETY: es de `CryptCreateHash`.
+    unsafe {
+        let copy = (*(hash as *const Hash)).clone();
+        *result = Box::into_raw(Box::new(copy)) as u64;
+    }
     TRUE
 }

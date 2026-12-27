@@ -172,7 +172,7 @@ extern "system" fn completed(routine: Completed, overlapped: *mut Overlapped, _:
     routine(error, count as u32, overlapped);
 }
 
-unsafe fn with_routine(
+pub unsafe fn with_routine(
     overlapped: *mut Overlapped,
     routine: u64,
     operation: impl FnOnce(&Request) -> Status,

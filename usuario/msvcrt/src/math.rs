@@ -994,6 +994,7 @@ single! {
     powf = pow(x, y); sqrtf = sqrt(x); cbrtf = cbrt(x); hypotf = hypot(x, y); _hypotf = hypot(x, y);
     floorf = floor(x); ceilf = ceil(x); truncf = trunc(x); roundf = round(x); rintf = rint(x);
     nearbyintf = rint(x); fmodf = fmod(x, y); remainderf = remainder(x, y);
+    erff = erf(x); erfcf = erfc(x);
     fmaxf = fmax(x, y); fminf = fmin(x, y); fdimf = fdim(x, y);
     copysignf = copysign(x, y); _copysignf = copysign(x, y); fabsf = fabs(x);
 }
@@ -1036,7 +1037,150 @@ pub unsafe extern "C" fn frexpf(x: f32, exponent: *mut i32) -> f32 {
     unsafe { frexp(x as f64, exponent) as f32 }
 }
 
+/// La función error, sumando su serie: todos los términos son positivos.
+fn error_series(x: f64) -> f64 {
+    let (mut term, mut sum, mut n) = (x, x, 1.0);
+    while term > sum * 1e-17 {
+        n += 2.0;
+        term *= 2.0 * x * x / n;
+        sum += term;
+    }
+    core::f64::consts::FRAC_2_SQRT_PI * exp(-x * x) * sum
+}
+
+/// Lo que le falta para llegar a uno, con una fracción continua. Solo de 2 en adelante.
+fn error_rest(x: f64) -> f64 {
+    let fraction = (1..=80).rev().fold(x, |all, n| x + n as f64 / 2.0 / all);
+    core::f64::consts::FRAC_2_SQRT_PI / 2.0 * exp(-x * x) / fraction
+}
+
+#[unsafe(no_mangle)]
+pub extern "C" fn erf(x: f64) -> f64 {
+    let size = fabs(x);
+    let value = match size {
+        _ if x.is_nan() || x == 0.0 => return x,
+        _ if size < 2.0 => error_series(size),
+        _ if size < 6.0 => 1.0 - error_rest(size),
+        _ => 1.0,
+    };
+    copysign(value, x)
+}
+
+#[unsafe(no_mangle)]
+pub extern "C" fn erfc(x: f64) -> f64 {
+    match x {
+        _ if x.is_nan() => x,
+        _ if x < 0.5 => 1.0 - erf(x),
+        _ if x < 2.0 => 1.0 - error_series(x),
+        _ if x < 27.3 => error_rest(x),
+        _ => 0.0,
+    }
+}
+
+#[unsafe(no_mangle)]
+pub extern "C" fn ilogbf(x: f32) -> i32 {
+    ilogb(x as f64)
+}
+
+#[unsafe(no_mangle)]
+pub extern "C" fn nan(_tag: *const u8) -> f64 {
+    f64::NAN
+}
+
+#[unsafe(no_mangle)]
+pub extern "C" fn nanf(_tag: *const u8) -> f32 {
+    f32::NAN
+}
+
+#[unsafe(no_mangle)]
+pub extern "C" fn nextafterf(x: f32, to: f32) -> f32 {
+    match x {
+        _ if x.is_nan() || to.is_nan() => x + to,
+        _ if x == to => to,
+        _ if x == 0.0 => f32::from_bits(1).copysign(to),
+        // Alejarse del cero es sumar uno a los bits, sea del signo que sea.
+        _ if (x < to) == (x > 0.0) => f32::from_bits(x.to_bits() + 1),
+        _ => f32::from_bits(x.to_bits() - 1),
+    }
+}
+
+#[unsafe(no_mangle)]
+pub extern "C" fn scalbnf(x: f32, power: i32) -> f32 {
+    scalbn(x as f64, power) as f32
+}
+
+#[unsafe(no_mangle)]
+pub extern "C" fn llroundf(x: f32) -> i64 {
+    llround(x as f64)
+}
+
+#[unsafe(no_mangle)]
+pub extern "C" fn llrintf(x: f32) -> i64 {
+    llrint(x as f64)
+}
+
+/// `long double` es aquí lo mismo que `double`.
+#[unsafe(no_mangle)]
+pub extern "C" fn llroundl(x: f64) -> i64 {
+    llround(x)
+}
+
+#[unsafe(no_mangle)]
+pub extern "C" fn roundl(x: f64) -> f64 {
+    round(x)
+}
+
+#[unsafe(no_mangle)]
+pub extern "C" fn _ldclass(x: f64) -> i16 {
+    _dclass(x)
+}
+
+#[unsafe(no_mangle)]
+pub extern "C" fn _ldsign(x: f64) -> i32 {
+    _dsign(x)
+}
+
+#[unsafe(no_mangle)]
+pub unsafe extern "C" fn _dtest(x: *const f64) -> i16 {
+    _dclass(unsafe { *x })
+}
+
+#[unsafe(no_mangle)]
+pub unsafe extern "C" fn _ldtest(x: *const f64) -> i16 {
+    _dclass(unsafe { *x })
+}
+
+#[unsafe(no_mangle)]
+pub unsafe extern "C" fn _fdtest(x: *const f32) -> i16 {
+    _fdclass(unsafe { *x })
+}
+
 // --- Enteros ---
+
+#[unsafe(no_mangle)]
+pub extern "C" fn _byteswap_ushort(x: u16) -> u16 {
+    x.swap_bytes()
+}
+
+#[unsafe(no_mangle)]
+pub extern "C" fn _byteswap_ulong(x: u32) -> u32 {
+    x.swap_bytes()
+}
+
+#[unsafe(no_mangle)]
+pub extern "C" fn _byteswap_uint64(x: u64) -> u64 {
+    x.swap_bytes()
+}
+
+#[unsafe(no_mangle)]
+pub extern "C" fn _lrotl(x: u32, count: i32) -> u32 {
+    x.rotate_left(count as u32 & 31)
+}
+
+#[unsafe(no_mangle)]
+pub extern "C" fn _lrotr(x: u32, count: i32) -> u32 {
+    x.rotate_right(count as u32 & 31)
+}
 
 #[unsafe(no_mangle)]
 pub extern "C" fn abs(x: i32) -> i32 {
@@ -1186,3 +1330,15 @@ pub extern "C" fn __setusermatherr(_handler: u64) {}
 
 #[unsafe(no_mangle)]
 pub static _HUGE: f64 = f64::INFINITY;
+
+/// Compara dos números: 1 si el primero es menor, 2 si son iguales y 4 si es mayor. Cero si
+/// alguno no es un número.
+#[unsafe(no_mangle)]
+pub extern "C" fn _dpcomp(x: f64, y: f64) -> i32 {
+    match x.partial_cmp(&y) {
+        Some(core::cmp::Ordering::Less) => 1,
+        Some(core::cmp::Ordering::Equal) => 2,
+        Some(core::cmp::Ordering::Greater) => 4,
+        None => 0,
+    }
+}

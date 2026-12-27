@@ -1,5 +1,5 @@
-//! Lo justo para trocear un certificado en los campos de `CERT_INFO`. La comprobación
-//! no sale de aquí: `webpki` lee el certificado por su cuenta.
+//! Lo justo para trocear los certificados y lo que llevan dentro, y para escribir trozos
+//! nuevos. La comprobación no sale de aquí: `webpki` lee el certificado por su cuenta.
 
 use alloc::string::String;
 use alloc::vec::Vec;
@@ -13,7 +13,16 @@ pub const OCTET_STRING: u8 = 0x04;
 pub const OID: u8 = 0x06;
 pub const UTC_TIME: u8 = 0x17;
 pub const GENERALIZED_TIME: u8 = 0x18;
+pub const ENUMERATED: u8 = 0x0A;
+pub const UTF8_STRING: u8 = 0x0C;
+pub const PRINTABLE_STRING: u8 = 0x13;
+pub const IA5_STRING: u8 = 0x16;
+pub const TWO_BYTE_STRING: u8 = 0x1E;
 pub const SEQUENCE: u8 = 0x30;
+pub const SET: u8 = 0x31;
+/// Un campo opcional que solo se distingue por su número.
+pub const CONTEXT: u8 = 0x80;
+pub const CONTEXT_WRAPPER: u8 = 0xA0;
 /// Los campos opcionales de un certificado: `[0]`, `[1]`…
 pub const VERSION: u8 = 0xA0;
 pub const ISSUER_ID: u8 = 0x81;
@@ -139,4 +148,62 @@ pub fn time(item: Item) -> Option<i64> {
         second: part(4),
     };
     ((1..=12).contains(&date.month) && (1..=31).contains(&date.day)).then(|| date.to_units())
+}
+
+/// Un elemento, con los trozos seguidos de su contenido.
+pub fn item(tag: u8, parts: &[&[u8]]) -> Vec<u8> {
+    let size: usize = parts.iter().map(|part| part.len()).sum();
+    let mut whole = [tag].to_vec();
+    match size {
+        0..=0x7F => whole.push(size as u8),
+        _ => {
+            let bytes = size.to_be_bytes();
+            let first = bytes.iter().position(|&byte| byte != 0).unwrap_or(0);
+            whole.push(0x80 | (bytes.len() - first) as u8);
+            whole.extend(&bytes[first..]);
+        }
+    }
+    parts.iter().for_each(|part| whole.extend(*part));
+    whole
+}
+
+/// Un número sin signo, del byte más importante al menos importante.
+pub fn unsigned(number: &[u8]) -> Vec<u8> {
+    let first = number.iter().position(|&byte| byte != 0);
+    let number = &number[first.unwrap_or(number.len())..];
+    match number.first() {
+        Some(0..=0x7F) => item(INTEGER, &[number]),
+        // Con el primer bit puesto parecería negativo.
+        _ => item(INTEGER, &[&[0], number]),
+    }
+}
+
+/// Los elementos que hay dentro de otro, uno detrás de otro.
+pub fn elements<'a>(content: &'a [u8]) -> impl Iterator<Item = Item<'a>> {
+    let mut reader = Reader(content);
+    core::iter::from_fn(move || reader.next())
+}
+
+/// Una fecha, como manda el formato: hasta 2049, con el año de dos cifras.
+pub fn write_time(units: i64) -> Vec<u8> {
+    let date = Date::from_units(units);
+    let Date {
+        year,
+        month,
+        day,
+        hour,
+        minute,
+        second,
+    } = date;
+    let rest = alloc::format!("{month:02}{day:02}{hour:02}{minute:02}{second:02}Z");
+    match year {
+        1950..2050 => {
+            let text = alloc::format!("{:02}{rest}", year % 100);
+            item(UTC_TIME, &[text.as_bytes()])
+        }
+        _ => {
+            let text = alloc::format!("{year:04}{rest}");
+            item(GENERALIZED_TIME, &[text.as_bytes()])
+        }
+    }
 }

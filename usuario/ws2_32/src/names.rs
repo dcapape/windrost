@@ -1,6 +1,7 @@
 //! Nombres y direcciones: consultas DNS (RFC 1035) y conversiones de texto.
 
 use crate::native::{self, milliseconds};
+use crate::records;
 use crate::socket::Address;
 use crate::{AF_INET, AF_INET6, AF_UNSPEC, Result, WSASetLastError, check, error, finish};
 use alloc::boxed::Box;
@@ -13,6 +14,8 @@ use core::ptr;
 
 const DNS_PORT: u16 = 53;
 const TYPE_ADDRESS: u16 = 1;
+/// El nombre de una dirección.
+const TYPE_POINTER: u16 = 12;
 const CLASS_INTERNET: u16 = 1;
 
 struct Handle(u64);
@@ -28,8 +31,8 @@ fn u16_at(data: &[u8], at: usize) -> Option<u16> {
     Some(u16::from_be_bytes(*data.get(at..)?.first_chunk()?))
 }
 
-/// Pregunta con un solo nombre. `None` si el nombre no es válido.
-fn question(id: u16, name: &str) -> Option<Vec<u8>> {
+/// Pregunta por un solo nombre. `None` si el nombre no es válido.
+fn question(id: u16, name: &str, kind: u16) -> Option<Vec<u8>> {
     let name = name.strip_suffix('.').unwrap_or(name);
     if name.is_empty() || name.len() > 253 || !name.is_ascii() {
         return None;
@@ -46,7 +49,7 @@ fn question(id: u16, name: &str) -> Option<Vec<u8>> {
         message.extend(label.bytes());
     }
     message.push(0);
-    message.extend(TYPE_ADDRESS.to_be_bytes());
+    message.extend(kind.to_be_bytes());
     message.extend(CLASS_INTERNET.to_be_bytes());
     Some(message)
 }
@@ -62,8 +65,43 @@ fn skip_name(data: &[u8], mut at: usize) -> Option<usize> {
     }
 }
 
-/// Direcciones de una respuesta. `None` si no contesta a esta pregunta.
-fn answers(data: &[u8], question: &[u8]) -> Option<Result<Vec<Ipv4Addr>>> {
+/// El nombre que hay en un sitio, siguiendo las referencias.
+fn read_name(data: &[u8], mut at: usize) -> Option<String> {
+    /// Más saltos solo los da un mensaje mal hecho.
+    const JUMPS: usize = 16;
+    let (mut name, mut jumps) = (String::new(), 0);
+    loop {
+        let length = *data.get(at)? as usize;
+        if length & 0xC0 == 0xC0 {
+            jumps += 1;
+            if jumps > JUMPS {
+                return None;
+            }
+            at = u16_at(data, at)? as usize & 0x3FFF;
+            continue;
+        }
+        if length == 0 {
+            return (!name.is_empty()).then_some(name);
+        }
+        let label = data.get(at + 1..at + 1 + length)?;
+        if !name.is_empty() {
+            name.push('.');
+        }
+        name.push_str(core::str::from_utf8(label).ok()?);
+        at += 1 + length;
+    }
+}
+
+/// Lo que se lee de un registro: el mensaje entero, dónde está el dato y cuánto ocupa.
+type Read<T> = fn(&[u8], usize, usize) -> Option<T>;
+
+fn read_address(data: &[u8], at: usize, length: usize) -> Option<Ipv4Addr> {
+    let octets: [u8; 4] = data.get(at..at + length)?.try_into().ok()?;
+    Some(Ipv4Addr::from_octets(octets))
+}
+
+/// Lo que trae una respuesta. `None` si no contesta a esta pregunta.
+fn answers<T>(data: &[u8], question: &[u8], wanted: u16, read: Read<T>) -> Option<Result<Vec<T>>> {
     const RESPONSE: u8 = 0x80;
     const NAME_ERROR: u8 = 3;
     let same = data.len() >= question.len()
@@ -85,9 +123,8 @@ fn answers(data: &[u8], question: &[u8]) -> Option<Result<Vec<Ipv4Addr>>> {
         at = skip_name(data, at)?;
         let (kind, class) = (u16_at(data, at)?, u16_at(data, at + 2)?);
         let length = u16_at(data, at + 8)? as usize;
-        let value = data.get(at + 10..at + 10 + length)?;
-        if let (TYPE_ADDRESS, CLASS_INTERNET, &[a, b, c, d]) = (kind, class, value) {
-            found.push(Ipv4Addr::new(a, b, c, d));
+        if kind == wanted && class == CLASS_INTERNET {
+            found.extend(read(data, at + 10, length));
         }
         at += 10 + length;
     }
@@ -98,11 +135,11 @@ fn answers(data: &[u8], question: &[u8]) -> Option<Result<Vec<Ipv4Addr>>> {
 }
 
 /// Pregunta al servidor DNS que haya dado la red.
-fn resolve(name: &str) -> Result<Vec<Ipv4Addr>> {
+fn ask<T>(name: &str, kind: u16, read: Read<T>) -> Result<Vec<T>> {
     const NETWORK_LIMIT: u32 = 15_000;
     const ATTEMPTS: u32 = 4;
     const ANSWER_LIMIT: u32 = 2_000;
-    let question = question(random::next() as u16, name).ok_or(error::HOST_NOT_FOUND)?;
+    let question = question(random::next() as u16, name, kind).ok_or(error::HOST_NOT_FOUND)?;
     let mut information = NetworkInformation::default();
     let mut socket = 0;
     // SAFETY: los punteros son válidos durante cada llamada.
@@ -148,7 +185,8 @@ fn resolve(name: &str) -> Result<Vec<Ipv4Addr>> {
                 &limit,
             ) == Status::SUCCESS
             {
-                if let Some(result) = answers(&answer[..received as usize], &question) {
+                let answer = &answer[..received as usize];
+                if let Some(result) = answers(answer, &question, kind, read) {
                     return result;
                 }
             }
@@ -157,29 +195,66 @@ fn resolve(name: &str) -> Result<Vec<Ipv4Addr>> {
     Err(error::TRY_AGAIN)
 }
 
+/// La dirección que tiene este equipo o, sin red, la de él mismo.
+fn own_address() -> Ipv4Addr {
+    let mut information = NetworkInformation::default();
+    // SAFETY: los punteros son válidos durante la llamada.
+    let status = unsafe { native::NtQueryNetwork(&mut information, &0) };
+    match status == Status::SUCCESS && information.address != [0; 4] {
+        true => Ipv4Addr::from_octets(information.address),
+        false => Ipv4Addr::LOCALHOST,
+    }
+}
+
+/// Las direcciones de un nombre, que también puede ser una dirección escrita.
+pub fn addresses(name: &str) -> Result<Vec<Ipv4Addr>> {
+    if let Ok(address) = name.parse() {
+        return Ok([address].into());
+    }
+    if name.eq_ignore_ascii_case("localhost") {
+        return Ok([Ipv4Addr::LOCALHOST].into());
+    }
+    if name.eq_ignore_ascii_case(HOST_NAME) {
+        return Ok([own_address()].into());
+    }
+    ask(name, TYPE_ADDRESS, read_address)
+}
+
+/// El nombre de una dirección.
+pub fn name_of(address: Ipv4Addr) -> Result<String> {
+    if address.is_loopback() || address == own_address() {
+        return Ok(HOST_NAME.into());
+    }
+    let [a, b, c, d] = address.octets();
+    let reversed = alloc::format!("{d}.{c}.{b}.{a}.in-addr.arpa");
+    let read = |data: &[u8], at, _| read_name(data, at);
+    let mut names = ask(&reversed, TYPE_POINTER, read)?;
+    Ok(names.swap_remove(0))
+}
+
 /// `ADDRINFOA` o `ADDRINFOW`, según el tipo de los caracteres.
 #[repr(C)]
 #[derive(Clone, Copy)]
 pub struct Information<C> {
-    flags: i32,
-    family: i32,
-    kind: i32,
-    protocol: i32,
-    length: usize,
-    canonical_name: *mut C,
-    address: *mut Address,
-    next: *mut Information<C>,
+    pub flags: i32,
+    pub family: i32,
+    pub kind: i32,
+    pub protocol: i32,
+    pub length: usize,
+    pub canonical_name: *mut C,
+    pub address: *mut Address,
+    pub next: *mut Information<C>,
 }
 
 /// Cada elemento de la lista, con lo que señala.
 #[repr(C)]
-struct Node<C> {
+pub struct Node<C> {
     information: Information<C>,
     address: Address,
     name: Vec<C>,
 }
 
-fn look_up<C: Copy>(
+pub fn look_up<C: Copy>(
     name: Option<&str>,
     service: Option<&str>,
     hints: Option<&Information<C>>,
@@ -198,23 +273,22 @@ fn look_up<C: Copy>(
     }
     let port = match service {
         None | Some("") => 0,
-        Some("http") => 80,
-        Some("https") => 443,
-        Some(number) => number.parse().map_err(|_| error::TYPE_NOT_FOUND)?,
+        Some(service) => match service.parse() {
+            Ok(port) => port,
+            Err(_) => records::port_of(service).ok_or(error::TYPE_NOT_FOUND)?,
+        },
     };
-    let addresses = match name {
+    let found = match name {
         None | Some("") if service.is_none() => return Err(error::HOST_NOT_FOUND),
         None | Some("") if flags & PASSIVE != 0 => [Ipv4Addr::UNSPECIFIED].into(),
         None | Some("") => [Ipv4Addr::LOCALHOST].into(),
-        Some(name) => match name.parse() {
-            Ok(address) => [address].into(),
-            Err(_) if flags & NUMERIC_HOST != 0 => return Err(error::HOST_NOT_FOUND),
-            Err(_) if name.eq_ignore_ascii_case("localhost") => [Ipv4Addr::LOCALHOST].into(),
-            Err(_) => resolve(name)?,
-        },
+        Some(name) if flags & NUMERIC_HOST != 0 && name.parse::<Ipv4Addr>().is_err() => {
+            return Err(error::HOST_NOT_FOUND);
+        }
+        Some(name) => addresses(name)?,
     };
     let mut next = ptr::null_mut();
-    for (index, address) in addresses.iter().enumerate().rev() {
+    for (index, address) in found.iter().enumerate().rev() {
         // El nombre solo va en el primero.
         let canonical = match name {
             Some(name) if flags & CANONICAL_NAME != 0 && index == 0 => encode(name),
@@ -251,7 +325,7 @@ unsafe fn free<C>(mut information: *mut Information<C>) {
     }
 }
 
-unsafe fn narrow(text: *const u8) -> Option<String> {
+pub unsafe fn narrow(text: *const u8) -> Option<String> {
     if text.is_null() {
         return None;
     }
@@ -260,7 +334,7 @@ unsafe fn narrow(text: *const u8) -> Option<String> {
     Some(text.to_string_lossy().into_owned())
 }
 
-unsafe fn wide(text: *const u16) -> Option<String> {
+pub unsafe fn wide(text: *const u16) -> Option<String> {
     if text.is_null() {
         return None;
     }
@@ -325,10 +399,10 @@ pub unsafe extern "system" fn FreeAddrInfoW(information: *mut Information<u16>) 
 }
 
 /// El mismo nombre que da `GetComputerName`.
-const HOST_NAME: &str = "mi-os";
+pub const HOST_NAME: &str = "mi-os";
 
 /// Escribe un texto y su nulo final, si caben.
-unsafe fn copy<C: Copy>(text: &[C], end: C, target: *mut C, size: i32) -> Result {
+pub unsafe fn copy<C: Copy>(text: &[C], end: C, target: *mut C, size: i32) -> Result {
     if target.is_null() || size as i64 <= text.len() as i64 {
         return Err(error::FAULT);
     }
@@ -350,19 +424,35 @@ pub unsafe extern "system" fn GetHostNameW(target: *mut u16, size: i32) -> i32 {
     finish(unsafe { copy(&name, 0, target, size) })
 }
 
-pub unsafe extern "system" fn inet_addr(text: *const u8) -> u32 {
-    let address = unsafe { narrow(text) }.and_then(|text| text.parse::<Ipv4Addr>().ok());
-    address.map_or(u32::MAX, |address| u32::from_ne_bytes(address.octets()))
+/// Una dirección como las lee `inet_addr`: de una a cuatro partes, en decimal, en
+/// hexadecimal con `0x` o en octal con un cero, y la última llena lo que falte.
+pub fn loose_address(text: &str) -> Option<Ipv4Addr> {
+    let number = |part: &str| {
+        let (digits, radix) = match part.strip_prefix("0x").or(part.strip_prefix("0X")) {
+            Some(digits) => (digits, 16),
+            None if part.len() > 1 && part.starts_with('0') => (part, 8),
+            None => (part, 10),
+        };
+        // `from_str_radix` admitiría un signo.
+        let valid = digits.chars().all(|c| c.is_digit(radix));
+        valid.then(|| u32::from_str_radix(digits, radix).ok())?
+    };
+    let parts: Option<Vec<u32>> = text.split('.').map(number).collect();
+    let parts = parts.filter(|parts| parts.len() <= 4)?;
+    let (last, first) = parts.split_last()?;
+    // Los bits que quedan para la última.
+    let left = 32 - 8 * first.len() as u32;
+    if first.iter().any(|part| *part > 255) || (*last as u64) >> left != 0 {
+        return None;
+    }
+    let places = (0..).map(|index| 24 - 8 * index);
+    let start = first.iter().zip(places).map(|(part, shift)| part << shift);
+    Some(Ipv4Addr::from(start.sum::<u32>() | last))
 }
 
-pub extern "system" fn inet_ntoa(address: u32) -> *const u8 {
-    /// En Windows hay uno por hilo; quien lo use desde varios debe copiarlo.
-    static mut TEXT: [u8; 16] = [0; 16];
-    let text = alloc::format!("{}", Ipv4Addr::from_octets(address.to_ne_bytes()));
-    let target = (&raw mut TEXT).cast::<u8>();
-    // SAFETY: el texto más largo, con su nulo, ocupa 16 bytes.
-    let _ = unsafe { copy(text.as_bytes(), 0, target, 16) };
-    target
+pub unsafe extern "system" fn inet_addr(text: *const u8) -> u32 {
+    let address = unsafe { narrow(text) }.and_then(|text| loose_address(&text));
+    address.map_or(u32::MAX, |address| u32::from_ne_bytes(address.octets()))
 }
 
 /// Devuelve uno si es una dirección, cero si no, y -1 si la familia no vale.
@@ -394,6 +484,33 @@ pub unsafe extern "system" fn InetPtonW(
     parse_address(family, unsafe { wide(text) }, target)
 }
 
+/// Escribe una dirección. Devuelve el mismo sitio, o nulo.
+unsafe fn show_address<C: Copy + Default>(
+    family: i32,
+    address: *const [u8; 4],
+    encode: fn(&str) -> Vec<C>,
+    target: *mut C,
+    size: usize,
+) -> *const C {
+    let result = (|| {
+        if family != AF_INET {
+            return Err(error::NO_SUCH_FAMILY);
+        }
+        // SAFETY: lo garantiza quien llama a la función exportada.
+        unsafe {
+            let text = alloc::format!("{}", Ipv4Addr::from_octets(address.read_unaligned()));
+            copy(&encode(&text), C::default(), target, size.min(64) as i32)
+        }
+    })();
+    match result {
+        Ok(()) => target,
+        Err(error) => {
+            WSASetLastError(error);
+            ptr::null()
+        }
+    }
+}
+
 #[unsafe(no_mangle)]
 pub unsafe extern "system" fn inet_ntop(
     family: i32,
@@ -401,18 +518,118 @@ pub unsafe extern "system" fn inet_ntop(
     target: *mut u8,
     size: usize,
 ) -> *const u8 {
-    if family != AF_INET {
-        WSASetLastError(error::NO_SUCH_FAMILY);
-        return ptr::null();
-    }
-    unsafe {
-        let text = alloc::format!("{}", Ipv4Addr::from_octets(address.read_unaligned()));
-        match copy(text.as_bytes(), 0, target, size.min(64) as i32) {
-            Ok(()) => target,
-            Err(error) => {
-                WSASetLastError(error);
-                ptr::null()
+    unsafe { show_address(family, address, bytes, target, size) }
+}
+
+#[unsafe(no_mangle)]
+pub unsafe extern "system" fn InetNtopW(
+    family: i32,
+    address: *const [u8; 4],
+    target: *mut u16,
+    size: usize,
+) -> *const u16 {
+    unsafe { show_address(family, address, units, target, size) }
+}
+
+fn bytes(text: &str) -> Vec<u8> {
+    text.bytes().collect()
+}
+
+fn units(text: &str) -> Vec<u16> {
+    text.encode_utf16().collect()
+}
+
+/// Dónde escribir un nombre y cuánto cabe.
+type Space<C> = (*mut C, u32);
+
+/// El nombre de un equipo y el de un servicio, a partir de su dirección. Devuelve el error,
+/// además de anotarlo.
+unsafe fn name_information<C: Copy + Default>(
+    address: *const Address,
+    length: i32,
+    host: Space<C>,
+    service: Space<C>,
+    flags: i32,
+    encode: fn(&str) -> Vec<C>,
+) -> i32 {
+    const SHORT: i32 = 1;
+    const NUMERIC_HOST: i32 = 2;
+    const NAME_REQUIRED: i32 = 4;
+    const NUMERIC_SERVICE: i32 = 8;
+    const DATAGRAMS: i32 = 0x10;
+    /// `ERROR_INSUFFICIENT_BUFFER`.
+    const TOO_SMALL: i32 = 122;
+    let is_asked = |space: &Space<C>| !space.0.is_null() && space.1 > 0;
+    let put = |text: &str, space: Space<C>| {
+        let size = space.1.min(i32::MAX as u32) as i32;
+        // SAFETY: lo garantiza quien llama a la función exportada.
+        unsafe { copy(&encode(text), C::default(), space.0, size) }.map_err(|_| TOO_SMALL)
+    };
+    let result = (|| {
+        // SAFETY: igual que arriba.
+        let endpoint = unsafe { Address::read(address, length) }?;
+        if !is_asked(&host) && !is_asked(&service) {
+            return Err(error::HOST_NOT_FOUND);
+        }
+        if is_asked(&host) {
+            let address = Ipv4Addr::from_octets(endpoint.address);
+            let name = match flags & NUMERIC_HOST {
+                0 => name_of(address),
+                _ if flags & NAME_REQUIRED != 0 => return Err(error::INVALID),
+                _ => Err(error::HOST_NOT_FOUND),
+            };
+            let name = match name {
+                Ok(name) if flags & SHORT != 0 => match name.split_once('.') {
+                    Some((short, _)) => short.into(),
+                    None => name,
+                },
+                Ok(name) => name,
+                Err(_) if flags & NAME_REQUIRED != 0 => return Err(error::HOST_NOT_FOUND),
+                Err(_) => alloc::format!("{address}"),
+            };
+            put(&name, host)?;
+        }
+        if is_asked(&service) {
+            let name = match flags & NUMERIC_SERVICE {
+                0 => records::service_at(endpoint.port, flags & DATAGRAMS != 0),
+                _ => None,
+            };
+            match name {
+                Some(name) => put(name, service)?,
+                None => put(&alloc::format!("{}", endpoint.port), service)?,
             }
         }
-    }
+        Ok(())
+    })();
+    let error = result.err().unwrap_or(0);
+    WSASetLastError(error);
+    error
+}
+
+#[unsafe(no_mangle)]
+pub unsafe extern "system" fn getnameinfo(
+    address: *const Address,
+    length: i32,
+    host: *mut u8,
+    host_size: u32,
+    service: *mut u8,
+    service_size: u32,
+    flags: i32,
+) -> i32 {
+    let (host, service) = ((host, host_size), (service, service_size));
+    unsafe { name_information(address, length, host, service, flags, bytes) }
+}
+
+#[unsafe(no_mangle)]
+pub unsafe extern "system" fn GetNameInfoW(
+    address: *const Address,
+    length: i32,
+    host: *mut u16,
+    host_size: u32,
+    service: *mut u16,
+    service_size: u32,
+    flags: i32,
+) -> i32 {
+    let (host, service) = ((host, host_size), (service, service_size));
+    unsafe { name_information(address, length, host, service, flags, units) }
 }

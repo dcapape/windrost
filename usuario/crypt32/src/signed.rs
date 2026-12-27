@@ -29,6 +29,8 @@ pub struct Signer<'a> {
     pub encryption: Algorithm<'a>,
     pub signature: &'a [u8],
     pub signed: Vec<Attribute<'a>>,
+    /// Los mismos sin trocear, que es lo que se firma.
+    pub signed_whole: Option<&'a [u8]>,
     pub unsigned: Vec<Attribute<'a>>,
 }
 
@@ -70,6 +72,11 @@ fn attributes(list: Option<Item>) -> Option<Vec<Attribute>> {
     elements(list.content)?.into_iter().map(attribute).collect()
 }
 
+/// Los que hay en una lista, sin la cabecera de esta.
+pub fn attribute_list(content: &[u8]) -> Option<Vec<Attribute<'_>>> {
+    elements(content)?.into_iter().map(attribute).collect()
+}
+
 fn attribute(item: Item) -> Option<Attribute> {
     let mut fields = Reader(item.content);
     let id = fields.expect(der::OID)?.content;
@@ -78,17 +85,21 @@ fn attribute(item: Item) -> Option<Attribute> {
     Some(Attribute { id, values })
 }
 
-fn signer(item: Item) -> Option<Signer> {
+pub fn signer(item: Item) -> Option<Signer> {
     let mut fields = Reader(item.content);
     let version = *fields.expect(der::INTEGER)?.content.last()?;
     let mut who = Reader(fields.expect(der::SEQUENCE)?.content);
+    let (issuer, serial) = (who.expect(der::SEQUENCE)?, who.expect(der::INTEGER)?);
+    let hash = Algorithm::parse(fields.expect(der::SEQUENCE)?.content)?;
+    let signed = fields.optional(FIRST);
     Some(Signer {
         whole: item.whole,
         version,
-        issuer: who.expect(der::SEQUENCE)?.whole,
-        serial: who.expect(der::INTEGER)?.content,
-        hash: Algorithm::parse(fields.expect(der::SEQUENCE)?.content)?,
-        signed: attributes(fields.optional(FIRST))?,
+        issuer: issuer.whole,
+        serial: serial.content,
+        hash,
+        signed: attributes(signed)?,
+        signed_whole: signed.map(|item| item.whole),
         encryption: Algorithm::parse(fields.expect(der::SEQUENCE)?.content)?,
         signature: fields.expect(der::OCTET_STRING)?.content,
         unsigned: attributes(fields.optional(SECOND))?,
@@ -137,6 +148,13 @@ impl<'a> Signed<'a> {
     }
 }
 
+impl<'a> Signed<'a> {
+    /// Lo que entra en el resumen: el contenido sin su cabecera, sea de la clase que sea.
+    pub fn hashed(&self) -> &'a [u8] {
+        self.content.map_or(&[], |item| item.content)
+    }
+}
+
 /// La firma que lleva dentro un programa, y lo que se ha firmado de él: todo menos la
 /// propia firma y los números que cambian al añadirla.
 pub struct Embedded<'a> {
@@ -144,43 +162,63 @@ pub struct Embedded<'a> {
     pub hashed: [&'a [u8]; 4],
 }
 
-/// Si es un programa, con su firma, si la tiene.
-pub fn embedded(file: &[u8]) -> Option<Option<Embedded<'_>>> {
+/// Dónde están en un programa las dos cosas que cambian al firmarlo: la suma de
+/// comprobación y la entrada que dice dónde está la firma.
+fn places(file: &[u8]) -> Option<(usize, usize)> {
     const OPTIONAL_HEADER: usize = 24;
     const CHECKSUM: usize = OPTIONAL_HEADER + 64;
     const SECURITY: usize = 4;
-    const ENTRY: usize = 8;
-    /// Longitud, versión y tipo, antes del mensaje.
-    const WRAPPER: usize = 8;
-    const PKCS7: u16 = 2;
-    let word = |at: usize| {
-        let bytes = file.get(at..at.checked_add(4)?)?;
-        Some(u32::from_le_bytes(bytes.try_into().ok()?))
-    };
-    let half = |at: usize| Some(word(at)? as u16);
     if !file.starts_with(b"MZ") {
         return None;
     }
-    let start = word(0x3C)? as usize;
-    if word(start)? != u32::from_le_bytes(*b"PE\0\0") {
+    let start = word(file, 0x3C)? as usize;
+    if word(file, start)? != u32::from_le_bytes(*b"PE\0\0") {
         return None;
     }
-    let directories = match half(start + OPTIONAL_HEADER)? {
+    let directories = match word(file, start + OPTIONAL_HEADER)? as u16 {
         0x10B => 96,
         0x20B => 112,
         _ => return None,
     };
     let entry = start + OPTIONAL_HEADER + directories + SECURITY * ENTRY;
-    let (table, size) = (word(entry)? as usize, word(entry + 4)? as usize);
+    word(file, entry + 4)?;
+    Some((start + CHECKSUM, entry))
+}
+
+const ENTRY: usize = 8;
+
+fn word(file: &[u8], at: usize) -> Option<u32> {
+    let bytes = file.get(at..at.checked_add(4)?)?;
+    Some(u32::from_le_bytes(bytes.try_into().ok()?))
+}
+
+/// Lo que se firmaría de un programa que no lo está.
+pub fn unsigned_parts(file: &[u8]) -> [&[u8]; 3] {
+    match places(file) {
+        Some((checksum, entry)) => [
+            &file[..checksum],
+            &file[checksum + 4..entry],
+            &file[entry + ENTRY..],
+        ],
+        None => [file, &[], &[]],
+    }
+}
+
+/// Si es un programa, con su firma, si la tiene.
+pub fn embedded(file: &[u8]) -> Option<Option<Embedded<'_>>> {
+    /// Longitud, versión y tipo, antes del mensaje.
+    const WRAPPER: usize = 8;
+    const PKCS7: u32 = 2;
+    let (checksum, entry) = places(file)?;
+    let (table, size) = (word(file, entry)? as usize, word(file, entry + 4)? as usize);
     if table < entry + ENTRY || size < WRAPPER {
         return Some(None);
     }
     let found = || {
         let wrapped = file.get(table..table.checked_add(size)?)?;
-        let length = word(table)? as usize;
+        let length = word(file, table)? as usize;
         let message = wrapped.get(WRAPPER..length)?;
-        let checksum = start + CHECKSUM;
-        (half(table + 6)? == PKCS7).then_some(Embedded {
+        (word(file, table + 4)? >> 16 == PKCS7).then_some(Embedded {
             message,
             hashed: [
                 &file[..checksum],

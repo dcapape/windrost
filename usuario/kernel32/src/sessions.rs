@@ -62,6 +62,28 @@ pub unsafe extern "system" fn WTSEnumerateSessionsW(
     TRUE
 }
 
+/// Igual, con el nombre en letras de un byte.
+#[unsafe(no_mangle)]
+pub unsafe extern "system" fn WTSEnumerateSessionsA(
+    server: u64,
+    reserved: u32,
+    version: u32,
+    target: *mut *mut SessionInfo,
+    count: *mut u32,
+) -> Bool {
+    // SAFETY: lo garantiza quien llama. El nombre ocupa ahora menos, y va en el mismo sitio.
+    unsafe {
+        if WTSEnumerateSessionsW(server, reserved, version, target, count) == 0 {
+            return 0;
+        }
+        let station = (*target).add(1).cast::<u8>();
+        for (at, byte) in STATION.bytes().chain([0]).enumerate() {
+            station.add(at).write(byte);
+        }
+    }
+    TRUE
+}
+
 #[unsafe(no_mangle)]
 pub unsafe extern "system" fn WTSQuerySessionInformationW(
     _server: u64,
@@ -115,4 +137,56 @@ pub extern "system" fn WTSDisconnectSession(_server: u64, _session: u32, _wait: 
 #[unsafe(no_mangle)]
 pub extern "system" fn WTSLogoffSession(_server: u64, _session: u32, _wait: Bool) -> Bool {
     fail(error::NOT_SUPPORTED)
+}
+
+/// `WTS_PROCESS_INFOW`.
+#[repr(C)]
+pub struct ProcessInfo {
+    session: u32,
+    id: u32,
+    name: *mut u16,
+    /// De quién es: mi-os no lo distingue, y Windows tampoco lo dice si falta el permiso.
+    owner: u64,
+}
+
+/// Los programas en marcha. Los nombres van detrás, en el mismo bloque.
+#[unsafe(no_mangle)]
+pub unsafe extern "system" fn WTSEnumerateProcessesW(
+    _server: u64,
+    _reserved: u32,
+    _version: u32,
+    target: *mut *mut ProcessInfo,
+    count: *mut u32,
+) -> Bool {
+    if target.is_null() || count.is_null() {
+        return fail(error::INVALID_PARAMETER);
+    }
+    let Ok(all) = crate::processes::all() else {
+        return fail(error::NOT_ENOUGH_MEMORY);
+    };
+    let names: Vec<Vec<u8>> = all
+        .iter()
+        .map(|process| terminated(&alloc::string::String::from_utf16_lossy(process.name())))
+        .collect();
+    let start = all.len() * size_of::<ProcessInfo>();
+    let data = LocalAlloc(0, start + names.iter().map(Vec::len).sum::<usize>());
+    if data.is_null() {
+        return fail(error::NOT_ENOUGH_MEMORY);
+    }
+    // SAFETY: se ha reservado para todos los procesos y, detrás, sus nombres.
+    unsafe {
+        let mut place = data.add(start);
+        for (at, (process, name)) in all.iter().zip(&names).enumerate() {
+            place.copy_from_nonoverlapping(name.as_ptr(), name.len());
+            data.cast::<ProcessInfo>().add(at).write(ProcessInfo {
+                session: SESSION,
+                id: process.information.id as u32,
+                name: place.cast(),
+                owner: 0,
+            });
+            place = place.add(name.len());
+        }
+        (*target, *count) = (data.cast(), all.len() as u32);
+    }
+    TRUE
 }
