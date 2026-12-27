@@ -12,10 +12,6 @@ mod tb {
     pub const HALF: u32 = 0x405;
     pub const MARK: u32 = 0x406;
     pub const IS_ENABLED: u32 = 0x409;
-    pub const IS_CHECKED: u32 = 0x40A;
-    pub const IS_PRESSED: u32 = 0x40B;
-    pub const IS_HIDDEN: u32 = 0x40C;
-    pub const IS_HALF: u32 = 0x40D;
     pub const IS_MARKED: u32 = 0x40E;
     pub const SET_STATE: u32 = 0x411;
     pub const STATE: u32 = 0x412;

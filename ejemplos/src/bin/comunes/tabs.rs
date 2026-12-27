@@ -16,9 +16,7 @@ pub mod tcm {
     pub const SET_PADDING: u32 = 0x132B;
     pub const ROWS: u32 = 0x132C;
     pub const FOCUS: u32 = 0x132F;
-    pub const SET_FOCUS: u32 = 0x1330;
     pub const ITEM: u32 = 0x133C;
-    pub const SET_ITEM: u32 = 0x133D;
     pub const INSERT: u32 = 0x133E;
 }
 

@@ -244,21 +244,6 @@ pub fn chevron(context: u64, area: &Rect, direction: Direction, reach: i32, colo
     }
 }
 
-/// Triángulo lleno.
-pub fn triangle(context: u64, area: &Rect, direction: Direction, size: i32, color: u32) {
-    let (x, y) = ((area.left + area.right) / 2, (area.top + area.bottom) / 2);
-    for row in 0..size {
-        let half = size - 1 - row;
-        let line = match direction {
-            Direction::Down => Rect::sized(x - half - 1, y - size / 2 + row, 2 * half + 1, 1),
-            Direction::Up => Rect::sized(x - half - 1, y + size / 2 - row, 2 * half + 1, 1),
-            Direction::Right => Rect::sized(x - size / 2 + row, y - half - 1, 1, 2 * half + 1),
-            Direction::Left => Rect::sized(x + size / 2 - row, y - half - 1, 1, 2 * half + 1),
-        };
-        fill(context, &line, color);
-    }
-}
-
 /// Casilla, vacía, marcada o a medias.
 pub fn check_box(context: u64, area: &Rect, checked: bool, hot: bool) {
     fill(context, area, theme::WINDOW);
@@ -278,11 +263,6 @@ pub fn check_box(context: u64, area: &Rect, checked: bool, hot: bool) {
         let point = Rect::sized(area.left + 2 + at, area.top + y - 1, 1, 2);
         fill(context, &point, color);
     }
-}
-
-/// Mezcla dos colores, por mitades.
-pub fn halfway(first: u32, second: u32) -> u32 {
-    ((first ^ second) & 0xFE_FEFE) / 2 + (first & second)
 }
 
 /// `NMCUSTOMDRAW`: deja que el programa intervenga en cada paso del dibujo.

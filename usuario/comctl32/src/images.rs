@@ -60,7 +60,7 @@ fn add_list(list: List) -> u64 {
 /// Multiplica los colores por la opacidad.
 fn multiplied(color: u32) -> u32 {
     let alpha = color >> 24;
-    let part = |shift: u32| ((color >> shift & 0xFF) * alpha + 127) / 255 << shift;
+    let part = |shift: u32| (((color >> shift & 0xFF) * alpha + 127) / 255) << shift;
     alpha << 24 | part(16) | part(8) | part(0)
 }
 
@@ -159,7 +159,7 @@ impl List {
     }
 
     /// Un icono al tamaño de la lista.
-    fn from_icon(&self, icon: u64) -> Option<Vec<u32>> {
+    fn pixels_of(&self, icon: u64) -> Option<Vec<u32>> {
         let mut info = IconInfo::default();
         // SAFETY: el puntero es válido, y los mapas de bits que da son nuestros.
         let (colors, mask) = unsafe {
@@ -399,7 +399,7 @@ pub extern "system" fn ImageList_Replace(list: u64, at: i32, image: u64, mask: u
 
 #[unsafe(no_mangle)]
 pub extern "system" fn ImageList_ReplaceIcon(list: u64, at: i32, icon: u64) -> i32 {
-    change(list, |list| match list.from_icon(icon) {
+    change(list, |list| match list.pixels_of(icon) {
         Some(image) if at >= -1 => list.put(at, image),
         _ => -1,
     })
@@ -564,7 +564,7 @@ fn blended(pixel: u32, color: u32, eighths: u32) -> u32 {
     let color = multiplied(alpha << 24 | swapped(color));
     let part = |shift: u32| {
         let (one, other) = (pixel >> shift & 0xFF, color >> shift & 0xFF);
-        (one * (8 - eighths) + other * eighths) / 8 << shift
+        ((one * (8 - eighths) + other * eighths) / 8) << shift
     };
     alpha << 24 | part(16) | part(8) | part(0)
 }
@@ -662,7 +662,7 @@ fn draw(asked: &Drawing) -> Bool {
             for (under, over) in image.iter_mut().zip(overlay) {
                 let left = 255 - (over >> 24);
                 let part = |shift: u32| {
-                    (over >> shift & 0xFF) + (*under >> shift & 0xFF) * left / 255 << shift
+                    ((over >> shift & 0xFF) + (*under >> shift & 0xFF) * left / 255) << shift
                 };
                 *under = part(24) | part(16) | part(8) | part(0);
             }

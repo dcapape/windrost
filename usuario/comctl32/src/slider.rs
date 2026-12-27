@@ -524,9 +524,7 @@ fn draw(window: u64, context: u64, area: &Rect) {
         }
     }
     if style & style::NO_THUMB == 0 {
-        let color = if !is_enabled(window) {
-            PRESSED
-        } else if slider.dragging.is_some() {
+        let color = if !is_enabled(window) || slider.dragging.is_some() {
             PRESSED
         } else if slider.is_hot {
             0x17_1717

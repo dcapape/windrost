@@ -107,7 +107,11 @@ unsafe fn noticed(window: Handle, id: u64, code: i32, l: u64) -> u64 {
                 let column: i32 = field(l, 28);
                 let list = item(window, LIST);
                 say(window, &format!("ordenar por la columna {column}"));
-                list.send(lvm::SORT_BY_INDEX, column as u64, by_text as usize as u64);
+                list.send(
+                    lvm::SORT_BY_INDEX,
+                    column as u64,
+                    by_text as *const () as u64,
+                );
             }
             (LIST, -114) => say(window, &format!("abrir {}", field::<i32>(l, 24))),
             // El cuadro todavía no está: se dice cuando ya se pueda escribir en él.

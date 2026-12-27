@@ -29,6 +29,10 @@ pub struct AnyLogFont<T> {
 pub type LogFont = AnyLogFont<u16>;
 
 impl<T: Copy + Default> AnyLogFont<T> {
+    pub fn script(&self) -> u8 {
+        self.charset
+    }
+
     fn with_face<U>(&self, face: [U; 32]) -> AnyLogFont<U> {
         AnyLogFont {
             height: self.height,
@@ -45,6 +49,44 @@ impl<T: Copy + Default> AnyLogFont<T> {
             quality: self.quality,
             pitch: self.pitch,
             face,
+        }
+    }
+}
+
+impl AnyLogFont<u8> {
+    /// Con su nulo, si lo tiene.
+    pub fn name(&self) -> &[u8] {
+        &self.face
+    }
+}
+
+impl<T> Metrics<T> {
+    pub fn average(&self) -> i32 {
+        self.average_width
+    }
+}
+
+impl LogFont {
+    pub fn name(&self) -> &[u16] {
+        let end = self.face.iter().position(|&unit| unit == 0);
+        &self.face[..end.unwrap_or(self.face.len())]
+    }
+
+    /// Una de las que hay, para contarla.
+    pub fn listed(height: i32, name: &str, weight: i32, italic: bool, charset: u8) -> Self {
+        Self {
+            weight,
+            italic: if italic { 255 } else { 0 },
+            charset,
+            ..Self::stock(height, name)
+        }
+    }
+
+    pub fn measured<T>(self, metrics: &Metrics<T>) -> Self {
+        Self {
+            width: metrics.average_width,
+            pitch: metrics.pitch & 0xF0 | if metrics.pitch & 1 != 0 { 2 } else { 1 },
+            ..self
         }
     }
 }
@@ -524,7 +566,7 @@ pub struct Metrics<T> {
     charset: u8,
 }
 
-fn metrics<T>(font: &Font, [first, last, default, word_break]: [T; 4]) -> Metrics<T> {
+pub fn metrics<T>(font: &Font, [first, last, default, word_break]: [T; 4]) -> Metrics<T> {
     // En Windows, ese bit a uno significa que no todas miden lo mismo.
     const VARIABLE: u8 = 1;
     let letters = font.letters;

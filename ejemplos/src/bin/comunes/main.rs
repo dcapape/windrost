@@ -210,17 +210,27 @@ pub fn error() -> u32 {
 }
 
 /// Lee un campo de una estructura que da Windows.
+///
+/// # Safety
+/// La dirección es de una estructura que tiene ese campo.
 pub unsafe fn field<T: Copy>(address: u64, at: usize) -> T {
     // SAFETY: lo garantiza quien llama.
     unsafe { ((address as usize + at) as *const T).read_unaligned() }
 }
 
+/// Escribe un campo de una estructura que da Windows.
+///
+/// # Safety
+/// La dirección es de una estructura que tiene ese campo.
 pub unsafe fn put<T>(address: u64, at: usize, value: T) {
     // SAFETY: lo garantiza quien llama.
     unsafe { ((address as usize + at) as *mut T).write_unaligned(value) }
 }
 
 /// Texto acabado en nulo, o lo que haya en su lugar.
+///
+/// # Safety
+/// La dirección es de un texto, o uno de los valores que hacen de texto.
 pub unsafe fn text_at(address: u64) -> String {
     match address {
         0 => "(nulo)".into(),

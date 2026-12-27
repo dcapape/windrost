@@ -472,7 +472,7 @@ pub unsafe fn handle(window: u64, message: u32, w: u64, l: u64) -> u64 {
             lvm::SET_SPACING => {
                 let old = found.place.cell;
                 let (x, y) = (low(l), high(l));
-                found.spacing = (l as u32 != u32::MAX).then(|| Point {
+                found.spacing = (l as u32 != u32::MAX).then_some(Point {
                     x: if x == 0 { old.x } else { x },
                     y: if y == 0 { old.y } else { y },
                 });

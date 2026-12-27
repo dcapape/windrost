@@ -18,11 +18,9 @@ pub mod tvm {
     pub const SORT: u32 = 0x1113;
     pub const SHOW: u32 = 0x1114;
     pub const SORT_WITH: u32 = 0x1115;
-    pub const END_EDIT: u32 = 0x1116;
     pub const HEIGHT: u32 = 0x111C;
     pub const SET_HEIGHT: u32 = 0x111B;
     pub const STATE: u32 = 0x1127;
-    pub const SET_EXTENDED: u32 = 0x112C;
     pub const INSERT: u32 = 0x1132;
     pub const ITEM: u32 = 0x113E;
     pub const SET_ITEM: u32 = 0x113F;

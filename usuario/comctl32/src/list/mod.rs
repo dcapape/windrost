@@ -45,7 +45,6 @@ pub mod extended {
     pub const HEADER_DRAG: u32 = 0x10;
     pub const FULL_ROW: u32 = 0x20;
     pub const ONE_CLICK: u32 = 0x40;
-    pub const TWO_CLICKS: u32 = 0x80;
 }
 
 /// Estado de un elemento.
@@ -1008,7 +1007,7 @@ fn set_column(window: u64, at: usize, raw: &RawColumn, is_narrow: bool) -> bool 
     if raw.mask & column_mask::FORMAT != 0 {
         // Lo que ha puesto el programa en la cabecera, como la flecha del orden, se queda.
         const OWN: i32 = 0x1803;
-        new.format = found.columns[at].format & !OWN | new.format;
+        new.format |= found.columns[at].format & !OWN;
     }
     let message = if is_narrow { hdm::SET_A } else { hdm::SET_W };
     let header = found.header;

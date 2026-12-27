@@ -1289,6 +1289,21 @@ pub extern "system" fn GetWindow(window: u64, relation: u32) -> u64 {
     found.unwrap_or(0)
 }
 
+/// La última que ha estado activa de una ventana y de las que son suyas: su diálogo, si
+/// tiene uno abierto.
+#[unsafe(no_mangle)]
+pub extern "system" fn GetLastActivePopup(window: u64) -> u64 {
+    // `children` da primero las de delante.
+    let owned = |other: &u64| info(*other).is_some_and(|info| info.owner == window);
+    let popup = children(0)
+        .into_iter()
+        .find(|other| *other == window || owned(other) && IsWindowVisible(*other) != FALSE);
+    match popup {
+        Some(popup) if popup != window => GetLastActivePopup(popup),
+        _ => window,
+    }
+}
+
 #[unsafe(no_mangle)]
 pub extern "system" fn GetTopWindow(window: u64) -> u64 {
     let window = if window == DESKTOP { 0 } else { window };

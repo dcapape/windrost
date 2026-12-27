@@ -3,7 +3,6 @@
 use crate::*;
 
 pub mod lvm {
-    pub const SET_BACK_COLOR: u32 = 0x1001;
     pub const SET_IMAGES: u32 = 0x1003;
     pub const COUNT: u32 = 0x1004;
     pub const DELETE: u32 = 0x1008;
@@ -11,11 +10,9 @@ pub mod lvm {
     pub const NEXT: u32 = 0x100C;
     pub const RECT: u32 = 0x100E;
     pub const POSITION: u32 = 0x1010;
-    pub const SET_POSITION: u32 = 0x100F;
     pub const HIT_TEST: u32 = 0x1012;
     pub const SHOW: u32 = 0x1013;
     pub const SCROLL: u32 = 0x1014;
-    pub const ARRANGE: u32 = 0x1016;
     pub const EDIT_CONTROL: u32 = 0x1018;
     pub const DELETE_COLUMN: u32 = 0x101C;
     pub const COLUMN_WIDTH: u32 = 0x101D;
@@ -24,14 +21,12 @@ pub mod lvm {
     pub const TOP: u32 = 0x1027;
     pub const PER_PAGE: u32 = 0x1028;
     pub const ORIGIN: u32 = 0x1029;
-    pub const UPDATE: u32 = 0x102A;
     pub const SET_STATE: u32 = 0x102B;
     pub const STATE: u32 = 0x102C;
     pub const SET_COUNT: u32 = 0x102F;
     pub const SORT: u32 = 0x1030;
     pub const SELECTED_COUNT: u32 = 0x1032;
     pub const SPACING: u32 = 0x1033;
-    pub const SET_SPACING: u32 = 0x1035;
     pub const SET_EXTENDED: u32 = 0x1036;
     pub const EXTENDED: u32 = 0x1037;
     pub const SUBITEM_RECT: u32 = 0x1038;
@@ -42,21 +37,17 @@ pub mod lvm {
     pub const MARK: u32 = 0x1042;
     pub const APPROXIMATE: u32 = 0x1040;
     pub const ITEM: u32 = 0x104B;
-    pub const SET_ITEM: u32 = 0x104C;
     pub const INSERT: u32 = 0x104D;
     pub const SORT_BY_INDEX: u32 = 0x1051;
     pub const FIND: u32 = 0x1053;
     pub const STRING_WIDTH: u32 = 0x1057;
     pub const COLUMN: u32 = 0x105F;
-    pub const SET_COLUMN: u32 = 0x1060;
     pub const INSERT_COLUMN: u32 = 0x1061;
     pub const TEXT: u32 = 0x1073;
     pub const SET_TEXT: u32 = 0x1074;
     pub const EDIT: u32 = 0x1076;
     pub const SET_VIEW: u32 = 0x108E;
     pub const VIEW: u32 = 0x108F;
-    pub const INSERT_NARROW: u32 = 0x1007;
-    pub const TEXT_NARROW: u32 = 0x102D;
 }
 
 #[repr(C)]
@@ -527,7 +518,7 @@ fn selection(parent: Handle) {
     list.click(150, 50, 0);
     println!("  {:?}", states(&list));
     logged(|| list.send(0x203, 1, pair(10, 50)));
-    logged(|| pump());
+    logged(pump);
 
     println!("casillas");
     list.ask("ampliado", lvm::SET_EXTENDED, 0, 0x24);

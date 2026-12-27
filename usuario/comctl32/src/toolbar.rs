@@ -26,7 +26,6 @@ pub mod style {
     pub const TRANSPARENT: u32 = 0x8000;
     /// Los de colocación, que comparten con la barra de estado.
     pub const TOP: u32 = 0x1;
-    pub const NO_MOVE: u32 = 0x2;
     pub const BOTTOM: u32 = 0x3;
     pub const NO_RESIZE: u32 = 0x4;
     pub const NO_ALIGN: u32 = 0x8;

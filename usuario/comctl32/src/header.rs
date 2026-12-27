@@ -36,7 +36,6 @@ pub mod fmt {
     pub const SORT_UP: i32 = 0x400;
     pub const IMAGE: i32 = 0x800;
     pub const IMAGE_ON_RIGHT: i32 = 0x1000;
-    pub const BITMAP: i32 = 0x2000;
     pub const STRING: i32 = 0x4000;
     pub const OWNER_DRAW: i32 = 0x8000;
     pub const SPLIT: i32 = 0x100_0000;

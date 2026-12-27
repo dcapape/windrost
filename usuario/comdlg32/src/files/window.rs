@@ -1,0 +1,1593 @@
+//! La ventana de abrir y guardar.
+//!
+//! Los controles que un programa puede buscar tienen los números de siempre (`edt1`,
+//! `cmb1`, `lst1`…). Si el programa pone una función suya, se le da un diálogo hijo, con su
+//! plantilla si trae una, en el que recibe los avisos `CDN_*`.
+
+use super::folder::{self, Entry, Kinds, column};
+use super::names::{self, extension, join, name_start, parent, resolve, same, trimmed};
+use super::{Asked, Filter, everything, flag, known_folder, shown};
+use crate::dialog::*;
+use crate::native::*;
+use alloc::string::String;
+use alloc::vec::Vec;
+use comun::user::Lock;
+
+mod id {
+    pub const NAME: u64 = 0x480;
+    pub const NAME_COMBO: u64 = 0x47C;
+    pub const FILTER: u64 = 0x470;
+    pub const LIST: u64 = 0x460;
+    pub const READ_ONLY: u64 = 0x410;
+    pub const PLACES: u64 = 0x4A0;
+    pub const ADDRESS: u64 = 0x471;
+    pub const TOOLS: u64 = 0x4A1;
+    /// Entre el borde y los sitios, del mismo blanco.
+    pub const EDGE: u64 = 0x4A3;
+    pub const NAME_LABEL: u64 = 0x442;
+    pub const FILTER_LABEL: u64 = 0x441;
+    /// En la plantilla de un programa, dónde quiere los controles de siempre.
+    pub const STANDARD: u64 = 0x45F;
+
+    pub const BACK: u64 = 0x4B0;
+    pub const FORWARD: u64 = 0x4B1;
+    pub const UP: u64 = 0x4B2;
+    pub const NEW_FOLDER: u64 = 0x4B3;
+}
+
+/// Lo que el programa puede pedir al cuadro (`CDM_*`).
+mod cdm {
+    pub const SPEC: u32 = 0x464;
+    pub const FILE: u32 = 0x465;
+    pub const FOLDER: u32 = 0x466;
+    pub const FOLDER_LIST: u32 = 0x467;
+    pub const SET_TEXT: u32 = 0x468;
+    pub const HIDE: u32 = 0x469;
+    pub const SET_EXTENSION: u32 = 0x46A;
+}
+
+/// Lo que se le avisa (`CDN_*`).
+mod cdn {
+    pub const READY: i32 = -601;
+    pub const SELECTION: i32 = -602;
+    pub const FOLDER: i32 = -603;
+    pub const HELP: i32 = -605;
+    pub const ACCEPT: i32 = -606;
+    pub const TYPE: i32 = -607;
+}
+
+/// La elección de la lista ha cambiado: se atiende cuando deja de cambiar.
+const SELECTION_CHANGED: u32 = wm::APP + 1;
+
+/// Mensajes de los controles comunes.
+mod control {
+    pub const BUTTON_SIZE: u32 = 0x41E;
+    pub const ADD_BUTTONS: u32 = 0x444;
+    pub const ENABLE_BUTTON: u32 = 0x401;
+    pub const TOOLS_SIZE: u32 = 0x463;
+
+    pub const SET_IMAGES: u32 = 0x1003;
+    pub const NEXT: u32 = 0x100C;
+    pub const SHOW: u32 = 0x1013;
+    pub const HEADER: u32 = 0x101F;
+    pub const SET_STATE: u32 = 0x102B;
+    pub const SET_COUNT: u32 = 0x102F;
+    pub const SET_EXTENDED: u32 = 0x1036;
+    pub const ADD_COLUMN: u32 = 0x1061;
+    pub const EDIT_NAME: u32 = 0x1076;
+    pub const HEADER_SET: u32 = 0x120C;
+
+    pub const TREE_SET_IMAGES: u32 = 0x1109;
+    pub const TREE_SELECT: u32 = 0x110B;
+    pub const TREE_ROW_HEIGHT: u32 = 0x111B;
+    pub const TREE_ADD: u32 = 0x1132;
+}
+
+struct State {
+    asked: *mut Asked,
+    narrow: bool,
+    saves: bool,
+    /// Vacía es el equipo, con sus unidades.
+    folder: Vec<u16>,
+    entries: Vec<Entry>,
+    kinds: Kinds,
+    column: i32,
+    descending: bool,
+    filters: Vec<Filter>,
+    /// El que está puesto. El primero puede ser el que guarda el programa.
+    filter: usize,
+    has_custom: bool,
+    /// Un modelo escrito a mano manda sobre el de la lista.
+    typed_filter: Option<Vec<u16>>,
+    extension: Option<Vec<u16>>,
+    back: Vec<Vec<u16>>,
+    forward: Vec<Vec<u16>>,
+    places: Vec<(u64, Vec<u16>)>,
+    /// La carpeta marcada en la lista, si lo último que se ha hecho es marcarla.
+    picked_folder: Option<Vec<u16>>,
+    /// Los cambios los hace el cuadro, no el usuario.
+    is_quiet: bool,
+    is_selection_pending: bool,
+    /// Ya se ha avisado al programa de que está listo.
+    is_ready: bool,
+    hook: u64,
+    /// Lo que añade la plantilla del programa por cada lado, y dónde estaba cada control suyo.
+    margins: Rect,
+    own_controls: Vec<(u64, Rect)>,
+    own_size: Point,
+    /// Con qué nombre se abre.
+    initial: Vec<u16>,
+}
+
+/// La última carpeta en la que se eligió algo en este programa.
+static LAST: Lock<Option<Vec<u16>>> = Lock::new(None);
+
+const WIDTH: i32 = 680;
+const HEIGHT: i32 = 440;
+const LEAST: (i32, i32) = (480, 300);
+
+fn asked<'a>(state: &State) -> &'a mut Asked {
+    // SAFETY: es la estructura del programa, que espera a que termine el cuadro.
+    unsafe { &mut *state.asked }
+}
+
+fn is_explorer(state: &State) -> bool {
+    asked(state).flags & flag::EXPLORER != 0
+}
+
+pub fn open(given: *mut Asked, saves: bool, narrow: bool, file: &[u16]) -> Option<bool> {
+    const ALL_CONTROLS: u32 = 0xFFFF;
+    // SAFETY: ya se ha comprobado su tamaño.
+    let asked = unsafe { &mut *given };
+    if asked.flags & flag::CREATE != 0 && !saves {
+        asked.flags |= flag::FILE_EXISTS;
+    }
+    if asked.flags & flag::FILE_EXISTS != 0 {
+        asked.flags |= flag::PATH_EXISTS;
+    }
+    let (mut filters, custom) = unsafe {
+        (
+            super::read_filters(asked.filter, narrow),
+            match asked.custom_filter {
+                0 => Vec::new(),
+                at => super::read_filters(at, narrow),
+            },
+        )
+    };
+    let has_custom = !custom.is_empty();
+    if let Some(first) = custom.into_iter().next() {
+        filters.insert(0, first);
+    }
+    let wanted = asked.filter_index as usize;
+    let filter = match has_custom {
+        true => wanted,
+        false => wanted.saturating_sub(1),
+    };
+    let start = name_start(file);
+    let wanted_folder = unsafe { read(asked.folder, narrow) };
+    let mut state = State {
+        asked: given,
+        narrow,
+        saves,
+        folder: first_folder(&file[..start], &wanted_folder),
+        entries: Vec::new(),
+        kinds: Kinds::new(),
+        column: column::NAME,
+        descending: false,
+        filter: filter.min(filters.len().saturating_sub(1)),
+        filters,
+        has_custom,
+        typed_filter: None,
+        extension: (asked.extension != 0).then(|| unsafe { read(asked.extension, narrow) }),
+        back: Vec::new(),
+        forward: Vec::new(),
+        places: Vec::new(),
+        picked_folder: None,
+        is_quiet: true,
+        is_selection_pending: false,
+        is_ready: false,
+        hook: 0,
+        margins: Rect::default(),
+        own_controls: Vec::new(),
+        own_size: Point::default(),
+        initial: file[start..].to_vec(),
+    };
+    // SAFETY: el puntero es válido.
+    unsafe { InitCommonControlsEx(&[8, ALL_CONTROLS]) };
+    let style = PLAIN | ws::SIZE_FRAME;
+    let result = run(asked.owner, style, procedure, &raw mut state as u64);
+    match result {
+        1 => {
+            *LAST.lock() = Some(state.folder);
+            Some(true)
+        }
+        -1 => None,
+        _ => Some(false),
+    }
+}
+
+/// Dónde se empieza: la carpeta del nombre dado, la que pide el programa, la última en que se
+/// eligió algo, o los documentos.
+fn first_folder(of_name: &[u16], wanted: &[u16]) -> Vec<u16> {
+    const DOCUMENTS: i32 = 5;
+    let current = super::current_folder();
+    let usable = |path: &[u16]| {
+        let path = resolve(&current, path);
+        names::is_folder(&path).then_some(path)
+    };
+    if !of_name.is_empty()
+        && let Some(path) = usable(of_name)
+    {
+        return path;
+    }
+    if !wanted.is_empty()
+        && let Some(path) = usable(wanted)
+    {
+        return path;
+    }
+    let last = LAST.lock().clone().filter(|path| names::is_folder(path));
+    last.or_else(|| known_folder(DOCUMENTS).filter(|path| names::is_folder(path)))
+        .unwrap_or(current)
+}
+
+// Avisos al programa.
+
+/// Manda un aviso al diálogo del programa. Devuelve lo que contesta.
+fn tell(dialog: u64, code: i32) -> u64 {
+    /// `OFNOTIFYW`.
+    #[repr(C)]
+    struct Told {
+        header: Notice,
+        asked: u64,
+        file: u64,
+    }
+    let Some(state) = state::<State>(dialog) else {
+        return 0;
+    };
+    if state.hook == 0 || !is_explorer(state) || !state.is_ready {
+        return 0;
+    }
+    let mut told = Told {
+        header: Notice {
+            window: dialog,
+            id: 0,
+            code,
+        },
+        asked: state.asked as u64,
+        file: 0,
+    };
+    send(state.hook, wm::NOTIFY, 0, &raw mut told as u64)
+}
+
+/// Pone el diálogo del programa debajo de los controles de siempre.
+fn add_hook(dialog: u64) {
+    let Some(state) = state::<State>(dialog) else {
+        return;
+    };
+    let given = asked(state);
+    let has_template = given.flags & (flag::TEMPLATE | flag::TEMPLATE_HANDLE) != 0;
+    if !is_explorer(state) || given.flags & flag::HOOK == 0 && !has_template {
+        return;
+    }
+    let hook = given.hook.filter(|_| given.flags & flag::HOOK != 0);
+    let procedure = Some(hook.unwrap_or(nothing));
+    let data = state.asked as u64;
+    let narrow = state.narrow;
+    // SAFETY: son la plantilla y la función que da el programa.
+    let window = unsafe {
+        if given.flags & flag::TEMPLATE_HANDLE != 0 {
+            let template = match GlobalLock(given.instance) {
+                0 => given.instance,
+                at => at,
+            };
+            let instance = crate::module();
+            let window = CreateDialogIndirectParamW(
+                instance,
+                template as *const u16,
+                dialog,
+                procedure,
+                data,
+            );
+            GlobalUnlock(given.instance);
+            window
+        } else if given.flags & flag::TEMPLATE != 0 {
+            let create = if narrow {
+                CreateDialogParamA
+            } else {
+                CreateDialogParamW
+            };
+            create(given.instance, given.template, dialog, procedure, data)
+        } else {
+            const CONTROL: u32 = 0x400;
+            let style = ws::CHILD | ws::CLIP_SIBLINGS | CONTROL;
+            let template = template(style, ws::EX_CONTROL_PARENT);
+            CreateDialogIndirectParamW(crate::module(), template.as_ptr(), dialog, procedure, data)
+        }
+    };
+    let Some(state) = crate::dialog::state::<State>(dialog) else {
+        return;
+    };
+    state.hook = window;
+    if window == 0 || !has_template {
+        return;
+    }
+    const FIRST_CHILD: u32 = 5;
+    const NEXT: u32 = 2;
+    let size = client(window);
+    state.own_size = Point {
+        x: size.right,
+        y: size.bottom,
+    };
+    // SAFETY: solo lee números.
+    let mut control = unsafe { GetWindow(window, FIRST_CHILD) };
+    while control != 0 {
+        state
+            .own_controls
+            .push((control, place_of(window, control)));
+        control = unsafe { GetWindow(control, NEXT) };
+    }
+    let standard = item(window, id::STANDARD);
+    state.margins = match standard {
+        0 => Rect {
+            bottom: size.bottom,
+            ..Rect::default()
+        },
+        standard => {
+            show(standard, false);
+            let around = place_of(window, standard);
+            Rect {
+                left: around.left,
+                top: around.top,
+                right: size.right - around.right,
+                bottom: size.bottom - around.bottom,
+            }
+        }
+    };
+    show(window, true);
+}
+
+unsafe extern "system" fn nothing(_: u64, _: u32, _: u64, _: u64) -> u64 {
+    0
+}
+
+/// Los controles del programa que van a la derecha o debajo de los de siempre se mueven con
+/// ellos.
+fn arrange_own(state: &State, whole: &Rect) {
+    const LAST: u64 = 1;
+    if state.own_controls.is_empty() && state.own_size.y == 0 {
+        return;
+    }
+    let (extra_x, extra_y) = (
+        whole.right - state.own_size.x,
+        whole.bottom - state.own_size.y,
+    );
+    // SAFETY: no lleva punteros.
+    unsafe {
+        let (width, height) = (whole.right, whole.bottom);
+        SetWindowPos(state.hook, LAST, 0, 0, width, height, swp::NO_ACTIVATE);
+    }
+    let right = state.own_size.x - state.margins.right;
+    let below = state.own_size.y - state.margins.bottom;
+    for (control, area) in &state.own_controls {
+        let mut area = *area;
+        if area.left >= right && state.margins.right > 0 {
+            area.left += extra_x;
+            area.right += extra_x;
+        }
+        if area.top >= below {
+            area.top += extra_y;
+            area.bottom += extra_y;
+        }
+        place(*control, &area);
+    }
+}
+
+// La ventana.
+
+fn title(state: &State) -> Vec<u16> {
+    let given = unsafe { read(asked(state).caption, state.narrow) };
+    match (given.is_empty(), state.saves) {
+        (false, _) => given,
+        (_, true) => units("Guardar como"),
+        _ => units("Abrir"),
+    }
+}
+
+/// Una barra de botones con solo texto.
+fn add_tools(dialog: u64, buttons: &[(u64, &str)], id: u64, area: Rect) {
+    /// `TBBUTTON`.
+    #[repr(C)]
+    struct Button {
+        image: i32,
+        command: i32,
+        state: u8,
+        style: u8,
+        reserved: [u8; 6],
+        data: u64,
+        text: u64,
+    }
+    const FLAT_LIST: u32 = 0x800 | 0x1000 | 0x8000;
+    const FREE: u32 = 0x4 | 0x8 | 0x40;
+    const NO_IMAGE: i32 = -2;
+    const FIT_TEXT: u8 = 0x10 | 0x40;
+    const ENABLED: u8 = 4;
+    let bar = add(dialog, "ToolbarWindow32", "", FLAT_LIST | FREE, area, id);
+    send(bar, control::BUTTON_SIZE, size_of::<Button>() as u64, 0);
+    for (command, text) in buttons {
+        let text = wide(text);
+        let button = Button {
+            image: NO_IMAGE,
+            command: *command as i32,
+            state: ENABLED,
+            style: FIT_TEXT,
+            reserved: [0; 6],
+            data: 0,
+            text: text.as_ptr() as u64,
+        };
+        send(bar, control::ADD_BUTTONS, 1, &raw const button as u64);
+    }
+}
+
+/// El ancho que necesita una barra de botones.
+fn tools_width(bar: u64) -> i32 {
+    let mut size = Point::default();
+    send(bar, control::TOOLS_SIZE, 0, &raw mut size as u64);
+    size.x
+}
+
+fn add_columns(list: u64) {
+    /// `LVCOLUMNW`.
+    #[repr(C)]
+    struct Column {
+        mask: u32,
+        format: i32,
+        width: i32,
+        text: u64,
+        rest: [u32; 8],
+    }
+    const RIGHT: i32 = 1;
+    let columns = [
+        ("Nombre", 185, 0),
+        ("Fecha de modificación", 135, 0),
+        ("Tipo", 118, 0),
+        ("Tamaño", 72, RIGHT),
+    ];
+    for (at, (text, width, format)) in columns.into_iter().enumerate() {
+        let text = wide(text);
+        let column = Column {
+            mask: 7,
+            format,
+            width,
+            text: text.as_ptr() as u64,
+            rest: [0; 8],
+        };
+        send(
+            list,
+            control::ADD_COLUMN,
+            at as u64,
+            &raw const column as u64,
+        );
+    }
+}
+
+fn add_controls(dialog: u64) {
+    let Some(state) = state::<State>(dialog) else {
+        return;
+    };
+    let given = asked(state);
+    let none = at(0, 0, 10, 10);
+    let arrows = [(id::BACK, "←"), (id::FORWARD, "→"), (id::UP, "↑")];
+    add_tools(dialog, &arrows, id::TOOLS, none);
+    edit(dialog, none, id::ADDRESS, 0);
+    add_tools(
+        dialog,
+        &[(id::NEW_FOLDER, "Nueva carpeta")],
+        id::TOOLS + 1,
+        none,
+    );
+
+    const TREE: u32 = 0x20 | 0x1000 | 0x10 | 0x8000;
+    const WHITE: u32 = 6;
+    add(dialog, "Static", "", WHITE, none, id::EDGE);
+    let style = (0, TREE | ws::TAB_STOP);
+    let tree = add_framed(dialog, "SysTreeView32", "", style, none, id::PLACES);
+    send(tree, control::TREE_SET_IMAGES, 0, state.kinds.images);
+    send(tree, control::TREE_ROW_HEIGHT, 24, 0);
+    add_places(tree, state);
+
+    const REPORT: u32 = 1;
+    const SINGLE: u32 = 4;
+    const LIST: u32 = REPORT | 0x8 | 0x40 | 0x200 | 0x1000;
+    const FULL_ROW: u64 = 0x20 | 0x1_0000;
+    const SMALL: u64 = 1;
+    let single = if given.flags & flag::MULTIPLE == 0 {
+        SINGLE
+    } else {
+        0
+    };
+    let style = (0, LIST | single | ws::TAB_STOP);
+    let list = add_framed(dialog, "SysListView32", "", style, none, id::LIST);
+    send(list, control::SET_EXTENDED, FULL_ROW, FULL_ROW);
+    send(list, control::SET_IMAGES, SMALL, state.kinds.images);
+    add_columns(list);
+
+    add(dialog, "Static", "&Nombre:", 0, none, id::NAME_LABEL);
+    let name = edit(dialog, none, id::NAME, 0);
+    set_text(name, &state.initial);
+    add(dialog, "Static", "&Tipo:", 0, none, id::FILTER_LABEL);
+    const DROP_LIST: u32 = 3;
+    const ADD_STRING: u32 = 0x143;
+    const SET_SELECTED: u32 = 0x14E;
+    let style = DROP_LIST | ws::VERTICAL_SCROLL | ws::TAB_STOP;
+    let combo = add(
+        dialog,
+        "ComboBox",
+        "",
+        style,
+        at(0, 0, 100, 240),
+        id::FILTER,
+    );
+    for filter in &state.filters {
+        let label = ended(&filter.label);
+        send(combo, ADD_STRING, 0, label.as_ptr() as u64);
+    }
+    send(combo, SET_SELECTED, state.filter as u64, 0);
+    if state.filters.is_empty() {
+        enable(combo, false);
+    }
+
+    if given.flags & flag::HIDE_READ_ONLY == 0 && !state.saves {
+        let box_ = check_box(dialog, "Abrir como &solo lectura", none, id::READ_ONLY);
+        check(box_, given.flags & flag::READ_ONLY != 0);
+    }
+    if given.flags & flag::SHOW_HELP != 0 {
+        button(dialog, "Ay&uda", none, HELP);
+    }
+    let accept = if state.saves { "&Guardar" } else { "&Abrir" };
+    button(dialog, accept, none, OK);
+    button(dialog, "Cancelar", none, CANCEL);
+}
+
+/// Los sitios de la izquierda: las carpetas del usuario y las unidades.
+fn add_places(tree: u64, state: &mut State) {
+    /// `TVINSERTSTRUCTW`.
+    #[repr(C)]
+    struct Added {
+        parent: u64,
+        after: u64,
+        mask: u32,
+        item: u64,
+        state: u32,
+        state_mask: u32,
+        text: u64,
+        size: i32,
+        image: i32,
+        selected_image: i32,
+        children: i32,
+        data: u64,
+        rest: [u64; 3],
+    }
+    const LAST: u64 = 0xFFFF_FFFF_FFFF_0002;
+    const TEXT_IMAGES: u32 = 1 | 2 | 0x20;
+    let user = [
+        ("Escritorio", 0x10),
+        ("Documentos", 0x5),
+        ("Imágenes", 0x27),
+        ("Música", 0xD),
+        ("Vídeos", 0xE),
+    ];
+    let user = user.into_iter().filter_map(|(name, which)| {
+        let path = known_folder(which)?;
+        names::is_folder(&path).then(|| (units(name), path))
+    });
+    let mut places: Vec<_> = user.collect();
+    places.push((units("Este equipo"), Vec::new()));
+    places.extend(folder::drives().into_iter().map(|path| {
+        let name = units(&alloc::format!("Disco local ({}:)", shown(&path[..1])));
+        (name, path)
+    }));
+    for (name, path) in places {
+        let kind = match path.is_empty() {
+            true => state.kinds.of(&units("C:\\"), true),
+            false => state.kinds.of(&path, true),
+        };
+        let (name, image) = (ended(&name), state.kinds.image(kind));
+        let added = Added {
+            parent: 0,
+            after: LAST,
+            mask: TEXT_IMAGES,
+            item: 0,
+            state: 0,
+            state_mask: 0,
+            text: name.as_ptr() as u64,
+            size: 0,
+            image,
+            selected_image: image,
+            children: 0,
+            data: 0,
+            rest: [0; 3],
+        };
+        let item = send(tree, control::TREE_ADD, 0, &raw const added as u64);
+        state.places.push((item, path));
+    }
+}
+
+fn arrange(dialog: u64) {
+    const PAD: i32 = 10;
+    const FIELD: i32 = 24;
+    const BUTTON: Point = Point { x: 88, y: 26 };
+    const PLACES: i32 = 150;
+    let Some(state) = state::<State>(dialog) else {
+        return;
+    };
+    let whole = client(dialog);
+    arrange_own(state, &whole);
+    let Rect {
+        left,
+        top,
+        right,
+        bottom,
+    } = state.margins;
+    // El hueco de los controles de siempre.
+    let (x, y) = (left, top);
+    let (end, base) = (whole.right - right, whole.bottom - bottom);
+    let put = |id: u64, area: Rect| place(item(dialog, id), &area);
+
+    let arrows = tools_width(item(dialog, id::TOOLS)).max(60);
+    let row = y + 8;
+    put(id::TOOLS, at(x + PAD, row, arrows, FIELD));
+    let address = x + PAD + arrows + 6;
+    put(id::ADDRESS, at(address, row, end - PAD - address, FIELD));
+    let row = row + FIELD + 6;
+    let new = tools_width(item(dialog, id::TOOLS + 1)).max(100);
+    put(id::TOOLS + 1, at(x + PAD, row, new, FIELD));
+    let middle = row + FIELD + 6;
+
+    let buttons = base - PAD - BUTTON.y;
+    let fields = buttons - 10 - FIELD;
+    let height = (fields - 12 - middle).max(20);
+    const EDGE: i32 = 8;
+    put(id::EDGE, at(x, middle, EDGE, height));
+    put(id::PLACES, at(x + EDGE, middle, PLACES - EDGE, height));
+    put(id::LIST, at(x + PLACES, middle, end - x - PLACES, height));
+
+    let combo = 200;
+    put(id::NAME_LABEL, at(x + PAD + 4, fields + 4, 56, 18));
+    let name = x + PAD + 64;
+    let filter = end - PAD - combo;
+    put(id::NAME, at(name, fields, filter - 44 - name, FIELD));
+    put(id::FILTER_LABEL, at(filter - 36, fields + 4, 34, 18));
+    put(id::FILTER, at(filter, fields, combo, 240));
+
+    let cancel = end - PAD - BUTTON.x;
+    put(CANCEL, at(cancel, buttons, BUTTON.x, BUTTON.y));
+    put(OK, at(cancel - 8 - BUTTON.x, buttons, BUTTON.x, BUTTON.y));
+    let mut start = x + PAD;
+    if item(dialog, HELP) != 0 {
+        put(HELP, at(start, buttons, BUTTON.x, BUTTON.y));
+        start += BUTTON.x + 12;
+    }
+    if item(dialog, id::READ_ONLY) != 0 {
+        put(id::READ_ONLY, at(start, buttons + 3, 200, 20));
+    }
+    redraw(dialog);
+}
+
+fn start(dialog: u64, given: u64) {
+    keep(dialog, given as *mut State);
+    let Some(state) = state::<State>(dialog) else {
+        return;
+    };
+    set_text(dialog, &title(state));
+    add_controls(dialog);
+    add_hook(dialog);
+    let Some(state) = crate::dialog::state::<State>(dialog) else {
+        return;
+    };
+    let extra = state.margins;
+    let width = WIDTH + extra.left + extra.right;
+    let height = HEIGHT + extra.top + extra.bottom;
+    fit(dialog, width, height);
+    arrange(dialog);
+    if !show_folder(dialog) {
+        state.folder = Vec::new();
+        show_folder(dialog);
+    }
+    state.is_quiet = false;
+    state.is_ready = true;
+    tell(dialog, cdn::READY);
+    tell(dialog, cdn::FOLDER);
+    let name = item(dialog, id::NAME);
+    // SAFETY: no lleva punteros.
+    unsafe { SetFocus(name) };
+    select_all(name);
+}
+
+fn select_all(edit: u64) {
+    const SELECT: u32 = 0xB1;
+    send(edit, SELECT, 0, u64::MAX);
+}
+
+// La carpeta que se ve.
+
+fn patterns(state: &State) -> Vec<u16> {
+    if let Some(typed) = &state.typed_filter {
+        return typed.clone();
+    }
+    state
+        .filters
+        .get(state.filter)
+        .map_or_else(everything, |filter| filter.patterns.clone())
+}
+
+/// Lee la carpeta y la enseña. Si no se puede leer, todo queda como estaba.
+fn show_folder(dialog: u64) -> bool {
+    let Some(state) = state::<State>(dialog) else {
+        return false;
+    };
+    let patterns = patterns(state);
+    let hidden = asked(state).flags & flag::SHOW_HIDDEN != 0;
+    let Some(entries) = folder::list(&state.folder, &patterns, hidden, &mut state.kinds) else {
+        return false;
+    };
+    let was_quiet = core::mem::replace(&mut state.is_quiet, true);
+    state.entries = entries;
+    state.picked_folder = None;
+    folder::sort(
+        &mut state.entries,
+        &state.kinds,
+        state.column,
+        state.descending,
+    );
+    let list = item(dialog, id::LIST);
+    select(list, -1, false);
+    send(list, control::SET_COUNT, state.entries.len() as u64, 0);
+    if !state.entries.is_empty() {
+        send(list, control::SHOW, 0, 0);
+    }
+    redraw(list);
+    show_sort(list, state.column, state.descending);
+
+    let address = match state.folder.is_empty() {
+        true => units("Este equipo"),
+        false => state.folder.clone(),
+    };
+    set_text(item(dialog, id::ADDRESS), &address);
+    let place = state
+        .places
+        .iter()
+        .find(|(_, path)| same(path, &state.folder));
+    const CARET: u64 = 9;
+    let place = place.map_or(0, |(item, _)| *item);
+    send(item(dialog, id::PLACES), control::TREE_SELECT, CARET, place);
+
+    let tools = item(dialog, id::TOOLS);
+    for (button, enabled) in [
+        (id::BACK, !state.back.is_empty()),
+        (id::FORWARD, !state.forward.is_empty()),
+        (id::UP, !state.folder.is_empty()),
+    ] {
+        send(tools, control::ENABLE_BUTTON, button, enabled as u64);
+    }
+    let new = item(dialog, id::TOOLS + 1);
+    let has_folder = !state.folder.is_empty();
+    send(
+        new,
+        control::ENABLE_BUTTON,
+        id::NEW_FOLDER,
+        has_folder as u64,
+    );
+    state.is_quiet = was_quiet;
+    true
+}
+
+/// La flecha de la cabecera por la que se ordena.
+fn show_sort(list: u64, sorted: i32, descending: bool) {
+    /// `HDITEMW`.
+    #[repr(C)]
+    #[derive(Default)]
+    struct Item {
+        mask: u32,
+        width: i32,
+        text: u64,
+        bitmap: u64,
+        size: i32,
+        format: i32,
+        rest: [u64; 5],
+    }
+    const FORMAT: u32 = 4;
+    const STRING: i32 = 0x4000;
+    const RIGHT: i32 = 1;
+    let header = send(list, control::HEADER, 0, 0);
+    for column in column::NAME..=column::SIZE {
+        let arrow = match (column == sorted, descending) {
+            (false, _) => 0,
+            (_, false) => 0x400,
+            (_, true) => 0x200,
+        };
+        let side = if column == column::SIZE { RIGHT } else { 0 };
+        let item = Item {
+            mask: FORMAT,
+            format: STRING | side | arrow,
+            ..Item::default()
+        };
+        send(
+            header,
+            control::HEADER_SET,
+            column as u64,
+            &raw const item as u64,
+        );
+    }
+}
+
+/// `LVITEMW`.
+#[repr(C)]
+#[derive(Default)]
+struct Row {
+    mask: u32,
+    row: i32,
+    column: i32,
+    state: u32,
+    state_mask: u32,
+    text: u64,
+    size: i32,
+    image: i32,
+    data: u64,
+    rest: [u64; 5],
+}
+
+const SELECTED: u32 = 2;
+const FOCUSED: u32 = 1;
+
+/// Marca una fila, o quita la marca. -1 son todas.
+fn select(list: u64, row: i32, selected: bool) {
+    let state = if selected { SELECTED | FOCUSED } else { 0 };
+    let item = Row {
+        state,
+        state_mask: if selected {
+            SELECTED | FOCUSED
+        } else {
+            SELECTED
+        },
+        ..Row::default()
+    };
+    send(
+        list,
+        control::SET_STATE,
+        row as i64 as u64,
+        &raw const item as u64,
+    );
+}
+
+fn selected(list: u64) -> Vec<usize> {
+    let mut found = Vec::new();
+    let mut at = u64::MAX;
+    loop {
+        at = send(list, control::NEXT, at, SELECTED as u64) as i32 as i64 as u64;
+        match usize::try_from(at as i64) {
+            Ok(row) => found.push(row),
+            Err(_) => return found,
+        }
+    }
+}
+
+/// Cambia de carpeta y lo cuenta al programa.
+fn go(dialog: u64, path: Vec<u16>) -> bool {
+    let Some(state) = state::<State>(dialog) else {
+        return false;
+    };
+    let before = core::mem::replace(&mut state.folder, path);
+    if !show_folder(dialog) {
+        let path = core::mem::replace(&mut state.folder, before);
+        let text = alloc::format!("No se puede abrir la carpeta:\n{}", shown(&path));
+        ask(dialog, &text, WARNING);
+        return false;
+    }
+    if !same(&before, &state.folder) {
+        state.back.push(before);
+        state.forward.clear();
+        show_folder(dialog);
+    }
+    tell(dialog, cdn::FOLDER);
+    true
+}
+
+fn travel(dialog: u64, is_back: bool) {
+    let Some(state) = state::<State>(dialog) else {
+        return;
+    };
+    let next = if is_back {
+        state.back.pop()
+    } else {
+        state.forward.pop()
+    };
+    let Some(next) = next else {
+        return;
+    };
+    let before = core::mem::replace(&mut state.folder, next);
+    match is_back {
+        true => state.forward.push(before),
+        false => state.back.push(before),
+    }
+    if !show_folder(dialog) {
+        state.folder = Vec::new();
+        show_folder(dialog);
+    }
+    tell(dialog, cdn::FOLDER);
+}
+
+fn go_up(dialog: u64) {
+    let Some(state) = state::<State>(dialog) else {
+        return;
+    };
+    if state.folder.is_empty() {
+        return;
+    }
+    let from = state.folder.clone();
+    let above = match from.len() {
+        ..=3 => Vec::new(),
+        _ => parent(&from).unwrap_or_default(),
+    };
+    if !go(dialog, above) {
+        return;
+    }
+    // Queda marcada la carpeta de la que se viene.
+    let name = match from.len() {
+        ..=3 => from,
+        _ => from[name_start(&from)..].to_vec(),
+    };
+    if let Some(row) = state
+        .entries
+        .iter()
+        .position(|entry| same(&entry.name, &name))
+    {
+        let list = item(dialog, id::LIST);
+        select(list, row as i32, true);
+        send(list, control::SHOW, row as u64, 0);
+    }
+}
+
+/// Lo que se marca en la lista pasa al nombre.
+fn selection_changed(dialog: u64) {
+    let Some(state) = state::<State>(dialog) else {
+        return;
+    };
+    state.is_selection_pending = false;
+    let rows = selected(item(dialog, id::LIST));
+    let rows = rows.iter().filter_map(|&row| state.entries.get(row));
+    let (folders, files): (Vec<&Entry>, Vec<&Entry>) = rows.partition(|entry| entry.is_folder);
+    state.picked_folder = match (&folders[..], files.is_empty()) {
+        ([only], true) => Some(only.name.clone()),
+        _ => None,
+    };
+    let text = match &files[..] {
+        [] => None,
+        [only] => Some(only.name.clone()),
+        several => {
+            let quoted = several.iter().map(|entry| {
+                let name = shown(&entry.name);
+                alloc::format!("\"{name}\"")
+            });
+            let quoted: Vec<String> = quoted.collect();
+            Some(units(&quoted.join(" ")))
+        }
+    };
+    if let Some(text) = text {
+        state.is_quiet = true;
+        set_text(item(dialog, id::NAME), &text);
+        state.is_quiet = false;
+    }
+    tell(dialog, cdn::SELECTION);
+}
+
+fn new_folder(dialog: u64) {
+    let Some(state) = state::<State>(dialog) else {
+        return;
+    };
+    let name = (1..).map(|number| match number {
+        1 => String::from("Nueva carpeta"),
+        _ => alloc::format!("Nueva carpeta ({number})"),
+    });
+    let mut free = name.map(|name| units(&name));
+    let Some(name) = free.find(|name| !names::exists(&join(&state.folder, name))) else {
+        return;
+    };
+    let path = ended(&join(&state.folder, &name));
+    // SAFETY: el texto acaba en nulo.
+    if unsafe { CreateDirectoryW(path.as_ptr(), 0) } == 0 {
+        ask(dialog, "No se puede crear la carpeta aquí.", WARNING);
+        return;
+    }
+    show_folder(dialog);
+    let list = item(dialog, id::LIST);
+    if let Some(row) = state.entries.iter().position(|entry| entry.name == name) {
+        // SAFETY: no lleva punteros.
+        unsafe { SetFocus(list) };
+        select(list, row as i32, true);
+        send(list, control::SHOW, row as u64, 0);
+        send(list, control::EDIT_NAME, row as u64, 0);
+    }
+}
+
+/// Cambia el nombre de algo de la lista.
+fn rename(dialog: u64, row: usize, name: &[u16]) {
+    let Some(state) = state::<State>(dialog) else {
+        return;
+    };
+    let name = trimmed(name);
+    let Some(entry) = state.entries.get(row) else {
+        return;
+    };
+    if name.is_empty() || name == entry.name {
+        return;
+    }
+    let from = ended(&join(&state.folder, &entry.name));
+    let to = ended(&join(&state.folder, name));
+    let is_wrong = names::is_forbidden(name) || names::has_wildcard(name);
+    // SAFETY: los textos acaban en nulo.
+    if is_wrong || unsafe { MoveFileW(from.as_ptr(), to.as_ptr()) } == 0 {
+        ask(dialog, "No se puede poner ese nombre.", WARNING);
+        return;
+    }
+    show_folder(dialog);
+    if let Some(row) = state.entries.iter().position(|entry| entry.name == name) {
+        select(item(dialog, id::LIST), row as i32, true);
+    }
+}
+
+// Aceptar.
+
+/// Lo que falta en un nombre sin extensión: la del tipo elegido o la del programa.
+fn wanted_extension(state: &State) -> Option<Vec<u16>> {
+    let own = state.extension.as_ref()?;
+    let filter = state.filters.get(state.filter);
+    let of_filter = filter.and_then(|filter| names::extension_of_pattern(&filter.patterns));
+    of_filter
+        .or_else(|| Some(own.clone()))
+        .filter(|e| !e.is_empty())
+}
+
+/// La ruta de un nombre escrito, con la extensión que le falte.
+fn complete(state: &State, name: &[u16]) -> Vec<u16> {
+    let mut path = resolve(&state.folder, name);
+    let is_there = !state.saves && names::exists(&path);
+    let has_dot = name[name_start(name)..].contains(&names::DOT);
+    if !has_dot
+        && !is_there
+        && let Some(extension) = wanted_extension(state)
+    {
+        path.push(names::DOT);
+        path.extend(extension);
+    }
+    path
+}
+
+/// Pregunta lo que haga falta de un archivo elegido. Devuelve si vale.
+fn is_accepted(dialog: u64, state: &State, path: &[u16]) -> bool {
+    let flags = asked(state).flags;
+    if flags & flag::NO_VALIDATE != 0 {
+        return true;
+    }
+    let name = shown(&path[name_start(path)..]);
+    let folder_exists = parent(path).is_none_or(|folder| names::is_folder(&folder));
+    if flags & flag::PATH_EXISTS != 0 && !folder_exists {
+        let text = alloc::format!(
+            "{}\nLa ruta no existe.\nCompruebe la ruta y vuelva a intentarlo.",
+            shown(path)
+        );
+        ask(dialog, &text, WARNING);
+        return false;
+    }
+    let exists = names::exists(path);
+    if state.saves {
+        if exists && flags & flag::NO_READ_ONLY != 0 && names::is_read_only(path) {
+            let text = alloc::format!("{name}\nEste archivo es de solo lectura.");
+            ask(dialog, &text, WARNING);
+            return false;
+        }
+        if exists && flags & flag::OVERWRITE != 0 {
+            const SECOND_BUTTON: u32 = 0x100;
+            let text = alloc::format!("{name} ya existe.\n¿Quiere reemplazarlo?");
+            return ask(dialog, &text, WARNING | YES_NO | SECOND_BUTTON) == YES;
+        }
+        return true;
+    }
+    if !exists && flags & flag::CREATE != 0 {
+        let text = alloc::format!("{name}\nEste archivo no existe.\n¿Quiere crearlo?");
+        return ask(dialog, &text, WARNING | YES_NO) == YES;
+    }
+    if !exists && flags & flag::FILE_EXISTS != 0 {
+        let text = alloc::format!(
+            "{name}\nNo se encuentra el archivo.\nCompruebe el nombre y vuelva a intentarlo."
+        );
+        ask(dialog, &text, WARNING);
+        return false;
+    }
+    true
+}
+
+/// El usuario acepta, con lo que tenga marcado o escrito.
+fn accept(dialog: u64) {
+    let Some(state) = state::<State>(dialog) else {
+        return;
+    };
+    // SAFETY: solo lee un número.
+    let focus = unsafe { GetFocus() };
+    if focus != 0 && focus == item(dialog, id::ADDRESS) {
+        let typed = text_of(focus);
+        let typed = trimmed(&typed);
+        if !typed.is_empty() && !same(typed, &units("Este equipo")) {
+            go(dialog, resolve(&state.folder, typed));
+        }
+        return;
+    }
+    if let Some(name) = state.picked_folder.take() {
+        let path = match state.folder.is_empty() {
+            true => name,
+            false => join(&state.folder, &name),
+        };
+        go(dialog, path);
+        return;
+    }
+    let name = item(dialog, id::NAME);
+    let text = text_of(name);
+    let text = trimmed(&text);
+    if text.is_empty() {
+        go(dialog, state.folder.clone());
+        return;
+    }
+    let flags = asked(state).flags;
+    let checks = flags & flag::NO_VALIDATE == 0;
+    let wrong = || {
+        let text = alloc::format!("{}\nEl nombre no es válido.", shown(text));
+        ask(dialog, &text, WARNING);
+        select_all(name);
+    };
+    let typed = names::split(text);
+    let several = typed.len() > 1;
+    if typed.is_empty() || several && flags & flag::MULTIPLE == 0 {
+        return wrong();
+    }
+    if checks && typed.iter().any(|name| names::is_forbidden(name)) {
+        return wrong();
+    }
+    if let [only] = &typed[..] {
+        if checks && names::has_wildcard(only) {
+            let start = name_start(only);
+            if names::has_wildcard(&only[..start]) {
+                return wrong();
+            }
+            state.typed_filter = Some(only[start..].to_vec());
+            match start {
+                0 => _ = show_folder(dialog),
+                _ => _ = go(dialog, resolve(&state.folder, &only[..start])),
+            }
+            select_all(name);
+            return;
+        }
+        let path = resolve(&state.folder, only);
+        if names::is_folder(&path) {
+            if go(dialog, path) {
+                state.is_quiet = true;
+                set_text(name, &[]);
+                state.is_quiet = false;
+            }
+            return;
+        }
+    }
+    // Sin una carpeta del disco, un nombre suelto no es de ningún sitio.
+    if state.folder.is_empty() && !typed.iter().all(|name| names::is_whole(name)) {
+        return wrong();
+    }
+    let chosen: Vec<Vec<u16>> = typed.iter().map(|name| complete(state, name)).collect();
+    if !chosen.iter().all(|path| is_accepted(dialog, state, path)) {
+        select_all(name);
+        return;
+    }
+    finish(dialog, chosen);
+}
+
+fn finish(dialog: u64, chosen: Vec<Vec<u16>>) {
+    let Some(state) = state::<State>(dialog) else {
+        return;
+    };
+    let given = asked(state);
+    let folder = match &chosen[..] {
+        [only] => parent(only).unwrap_or_else(|| state.folder.clone()),
+        _ => state.folder.clone(),
+    };
+    given.flags &= !flag::OTHER_EXTENSION;
+    if !state.filters.is_empty() {
+        given.filter_index = (state.filter + !state.has_custom as usize) as u32;
+    }
+    if let (Some(own), [only]) = (&state.extension, &chosen[..])
+        && !same(own, extension(only))
+    {
+        given.flags |= flag::OTHER_EXTENSION;
+    }
+    let read_only = item(dialog, id::READ_ONLY);
+    if read_only != 0 {
+        given.flags &= !flag::READ_ONLY;
+        given.flags |= if is_checked(read_only) {
+            flag::READ_ONLY
+        } else {
+            0
+        };
+    }
+    // SAFETY: es la estructura del programa, con los tamaños que dice.
+    unsafe {
+        super::fill(given, &folder, &chosen, state.narrow);
+        if let (Some(typed), true) = (&state.typed_filter, given.custom_filter != 0) {
+            save_filter(given, typed, state.narrow);
+        }
+    }
+    if tell(dialog, cdn::ACCEPT) != 0 {
+        return;
+    }
+    let Some(state) = crate::dialog::state::<State>(dialog) else {
+        return;
+    };
+    if given.flags & flag::KEEP_FOLDER == 0 {
+        super::enter_folder(&folder);
+    }
+    state.folder = folder;
+    // SAFETY: no lleva punteros.
+    unsafe { EndDialog(dialog, 1) };
+}
+
+/// Guarda el modelo escrito a mano tras el nombre que le puso el programa.
+unsafe fn save_filter(given: &Asked, typed: &[u16], narrow: bool) {
+    let label = unsafe { read(given.custom_filter, narrow) };
+    let unit = if narrow { 1 } else { 2 };
+    let used = length_in(&label, narrow) + 1;
+    let room = (given.custom_size as usize).saturating_sub(used);
+    unsafe {
+        give(
+            given.custom_filter + (used * unit) as u64,
+            room,
+            typed,
+            narrow,
+        )
+    };
+}
+
+/// Se elige otro tipo en la lista.
+fn filter_changed(dialog: u64) {
+    const GET_SELECTED: u32 = 0x147;
+    let Some(state) = state::<State>(dialog) else {
+        return;
+    };
+    let old = wanted_extension(state);
+    state.filter = send(item(dialog, id::FILTER), GET_SELECTED, 0, 0) as usize;
+    state.typed_filter = None;
+    asked(state).filter_index = (state.filter + !state.has_custom as usize) as u32;
+    // Al guardar, el nombre cambia de extensión con el tipo.
+    let name = item(dialog, id::NAME);
+    let text = text_of(name);
+    if let (true, Some(old), Some(new)) = (state.saves, old, wanted_extension(state))
+        && !text.contains(&0x22)
+        && same(extension(&text), &old)
+        && !old.is_empty()
+    {
+        let stem = &text[..text.len() - old.len()];
+        state.is_quiet = true;
+        set_text(name, &[stem, &new].concat());
+        state.is_quiet = false;
+    }
+    show_folder(dialog);
+    tell(dialog, cdn::TYPE);
+}
+
+// Mensajes.
+
+/// Deja un texto donde dice el programa. Devuelve cuánto ocupa con su nulo.
+fn reply(dialog: u64, state: &State, text: &[u16], room: u64, target: u64) -> u64 {
+    // SAFETY: el programa dice cuánto cabe.
+    unsafe { give(target, room as usize, text, state.narrow) };
+    answer(dialog, length_in(text, state.narrow) as u64 + 1)
+}
+
+/// Lo que el programa pide al cuadro.
+fn requested(dialog: u64, state: &mut State, message: u32, w: u64, l: u64) -> u64 {
+    let typed = || text_of(item(dialog, id::NAME));
+    let failed = || answer(dialog, u64::MAX);
+    match message {
+        cdm::SPEC => reply(dialog, state, &typed(), w, l),
+        cdm::FOLDER if state.folder.is_empty() => failed(),
+        cdm::FOLDER => reply(dialog, state, &state.folder, w, l),
+        cdm::FILE => {
+            let typed = typed();
+            let path = match typed.contains(&0x22) || names::is_whole(&typed) {
+                true if names::is_whole(&typed) => typed,
+                true => join(&state.folder, &typed),
+                false => resolve(&state.folder, &typed),
+            };
+            reply(dialog, state, &path, w, l)
+        }
+        cdm::FOLDER_LIST => {
+            let Some(list) = item_list(&state.folder) else {
+                return failed();
+            };
+            if list.len() <= w as usize && l != 0 {
+                // SAFETY: el programa dice cuánto cabe.
+                unsafe { (l as *mut u8).copy_from_nonoverlapping(list.as_ptr(), list.len()) };
+            }
+            answer(dialog, list.len() as u64)
+        }
+        cdm::SET_TEXT => {
+            // SAFETY: es un texto del programa.
+            let text = unsafe { read(l, state.narrow) };
+            let target = if w == id::NAME_COMBO { id::NAME } else { w };
+            if target == id::NAME {
+                state.picked_folder = None;
+            }
+            set_text(item(dialog, target), &text);
+            1
+        }
+        cdm::HIDE => {
+            let target = if w == id::NAME_COMBO { id::NAME } else { w };
+            show(item(dialog, target), false);
+            1
+        }
+        cdm::SET_EXTENSION => {
+            // SAFETY: es un texto del programa.
+            state.extension = Some(unsafe { read(l, state.narrow) });
+            1
+        }
+        _ => 0,
+    }
+}
+
+/// La carpeta en la forma del explorador (`ITEMIDLIST`).
+fn item_list(folder: &[u16]) -> Option<Vec<u8>> {
+    let name = ended(folder);
+    let mut list = core::ptr::null_mut();
+    // SAFETY: la lista son elementos que empiezan por su tamaño, hasta uno de cero.
+    unsafe {
+        let none = core::ptr::null_mut();
+        if SHParseDisplayName(name.as_ptr(), 0, &mut list, 0, none) != 0 || list.is_null() {
+            return None;
+        }
+        let mut length = 0;
+        loop {
+            let size = list.add(length).cast::<u16>().read_unaligned() as usize;
+            if size == 0 {
+                break;
+            }
+            length += size;
+        }
+        let bytes = core::slice::from_raw_parts(list, length + 2).to_vec();
+        CoTaskMemFree(list);
+        Some(bytes)
+    }
+}
+
+fn command(dialog: u64, id: u64, code: u64) -> u64 {
+    const CHANGED: u64 = 0x300;
+    const SELECTED: u64 = 1;
+    match (id, code) {
+        (OK, 0) => accept(dialog),
+        // SAFETY: no lleva punteros.
+        (CANCEL, 0) => _ = unsafe { EndDialog(dialog, 0) },
+        (HELP, 0) => {
+            tell(dialog, cdn::HELP);
+            if let Some(state) = state::<State>(dialog) {
+                ask_help(asked(state).owner, state.asked as u64);
+            }
+        }
+        (id::BACK, 0) => travel(dialog, true),
+        (id::FORWARD, 0) => travel(dialog, false),
+        (id::UP, 0) => go_up(dialog),
+        (id::NEW_FOLDER, 0) => new_folder(dialog),
+        (id::FILTER, SELECTED) => filter_changed(dialog),
+        (id::NAME, CHANGED) => {
+            if let Some(state) = state::<State>(dialog)
+                && !state.is_quiet
+            {
+                state.picked_folder = None;
+            }
+        }
+        _ => return 0,
+    }
+    1
+}
+
+/// Avisos de la lista y de los sitios.
+fn noticed(dialog: u64, l: u64) -> u64 {
+    // SAFETY: todos los avisos empiezan por la cabecera, y cada uno lleva lo suyo detrás.
+    let notice = unsafe { *(l as *const Notice) };
+    match notice.id {
+        id::LIST => of_list(dialog, l, notice.code),
+        id::PLACES => {
+            const CHANGED: i32 = -451;
+            /// Dónde va el elemento nuevo en `NMTREEVIEW`.
+            const NEW_ITEM: u64 = 24 + 8 + 56 + 8;
+            let Some(state) = state::<State>(dialog) else {
+                return 0;
+            };
+            if notice.code == CHANGED && !state.is_quiet {
+                let chosen = unsafe { *((l + NEW_ITEM) as *const u64) };
+                let place = state.places.iter().find(|(item, _)| *item == chosen);
+                if let Some(path) = place.map(|(_, path)| path.clone()) {
+                    go(dialog, path);
+                }
+            }
+            0
+        }
+        _ => 0,
+    }
+}
+
+fn of_list(dialog: u64, l: u64, code: i32) -> u64 {
+    const DOUBLE_CLICK: i32 = -3;
+    const CHANGED: i32 = -101;
+    const RANGE_CHANGED: i32 = -115;
+    const COLUMN: i32 = -108;
+    const KEY: i32 = -155;
+    const BEGIN_EDIT: i32 = -175;
+    const END_EDIT: i32 = -176;
+    const GET_INFO: i32 = -177;
+    const FIND: i32 = -179;
+    let Some(state) = state::<State>(dialog) else {
+        return 0;
+    };
+    let body = l + size_of::<Notice>() as u64;
+    match code {
+        GET_INFO => {
+            const TEXT: u32 = 1;
+            const IMAGE: u32 = 2;
+            // SAFETY: es un `NMLVDISPINFOW`.
+            let row = unsafe { &mut *(body as *mut Row) };
+            let Some(entry) = state.entries.get(row.row as usize) else {
+                return 0;
+            };
+            if row.mask & TEXT != 0 {
+                let text = entry.text(&state.kinds, row.column);
+                // SAFETY: la lista dice cuánto cabe.
+                unsafe { give(row.text, row.size.max(0) as usize, &text, false) };
+            }
+            if row.mask & IMAGE != 0 {
+                row.image = state.kinds.image(entry.kind);
+            }
+        }
+        CHANGED | RANGE_CHANGED => {
+            if !state.is_quiet && !core::mem::replace(&mut state.is_selection_pending, true) {
+                // SAFETY: no lleva punteros.
+                unsafe { PostMessageW(dialog, SELECTION_CHANGED, 0, 0) };
+            }
+        }
+        DOUBLE_CLICK => {
+            // SAFETY: es un `NMITEMACTIVATE`, que empieza por la fila.
+            if unsafe { *(body as *const i32) } >= 0 {
+                selection_changed(dialog);
+                accept(dialog);
+            }
+        }
+        COLUMN => {
+            // SAFETY: es un `NMLISTVIEW`, con la columna tras la fila.
+            let column = unsafe { *((body + 4) as *const i32) };
+            state.descending = column == state.column && !state.descending;
+            state.column = column;
+            show_folder(dialog);
+        }
+        KEY => {
+            // SAFETY: es un `NMLVKEYDOWN`.
+            match unsafe { *(body as *const u16) } as u32 {
+                key::BACK => go_up(dialog),
+                key::F5 => _ = show_folder(dialog),
+                key::F2 => {
+                    let list = item(dialog, id::LIST);
+                    if let [row] = selected(list)[..] {
+                        send(list, control::EDIT_NAME, row as u64, 0);
+                    }
+                }
+                _ => {}
+            }
+        }
+        // En el equipo son unidades, que no cambian de nombre.
+        BEGIN_EDIT if state.folder.is_empty() => return answer(dialog, 1),
+        BEGIN_EDIT => {
+            const GET_EDIT: u32 = 0x1018;
+            const SELECT: u32 = 0xB1;
+            let edit = send(item(dialog, id::LIST), GET_EDIT, 0, 0);
+            // SAFETY: es un `NMLVDISPINFOW`.
+            let row = unsafe { (*(body as *const Row)).row };
+            if let Some(entry) = state.entries.get(row as usize) {
+                send(edit, SELECT, 0, entry.stem() as u64);
+            }
+        }
+        END_EDIT => {
+            // SAFETY: es un `NMLVDISPINFOW`; sin texto, se ha dejado.
+            let row = unsafe { &*(body as *const Row) };
+            if row.text != 0 {
+                let name = unsafe { read(row.text, false) };
+                rename(dialog, row.row as usize, &name);
+            }
+        }
+        FIND => {
+            /// `NMLVFINDITEM` tras la cabecera.
+            #[repr(C)]
+            struct Wanted {
+                start: i32,
+                flags: u64,
+                text: u64,
+            }
+            // SAFETY: es la estructura del aviso.
+            let (start, text) = unsafe {
+                let wanted = &*(body as *const Wanted);
+                (
+                    wanted.start.max(0) as usize,
+                    lower(&read(wanted.text, false)),
+                )
+            };
+            let count = state.entries.len();
+            let found = (0..count).map(|at| (start + at) % count).find(|&row| {
+                let name = lower(&state.entries[row].name);
+                name.starts_with(&text)
+            });
+            return answer(dialog, found.map_or(u64::MAX, |row| row as u64));
+        }
+        _ => {}
+    }
+    0
+}
+
+/// La función del programa que no usa el cuadro del explorador ve sus mensajes.
+fn old_hook(dialog: u64, message: u32, w: u64, l: u64) -> u64 {
+    let Some(state) = state::<State>(dialog) else {
+        return 0;
+    };
+    let given = asked(state);
+    match given.hook {
+        Some(hook) if given.flags & (flag::HOOK | flag::EXPLORER) == flag::HOOK => {
+            // SAFETY: es la función que ha dado el programa.
+            unsafe { hook(dialog, message, w, l) }
+        }
+        _ => 0,
+    }
+}
+
+unsafe extern "system" fn procedure(dialog: u64, message: u32, w: u64, l: u64) -> u64 {
+    if message == wm::INIT_DIALOG {
+        start(dialog, l);
+        if let Some(state) = state::<State>(dialog) {
+            old_hook(dialog, message, w, state.asked as u64);
+        }
+        return 0;
+    }
+    let done = old_hook(dialog, message, w, l);
+    if done != 0 {
+        return done;
+    }
+    match message {
+        wm::COMMAND => command(dialog, w & 0xFFFF, w >> 16 & 0xFFFF),
+        wm::NOTIFY => noticed(dialog, l),
+        wm::SIZE => {
+            arrange(dialog);
+            1
+        }
+        wm::GET_LIMITS => {
+            // SAFETY: es un `MINMAXINFO`, de cinco puntos; el cuarto es el menor tamaño.
+            let limits = unsafe { &mut *(l as *mut [Point; 5]) };
+            let extra = state::<State>(dialog).map_or(Rect::default(), |state| state.margins);
+            limits[3] = Point {
+                x: LEAST.0 + extra.left + extra.right,
+                y: LEAST.1 + extra.top + extra.bottom,
+            };
+            1
+        }
+        SELECTION_CHANGED => {
+            selection_changed(dialog);
+            1
+        }
+        wm::DESTROY => {
+            forget(dialog);
+            0
+        }
+        cdm::SPEC..=cdm::SET_EXTENSION => match state::<State>(dialog) {
+            Some(state) => requested(dialog, state, message, w, l),
+            None => 0,
+        },
+        _ => 0,
+    }
+}

@@ -188,7 +188,7 @@ pub unsafe extern "system" fn DefSubclassProc(window: u64, message: u32, w: u64,
     });
     // SAFETY: son los datos que han llegado, para una función de esa ventana.
     unsafe {
-        let result = match next {
+        match next {
             Some((Next::Added(entry), before)) => {
                 let result = (entry.function)(window, message, w, l, entry.id, entry.data);
                 // Por si pasa el mismo mensaje dos veces.
@@ -198,7 +198,7 @@ pub unsafe extern "system" fn DefSubclassProc(window: u64, message: u32, w: u64,
                         *left = before.min(count);
                     }
                 });
-                return result;
+                result
             }
             Some((Next::Original(original, true), _)) => {
                 CallWindowProcW(original, window, message, w, l)
@@ -207,8 +207,7 @@ pub unsafe extern "system" fn DefSubclassProc(window: u64, message: u32, w: u64,
                 CallWindowProcA(original, window, message, w, l)
             }
             None => DefWindowProcW(window, message, w, l),
-        };
-        result
+        }
     }
 }
 

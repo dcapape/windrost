@@ -1017,6 +1017,8 @@ unsafe fn create(
 /// Impide usar la dueña mientras tanto.
 pub fn block(dialog: u64, owner: u64) {
     let owner = window::root(owner);
+    // Al quedar sin uso pierde el teclado: si es otro diálogo, luego vuelve donde estaba.
+    save_focus(owner);
     if owner != 0 && EnableWindow(owner, FALSE) == 0 {
         with_dialog(dialog, |dialog| dialog.blocked = owner);
     }

@@ -22,7 +22,7 @@ type Result<T = ()> = std::result::Result<T, Box<dyn Error + Send + Sync>>;
 
 const WINDOWS: &str = "x86_64-pc-windows-gnu";
 /// Paquetes que se compilan, en orden: cada uno usa los anteriores.
-const PACKAGES: [&str; 22] = [
+const PACKAGES: [&str; 23] = [
     "ntdll",
     "kernel32",
     "msvcrt",
@@ -37,6 +37,7 @@ const PACKAGES: [&str; 22] = [
     "crypt32",
     "secur32",
     "shell32",
+    "comdlg32",
     "version",
     "imm32",
     "dwmapi",
@@ -55,7 +56,7 @@ const SYSTEM: &str = r"C:\Windows\System32";
 const TESTS: &str = r"C:\Pruebas";
 const MANAGER: &str = r"C:\Windows\System32\gestor.exe";
 /// Nombre y carpeta de destino.
-const PROGRAMS: [(&str, &str); 50] = [
+const PROGRAMS: [(&str, &str); 52] = [
     ("ntdll.dll", SYSTEM),
     ("kernel32.dll", SYSTEM),
     ("msvcrt.dll", SYSTEM),
@@ -64,6 +65,7 @@ const PROGRAMS: [(&str, &str); 50] = [
     ("msimg32.dll", SYSTEM),
     ("user32.dll", SYSTEM),
     ("comctl32.dll", SYSTEM),
+    ("comdlg32.dll", SYSTEM),
     ("combase.dll", SYSTEM),
     ("oleaut32.dll", SYSTEM),
     ("iphlpapi.dll", SYSTEM),
@@ -97,6 +99,7 @@ const PROGRAMS: [(&str, &str); 50] = [
     ("letras.exe", TESTS),
     ("controles.exe", TESTS),
     ("comunes.exe", TESTS),
+    ("cuadros.exe", TESTS),
     ("puertos.exe", TESTS),
     ("sockets.exe", TESTS),
     ("certificados.exe", TESTS),
@@ -125,7 +128,7 @@ const CUTS: u64 = 5;
 /// En lugar de una línea de órdenes: ejecuta `COMPARED`.
 const COMPARE: &str = "comparar";
 /// Programas que deben dar el mismo resultado en Windows y en mi-os.
-const COMPARED: [&str; 29] = [
+const COMPARED: [&str; 30] = [
     "hola-nt.exe",
     "hola.exe",
     "pruebas.exe uno  \"dos tres\"",
@@ -147,6 +150,7 @@ const COMPARED: [&str; 29] = [
     "ventanas.exe comparar",
     "controles.exe comparar",
     "comunes.exe comparar",
+    "cuadros.exe comparar",
     "letras.exe medir",
     "puertos.exe",
     "sockets.exe <servidor>",
@@ -560,7 +564,7 @@ struct Scenario<'a> {
     expected: &'static [&'static str],
 }
 
-const SCENARIOS: [Scenario<'static>; 28] = [
+const SCENARIOS: [Scenario<'static>; 30] = [
     Scenario {
         name: "comunes",
         firmware: Firmware::Bios,
@@ -612,6 +616,54 @@ const SCENARIOS: [Scenario<'static>; 28] = [
             ("abrir 5", "<alt+f4>"),
         ],
         expected: &["adiós", PROGRAMS_DONE],
+    },
+    Scenario {
+        name: "cuadros",
+        firmware: Firmware::Bios,
+        command_line: r"ejecutar=C:\Pruebas\cuadros.exe guardar;C:\Pruebas\cuadros.exe abrir",
+        disk: true,
+        network: false,
+        keys: &[
+            (
+                "cuadro de guardar",
+                "<ir 230,225><clic>Mis cosas<intro><foto cuadros-carpeta><intro><ir 420,557><clic>notas<intro>",
+            ),
+            (
+                "cuadro de abrir",
+                "<ir 250,399><clic><ir 420,276><doble><ir 420,295><clic><mayús+abajo><mayús+abajo><foto cuadros-varios><ir 700,592><clic>",
+            ),
+        ],
+        expected: &[
+            r"1 0x0: «C:\Users\usuario\Documents\Mis cosas\notas.txt», filtro 3",
+            r"1 0x0: «C:\Pruebas|",
+            PROGRAMS_DONE,
+        ],
+    },
+    Scenario {
+        name: "cuadros-otros",
+        firmware: Firmware::Bios,
+        command_line: r"ejecutar=C:\Pruebas\cuadros.exe color;C:\Pruebas\cuadros.exe letra;C:\Pruebas\cuadros.exe buscar;C:\Pruebas\cuadros.exe reemplazar",
+        disk: true,
+        network: false,
+        keys: &[
+            (
+                "cuadro de color",
+                "<ir 640,300><clic><ir 625,541><clic><foto cuadros-color><ir 322,541><clic>",
+            ),
+            ("cuadro de letra", "<foto cuadros-letra><intro>"),
+            ("cuadro de buscar", "casa<foto cuadros-buscar><intro><esc>"),
+            (
+                "cuadro de reemplazar",
+                "casa<tab>nido<foto cuadros-reemplazar><intro><esc>",
+            ),
+        ],
+        expected: &[
+            "1 «Segoe UI»",
+            "«casa» «»",
+            "«casa» «nido»",
+            "cuadro cerrado",
+            PROGRAMS_DONE,
+        ],
     },
     Scenario {
         name: "normal",

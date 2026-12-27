@@ -172,16 +172,13 @@ fn raw_for(window: u64, id: u64) -> Raw {
 
 /// Añade una zona que pregunta su texto.
 pub fn add(tip: u64, window: u64, id: u64) {
-    send(tip, ttm::ADD_W, 0, &raw const *&raw_for(window, id) as u64);
+    let raw = raw_for(window, id);
+    send(tip, ttm::ADD_W, 0, &raw const raw as u64);
 }
 
 pub fn remove(tip: u64, window: u64, id: u64) {
-    send(
-        tip,
-        ttm::REMOVE_W,
-        0,
-        &raw const *&raw_for(window, id) as u64,
-    );
+    let raw = raw_for(window, id);
+    send(tip, ttm::REMOVE_W, 0, &raw const raw as u64);
 }
 
 pub fn set_area(tip: u64, window: u64, id: u64, area: &Rect) {

@@ -944,6 +944,10 @@ impl Desktop {
             if let Some(timer) = timers.find(|t| t.due && is_for(t.window as u64)) {
                 timer.due = keep;
                 let timer = *timer;
+                // Mientras estaba por recoger no contaba para la alarma.
+                if !keep {
+                    self.schedule();
+                }
                 let message = self.message(timer.window, message::TIMER, timer.id, timer.function);
                 return retrieved(message, Retrieved::POSTED);
             }

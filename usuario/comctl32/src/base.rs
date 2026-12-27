@@ -80,10 +80,7 @@ pub mod nm {
     pub const FOCUS: i32 = -7;
     pub const NO_FOCUS: i32 = -8;
     pub const CUSTOM_DRAW: i32 = -12;
-    pub const HOVER: i32 = -13;
     pub const RELEASED: i32 = -16;
-    pub const SET_CURSOR: i32 = -17;
-    pub const CHARACTER: i32 = -18;
     pub const LEFT_DOWN: i32 = -20;
 }
 
