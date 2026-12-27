@@ -1874,6 +1874,42 @@ pub unsafe extern "system" fn UpdateLayeredWindow(
     .is_ok() as Bool
 }
 
+/// `WINDOWCOMPOSITIONATTRIBDATA`.
+#[repr(C)]
+pub struct Composition {
+    which: u32,
+    data: *const u32,
+    size: usize,
+}
+
+/// Una función sin documentar que usan casi todos los programas con esquinas redondeadas o
+/// sombras propias. De todo lo que admite, solo cómo se mezcla la ventana con lo de detrás.
+#[unsafe(no_mangle)]
+pub unsafe extern "system" fn SetWindowCompositionAttribute(
+    window: u64,
+    given: *const Composition,
+) -> Bool {
+    const ACCENT: u32 = 19;
+    /// Los cuatro números de `ACCENT_POLICY`; el primero es el modo.
+    const POLICY: usize = 16;
+    // Un color, un color con transparencia, desenfocado y desenfocado con color.
+    const TRANSPARENT: core::ops::RangeInclusive<u32> = 1..=4;
+    let given = unsafe { given.as_ref() };
+    let Some(given) = given.filter(|given| given.which == ACCENT && given.size >= POLICY) else {
+        return FALSE;
+    };
+    // Con otra transparencia puesta manda esa.
+    if with(window, |window| window.layer).flatten().is_some() {
+        return TRUE;
+    }
+    // No se desenfoca: se ve lo de detrás tal cual.
+    let layer = match TRANSPARENT.contains(&unsafe { *given.data }) {
+        true => operation::LAYER_PIXELS,
+        false => 0,
+    };
+    request(operation::SET_LAYER, window, [255, 0, layer as u64, 0]).is_ok() as Bool
+}
+
 /// Las ventanas son siempre rectángulos.
 #[unsafe(no_mangle)]
 pub extern "system" fn SetWindowRgn(_: u64, region: u64, _: Bool) -> i32 {

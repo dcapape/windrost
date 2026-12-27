@@ -174,8 +174,9 @@ fn picture(path: &[u16], attributes: u32) -> Picture {
     }
 }
 
-/// El programa que abre un lanzador de los que hace el gestor, que lo lleva al final.
-fn launched(path: &[u16]) -> Option<Vec<u16>> {
+/// El programa que abre un lanzador de los que hace el gestor, que lo lleva al final. Los
+/// que además le pasan una orden no son otro nombre del programa.
+pub fn launched(path: &[u16]) -> Option<Vec<u16>> {
     const READ: u32 = 0x8000_0000;
     const SHARE_ALL: u32 = 7;
     const OPEN_EXISTING: u32 = 3;
@@ -198,7 +199,7 @@ fn launched(path: &[u16]) -> Option<Vec<u16>> {
         read as usize
     };
     let target = shortcut::target(tail.get(..read)?)?;
-    Some(wide(&target.program))
+    target.argument.is_none().then(|| wide(&target.program))
 }
 
 /// Icono que trae un programa, o cero. Un lanzador enseña el del suyo.
@@ -207,6 +208,11 @@ fn own_icon(path: &[u16], small: bool) -> u64 {
         0 => launched(path).map_or(0, |program| icons::own(&program, small)),
         icon => icon,
     }
+}
+
+/// Si es un programa con ventanas.
+pub fn has_windows(path: &[u16]) -> bool {
+    program_kind(path) >> 16 != 0
 }
 
 /// Tipo de un ejecutable: `PE` si es de consola, y con la versión de Windows que pide en

@@ -225,7 +225,8 @@ Windows 10.
 `comdlg32.dll` tiene los cuadros de abrir y guardar, color, letra, buscar y reemplazar. Los
 de abrir y guardar sirven para `GetOpenFileName` y para la forma nueva, por COM
 (`IFileDialog`), que también elige carpetas; en las dos, los programas pueden añadir sus
-controles. Los de imprimir contestan que no hay impresoras.
+controles. Los de imprimir contestan que no hay impresoras. También está aquí el de «Abrir
+con», que en Windows es otro programa.
 
 `msftedit.dll` tiene el cuadro de texto con formato, `RICHEDIT50W`: letras, colores,
 párrafos, listas, tabuladores, enlaces, deshacer por pasos, zoom, buscar y RTF, que lee,
@@ -340,9 +341,9 @@ cargo xtask run target\x86_64-pc-windows-gnu\usuario\opengl.exe
   no le van bien: los formatos de ventana con el rojo delante, que enseña con los colores
   cambiados, y la extensión `VK_EXT_graphics_pipeline_library`, con la que Direct3D 9 se queda
   parado.
-- lavapipe ocupa 55 MB y la OpenGL de Mesa, 58, en el disco y en la memoria mientras mi-os
-  está encendido, y otros tantos en cada programa que las use. Con 256 MB de memoria no
-  funcionan; con 512, sí. La máquina «mi-os» tiene 1024.
+- lavapipe ocupa 55 MB y la OpenGL de Mesa, 58, en el disco. En la memoria solo están las
+  partes que se usan, una vez para todos los programas, pero para arrancar tiene que caber la
+  imagen entera. La máquina «mi-os» tiene 1024 MB.
 - Mesa no publica estas DLL compiladas. Salen de
   [build-mesa](https://github.com/mmozeiko/build-mesa), que las compila en GitHub.
 - El administrador de tareas que viene con mi-os lleva al lado, en `C:\Windows\Taskman`, una
@@ -428,7 +429,8 @@ desde una consola como brush (`ls | sk`), y en el `justfile` hay que poner
 `set shell := ["brush", "-c"]`, porque just busca por su cuenta `sh` y mi-os no lo trae.
 
 arke es un explorador de archivos con ventana: crea carpetas, copia, pega, cambia nombres,
-borra y abre programas y textos. Necesita una máquina con 1 GB de memoria. No se entera de lo
+borra y abre archivos, también con el programa que se elija. Ocupa unos 110 MB de memoria,
+porque aquí lo dibuja el procesador, y funciona con 512. No se entera de lo
 que cambian otros programas en la carpeta que enseña (`ReadDirectoryChangesW`): hay que pulsar
 F5. Su menú no tiene lo que añaden otros programas, y al arrancar está negro un segundo.
 
@@ -585,7 +587,12 @@ Sin las herramientas de C++ de Visual Studio, Rust necesita el entorno GNU:
 - No hay permisos de usuario: ejecutar como administrador es lo mismo que ejecutar.
 - `ShellExecute` abre programas, archivos `.bat` y `.cmd`, y documentos: con el programa que
   tengan en `HKEY_CLASSES_ROOT` y, si no tienen, los `.txt`, `.log` e `.ini` con el bloc de
-  notas. No abre carpetas ni direcciones de Internet, porque no tienen ninguno.
+  notas. Con los demás pregunta con qué programa abrirlos, y se puede elegir uno para
+  siempre. No abre carpetas ni direcciones de Internet, porque no tienen ninguno.
+- La memoria no se ocupa hasta que se usa, y lo que se lee de un ejecutable es la misma para
+  todos los programas que lo tengan abierto. No hay archivo de paginación: si se acaba, los
+  programas que pidan más fallan. Se puede cambiar o borrar un ejecutable en marcha; antes,
+  mi-os lo copia entero a la memoria.
 - Solo hay una consola: un programa de consola abierto desde una ventana sale en la del fondo.
 - Ventanas:
   - Solo hay dos tipos de letra, cada uno con su negrita: los nombres de ancho fijo dan

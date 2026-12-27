@@ -675,7 +675,7 @@ impl Call<'_> {
             return Err(Status::NOT_SUPPORTED);
         }
         let image = Image::open(&*self.file(6)?)?;
-        self.insert(self.arg(0)?, Object::Image(Arc::new(image)), 0)?;
+        self.insert(self.arg(0)?, Object::Image(image), 0)?;
         Ok(Status::SUCCESS)
     }
 
@@ -1397,7 +1397,10 @@ impl Call<'_> {
         let undesired = {
             let mut bytes = [0; 8];
             let target = bytes.get_mut(..size).ok_or(Status::INVALID_PARAMETER)?;
-            self.process.space.lock().read(self.arg(1)?, target)?;
+            let space = self.process.space.lock();
+            space.read(self.arg(1)?, target)?;
+            // Mirarla da su memoria a la dirección, si aún no la tenía.
+            space.read(address, &mut [0; 8][..size])?;
             u64::from_le_bytes(bytes)
         };
         user::peek(root, address, size).ok_or(Status::ACCESS_VIOLATION)?;

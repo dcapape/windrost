@@ -586,9 +586,32 @@ impl Files {
     }
 }
 
+/// Suelta el ejecutable que haya en una ruta, si está en uso, porque va a cambiar. De una
+/// carpeta, los de dentro, pero solo si puede irse ella: crear algo en ella no los cambia.
+fn detach_images(path: &str, follow: bool, with_folders: bool) {
+    let Ok(found) = with_files(|files| files.look_up(path, follow)) else {
+        return;
+    };
+    if let Some(entry) = found.existing
+        && !Volume::is_root(&entry)
+        && (with_folders || !entry.is_directory())
+    {
+        crate::pe::detach(&found.path);
+    }
+}
+
 /// Abre un archivo. El número indica qué ha pasado: abierto, creado…
 pub fn open(path: &str, options: &OpenOptions) -> Result<(OpenFile, u64)> {
     let access = expand_access(options.access);
+    let changes = access & (WRITE_ACCESS | file::DELETE) != 0
+        || !matches!(
+            options.disposition,
+            file::OPEN | file::OPEN_IF | file::CREATE
+        );
+    if changes {
+        let follow = options.options & file::OPEN_REPARSE_POINT == 0;
+        detach_images(path, follow, access & file::DELETE != 0);
+    }
     let (id, information) = with_files(|files| files.open(path, access, options))?;
     let opened = OpenFile {
         id,
@@ -614,6 +637,9 @@ impl OpenFile {
     /// Cambia el nombre o la carpeta. `target` es una ruta de NT.
     pub fn rename(&self, target: &str, replace: bool) -> Result {
         self.require(file::DELETE)?;
+        if replace {
+            detach_images(target, false, false);
+        }
         with_files(|files| files.rename(self.id, target, replace))
     }
 
