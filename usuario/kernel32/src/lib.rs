@@ -12,16 +12,19 @@
 
 extern crate alloc;
 
+mod atoms;
 mod console;
 mod counters;
 mod credentials;
 mod dates;
 mod descriptor;
+mod dos;
 mod dump;
 mod environment;
 mod exception;
 mod fiber;
 mod file;
+mod fold;
 mod hash;
 mod machine;
 mod mapping;

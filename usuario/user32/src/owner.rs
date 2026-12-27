@@ -6,6 +6,7 @@ use crate::native::*;
 /// Qué clase de control pregunta.
 pub const LIST: u32 = 2;
 pub const COMBO: u32 = 3;
+pub const BUTTON: u32 = 4;
 
 /// Estados de lo que hay que dibujar.
 pub mod state {

@@ -28,7 +28,11 @@ mod rebar;
 mod slider;
 mod status;
 mod subclass;
+#[allow(dead_code)] // tiene también lo que solo usa `user32`
+#[path = "../../user32/src/symbol.rs"]
+mod symbol;
 mod tab;
+mod task;
 mod tip;
 mod toolbar;
 mod tree;

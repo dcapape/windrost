@@ -26,10 +26,37 @@ pub struct Surface {
     masks: Option<[u32; 3]>,
 }
 
+#[link(name = "kernel32")]
+unsafe extern "system" {
+    fn MapViewOfFile(section: u64, access: u32, high: u32, low: u32, size: usize) -> *mut u8;
+    fn UnmapViewOfFile(address: *const u8) -> i32;
+}
+
+/// De dónde sale la memoria de los píxeles.
+enum Storage {
+    Own {
+        _pixels: Vec<u64>,
+    },
+    /// Una parte de una sección que ha dado el programa.
+    Section {
+        view: *mut u8,
+        section: u64,
+        offset: u32,
+    },
+}
+
+impl Drop for Storage {
+    fn drop(&mut self) {
+        if let Self::Section { view, .. } = *self {
+            // SAFETY: es una proyección propia, y el mapa de bits ya no existe.
+            unsafe { UnmapViewOfFile(view) };
+        }
+    }
+}
+
 pub struct Bitmap {
     surface: Surface,
-    /// Los píxeles, salvo que sean del programa.
-    _storage: Vec<u64>,
+    storage: Storage,
     /// Lo ha creado `CreateDIBSection`, así que el programa ve los píxeles.
     shared: bool,
 }
@@ -238,8 +265,37 @@ impl Bitmap {
         surface.data = storage.as_mut_ptr().cast();
         Some(Self {
             surface,
-            _storage: storage,
+            storage: Storage::Own { _pixels: storage },
             shared: false,
+        })
+    }
+
+    /// Con los píxeles en una sección, desde `offset`. Puede cerrarse antes que el mapa de
+    /// bits.
+    fn in_section(mut surface: Surface, section: u64, offset: u32) -> Option<Self> {
+        const WRITE: u32 = 2;
+        /// Solo se puede empezar a ver en un múltiplo de esto.
+        const STEP: u32 = 0x1_0000;
+        let start = offset % STEP;
+        let size = surface.stride.checked_mul(surface.height as usize)?;
+        let whole = size.checked_add(start as usize)?;
+        if size == 0 || !offset.is_multiple_of(4) {
+            return None;
+        }
+        // SAFETY: si la sección no vale o es más pequeña, da nulo.
+        let view = unsafe { MapViewOfFile(section, WRITE, 0, offset - start, whole) };
+        if view.is_null() {
+            return None;
+        }
+        surface.data = view.wrapping_add(start as usize);
+        Some(Self {
+            surface,
+            storage: Storage::Section {
+                view,
+                section,
+                offset,
+            },
+            shared: true,
         })
     }
 
@@ -281,12 +337,18 @@ impl Bitmap {
             return SHORT;
         }
         if self.shared && size >= size_of::<Section>() as i32 {
+            let (section, offset) = match self.storage {
+                Storage::Own { .. } => (0, 0),
+                Storage::Section {
+                    section, offset, ..
+                } => (section, offset),
+            };
             let section = Section {
                 bitmap,
                 header: self.header(),
                 masks: self.masks.unwrap_or_default(),
-                section: 0,
-                offset: 0,
+                section,
+                offset,
             };
             unsafe { target.cast::<Section>().write_unaligned(section) };
             return size_of::<Section>() as i32;
@@ -366,17 +428,16 @@ pub unsafe extern "system" fn CreateDIBSection(
     _: u32,
     bits: *mut *mut u8,
     section: u64,
-    _: u32,
+    offset: u32,
 ) -> u64 {
     let surface = unsafe { dib(info, core::ptr::null()) };
-    // Con una sección de por medio haría falta compartir memoria entre procesos.
-    let bitmap = surface
-        .filter(|_| section == 0)
-        .and_then(Bitmap::allocate)
-        .map(|bitmap| Bitmap {
+    let bitmap = surface.and_then(|surface| match section {
+        0 => Bitmap::allocate(surface).map(|bitmap| Bitmap {
             shared: true,
             ..bitmap
-        });
+        }),
+        _ => Bitmap::in_section(surface, section, offset),
+    });
     let Some(bitmap) = bitmap else {
         if !bits.is_null() {
             unsafe { *bits = core::ptr::null_mut() };

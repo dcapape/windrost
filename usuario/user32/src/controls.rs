@@ -7,9 +7,11 @@ use crate::icon;
 use crate::message::send;
 use crate::native::*;
 use crate::notice::{ReleaseCapture, SetCapture, SetFocus};
+use crate::owner::{self, Drawn};
 use crate::paint::{BeginPaint, EndPaint, GetDC, ReleaseDC, invalidate};
 use crate::window::{self, GetClientRect, with};
 use crate::{Procedure, combo, dialog, edit, listbox, narrow, scroll};
+use alloc::vec::Vec;
 
 /// Mensajes de los botones.
 pub const GET_CHECK: u32 = 0xF0;
@@ -19,7 +21,7 @@ pub const CLICK: u32 = 0xF5;
 
 /// Las clases que siempre existen.
 pub fn register() {
-    let module: alloc::vec::Vec<u16> = "user32.dll\0".encode_utf16().collect();
+    let module: Vec<u16> = "user32.dll\0".encode_utf16().collect();
     // SAFETY: `inicio_user32` se ejecuta con el módulo ya cargado.
     let instance = unsafe { GetModuleHandleW(module.as_ptr()) };
     let add_with = |name: &str, procedure: Procedure, style: u32, extra: i32, shape: u32| {
@@ -212,6 +214,7 @@ mod button_kind {
     pub const AUTO_THREE_STATES: u32 = 6;
     pub const GROUP: u32 = 7;
     pub const AUTO_RADIO: u32 = 9;
+    pub const OWNER_DRAWN: u32 = 11;
 }
 
 const CHECKED: usize = 0;
@@ -278,16 +281,39 @@ pub fn is_button(window: u64) -> bool {
     })
 }
 
-/// Color que no se ve en los marcos de grupo.
+/// Color que no se ve en los controles que dejan ver lo que tienen detrás.
 const SEE_THROUGH: u32 = 0xFE_01FE;
 
-/// Un marco de grupo deja ver lo que tiene dentro, que suele ir detrás.
-fn set_see_through(window: u64) {
-    let is_group = info(window).is_some_and(|info| info.style & 0xF == button_kind::GROUP);
+fn set_see_through(window: u64, see_through: bool) {
     // El color es igual al derecho y al revés.
-    let layer = if is_group { operation::LAYER_KEY } else { 0 };
+    let layer = if see_through { operation::LAYER_KEY } else { 0 };
     let asked = [255, SEE_THROUGH as u64, layer as u64, 0];
     let _ = request(operation::SET_LAYER, window, asked);
+}
+
+/// Un marco de grupo deja ver lo que tiene dentro, que suele ir detrás.
+fn set_group(window: u64) {
+    let is_group = info(window).is_some_and(|info| info.style & 0xF == button_kind::GROUP);
+    set_see_through(window, is_group);
+}
+
+/// Lo que ocupan, dentro de un control, las hermanas que tiene detrás y que caben enteras en
+/// él. En Windows se ven porque se pintan después, salvo que lleven `WS_CLIPSIBLINGS`: hay
+/// programas que ponen así un texto vacío como marco de otro control.
+fn covered(window: u64) -> Vec<Rect> {
+    const NEXT: u32 = 2;
+    let Some(own) = info(window) else {
+        return Vec::new();
+    };
+    let next = |&other: &u64| Some(window::GetWindow(other, NEXT));
+    let behind = core::iter::successors(next(&window), next).take_while(|&other| other != 0);
+    behind
+        .filter_map(info)
+        .filter(|other| other.visible != 0 && other.style & ws::CLIP_SIBLINGS == 0)
+        .map(|other| other.frame)
+        .filter(|area| !area.is_empty() && area.intersect(&own.frame) == *area)
+        .map(|area| area.offset(-own.client.left, -own.client.top))
+        .collect()
 }
 
 fn draw_button(window: u64, context: u64, area: &Rect) {
@@ -300,10 +326,32 @@ fn draw_button(window: u64, context: u64, area: &Rect) {
         window,
         context,
         match style & 0xF {
-            0 | DEFAULT => wm::CONTROL_COLOR_BUTTON,
+            0 | DEFAULT | OWNER_DRAWN => wm::CONTROL_COLOR_BUTTON,
             _ => wm::CONTROL_COLOR_STATIC,
         },
     );
+    if style & 0xF == OWNER_DRAWN {
+        let states = [
+            (get(window, PRESSED) != 0, owner::state::SELECTED),
+            (!enabled, owner::state::DISABLED),
+            (focused, owner::state::FOCUS),
+        ];
+        let states = states.iter().filter(|(is_so, _)| *is_so);
+        let drawn = Drawn {
+            kind: owner::BUTTON,
+            parent: notified(window),
+            id: with(window, |window| window.id).unwrap_or(0) as u32,
+            window,
+        };
+        drawn.draw(
+            context,
+            0,
+            0,
+            area,
+            states.fold(0, |all, (_, bit)| all | bit),
+        );
+        return;
+    }
     if style & 0xF == GROUP {
         graphics::fill(context, area, SEE_THROUGH);
     } else {
@@ -373,7 +421,7 @@ unsafe extern "system" fn button(window: u64, message: u32, wparam: u64, lparam:
     match message {
         wm::CREATE => {
             if info(window).is_some_and(|info| info.style & 0xF == button_kind::GROUP) {
-                set_see_through(window);
+                set_group(window);
             }
             0
         }
@@ -468,7 +516,7 @@ unsafe extern "system" fn button(window: u64, message: u32, wparam: u64, lparam:
             if let Some(info) = info(window) {
                 let style = info.style & !0xFFFF | wparam as u32 & 0xFFFF;
                 window::SetWindowLongW(window, -16, style as i32);
-                set_see_through(window);
+                set_group(window);
             }
             invalidate(window, None, true);
             0
@@ -496,10 +544,18 @@ unsafe extern "system" fn label(window: u64, message: u32, wparam: u64, lparam: 
     const GET_ICON: u32 = 0x171;
     const SET_IMAGE: u32 = 0x172;
     const GET_IMAGE: u32 = 0x173;
+    /// Si deja ver algo de lo que tiene detrás.
+    const SEES_THROUGH: usize = 0;
     let icon = || with(window, |window| window.user_data).unwrap_or(0);
     match message {
         wm::PAINT => {
             let style = info(window).map_or(0, |info| info.style);
+            let covered = covered(window);
+            let sees_through = !covered.is_empty();
+            if sees_through != (get(window, SEES_THROUGH) != 0) {
+                set(window, SEES_THROUGH, sees_through as u32);
+                set_see_through(window, sees_through);
+            }
             paint(window, wparam, |context, area| {
                 let brush = back_brush(window, context, wm::CONTROL_COLOR_STATIC);
                 unsafe { graphics::FillRect(context, area, brush) };
@@ -526,6 +582,9 @@ unsafe extern "system" fn label(window: u64, message: u32, wparam: u64, lparam: 
                     options = options & !0x10 | 0x24;
                 }
                 draw_text(context, &text, area, options);
+                for hole in &covered {
+                    graphics::fill(context, hole, SEE_THROUGH);
+                }
             });
             0
         }

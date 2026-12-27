@@ -1,4 +1,5 @@
-//! Peticiones HTTPS (RFC 9112), solo a los servidores de GitHub.
+//! Peticiones HTTPS (RFC 9112), solo a los servidores de GitHub y, para lo que no está ahí, al
+//! del autor que diga el catálogo.
 
 use crate::tls::Tls;
 use crate::{Result, print, say};
@@ -7,6 +8,8 @@ use alloc::sync::Arc;
 use alloc::vec::Vec;
 use rustls::ClientConfig;
 
+const GET: &str = "GET";
+const HEAD: &str = "HEAD";
 const MAX_REDIRECTS: u32 = 5;
 const MAX_HEADERS: usize = 64 * 1024;
 /// Sin el nombre de nadie: basta con decir qué programa es.
@@ -24,6 +27,18 @@ impl Response {
     fn header(&self, name: &str) -> Option<&str> {
         find_header(&self.headers, name)
     }
+
+    /// A dónde manda, si lo que se pidió en `url` está en otro sitio.
+    fn redirection(&self, url: &str, domain: Option<&str>) -> Result<Option<String>> {
+        if !matches!(self.status, 301 | 302 | 303 | 307 | 308) {
+            return Ok(None);
+        }
+        let next = self.header("location").ok_or("redirección sin destino")?;
+        Ok(Some(match next.starts_with('/') {
+            true => alloc::format!("https://{}{next}", split_url(url, domain)?.0),
+            false => next.to_string(),
+        }))
+    }
 }
 
 fn find_header<'a>(headers: &'a str, name: &str) -> Option<&'a str> {
@@ -32,18 +47,26 @@ fn find_header<'a>(headers: &'a str, name: &str) -> Option<&'a str> {
     Some(value.trim())
 }
 
-/// Una redirección a cualquier otro sitio no es de los repositorios oficiales.
-fn is_allowed(host: &str) -> bool {
-    matches!(host, "github.com" | "api.github.com") || host.ends_with(".githubusercontent.com")
+/// Una redirección a cualquier otro sitio no es de los repositorios oficiales. `domain` es el del
+/// autor, si no publica en GitHub.
+fn is_allowed(host: &str, domain: Option<&str>) -> bool {
+    let is_author = |domain: &str| match host.strip_suffix(domain) {
+        Some(rest) => rest.is_empty() || rest.ends_with('.'),
+        None => false,
+    };
+    matches!(host, "github.com" | "api.github.com")
+        || host.ends_with(".githubusercontent.com")
+        || domain.is_some_and(is_author)
 }
 
-fn split_url(url: &str) -> Result<(&str, &str)> {
+fn split_url<'a>(url: &'a str, domain: Option<&str>) -> Result<(&'a str, &'a str)> {
     let rest = url.strip_prefix("https://");
     let rest = rest.ok_or_else(|| alloc::format!("la dirección no es HTTPS: {url}"))?;
     let slash = rest.find('/').unwrap_or(rest.len());
     let (host, path) = rest.split_at(slash);
-    if !is_allowed(host) {
-        return Err(alloc::format!("{host} no es un servidor de GitHub: no se baja nada").into());
+    if !is_allowed(host, domain) {
+        let text = "no es un servidor de GitHub ni del autor: no se baja nada";
+        return Err(alloc::format!("{host} {text}").into());
     }
     let valid = path.bytes().all(|c| c.is_ascii_graphic());
     if !valid {
@@ -62,7 +85,7 @@ impl Client {
     pub fn query(&self, path: &str) -> Result<String> {
         const LIMIT: usize = 8 << 20;
         let url = alloc::format!("https://api.github.com/{path}");
-        let response = self.follow(&url, "application/vnd.github+json", LIMIT, None)?;
+        let response = self.follow(&url, "application/vnd.github+json", LIMIT, None, None)?;
         match response.status {
             200 => Ok(String::from_utf8(response.body).map_err(|_| "respuesta no válida")?),
             404 => Err("GitHub no tiene ninguna versión publicada con ese nombre".into()),
@@ -88,7 +111,7 @@ impl Client {
     /// `releases/latest` redirige a la suya.
     pub fn latest(&self, repository: &str) -> Result<String> {
         let url = alloc::format!("https://github.com/{repository}/releases/latest");
-        let response = self.get(&url, "text/html", 1 << 20, None)?;
+        let response = self.get(GET, &url, "text/html", 1 << 20, None, None)?;
         let next = response.header("location").unwrap_or_default();
         let (_, version) = next
             .split_once("/releases/tag/")
@@ -96,9 +119,54 @@ impl Client {
         Ok(version.replace("%2B", "+"))
     }
 
+    /// La ficha de una versión en el repositorio de winget.
+    pub fn manifest(&self, package: &str, version: &str) -> Result<String> {
+        let letter = package[..1].to_ascii_lowercase();
+        let folder = package.replace('.', "/");
+        let url = alloc::format!(
+            "https://raw.githubusercontent.com/microsoft/winget-pkgs/master/manifests/\
+             {letter}/{folder}/{version}/{package}.installer.yaml"
+        );
+        let response = self.follow(&url, "text/plain", 1 << 20, None, None)?;
+        match response.status {
+            200 => Ok(String::from_utf8(response.body).map_err(|_| "ficha no válida")?),
+            404 => Err(alloc::format!("winget no tiene la ficha de la versión {version}").into()),
+            status => Err(alloc::format!("GitHub responde con el error {status}").into()),
+        }
+    }
+
+    /// Cuánto ocupa un archivo de la web de su autor.
+    pub fn size(&self, url: &str, domain: &str) -> Result<usize> {
+        let mut url = url.to_string();
+        for _ in 0..=MAX_REDIRECTS {
+            let response = self.get(
+                HEAD,
+                &url,
+                "application/octet-stream",
+                0,
+                None,
+                Some(domain),
+            )?;
+            if let Some(next) = response.redirection(&url, Some(domain))? {
+                url = next;
+                continue;
+            }
+            let size = response.header("content-length");
+            let size = size.and_then(|size| size.parse().ok());
+            return match (response.status, size) {
+                (200, Some(size)) => Ok(size),
+                (200, None) => Err("el servidor no dice cuánto ocupa la descarga".into()),
+                (status, _) => {
+                    Err(alloc::format!("la descarga falla con el error {status}").into())
+                }
+            };
+        }
+        Err("demasiadas redirecciones".into())
+    }
+
     /// Baja un archivo de ese tamaño exacto, mostrando el progreso.
-    pub fn download(&self, url: &str, size: usize) -> Result<Vec<u8>> {
-        let response = self.follow(url, "application/octet-stream", size, Some(size))?;
+    pub fn download(&self, url: &str, size: usize, domain: Option<&str>) -> Result<Vec<u8>> {
+        let response = self.follow(url, "application/octet-stream", size, Some(size), domain)?;
         match response.status {
             200 if response.body.len() == size => Ok(response.body),
             200 => Err("la descarga no tiene el tamaño anunciado".into()),
@@ -112,34 +180,31 @@ impl Client {
         accept: &str,
         limit: usize,
         progress: Option<usize>,
+        domain: Option<&str>,
     ) -> Result<Response> {
         let mut url = url.to_string();
         for _ in 0..=MAX_REDIRECTS {
-            let response = self.get(&url, accept, limit, progress)?;
-            if !matches!(response.status, 301 | 302 | 303 | 307 | 308) {
-                return Ok(response);
+            let response = self.get(GET, &url, accept, limit, progress, domain)?;
+            match response.redirection(&url, domain)? {
+                Some(next) => url = next,
+                None => return Ok(response),
             }
-            let next = response
-                .header("location")
-                .ok_or("redirección sin destino")?;
-            url = match next.starts_with('/') {
-                true => alloc::format!("https://{}{next}", split_url(&url)?.0),
-                false => next.to_string(),
-            };
         }
         Err("demasiadas redirecciones".into())
     }
 
     fn get(
         &self,
+        method: &str,
         url: &str,
         accept: &str,
         limit: usize,
         progress: Option<usize>,
+        domain: Option<&str>,
     ) -> Result<Response> {
-        let (host, path) = split_url(url)?;
+        let (host, path) = split_url(url, domain)?;
         let request = alloc::format!(
-            "GET {path} HTTP/1.1\r\nHost: {host}\r\nUser-Agent: {AGENT}\r\n\
+            "{method} {path} HTTP/1.1\r\nHost: {host}\r\nUser-Agent: {AGENT}\r\n\
              Accept: {accept}\r\nAccept-Encoding: identity\r\nConnection: close\r\n\r\n"
         );
         let mut tls = Tls::open(self.0.clone(), host, request.as_bytes())?;
@@ -163,6 +228,14 @@ impl Client {
             .ok_or("respuesta HTTP no válida")?;
         data.drain(..end + 4);
 
+        // Solo se pedían las cabeceras.
+        if method == HEAD {
+            return Ok(Response {
+                status,
+                headers,
+                body: Vec::new(),
+            });
+        }
         let chunked = find_header(&headers, "transfer-encoding")
             .is_some_and(|value| value.eq_ignore_ascii_case("chunked"));
         let length = find_header(&headers, "content-length");

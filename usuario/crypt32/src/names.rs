@@ -261,3 +261,34 @@ pub unsafe extern "system" fn CertGetNameStringW(
         give(&text.unwrap_or_default(), target, size)
     }
 }
+
+/// Lo mismo, en UTF-8.
+#[unsafe(no_mangle)]
+pub unsafe extern "system" fn CertGetNameStringA(
+    certificate: *const Certificate,
+    kind: u32,
+    flags: u32,
+    parameter: *const u8,
+    target: *mut u8,
+    size: u32,
+) -> u32 {
+    unsafe {
+        let count = |target, size| {
+            CertGetNameStringW(certificate, kind, flags, parameter, target, size) as usize
+        };
+        let mut units = alloc::vec![0u16; count(core::ptr::null_mut(), 0)];
+        let length = count(units.as_mut_ptr(), units.len() as u32);
+        let mut text = String::from_utf16_lossy(&units[..length.saturating_sub(1)]);
+        if target.is_null() || size == 0 {
+            return text.len() as u32 + 1;
+        }
+        let mut end = text.len().min(size as usize - 1);
+        while !text.is_char_boundary(end) {
+            end -= 1;
+        }
+        text.truncate(end);
+        target.copy_from_nonoverlapping(text.as_ptr(), end);
+        *target.add(end) = 0;
+        end as u32 + 1
+    }
+}

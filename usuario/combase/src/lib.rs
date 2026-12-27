@@ -20,6 +20,9 @@ mod lazy;
 mod marshal;
 mod medium;
 mod object;
+mod storage;
+#[path = "../../shell32/src/stream.rs"]
+mod stream;
 
 use comun::user::process_heap;
 use core::cell::UnsafeCell;
@@ -29,6 +32,7 @@ comun::runtime!();
 
 const S_OK: i32 = 0;
 const S_FALSE: i32 = 1;
+const E_NOTIMPL: i32 = 0x8000_4001_u32 as i32;
 const E_INVALIDARG: i32 = 0x8007_0057_u32 as i32;
 const CO_E_NOTINITIALIZED: i32 = 0x8004_01F0_u32 as i32;
 const REGDB_E_CLASSNOTREG: i32 = 0x8004_0154_u32 as i32;

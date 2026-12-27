@@ -27,7 +27,7 @@ Todo lo ajeno que usa mi-os. Este archivo lo genera `cargo xtask componentes`: n
 
 ## Bibliotecas elegidas
 
-`fontdue` dibuja las letras: al compilar, las de la consola, y dentro de `gdi32.dll`, las de las ventanas. `ttf-parser` lee las fuentes en `dwrite.dll`. `puressh` trae `scp.exe`, `ash` solo la usa `vulkan.exe`, y las demás, `gestor.exe` y, para comprobar certificados, `crypt32.dll`.
+`fontdue` dibuja las letras: al compilar, las de la consola, y dentro de `gdi32.dll`, las de las ventanas. `ttf-parser` lee las fuentes en `dwrite.dll`. `libm`, `tiny-skia-path`, `weezl` y `zune-jpeg` son de `gdiplus.dll`. `puressh` trae `scp.exe`, `ash` solo la usa `vulkan.exe`, y las demás, `gestor.exe` y, para comprobar certificados, `crypt32.dll`.
 
 | Nombre | Versión | Licencia | Para qué |
 |---|---|---|---|
@@ -35,8 +35,9 @@ Todo lo ajeno que usa mi-os. Este archivo lo genera `cargo xtask componentes`: n
 | [compcol](https://github.com/KarpelesLab/compcol) | 0.8.3 | MIT | descomprimir los 7z en el gestor |
 | [fontdue](https://github.com/mooman219/fontdue) | 0.9.5 | MIT OR Apache-2.0 OR Zlib | dibujar las letras de las fuentes |
 | [getrandom](https://github.com/rust-random/getrandom) | 0.4.4 | MIT OR Apache-2.0 | punto de entrada de los números aleatorios, que da la CPU |
+| [libm](https://github.com/rust-lang/compiler-builtins) | 0.2.16 | MIT | senos, raíces y redondeos en `gdiplus.dll` |
 | [md-5](https://github.com/RustCrypto/hashes) | 0.11.0 | MIT OR Apache-2.0 | resúmenes MD5 de `CryptCreateHash`, en `kernel32.dll` |
-| [miniz_oxide](https://github.com/Frommi/miniz_oxide/tree/master/miniz_oxide) | 0.9.1 | MIT OR Zlib OR Apache-2.0 | descomprimir los ZIP y, en `user32.dll`, los iconos en PNG |
+| [miniz_oxide](https://github.com/Frommi/miniz_oxide/tree/master/miniz_oxide) | 0.9.1 | MIT OR Zlib OR Apache-2.0 | descomprimir los ZIP, los iconos en PNG de `user32.dll` y las imágenes de `gdiplus.dll` |
 | [puressh](https://github.com/KarpelesLab/puressh) | 0.2.10 | MIT | el programa `scp.exe`, para copiar archivos por SSH |
 | [rustls](https://github.com/rustls/rustls) | 0.23.49 | Apache-2.0 OR ISC OR MIT | protocolo TLS 1.3 en el gestor, y sus tipos en `crypt32.dll` |
 | [rustls-rustcrypto](https://github.com/RustCrypto/rustls-rustcrypto) | 0.1.0-pre.0 | MIT OR Apache-2.0 | une `rustls` con los algoritmos de RustCrypto |
@@ -44,13 +45,18 @@ Todo lo ajeno que usa mi-os. Este archivo lo genera `cargo xtask componentes`: n
 | [sha1](https://github.com/RustCrypto/hashes) | 0.11.0 | MIT OR Apache-2.0 | resúmenes SHA-1 de `CryptCreateHash`, en `kernel32.dll` |
 | [sha2](https://github.com/RustCrypto/hashes) | 0.11.3 | MIT OR Apache-2.0 | comprobar el SHA-256 de cada descarga, y los resúmenes SHA-2 de `CryptCreateHash` |
 | [tar-no-std](https://github.com/phip1611/tar-no-std) | 0.6.0 | MIT | leer los tar en el gestor |
+| [tiny-skia-path](https://github.com/linebender/tiny-skia/tree/master/path) | 0.12.0 | BSD-3-Clause | el contorno de las líneas gruesas y de trazos en `gdiplus.dll` |
 | [tokio](https://github.com/tokio-rs/tokio) | 1.47.1 | MIT | probar las tuberías con nombre desde `tuberias_tokio.exe`, como las usan los programas de Rust |
 | [ttf-parser](https://github.com/harfbuzz/ttf-parser) | 0.25.1 | MIT OR Apache-2.0 | leer las medidas y los contornos de las fuentes en `dwrite.dll` |
+| [unicode-normalization](https://github.com/unicode-rs/unicode-normalization) | 0.1.26 | (MIT OR Apache-2.0) AND Unicode-3.0 | juntar y separar letras y acentos en `FoldStringW`, de `kernel32.dll` |
 | [webpki-roots](https://github.com/rustls/webpki-roots) | 1.0.12 | CDLA-Permissive-2.0 | autoridades de certificación en las que se confía |
+| [weezl](https://github.com/image-rs/weezl) | 0.2.1 | MIT OR Apache-2.0 | descomprimir los GIF y los TIFF en `gdiplus.dll` |
+| [zune-core](https://github.com/etemesi254/zune-image) | 0.5.6 | MIT OR Apache-2.0 OR Zlib | lo común de `zune-jpeg` |
+| [zune-jpeg](https://github.com/etemesi254/zune-image/tree/dev/crates/zune-jpeg) | 0.5.19 | MIT OR Apache-2.0 OR Zlib | leer los JPEG en `gdiplus.dll` |
 
 ## Bibliotecas que traen las anteriores
 
-Son 86, con la versión exacta fijada en `Cargo.lock`.
+Son 89, con la versión exacta fijada en `Cargo.lock`.
 
 | Nombre | Versión | Licencia |
 |---|---|---|
@@ -59,11 +65,13 @@ Son 86, con la versión exacta fijada en `Cargo.lock`.
 | [aes](https://github.com/RustCrypto/block-ciphers) | 0.9.4 | MIT OR Apache-2.0 |
 | [aes-gcm](https://github.com/RustCrypto/AEADs) | 0.11.1 | Apache-2.0 OR MIT |
 | [allocator-api2](https://github.com/zakarumych/allocator-api2) | 0.2.22 | MIT OR Apache-2.0 |
+| [arrayref](https://github.com/droundy/arrayref) | 0.3.9 | BSD-2-Clause |
 | [autocfg](https://github.com/cuviper/autocfg) | 1.5.2 | Apache-2.0 OR MIT |
 | [base16ct](https://github.com/RustCrypto/formats) | 1.0.0 | Apache-2.0 OR MIT |
 | [base64ct](https://github.com/RustCrypto/formats) | 1.8.3 | Apache-2.0 OR MIT |
 | [bitflags](https://github.com/bitflags/bitflags) | 2.13.2 | MIT OR Apache-2.0 |
 | [block-buffer](https://github.com/RustCrypto/utils) | 0.12.3 | MIT OR Apache-2.0 |
+| [bytemuck](https://github.com/Lokathor/bytemuck) | 1.25.2 | Zlib OR Apache-2.0 OR MIT |
 | [bytes](https://github.com/tokio-rs/bytes) | 1.12.2 | MIT |
 | [cfg-if](https://github.com/rust-lang/cfg-if) | 1.0.5 | MIT OR Apache-2.0 |
 | [chacha20](https://github.com/RustCrypto/stream-ciphers) | 0.10.2 | MIT OR Apache-2.0 |
@@ -98,7 +106,6 @@ Son 86, con la versión exacta fijada en `Cargo.lock`.
 | [hybrid-array](https://github.com/RustCrypto/hybrid-array) | 0.4.16 | MIT OR Apache-2.0 |
 | [inout](https://github.com/RustCrypto/utils) | 0.2.6 | MIT OR Apache-2.0 |
 | [libc](https://github.com/rust-lang/libc) | 0.2.192 | MIT OR Apache-2.0 |
-| [libm](https://github.com/rust-lang/compiler-builtins) | 0.2.16 | MIT |
 | [log](https://github.com/rust-lang/log) | 0.4.35 | MIT OR Apache-2.0 |
 | [mio](https://github.com/tokio-rs/mio) | 1.0.4 | MIT |
 | [num-traits](https://github.com/rust-num/num-traits) | 0.2.19 | MIT OR Apache-2.0 |
@@ -127,8 +134,10 @@ Son 86, con la versión exacta fijada en `Cargo.lock`.
 | [signature](https://github.com/RustCrypto/traits) | 3.0.0 | Apache-2.0 OR MIT |
 | [socket2](https://github.com/rust-lang/socket2) | 0.6.0 | MIT OR Apache-2.0 |
 | [spki](https://github.com/RustCrypto/formats) | 0.8.1 | Apache-2.0 OR MIT |
+| [strict-num](https://github.com/RazrFalcon/strict-num) | 0.1.1 | MIT |
 | [subtle](https://github.com/dalek-cryptography/subtle) | 2.6.1 | BSD-3-Clause |
 | [syn](https://github.com/dtolnay/syn) | 2.0.119 | MIT OR Apache-2.0 |
+| [tinyvec](https://github.com/Lokathor/tinyvec) | 1.13.3 | Zlib OR Apache-2.0 OR MIT |
 | [tokio-macros](https://github.com/tokio-rs/tokio) | 2.5.0 | MIT |
 | [typenum](https://github.com/paholg/typenum) | 1.20.1 | MIT OR Apache-2.0 |
 | [unicode-ident](https://github.com/dtolnay/unicode-ident) | 1.0.27 | (MIT OR Apache-2.0) AND Unicode-3.0 |
@@ -194,6 +203,8 @@ No van dentro de mi-os. `gestor instalar` baja la última versión del repositor
 | [resvg](https://github.com/linebender/resvg) | Apache-2.0 OR MIT | convertir SVG en PNG |
 | [doukutsu-rs](https://github.com/doukutsu-rs/doukutsu-rs) | MIT | motor de Cave Story |
 | [oculante](https://github.com/woelper/oculante) | MIT | visor de imágenes |
+| [sumatrapdf](https://github.com/sumatrapdfreader/sumatrapdf) | GPL-3.0-only | visor de PDF, ePub y cómics |
+| [miro](https://github.com/vincent-uden/miro) | AGPL-3.0-only | visor de PDF |
 | [alacritty](https://github.com/alacritty/alacritty) | Apache-2.0 OR MIT | terminal |
 | [arke](https://github.com/Koimsurai/Arke) | AGPL-3.0-only | explorador de archivos |
 | [rustyfiles](https://github.com/gelenmedya/rustyfiles) | MIT | explorador de archivos |

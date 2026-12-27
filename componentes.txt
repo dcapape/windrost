@@ -26,8 +26,9 @@ ash | llamar a Vulkan desde `vulkan.exe`, el programa de prueba
 compcol | descomprimir los 7z en el gestor
 fontdue | dibujar las letras de las fuentes
 getrandom | punto de entrada de los números aleatorios, que da la CPU
+libm | senos, raíces y redondeos en `gdiplus.dll`
 md-5 | resúmenes MD5 de `CryptCreateHash`, en `kernel32.dll`
-miniz_oxide | descomprimir los ZIP y, en `user32.dll`, los iconos en PNG
+miniz_oxide | descomprimir los ZIP, los iconos en PNG de `user32.dll` y las imágenes de `gdiplus.dll`
 puressh | el programa `scp.exe`, para copiar archivos por SSH
 rustls | protocolo TLS 1.3 en el gestor, y sus tipos en `crypt32.dll`
 rustls-rustcrypto | une `rustls` con los algoritmos de RustCrypto
@@ -35,6 +36,11 @@ rustls-webpki | comprobar los certificados en `crypt32.dll`; es la que usa `rust
 sha1 | resúmenes SHA-1 de `CryptCreateHash`, en `kernel32.dll`
 sha2 | comprobar el SHA-256 de cada descarga, y los resúmenes SHA-2 de `CryptCreateHash`
 tar-no-std | leer los tar en el gestor
+tiny-skia-path | el contorno de las líneas gruesas y de trazos en `gdiplus.dll`
 tokio | probar las tuberías con nombre desde `tuberias_tokio.exe`, como las usan los programas de Rust
 ttf-parser | leer las medidas y los contornos de las fuentes en `dwrite.dll`
+unicode-normalization | juntar y separar letras y acentos en `FoldStringW`, de `kernel32.dll`
 webpki-roots | autoridades de certificación en las que se confía
+weezl | descomprimir los GIF y los TIFF en `gdiplus.dll`
+zune-core | lo común de `zune-jpeg`
+zune-jpeg | leer los JPEG en `gdiplus.dll`

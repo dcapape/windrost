@@ -22,6 +22,7 @@ use core::sync::atomic::{AtomicBool, AtomicU32, Ordering};
 const DIRECTORY_EXPORTS: usize = 0;
 const DIRECTORY_IMPORTS: usize = 1;
 const DIRECTORY_EXCEPTIONS: usize = 3;
+const DIRECTORY_LATE_IMPORTS: usize = 13;
 const DIRECTORY_TLS: usize = 9;
 const BY_ORDINAL: u64 = 1 << 63;
 const PROCESS_DETACH: u32 = 0;
@@ -312,13 +313,48 @@ fn real_name(name: &[u16]) -> Option<&'static str> {
 }
 
 /// La DLL que tiene las pocas funciones de otra que hay en mi-os. Solo vale para los
-/// programas que la piden al arrancar, porque dicen cuáles van a usar: a quien la busca
-/// por su cuenta para ver qué tiene le conviene más que no esté. Si el programa trae la
+/// programas que dicen en su archivo cuáles van a usar, al arrancar o más tarde: a quien la
+/// busca por su cuenta para ver qué tiene le conviene más que no esté. Si el programa trae la
 /// suya, se usa esa.
 fn stand_in(name: &[u16]) -> Option<&'static str> {
     let is = |other: &str| same_name(name, &other.encode_utf16().collect::<Vec<_>>());
     let found = STAND_INS.into_iter().find(|(asked, _)| is(asked));
     found.map(|(_, real)| real)
+}
+
+/// ¿Dice algún módulo cargado que pedirá esta DLL cuando le haga falta?
+fn is_expected_later(name: &[u16]) -> bool {
+    /// Principio de `IMAGE_DELAYLOAD_DESCRIPTOR`.
+    #[repr(C)]
+    struct Descriptor {
+        attributes: u32,
+        library: u32,
+        rest: [u32; 6],
+    }
+    /// Los números son distancias desde el principio de la imagen.
+    const RELATIVE: u32 = 1;
+    let modules = MODULES.lock();
+    let mut modules = modules.iter();
+    modules.any(|module| {
+        // SAFETY: las tablas son de una imagen ya validada, y acaban en un hueco vacío.
+        unsafe {
+            let Some((offset, _)) = directory(module.base, DIRECTORY_LATE_IMPORTS) else {
+                return false;
+            };
+            let first = at::<Descriptor>(module.base, offset);
+            let descriptors = (0..).map(|index| &*first.add(index));
+            let mut descriptors = descriptors.take_while(|descriptor| descriptor.library != 0);
+            descriptors.any(|descriptor| {
+                let library = || CStr::from_ptr(at::<c_char>(module.base, descriptor.library));
+                descriptor.attributes & RELATIVE != 0
+                    && library()
+                        .to_bytes()
+                        .iter()
+                        .map(|&b| b as u16)
+                        .eq(name.iter().copied())
+            })
+        }
+    })
 }
 
 /// DLL de Windows que mi-os puede no tener. Un programa que las pide arranca igual, y
@@ -839,7 +875,14 @@ pub unsafe extern "system" fn LdrLoadDll(
 ) -> Status {
     let _locked = Locked::new();
     let mut pending = Vec::new();
-    let result = load(path::units(unsafe { &*name }), &mut pending)
+    let name = path::units(unsafe { &*name });
+    let result = load(name, &mut pending)
+        .or_else(|status| match stand_in(name) {
+            Some(real) if status == Status::DLL_NOT_FOUND && is_expected_later(name) => {
+                load(&real.encode_utf16().collect::<Vec<_>>(), &mut pending)
+            }
+            _ => Err(status),
+        })
         .and_then(|module| initialize(pending).map(|()| module));
     match result {
         Ok(module) => {

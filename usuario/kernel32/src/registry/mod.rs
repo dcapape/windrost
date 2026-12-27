@@ -6,6 +6,7 @@
 //! ni una vista aparte para programas de 32 bits, ni enlaces entre claves; y no existen
 //! `HKEY_CURRENT_CONFIG` ni los datos de rendimiento.
 
+mod former;
 mod notify;
 mod store;
 mod tree;

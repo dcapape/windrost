@@ -160,7 +160,7 @@ fn pieces(path: &[u16]) -> Option<(Vec<u16>, impl Iterator<Item = &[u16]>)> {
 }
 
 /// Lista de una ruta que puede no existir, con los nombres como vienen.
-unsafe extern "system" fn SHSimpleIDListFromPath(path: *const u16) -> *mut u8 {
+pub unsafe extern "system" fn SHSimpleIDListFromPath(path: *const u16) -> *mut u8 {
     let path = paths::canonical(unsafe { units(path) });
     let Some((drive, names)) = pieces(&path) else {
         return ptr::null_mut();

@@ -716,6 +716,7 @@ pub extern "system" fn SetWindowPos(
     }
     let ordered = flags & (swp::NO_ORDER | swp::SHOW) != swp::NO_ORDER;
     if flags & swp::NO_ACTIVATE == 0
+        && before.ex_style & style::EX_NO_ACTIVATE == 0
         && before.parent == 0
         && visible
         && ordered
@@ -912,7 +913,9 @@ pub extern "system" fn ShowWindow(window: u64, command: i32) -> Bool {
         // Mostrar como esté.
         5 => set(0, Rect::default(), swp::SHOW | keep_place | quiet),
         8 => {
-            set(0, Rect::default(), swp::SHOW | keep_place | keep_active);
+            // Una hija se queda en su sitio entre las demás, también al crearla.
+            let quiet = keep_active | quiet;
+            set(0, Rect::default(), swp::SHOW | keep_place | quiet);
         }
         // Devolver a su tamaño.
         _ => {

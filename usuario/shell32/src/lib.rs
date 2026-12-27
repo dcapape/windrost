@@ -9,6 +9,7 @@
 
 extern crate alloc;
 
+mod browse;
 mod class;
 mod colors;
 mod crack;
@@ -16,13 +17,16 @@ mod desktop;
 mod drag_image;
 mod dropped;
 mod engine;
+mod escape;
 mod execute;
 mod explorer;
 mod gestures;
 mod icons;
 mod info;
+mod internet;
 mod item;
 mod items;
+mod keys;
 #[path = "../../combase/src/lazy.rs"]
 mod lazy;
 mod logical;
@@ -31,7 +35,9 @@ mod logical;
 mod object;
 mod operation;
 mod paths;
+mod storage;
 mod stream;
+mod strings;
 mod text;
 mod urls;
 

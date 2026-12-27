@@ -182,10 +182,10 @@ Los `.exe` de 64 bits cuyas funciones estén en las DLL de mi-os: `ntdll.dll`,
 `kernel32.dll`, `msvcrt.dll`, `combase.dll`, `oleaut32.dll`, `shell32.dll`,
 `secur32.dll`, `crypt32.dll`, `ws2_32.dll`, `iphlpapi.dll`, `user32.dll`, `gdi32.dll`,
 `msimg32.dll`, `comctl32.dll`, `comdlg32.dll`, `msftedit.dll`, `version.dll`, `imm32.dll`,
-`dwmapi.dll`, `uxtheme.dll`, `dwrite.dll`, `winmm.dll` y las que estas sustituyen, como
-`ole32.dll`, `shlwapi.dll`, `advapi32.dll`, `ucrtbase.dll` o `VCRUNTIME140.dll`.
-Entre ellos están los programas corrientes de Rust, los de C++ con excepciones y 44 de
-las 47 apps probadas del gestor (ver más abajo). Si falta una función, la pantalla dice cuál
+`dwmapi.dll`, `uxtheme.dll`, `dwrite.dll`, `gdiplus.dll`, `winmm.dll` y las que estas
+sustituyen, como `ole32.dll`, `shlwapi.dll`, `advapi32.dll`, `ucrtbase.dll` o `VCRUNTIME140.dll`.
+Entre ellos están los programas corrientes de Rust, los de C++ con excepciones y 45 de
+las 49 apps probadas del gestor (ver más abajo). Si falta una función, la pantalla dice cuál
 es cuando el programa intenta usarla.
 
 Las DLL solo tienen lo que piden las apps, y algunas partes contestan que no hay:
@@ -211,6 +211,10 @@ zona de avisos, y `Shell_NotifyIconW` falla. Las carpetas como objeto (`IShellFo
 `dwrite.dll` mide, coloca y dibuja las letras de los programas modernos (DirectWrite), con las
 mismas medidas que Windows con las mismas fuentes; los bordes cambian un poco. No tiene letras
 de colores, ligaduras, texto de derecha a izquierda, subrayados ni partir líneas por el ancho.
+
+`gdiplus.dll` (GDI+) dibuja figuras, textos e imágenes, y abre PNG, JPEG, GIF, BMP y TIFF. Tiene
+las funciones que usa SumatraPDF. Guarda solo en PNG y BMP, y no abre iconos ni metarchivos (WMF
+y EMF).
 
 Un objeto COM se puede pasar a otro hilo del mismo programa, que lo llama directamente, pero
 no a otro programa.
@@ -248,8 +252,16 @@ un programa sin firma, uno cambiado después de firmarlo y uno intacto, pero **n
 firma por buena**: mi-os no tiene las raíces de quienes certifican a los fabricantes de
 programas, y contesta que no confía en la suya.
 
-De `wininet.dll`, `sensapi.dll` y `dbghelp.dll` solo hay alguna función suelta, para los
-programas que las piden al arrancar. No hay impresoras: `StartDoc` siempre falla.
+De `wininet.dll`, `urlmon.dll`, `sensapi.dll`, `winspool.drv` y `dbghelp.dll` solo hay alguna
+función suelta, para los programas que dicen en su archivo que las usarán, al arrancar o más
+tarde. Las dos primeras contestan siempre que no hay conexión, así que un programa que busque
+actualizaciones con ellas no encuentra ninguna. No hay impresoras: las listas salen vacías y
+`StartDoc` siempre falla.
+
+Otras cosas que no son como en Windows: los átomos globales (`GlobalAddAtomW`) solo los ve el
+programa que los crea, no hay DDE, `TaskDialogIndirect` enseña siempre los detalles y no tiene
+barra de progreso, y `SHBrowseForFolderW` abre el cuadro moderno, sin hacer caso de la carpeta
+raíz ni de la función de aviso.
 
 ## Registro
 
@@ -378,6 +390,9 @@ cargo xtask run
   con una línea.
 - Solo habla por HTTPS con servidores de GitHub, y comprueba el certificado y el
   SHA-256 que publica GitHub. Si un archivo antiguo no lo tiene, avisa.
+- Si el autor no publica en GitHub, como el de SumatraPDF, la dirección y el SHA-256 salen de la
+  ficha del programa en el repositorio de winget, y solo se baja del dominio que diga el
+  catálogo.
 - **Instalar no es ejecutar**: muchas piden todavía DLL o funciones que mi-os no tiene.
   Al instalarlas, el gestor dice cuáles. A veces funcionan igualmente, porque no llegan
   a usarlas.
@@ -390,23 +405,28 @@ cargo xtask run
 una, teclear en ella y comprobar lo que escribe. De los editores y demás programas
 interactivos guarda una captura en `target/apps`, que hay que mirar.
 
-De las 47 probadas, a 27 de diciembre de 2026:
+De las 49 probadas, a 27 de diciembre de 2026:
 
 - Hacen su trabajo (36): coreutils, ripgrep, grep, fd, findutils, sd, sed, diffutils, bat,
   eza, lsd, hexyl, dust, ouch, jaq, xan, choose, fend, hyperfine, difftastic, typst,
   nushell, brush, zoxide, starship, turso, xh, procs, viu, dfdu, just, rage, skim, boa,
   wasmi y resvg.
-- Dibujan su pantalla (8): edit, kibi, helix, notepad0, taskman, arke, bottom y yazi, aunque
+- Dibujan su pantalla (9): SumatraPDF, edit, kibi, helix, notepad0, taskman, arke, bottom y yazi, aunque
   a este le faltan los iconos.
 - En parte (1): zellij enseña su configuración y la lista de sesiones, pero al abrir una
   se queda parado. Necesita consolas virtuales (`CreatePseudoConsole`).
 - No hacen su trabajo (2): miniserve no puede servir archivos, porque la red no admite
   conexiones entrantes, y trippy no puede seguir una ruta, porque no hay sockets `RAW`.
   Los dos lo dicen y acaban.
+- No arrancan (1): a miro le falta `MSVCP140.dll`, la biblioteca de C++, que mi-os aún no tiene.
 
 Lo que hay que saber al usar algunas: skim recibe la lista de otra orden, así que se usa
 desde una consola como brush (`ls | sk`), y en el `justfile` hay que poner
 `set shell := ["brush", "-c"]`, porque just busca por su cuenta `sh` y mi-os no lo trae.
+
+SumatraPDF abre un PDF, pasa de página, busca texto y enseña sus menús en español. No imprime, y lo
+avisa, ni puede buscar actualizaciones, porque `wininet.dll` contesta que no hay conexión. Solo se ha
+probado con PDF, no con los demás formatos.
 
 arke es un explorador de archivos con ventana: crea carpetas, copia, pega, cambia nombres,
 borra y abre programas y textos. Necesita una máquina con 1 GB de memoria. No se entera de lo
@@ -492,7 +512,7 @@ Sin las herramientas de C++ de Visual Studio, Rust necesita el entorno GNU:
   abrir, guardar y demás), `msftedit.dll` (texto con formato), `gdi32.dll` y
   `msimg32.dll` (dibujo), `version.dll` (la versión de un archivo), `imm32.dll`,
   `dwmapi.dll` y `uxtheme.dll` (dicen que no hay), `winmm.dll`
-  (avisos periódicos), `dwrite.dll` (letras), `vulkan-1.dll` (pasa Vulkan a lavapipe), la
+  (avisos periódicos), `dwrite.dll` (letras), `gdiplus.dll` (dibujo e imágenes), `vulkan-1.dll` (pasa Vulkan a lavapipe), la
   `dxgi.dll` del administrador de tareas y `gestor.exe`, con el `lanzador.exe` que usa para
   las órdenes. `ordenes/` tiene las de Windows, como `dir`, y `tzutil/` elige la zona
   horaria. `scp/` compila el de `puressh`, y `shutdown/` es también `halt`, `poweroff` y

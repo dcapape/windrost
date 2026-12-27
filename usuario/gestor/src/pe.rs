@@ -132,11 +132,8 @@ fn check(image: &Image, folder: &str, imports: &Imports, missing: &mut Vec<Missi
         if system::exists(&alloc::format!("{folder}\\{library}")) {
             continue;
         }
-        // Si la DLL no está, puede que otra tenga sus funciones, si la pide al arrancar.
+        // Si la DLL no está, puede que otra tenga sus funciones.
         let module = system::library(library).or_else(|| {
-            if late {
-                return None;
-            }
             let mut known = STAND_INS.into_iter();
             let (_, other) = known.find(|(asked, _)| asked.eq_ignore_ascii_case(library))?;
             system::library(other)

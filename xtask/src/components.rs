@@ -258,7 +258,8 @@ fn report() -> Result<String> {
         report,
         "\n## Bibliotecas elegidas\n\n\
          `fontdue` dibuja las letras: al compilar, las de la consola, y dentro de `gdi32.dll`, \
-         las de las ventanas. `ttf-parser` lee las fuentes en `dwrite.dll`. `puressh` trae `scp.exe`, `ash` solo la usa `vulkan.exe`, y las \
+         las de las ventanas. `ttf-parser` lee las fuentes en `dwrite.dll`. `libm`, \
+         `tiny-skia-path`, `weezl` y `zune-jpeg` son de `gdiplus.dll`. `puressh` trae `scp.exe`, `ash` solo la usa `vulkan.exe`, y las \
          demás, `gestor.exe` y, para comprobar certificados, `crypt32.dll`.\n\n\
          | Nombre | Versión | Licencia | Para qué |\n|---|---|---|---|\n"
     )?;
@@ -1138,6 +1139,16 @@ mod tests {
         ];
         assert_eq!(chosen("ripgrep", &ripgrep).as_deref(), Some(ripgrep[4]));
         assert_eq!(chosen("ripgrep", &ripgrep[..3]), None);
+        let sumatra = [
+            "SumatraPDF-3.6.1-install.exe",
+            "SumatraPDF-3.6.1.zip",
+            "SumatraPDF-3.6.1-64-install.exe",
+            "SumatraPDF-3.6.1-64.zip",
+            "SumatraPDF-3.6.1-arm64.zip",
+        ];
+        assert_eq!(chosen("sumatrapdf", &sumatra).as_deref(), Some(sumatra[3]));
+        let app = catalog::find("sumatrapdf").unwrap();
+        assert!(app.is_main("SumatraPDF-3.6.1-64.exe") && !app.is_main("SumatraPDF-3.6.1.exe"));
         let edit = [
             "edit-2.1.0-x86_64-windows-setup.exe",
             "edit-2.1.0-x86_64-windows.zip",

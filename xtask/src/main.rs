@@ -30,7 +30,7 @@ type Result<T = ()> = std::result::Result<T, Box<dyn Error + Send + Sync>>;
 
 const WINDOWS: &str = "x86_64-pc-windows-gnu";
 /// Paquetes que se compilan, en orden: cada uno usa los anteriores.
-const PACKAGES: [&str; 28] = [
+const PACKAGES: [&str; 29] = [
     "ntdll",
     "kernel32",
     "msvcrt",
@@ -52,6 +52,7 @@ const PACKAGES: [&str; 28] = [
     "dwmapi",
     "uxtheme",
     "dwrite",
+    "gdiplus",
     "winmm",
     "dxgi",
     "vulkan-1",
@@ -72,7 +73,7 @@ const SYSTEM: &str = r"C:\Windows\System32";
 const TESTS: &str = r"C:\Pruebas";
 const MANAGER: &str = r"C:\Windows\System32\gestor.exe";
 /// Nombre y carpeta de destino.
-const PROGRAMS: [(&str, &str); 73] = [
+const PROGRAMS: [(&str, &str); 75] = [
     ("ntdll.dll", SYSTEM),
     ("kernel32.dll", SYSTEM),
     ("msvcrt.dll", SYSTEM),
@@ -94,6 +95,7 @@ const PROGRAMS: [(&str, &str); 73] = [
     ("dwmapi.dll", SYSTEM),
     ("uxtheme.dll", SYSTEM),
     ("dwrite.dll", SYSTEM),
+    ("gdiplus.dll", SYSTEM),
     ("winmm.dll", SYSTEM),
     ("minimo.exe", TESTS),
     ("hola-nt.exe", TESTS),
@@ -119,6 +121,7 @@ const PROGRAMS: [(&str, &str); 73] = [
     ("ventanas.exe", TESTS),
     ("letras.exe", TESTS),
     ("directwrite.exe", TESTS),
+    ("gdiplus.exe", TESTS),
     ("moderno.exe", TESTS),
     ("operaciones.exe", TESTS),
     ("controles.exe", TESTS),
@@ -826,7 +829,7 @@ struct Scenario<'a> {
     expected: &'static [&'static str],
 }
 
-const SCENARIOS: [Scenario<'static>; 44] = [
+const SCENARIOS: [Scenario<'static>; 45] = [
     Scenario {
         name: WITH_COREUTILS,
         firmware: Firmware::Bios,
@@ -992,7 +995,7 @@ const SCENARIOS: [Scenario<'static>; 44] = [
     Scenario {
         name: "cuadros-otros",
         firmware: Firmware::Bios,
-        command_line: r"ejecutar=C:\Pruebas\cuadros.exe color;C:\Pruebas\cuadros.exe letra;C:\Pruebas\cuadros.exe buscar;C:\Pruebas\cuadros.exe reemplazar",
+        command_line: r"ejecutar=C:\Pruebas\cuadros.exe color;C:\Pruebas\cuadros.exe letra;C:\Pruebas\cuadros.exe buscar;C:\Pruebas\cuadros.exe reemplazar;C:\Pruebas\cuadros.exe tareas",
         disk: true,
         network: false,
         keys: &[
@@ -1006,12 +1009,18 @@ const SCENARIOS: [Scenario<'static>; 44] = [
                 "cuadro de reemplazar",
                 "casa<tab>nido<foto cuadros-reemplazar><intro><esc>",
             ),
+            // La primera vez que se pulsa «Guardar», el programa no deja cerrar.
+            (
+                "cuadro de tareas",
+                "<foto cuadros-tareas><alt+o><alt+v><alt+g><foto cuadros-tareas-elegido><alt+g>",
+            ),
         ],
         expected: &[
             "1 «Segoe UI»",
             "«casa» «»",
             "«casa» «nido»",
             "cuadro cerrado",
+            "tareas: 0x0 100 201 1",
             PROGRAMS_DONE,
         ],
     },
@@ -1105,6 +1114,9 @@ const SCENARIOS: [Scenario<'static>; 44] = [
             "cadena del portapapeles: bien",
             "ratón fingido y última ventana activa: bien",
             "dibujos de los menús: bien",
+            "atajos del registro: bien",
+            "teclado en la ventana activa: bien",
+            "dibujos del programa: bien",
             r#"letras: 104 ["Courier New", "Cousine", "Segoe UI", "Selawik"]"#,
             r#"[("Segoe UI", "Normal", 400, 4), ("Segoe UI", "Cursiva", 400, 4), ("Segoe UI", "Negrita", 700, 4)"#,
             "hay red: 1 1",
@@ -1186,6 +1198,42 @@ const SCENARIOS: [Scenario<'static>; 44] = [
             "directwrite: hecho",
             "familia Segoe UI",
             "directwrite: hecho",
+            "[código de salida: 0x0]",
+            PROGRAMS_DONE,
+        ],
+    },
+    Scenario {
+        name: "gdiplus",
+        firmware: Firmware::Bios,
+        command_line: r"ejecutar=C:\Pruebas\gdiplus.exe",
+        disk: true,
+        network: false,
+        keys: &[],
+        // Lo que da Windows con las mismas fuentes.
+        expected: &[
+            "borde suavizado: [0, 0, 64, 128, 128, 128, 64, 0] 0xffff0000",
+            "mezcla: 0xc05500aa",
+            "sustituye: 0x400000ff",
+            "prestado: 4 0xff00ff00",
+            "región 3: [5.0, 5.0, 45.0, 40.0], de GDI 3 [5, 5, 50, 45]",
+            "al revés: [1.0, -0.0, -0.0, 0.125, -2.5, -2.25]",
+            "familia que no está: 14",
+            "Selawik 16: 2048 2210 514 2724",
+            "  \"Hola que tal, mundo\" normal: 154.0 23.3, 19 en 1",
+            "  \"una\\ndos\" ajustado: 26.2 42.6, 7 en 2",
+            "  trozo [36.0, 0.0, 26.0, 22.0]",
+            "  se dibuja: true",
+            "vuelta 5: 2x3 000055 001055 100055 101055 200055 201055",
+            "al doble: ff001055 ff001055 ff101055 ff101055 ff201055 ff201055",
+            "cambiada: 0xff1000ee",
+            "en GDI: 0x302010 0xffffff",
+            "dibujado en GDI: 0xff",
+            "png: 20 iguales, 200 100 ppp",
+            "bmp: (5, 4), 200 100 ppp",
+            "cuadro 1 de 2: 0 0xff0000ff 0xffff0000",
+            "propiedad 0x5100: 4 [10, 0, 0, 0, 20, 0, 0, 0]",
+            "lo que no es una imagen: 2",
+            "gdiplus: hecho",
             "[código de salida: 0x0]",
             PROGRAMS_DONE,
         ],

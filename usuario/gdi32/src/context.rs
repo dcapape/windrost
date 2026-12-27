@@ -439,6 +439,12 @@ pub extern "system" fn SetGraphicsMode(_: u64, mode: i32) -> i32 {
     if mode == COMPATIBLE { COMPATIBLE } else { 0 }
 }
 
+/// Girar o escalar lo que se dibuja pide el modo avanzado.
+#[unsafe(no_mangle)]
+pub extern "system" fn SetWorldTransform(_: u64, _: u64) -> i32 {
+    0
+}
+
 #[unsafe(no_mangle)]
 pub extern "system" fn SetLayout(_: u64, _: u32) -> u32 {
     0

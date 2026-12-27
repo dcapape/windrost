@@ -46,4 +46,6 @@ macro_rules! unheard {
     )* };
 }
 
-unheard! { UiaRaiseAutomationEvent UiaRaiseAutomationPropertyChangedEvent }
+unheard! {
+    UiaRaiseAutomationEvent UiaRaiseAutomationPropertyChangedEvent UiaRaiseStructureChangedEvent
+}

@@ -7,6 +7,13 @@
 # separados por espacios; vacío, lo elige el gestor. Con «-» como programa no es
 # instalable, y en «archivo» va el motivo.
 #
+# Si el autor no pone los archivos en GitHub, «archivo» es «winget nombre dominio trozo»: la
+# dirección y el SHA-256 salen de la ficha de ese nombre en el repositorio de winget, y solo se
+# baja de ese dominio.
+#
+# Si el programa es «uno.exe = otro.exe», lo bajado trae uno.exe y se instala como otro.exe. Un
+# «*» vale por cualquier cosa, para los que llevan la versión en el nombre.
+#
 # Si el programa es «una.dll = otra.dll», es una biblioteca para los demás programas: de lo
 # bajado solo se saca una.dll, y se pone con el nombre otra.dll donde todos la encuentran. Si
 # detrás de otra.dll van más, separadas por espacios, también se sacan: ya se llaman así, y
@@ -82,6 +89,8 @@ gameboy | libraries/gameboy | - | no publica ejecutable para Windows | MIT | emu
 doukutsu-rs | doukutsu-rs/doukutsu-rs | doukutsu-rs.exe | | MIT | motor de Cave Story
 rust-doom | cristicbz/rust-doom | - | sin versiones publicadas | Apache-2.0 | mapas de Doom
 oculante | woelper/oculante | oculante.exe | oculante.exe | MIT | visor de imágenes
+sumatrapdf | sumatrapdfreader/sumatrapdf | SumatraPDF-*-64.exe = SumatraPDF.exe | winget SumatraPDF.SumatraPDF sumatrapdfreader.org -64.zip | GPL-3.0-only | visor de PDF, ePub y cómics
+miro | vincent-uden/miro | miro-pdf.exe | windows-msvc.exe | AGPL-3.0-only | visor de PDF
 alacritty | alacritty/alacritty | alacritty.exe | portable.exe | Apache-2.0 OR MIT | terminal
 arke | Koimsurai/Arke | arke.exe | arke.exe | AGPL-3.0-only | explorador de archivos
 rustyfiles | gelenmedya/rustyfiles | rustyfiles.exe | win-Portable.zip | MIT | explorador de archivos

@@ -1,8 +1,8 @@
 //! Lo que solo se prueba en mi-os. Si algo no es como debe, el programa termina con error.
 
 use crate::ventanas::{
-    AppendMenuW, BarInfo, CreateBitmap, CreatePopupMenu, DestroyMenu, GetMenuBarInfo, Handle,
-    OVERLAPPED, Rect, SetMenuItemBitmaps, fonts, window,
+    AppendMenuW, BarInfo, CreateBitmap, CreatePopupMenu, CreateWindowExW, DestroyMenu,
+    GetMenuBarInfo, Handle, OVERLAPPED, Rect, SetMenuItemBitmaps, fonts, window,
 };
 use crate::wide;
 use std::cell::{Cell, RefCell};
@@ -33,6 +33,9 @@ unsafe extern "system" {
     fn DestroyWindow(window: Handle) -> i32;
     fn ShowWindow(window: Handle, how: i32) -> i32;
     fn SetForegroundWindow(window: Handle) -> i32;
+    fn GetActiveWindow() -> Handle;
+    fn GetFocus() -> Handle;
+    fn GetWindow(window: Handle, relation: u32) -> Handle;
     fn GetLastActivePopup(window: Handle) -> Handle;
     fn GetClientRect(window: Handle, area: *mut Rect) -> i32;
     fn ClientToScreen(window: Handle, point: *mut [i32; 2]) -> i32;
@@ -65,11 +68,34 @@ unsafe extern "system" {
 #[link(name = "gdi32", kind = "raw-dylib")]
 unsafe extern "system" {
     fn GetPixel(context: Handle, x: i32, y: i32) -> u32;
+    fn SetPixel(context: Handle, x: i32, y: i32, color: u32) -> u32;
 }
 
 #[link(name = "kernel32", kind = "raw-dylib")]
 unsafe extern "system" {
     fn GlobalAlloc(flags: u32, size: usize) -> usize;
+}
+
+#[link(name = "shlwapi", kind = "raw-dylib")]
+unsafe extern "system" {
+    fn SHSetValueW(
+        key: isize,
+        path: *const u16,
+        name: *const u16,
+        kind: u32,
+        data: *const u8,
+        size: u32,
+    ) -> u32;
+    fn SHGetValueW(
+        key: isize,
+        path: *const u16,
+        name: *const u16,
+        kind: *mut u32,
+        data: *mut u8,
+        size: *mut u32,
+    ) -> u32;
+    fn SHDeleteValueW(key: isize, path: *const u16, name: *const u16) -> u32;
+    fn SHDeleteKeyW(key: isize, path: *const u16) -> u32;
 }
 
 #[link(name = "sensapi", kind = "raw-dylib")]
@@ -309,10 +335,191 @@ fn menu() {
     println!("dibujos de los menús: bien");
 }
 
+/// Los atajos de `shlwapi` para el registro, que nunca se prueban en un Windows de verdad.
+fn registry() {
+    const CURRENT_USER: isize = 0x8000_0001_u32 as i32 as isize;
+    const TEXT: u32 = 1;
+    const NUMBER: u32 = 4;
+    const NOT_FOUND: u32 = 2;
+    const MORE_DATA: u32 = 234;
+    let (key, inner) = (
+        wide(r"Software\prueba-mi-os"),
+        wide(r"Software\prueba-mi-os\hija"),
+    );
+    let set = |key: &[u16], name: &str, kind, data: &[u8]| unsafe {
+        let (name, size) = (wide(name), data.len() as u32);
+        SHSetValueW(
+            CURRENT_USER,
+            key.as_ptr(),
+            name.as_ptr(),
+            kind,
+            data.as_ptr(),
+            size,
+        )
+    };
+    let get = |name: &str, room: u32| {
+        let (mut kind, mut size, mut data) = (9, room, [0; 64]);
+        let name = wide(name);
+        let error = unsafe {
+            let data = data.as_mut_ptr();
+            SHGetValueW(
+                CURRENT_USER,
+                key.as_ptr(),
+                name.as_ptr(),
+                &mut kind,
+                data,
+                &mut size,
+            )
+        };
+        (error, kind, size, data[0])
+    };
+    // La primera crea las dos claves.
+    assert_eq!(set(&inner, "n", TEXT, b"h\0\0\0"), 0);
+    assert_eq!(set(&key, "d", NUMBER, &7u32.to_le_bytes()), 0);
+    assert_eq!(get("d", 8), (0, NUMBER, 4, 7));
+    assert_eq!(get("d", 2), (MORE_DATA, NUMBER, 4, 0));
+    assert_eq!(get("nada", 8), (NOT_FOUND, 0, 8, 0));
+    unsafe {
+        let name = wide("d");
+        let delete = || SHDeleteValueW(CURRENT_USER, key.as_ptr(), name.as_ptr());
+        assert_eq!((delete(), delete()), (0, NOT_FOUND));
+        let delete = || SHDeleteKeyW(CURRENT_USER, key.as_ptr());
+        assert_eq!((delete(), delete()), (0, NOT_FOUND));
+    }
+    println!("atajos del registro: bien");
+}
+
+/// `DRAWITEMSTRUCT`.
+#[repr(C)]
+#[derive(Clone, Copy)]
+struct DrawItem {
+    kind: u32,
+    id: u32,
+    item: u32,
+    action: u32,
+    state: u32,
+    window: Handle,
+    context: Handle,
+    area: [i32; 4],
+    data: u64,
+}
+
+thread_local! {
+    /// Clase de control, número, estado y sitio de lo que se ha pedido dibujar.
+    static DRAWN: RefCell<Vec<(u32, u32, u32, [i32; 4])>> = const { RefCell::new(Vec::new()) };
+    static CLICKS: RefCell<Vec<u64>> = const { RefCell::new(Vec::new()) };
+}
+
+unsafe extern "system" fn painter(window: Handle, message: u32, w: u64, l: u64) -> i64 {
+    const DRAW_ITEM: u32 = 0x2B;
+    const COMMAND: u32 = 0x111;
+    match message {
+        DRAW_ITEM => {
+            let draw = unsafe { *(l as *const DrawItem) };
+            assert_eq!(w, draw.id as u64);
+            DRAWN.with_borrow_mut(|all| all.push((draw.kind, draw.id, draw.state, draw.area)));
+            unsafe { SetPixel(draw.context, 2, 2, 0x12_3456) };
+            1
+        }
+        COMMAND => {
+            CLICKS.with_borrow_mut(|all| all.push(w));
+            0
+        }
+        _ => unsafe { CallWindowProcW(OLD.get(), window, message, w, l) },
+    }
+}
+
+/// Se queda con los avisos de que se activa, sin que nadie más se entere.
+unsafe extern "system" fn deaf(window: Handle, message: u32, w: u64, l: u64) -> i64 {
+    const ACTIVATE: u32 = 6;
+    match message {
+        ACTIVATE => 0,
+        _ => unsafe { CallWindowProcW(OLD.get(), window, message, w, l) },
+    }
+}
+
+/// El teclado va a la ventana activa, y no a la que pide no activarse.
+fn keyboard() {
+    const POPUP: u32 = 0x8000_0000;
+    const NO_ACTIVATE: u32 = 0x0800_0000;
+    const SHOW: i32 = 5;
+    unsafe {
+        let (first, second) = (window(OVERLAPPED, 0, 0), window(OVERLAPPED, 0, 0));
+        OLD.set(SetWindowLongPtrW(second, -4, deaf));
+        ShowWindow(first, SHOW);
+        assert_eq!((GetActiveWindow(), GetFocus()), (first, first));
+        ShowWindow(second, SHOW);
+        assert_eq!((GetActiveWindow(), GetFocus()), (second, second));
+        let (class, name) = (wide("STATIC"), wide(""));
+        let (class, name) = (class.as_ptr(), name.as_ptr());
+        let quiet = CreateWindowExW(NO_ACTIVATE, class, name, POPUP, 0, 0, 9, 9, 0, 0, 0, 0);
+        ShowWindow(quiet, SHOW);
+        assert_eq!((GetActiveWindow(), GetFocus()), (second, second));
+        for window in [quiet, second, first] {
+            DestroyWindow(window);
+        }
+    }
+    println!("teclado en la ventana activa: bien");
+}
+
+/// Un botón que dibuja el programa, y un texto con otro control detrás.
+fn drawn_by_the_program() {
+    const CHILD: u32 = 0x5000_0000;
+    const OWNER_DRAWN: u32 = 0xB;
+    const SET_TEXT: u32 = 0xC;
+    let child = |class: &str, style: u32, x: i32, size: i32, parent: Handle, id: Handle| {
+        let class = wide(class);
+        let (class, name) = (class.as_ptr(), wide(""));
+        let (name, style) = (name.as_ptr(), CHILD | style);
+        unsafe { CreateWindowExW(0, class, name, style, x, x, size, size, parent, id, 0, 0) }
+    };
+    unsafe {
+        let parent = window(OVERLAPPED, 0, 0);
+        OLD.set(SetWindowLongPtrW(parent, -4, painter));
+        let button = child("BUTTON", OWNER_DRAWN, 0, 40, parent, 77);
+        ShowWindow(parent, 4);
+        dispatch();
+        let area = [0, 0, 40, 40];
+        assert!(DRAWN.take().contains(&(4, 77, 0, area)));
+        let context = GetDC(button);
+        assert_eq!(GetPixel(context, 2, 2), 0x12_3456);
+        ReleaseDC(button, context);
+        SendMessageW(button, 0x201, 1, 0);
+        dispatch();
+        let pressed = DRAWN.take();
+        assert!(pressed.iter().any(|drawn| drawn.2 & 1 != 0), "{pressed:?}");
+        SendMessageW(button, 0x202, 0, 0);
+        assert!(CLICKS.take().contains(&77));
+
+        // El marco queda por encima y pinta de blanco; el cuadro de dentro se tiene que ver.
+        let frame = child("STATIC", 0, 100, 60, parent, 0);
+        let edit = child("EDIT", 0, 110, 20, parent, 0);
+        // Las nuevas quedan debajo.
+        assert_eq!((GetWindow(button, 2), GetWindow(frame, 2)), (frame, edit));
+        dispatch();
+        let context = GetDC(frame);
+        let (inside, outside) = (GetPixel(context, 15, 15), GetPixel(context, 5, 5));
+        ReleaseDC(frame, context);
+        assert_ne!(inside, outside, "el marco tapa lo que tiene detrás");
+        DestroyWindow(edit);
+        // Al cambiar el texto se vuelve a pintar.
+        SendMessageW(frame, SET_TEXT, 0, wide("").as_ptr() as u64);
+        dispatch();
+        let context = GetDC(frame);
+        assert_eq!(GetPixel(context, 15, 15), outside);
+        ReleaseDC(frame, context);
+        DestroyWindow(parent);
+    }
+    println!("dibujos del programa: bien");
+}
+
 pub fn run() {
     clipboard();
     mouse();
     menu();
+    registry();
+    keyboard();
+    drawn_by_the_program();
     let (result, found) = fonts("");
     let names: Vec<&str> = found.iter().map(|font| font.0.as_str()).collect();
     println!("letras: {result} {names:?}");

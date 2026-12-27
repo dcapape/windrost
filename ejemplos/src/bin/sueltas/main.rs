@@ -1,13 +1,15 @@
-//! Funciones de Windows que usa Notepad++ y que no son de un tema concreto. Con
+//! Funciones de Windows que usan Notepad++ y SumatraPDF y que no son de un tema concreto. Con
 //! `comparar`, escribe lo que hacen para compararlo con Windows. Sin nada, prueba además
 //! lo que en un Windows de verdad cambiaría cosas del usuario, como el portapapeles o el
-//! ratón, o lo que mi-os hace a su manera. Con `firma` y un archivo, comprueba el suyo.
+//! ratón, o lo que mi-os hace a su manera. Con `visor`, solo lo que pide SumatraPDF. Con
+//! `firma` y un archivo, comprueba el suyo.
 
 mod direcciones;
 mod firmas;
 mod propias;
 mod sistema;
 mod ventanas;
+mod visor;
 
 #[link(name = "kernel32", kind = "raw-dylib")]
 unsafe extern "system" {
@@ -48,6 +50,11 @@ fn main() {
     let compared = arguments == ["comparar"];
     let folder = std::env::temp_dir().join(format!("sueltas-{}", std::process::id()));
     std::fs::create_dir_all(&folder).unwrap();
+    if arguments == ["visor"] {
+        visor::run(&folder);
+        std::fs::remove_dir_all(&folder).unwrap();
+        return;
+    }
     println!("--- textos y sistema");
     sistema::run(&folder);
     println!("--- ventanas y dibujo");
@@ -56,6 +63,8 @@ fn main() {
     firmas::run(&folder);
     println!("--- direcciones");
     direcciones::run();
+    println!("--- visor de PDF");
+    visor::run(&folder);
     std::fs::remove_dir_all(&folder).unwrap();
     if !compared {
         println!("--- propias");
