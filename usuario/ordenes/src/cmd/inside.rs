@@ -1,6 +1,7 @@
 //! Las órdenes que hace el propio `cmd`: las que cambian algo suyo, como `cd` o `set`, y las
 //! que comparte con `ordenes.exe`.
 
+use crate::batch::Batch;
 use crate::expand::{current_folder, date, time, unquoted};
 use crate::parse::{self, Node, is_separator};
 use crate::{Shell, arithmetic, complain, launch, put, split_name};
@@ -152,7 +153,7 @@ pub fn prompt() -> String {
 }
 
 /// Una ruta con las mayúsculas que tienen de verdad sus carpetas.
-fn real_case(path: &str) -> String {
+pub fn real_case(path: &str) -> String {
     let (mut result, rest) = match path.get(..3) {
         Some(root) if root.ends_with(":\\") => (root.to_uppercase(), &path[3..]),
         _ => return path.to_owned(),
@@ -304,7 +305,7 @@ impl Shell {
                 let done = env::set_current_dir(folder).is_ok();
                 return self.set(!done as i32);
             }
-            "exit" => self.exit(trimmed),
+            "exit" => return self.exit(trimmed),
             "call" => return self.call(rest),
             "start" => return self.start(text),
             "path" => match trimmed {
@@ -355,10 +356,20 @@ impl Shell {
                 folders::show_volume(&folder);
                 self.set(0);
             }
-            // Solo sirve en un archivo por lotes, como `shift`.
-            "goto" => return self.set(1),
-            // `rem`, `break`, `shift`, `setlocal` y `endlocal` no hacen nada fuera de un `.bat`.
+            "goto" => return self.goto(text),
+            "shift" => return self.shift(trimmed),
+            "setlocal" => return self.begin_local(trimmed),
+            "endlocal" => {
+                self.end_local();
+                if !self.values.batches.is_empty() {
+                    self.set(0);
+                }
+            }
+            // `rem` y `break` no hacen nada.
             _ => {}
+        }
+        if matches!(name, "path" | "prompt") {
+            self.clear_error();
         }
         0
     }
@@ -378,9 +389,24 @@ impl Shell {
         }
     }
 
-    fn exit(&self, text: &str) -> ! {
+    /// En un `.cmd`, las órdenes que cambian variables borran el error de la anterior.
+    fn clear_error(&mut self) {
+        if self.values.batches.last().is_some_and(Batch::is_cmd) {
+            self.set(0);
+        }
+    }
+
+    fn exit(&mut self, text: &str) -> i32 {
         let option = text.get(..2).filter(|text| text.eq_ignore_ascii_case("/b"));
         let text = text[option.map_or(0, str::len)..].trim();
+        if option.is_some() && !self.values.batches.is_empty() {
+            // Sin número, `ERRORLEVEL` se queda como está.
+            let code = match text {
+                "" => 0,
+                _ => self.set(leading_number(text)),
+            };
+            return self.leave(code);
+        }
         let code = match text {
             "" => self.values.error_level,
             _ => leading_number(text),
@@ -445,6 +471,7 @@ impl Shell {
                 _ => env::set_var(name, value),
             }
         }
+        self.clear_error();
         0
     }
 
@@ -476,7 +503,11 @@ impl Shell {
         }
         match arithmetic::calculate(text) {
             Ok(result) => {
-                put(&result.to_string());
+                // En un archivo por lotes no se enseña.
+                if self.values.batches.is_empty() {
+                    put(&result.to_string());
+                }
+                self.clear_error();
                 0
             }
             Err(problem) => {
@@ -511,10 +542,19 @@ impl Shell {
             return self.set(0);
         }
         // Los `^` se quitan otra vez, así que Windows los dobla antes, también entre comillas.
-        let text = self.values.percent(rest).replace('^', "^^");
+        let text = match self.values.percent(rest) {
+            Ok(text) => text.replace('^', "^^"),
+            Err(problem) => {
+                complain(&problem);
+                return self.set(1);
+            }
+        };
         match parse::parse(&text) {
             // Las redirecciones que salgan ahora no cuentan.
-            Ok(Node::Simple(text, _)) => self.simple(&text),
+            Ok(Node::Simple(text, _)) => match text.trim_start_matches(is_separator) {
+                label if label.starts_with(':') => self.call_label(label),
+                _ => self.simple(&text, true),
+            },
             Ok(Node::If { .. } | Node::For { .. }) => {
                 complain("call no puede hacer un if ni un for.");
                 self.set(1)
@@ -560,8 +600,9 @@ impl Shell {
             }
         }
         let child = match split(rest) {
-            _ if rest.is_empty() => self.another("", ""),
-            Some(_) => self.another("/k ", rest),
+            _ if rest.is_empty() => self.another("", "", None),
+            Some(_) => self.another("/k ", rest, None),
+            // Aquí no hay otra ventana donde quedarse al acabar un archivo por lotes.
             None => self.open(rest, folder.as_deref()),
         };
         match child {

@@ -163,6 +163,9 @@ impl Shell {
             let (mut now, step, last) = (number(0), number(1), number(2));
             while if step < 0 { now >= last } else { now <= last } {
                 code = self.turn([(variable, now.to_string())], body);
+                if self.stopping {
+                    break;
+                }
                 now += step;
             }
             return code;
@@ -191,6 +194,9 @@ impl Shell {
                 };
                 for value in values {
                     code = self.turn([(variable, value)], body);
+                    if self.stopping {
+                        return code;
+                    }
                 }
             }
         }
@@ -237,6 +243,9 @@ impl Shell {
             for line in text.lines().skip(format.skip) {
                 if let Some(values) = format.split(line) {
                     code = self.turn((variable..).zip(values), body);
+                    if self.stopping {
+                        return code;
+                    }
                 }
             }
         }

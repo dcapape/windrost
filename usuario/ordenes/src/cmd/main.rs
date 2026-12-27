@@ -1,6 +1,6 @@
 //! `cmd.exe`: el intérprete de órdenes que llaman muchos programas de Windows, casi siempre
 //! con `cmd /c orden`. Hace lo mismo que el de Windows 10, que se compara línea a línea en
-//! `ejemplos/src/bin/interprete.rs`. Todavía no ejecuta archivos `.bat` ni `.cmd`.
+//! `ejemplos/src/bin/interprete.rs`, y los archivos `.bat` y `.cmd`, en `lotes.rs`.
 //!
 //! Una línea pasa por estos cambios, en este orden:
 //!
@@ -9,17 +9,20 @@
 //! 3. Al hacer cada orden, se cambian las letras de los `for` y, con `/v:on`, `!VARIABLE!`.
 
 mod arithmetic;
+mod batch;
 mod expand;
 mod inside;
 mod launch;
 mod loops;
 mod parse;
 
+use batch::{Batch, INTERRUPTED};
 use expand::{Values, letters};
 use launch::{Child, Redirected};
 use parse::{Error, Node, Redirection, Test, is_separator};
 use std::io::{self, IsTerminal, Write};
-use std::path::PathBuf;
+use std::path::{Path, PathBuf};
+use std::sync::atomic::Ordering;
 use std::{env, slice};
 
 #[link(name = "kernel32")]
@@ -48,6 +51,11 @@ pub struct Shell {
     letters: Vec<(char, String)>,
     /// Las carpetas de `pushd`.
     folders: Vec<PathBuf>,
+    /// Que no se haga lo que queda de la línea: se ha saltado a otra parte del archivo por
+    /// lotes, o se ha salido de él.
+    stopping: bool,
+    /// Que se dejen todos los archivos en marcha, porque uno está mal escrito.
+    broken: bool,
 }
 
 impl Shell {
@@ -62,21 +70,20 @@ impl Shell {
 
     /// Hace una línea y devuelve su código.
     fn line(&mut self, text: &str) -> Result<i32, Error> {
-        let node = parse::parse(&self.values.percent(text))?;
-        Ok(self.run(&node))
+        // Fuera de un archivo por lotes esto no falla.
+        let text = self.values.percent(text).unwrap_or_default();
+        let node = parse::parse(&text)?;
+        let code = self.run(&node);
+        self.stopping = false;
+        self.broken = false;
+        Ok(code)
     }
 
     /// Lo mismo, y si no se entiende lo dice.
     fn whole_line(&mut self, text: &str) -> i32 {
         self.line(text).unwrap_or_else(|error| {
             self.values.error_level = 1;
-            match error {
-                Error::Unfinished => {}
-                Error::Unexpected(text) if text.is_empty() => {
-                    complain("La sintaxis del comando no es correcta.");
-                }
-                Error::Unexpected(text) => complain(&format!("No se esperaba {text} ahora.")),
-            }
+            explain(&error);
             1
         })
     }
@@ -105,23 +112,24 @@ impl Shell {
             Node::Nothing | Node::Remark(_) => 0,
             Node::Quiet(inside) => self.run(inside),
             Node::Simple(text, redirections) => match self.redirect(redirections) {
-                Some(_redirected) => self.simple(&self.change(text)),
+                Some(_redirected) => self.simple(&self.change(text), false),
                 None => 1,
             },
             Node::Block(inside, redirections) => match self.redirect(redirections) {
                 Some(_redirected) => self.run(inside),
                 None => 1,
             },
-            Node::Both(first, second) => {
-                self.run(first);
-                self.run(second)
-            }
+            Node::Both(first, second) | Node::Lines(first, second) => match self.run(first) {
+                code if self.stopping => code,
+                _ => self.run(second),
+            },
             Node::And(first, second) => match self.run(first) {
-                0 => self.run(second),
+                0 if !self.stopping => self.run(second),
                 code => code,
             },
             Node::Or(first, second) => match self.run(first) {
                 0 => 0,
+                code if self.stopping => code,
                 code => {
                     self.set(code);
                     self.run(second)
@@ -202,8 +210,9 @@ impl Shell {
         }
     }
 
-    /// Una orden sin nada más: una de las de aquí o un programa.
-    fn simple(&mut self, text: &str) -> i32 {
+    /// Una orden sin nada más: una de las de aquí o un programa. `called` es si viene de
+    /// `call`, que en un archivo por lotes espera a que acabe otro.
+    fn simple(&mut self, text: &str, called: bool) -> i32 {
         let text = text.trim_start_matches(is_separator);
         if text.is_empty() {
             return 0;
@@ -216,7 +225,15 @@ impl Shell {
             let code = inside::change_drive(word);
             return self.set(code);
         }
-        match self.open(text, None) {
+        let (name, rest) = split_name(text);
+        let opened = match locate(name) {
+            Ok(path) if is_batch(&path) => {
+                return self.run_batch(Batch::new(&path, name, rest), called);
+            }
+            Ok(path) => spawn(&path, name, rest, None),
+            Err(error) => Err(error),
+        };
+        match opened {
             Ok(child) => {
                 let code = child.wait();
                 self.set(code)
@@ -232,36 +249,11 @@ impl Shell {
     /// Abre un programa por lo que se ha escrito para llamarlo.
     fn open(&self, text: &str, folder: Option<&str>) -> Result<Child, CannotOpen> {
         let (name, rest) = split_name(text);
-        let Some(path) = launch::find(name) else {
-            let text = format!(
-                "\"{}\" no se reconoce como un comando interno o externo,\r\n\
-                 programa o archivo por lotes ejecutable.",
-                name.replace('"', "")
-            );
-            return Err(CannotOpen { text, level: 9009 });
-        };
-        let error = |text| CannotOpen { text, level: 1 };
-        let extension = path.extension().unwrap_or_default().to_ascii_lowercase();
-        match extension.to_str() {
-            Some("exe" | "com") => {}
-            Some("bat" | "cmd") => {
-                let text = format!(
-                    "{}: mi-os todavía no ejecuta archivos .bat ni .cmd.",
-                    path.display()
-                );
-                return Err(error(text));
-            }
-            _ => {
-                let text = format!("{}: no es un programa.", path.display());
-                return Err(error(text));
-            }
+        let path = locate(name)?;
+        match is_batch(&path) {
+            true => self.another("/s /d /c", text, folder),
+            false => spawn(&path, name, rest, folder),
         }
-        // Windows pone siempre un espacio detrás del nombre, aunque ya haya otro.
-        let line = match rest.is_empty() {
-            true => name.to_owned(),
-            false => format!("{name} {rest}"),
-        };
-        launch::spawn(&path, &line, folder).map_err(error)
     }
 
     /// Todo lo que va unido por `|`, a la vez. Cuenta el código del último.
@@ -334,18 +326,23 @@ impl Shell {
             }
             _ => parse::write(node, false, &mut |text| letters(text, &self.letters)),
         };
-        opened(self.another("/s /d /c", &text))
+        opened(self.another("/s /d /c", &text, None))
     }
 
     /// Abre otro `cmd` como este.
-    fn another(&self, options: &str, text: &str) -> Result<Child, CannotOpen> {
+    fn another(
+        &self,
+        options: &str,
+        text: &str,
+        folder: Option<&str>,
+    ) -> Result<Child, CannotOpen> {
         let error = |text| CannotOpen { text, level: 1 };
         let own = env::current_exe().map_err(|problem| error(problem.to_string()))?;
         let line = match text {
             "" => format!("\"{}\"", own.display()),
             _ => format!("\"{}\" {options}\"{text}\"", own.display()),
         };
-        launch::spawn(&own, &line, None).map_err(error)
+        launch::spawn(&own, &line, folder).map_err(error)
     }
 
     /// Pregunta y hace órdenes hasta que no haya más o una sea `exit`.
@@ -364,7 +361,7 @@ impl Shell {
                     put(&format!("{line}\r\n"));
                 }
                 text += &line;
-                let expanded = self.values.percent(&text);
+                let expanded = self.values.percent(&text).unwrap_or_default();
                 if parse::parse(&expanded) != Err(Error::Unfinished) {
                     break;
                 }
@@ -373,6 +370,7 @@ impl Shell {
             }
             was_blank = text.trim().is_empty();
             if !was_blank {
+                INTERRUPTED.store(false, Ordering::Relaxed);
                 self.whole_line(&text);
             }
         }
@@ -383,6 +381,53 @@ impl Shell {
 struct CannotOpen {
     text: String,
     level: i32,
+}
+
+/// Dice qué está mal en una línea.
+fn explain(error: &Error) {
+    match error {
+        Error::Unfinished => {}
+        Error::Unexpected(text) if text.trim().is_empty() => {
+            complain("La sintaxis del comando no es correcta.");
+        }
+        Error::Unexpected(text) => complain(&format!("No se esperaba {text} ahora.")),
+    }
+}
+
+/// Busca un programa o un archivo por lotes.
+fn locate(name: &str) -> Result<PathBuf, CannotOpen> {
+    let path = launch::find(name).ok_or_else(|| {
+        let text = format!(
+            "\"{}\" no se reconoce como un comando interno o externo,\r\n\
+             programa o archivo por lotes ejecutable.",
+            name.replace('"', "")
+        );
+        CannotOpen { text, level: 9009 }
+    })?;
+    if is_batch(&path) || has_extension(&path, &["exe", "com"]) {
+        return Ok(path);
+    }
+    let text = format!("{}: no es un programa.", path.display());
+    Err(CannotOpen { text, level: 1 })
+}
+
+fn has_extension(path: &Path, extensions: &[&str]) -> bool {
+    let extension = path.extension().unwrap_or_default();
+    let mut extensions = extensions.iter();
+    extensions.any(|other| extension.eq_ignore_ascii_case(other))
+}
+
+fn is_batch(path: &Path) -> bool {
+    has_extension(path, &["bat", "cmd"])
+}
+
+fn spawn(path: &Path, name: &str, rest: &str, folder: Option<&str>) -> Result<Child, CannotOpen> {
+    // Windows pone siempre un espacio detrás del nombre, aunque ya haya otro.
+    let line = match rest.is_empty() {
+        true => name.to_owned(),
+        false => format!("{name} {rest}"),
+    };
+    launch::spawn(path, &line, folder).map_err(|text| CannotOpen { text, level: 1 })
 }
 
 /// Un número como los de C, o nada.
@@ -487,8 +532,10 @@ fn command_line() -> String {
     }
 }
 
-/// Las interrupciones del teclado son para el programa que está en marcha.
+/// Las interrupciones del teclado son para el programa que está en marcha. Un archivo por
+/// lotes, además, pregunta si se deja.
 extern "system" fn ignore(_event: u32) -> i32 {
+    INTERRUPTED.store(true, Ordering::Relaxed);
     1
 }
 
@@ -512,11 +559,14 @@ fn main() {
         values: Values {
             error_level: 0,
             line,
+            batches: Vec::new(),
         },
         echo: !options.quiet,
         delayed: options.delayed,
         letters: Vec::new(),
         folders: Vec::new(),
+        stopping: false,
+        broken: false,
     };
     let stays = options.stays || options.order.is_none();
     if stays {

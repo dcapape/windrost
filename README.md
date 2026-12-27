@@ -147,10 +147,15 @@ cero. Entiende `&`, `&&`, `||`, `|`, las redirecciones, los paréntesis, `if`, `
 `!VARIABLE!`. Con `cmd` a secas o `cmd /k` se puede escribir en él, aunque la línea de
 órdenes de mi-os sigue siendo brush.
 
-Una prueba le da más de setecientas líneas a este y al de Windows y exige el mismo
-resultado. Lo que falta:
+También ejecuta archivos `.bat` y `.cmd`, desde él o desde brush: `%1` y `%~dp0`, etiquetas
+con `goto` y `call`, `shift`, `exit /b`, `setlocal`, también con
+`enabledelayedexpansion`… Se leen a la vez que se ejecutan, como en Windows. Si se guardan
+con acentos, mejor en UTF-8. Ctrl+C los para; si se han abierto desde el propio `cmd`,
+preguntando antes.
 
-- No ejecuta archivos `.bat` ni `.cmd`: lo dice y termina con un error.
+Dos pruebas le dan más de setecientas líneas y casi doscientos archivos `.bat` a este y al
+de Windows, y exigen el mismo resultado. Lo que falta:
+
 - No tiene `assoc`, `ftype` ni `mklink`, ni las ayudas con `/?`.
 - `date` y `time` enseñan la fecha y la hora, pero no las cambian.
 - `copy uno+dos tres` no añade al final el carácter 26, como hace Windows sin `/b`.

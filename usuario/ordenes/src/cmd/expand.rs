@@ -1,5 +1,7 @@
 //! Los cambios que se hacen en los textos: `%VARIABLE%`, `!VARIABLE!` y las letras de `for`.
 
+use crate::batch::Batch;
+use crate::inside::real_case;
 use ordenes::words;
 use std::env;
 use std::os::windows::fs::MetadataExt;
@@ -10,6 +12,8 @@ pub struct Values {
     pub error_level: i32,
     /// La línea con la que se abrió.
     pub line: String,
+    /// Los archivos por lotes en marcha. El último es el de ahora.
+    pub batches: Vec<Batch>,
 }
 
 pub fn current_folder() -> String {
@@ -82,8 +86,76 @@ impl Values {
         }
     }
 
-    /// Cambia `%UNO%` por su valor. Lo que no existe se queda como está.
-    pub fn percent(&self, text: &str) -> String {
+    /// Lo mismo en un archivo por lotes, donde lo que no existe desaparece. `text` empieza
+    /// tras la marca; devuelve el valor y lo que queda detrás.
+    fn resolve_in_batch<'a>(&self, text: &'a str, mark: char) -> (String, &'a str) {
+        let nothing = (String::new(), text);
+        let Some(end) = text.find([mark, ':']) else {
+            return nothing;
+        };
+        let (name, rest) = text.split_at(end);
+        if name.is_empty() {
+            return nothing;
+        }
+        // Los dos puntos justo antes de la marca son parte del nombre.
+        let rest =
+            rest.strip_prefix(':').map_or(
+                rest,
+                |after| {
+                    if after.starts_with(mark) { after } else { rest }
+                },
+            );
+        if let Some(after) = rest.strip_prefix(mark) {
+            let name = &text[..text.len() - rest.len()];
+            return (self.get(name).unwrap_or_default(), after);
+        }
+        if self.get(name).is_none() {
+            return (String::new(), &rest[1..]);
+        }
+        let changed = text.split_once(mark);
+        let changed = changed.and_then(|(inside, after)| Some((self.resolve(inside)?, after)));
+        changed.unwrap_or(nothing)
+    }
+
+    /// Cambia `%UNO%` por su valor y, en un archivo por lotes, también `%1` y `%*`. Falla si
+    /// los modificadores de un argumento están mal.
+    pub fn percent(&self, text: &str) -> Result<String, String> {
+        let Some(batch) = self.batches.last() else {
+            return Ok(self.percent_outside(text));
+        };
+        let mut result = String::new();
+        let mut rest = text;
+        while let Some((before, after)) = rest.split_once('%') {
+            result += before;
+            let mut next = after.chars();
+            let first = next.next();
+            if first == Some('%') {
+                result.push('%');
+                rest = next.as_str();
+            } else if first == Some('*') {
+                result += batch.all();
+                rest = next.as_str();
+            } else if let Some(value) = first.and_then(|c| batch.argument(c, false)) {
+                result += value;
+                rest = next.as_str();
+            } else if first == Some('~') {
+                let get = |name, modified| batch.argument(name, modified);
+                let (value, left) = modified(after, &get).ok_or_else(|| {
+                    format!("Estos modificadores de un argumento no son válidos: %{after}")
+                })?;
+                result += &value;
+                rest = left;
+            } else {
+                let (value, left) = self.resolve_in_batch(after, '%');
+                result += &value;
+                rest = left;
+            }
+        }
+        Ok(result + rest)
+    }
+
+    /// Fuera de un archivo por lotes, lo que no existe se queda como está.
+    fn percent_outside(&self, text: &str) -> String {
         let mut result = String::new();
         let mut rest = text;
         while let Some((before, after)) = rest.split_once('%') {
@@ -117,6 +189,12 @@ impl Values {
                 let mut left = after.chars();
                 result.extend(left.next());
                 rest = left.as_str();
+                continue;
+            }
+            if !self.batches.is_empty() {
+                let (value, left) = self.resolve_in_batch(after, '!');
+                result += &value;
+                rest = left;
                 continue;
             }
             let found = after.split_once('!');
@@ -208,7 +286,7 @@ pub fn letters(text: &str, variables: &[(char, String)]) -> String {
         if let Some(value) = first.and_then(get) {
             result += value;
             rest = next.as_str();
-        } else if let Some((value, left)) = modified(after, &get) {
+        } else if let Some((value, left)) = modified(after, &|name, _| get(name)) {
             result += &value;
             rest = left;
         } else {
@@ -219,10 +297,11 @@ pub fn letters(text: &str, variables: &[(char, String)]) -> String {
     result + rest
 }
 
-/// `~nxi`: devuelve el valor y lo que queda detrás.
+/// `~nxi`: devuelve el valor y lo que queda detrás. A `get` se le dice también si hay
+/// modificadores además de `~`.
 fn modified<'a, 'b>(
     text: &'a str,
-    get: &impl Fn(char) -> Option<&'b str>,
+    get: &impl Fn(char, bool) -> Option<&'b str>,
 ) -> Option<(String, &'a str)> {
     let text = text.strip_prefix('~')?;
     let is_modifier = |c: char| "fdpnxsatz".contains(c.to_ascii_lowercase());
@@ -231,7 +310,7 @@ fn modified<'a, 'b>(
     if let Some(after) = text[count..].strip_prefix('$') {
         let (path, after) = after.split_once(':')?;
         let mut left = after.chars();
-        let value = unquoted(get(left.next()?)?);
+        let value = unquoted(get(left.next()?, false)?);
         let folders = words::variable(path);
         let found = folders.split(';').filter(|folder| !folder.is_empty());
         let found = found.map(|folder| Path::new(folder).join(value));
@@ -244,7 +323,7 @@ fn modified<'a, 'b>(
     // La letra puede ser también la de un modificador: vale la última que exista.
     (0..=count).rev().find_map(|count| {
         let mut left = text[count..].chars();
-        let value = unquoted(get(left.next()?)?);
+        let value = unquoted(get(left.next()?, count > 0)?);
         Some((describe(value, &text[..count]), left.as_str()))
     })
 }
@@ -256,7 +335,7 @@ fn describe(value: &str, modifiers: &str) -> String {
     }
     let modifiers = modifiers.to_ascii_lowercase();
     let has = |c: char| modifiers.contains(c);
-    let path = words::full(value);
+    let path = real_case(&words::full(value));
     let (drive, rest) = path.split_at(path.find(':').map_or(0, |place| place + 1));
     let (folder, name) = rest.split_at(rest.rfind('\\').map_or(0, |place| place + 1));
     let (stem, extension) = name.split_at(name.rfind('.').unwrap_or(name.len()));

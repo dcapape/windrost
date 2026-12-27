@@ -54,7 +54,7 @@ edit | C:\Apps\edit\gestor.txt | pantalla
 kibi | C:\Apps\kibi\gestor.txt | pantalla
 nushell | -n -c "40 + 2" | 42
 # Desde una carpeta cualquiera, para que las encuentre por el PATH.
-brush | gestor instalar coreutils ripgrep ;; -c "cd C:/Users && ls C:/Windows | rg System && ver && tasklist /nh && dir /b C:/Windows | rg System | tr a-z A-Z" | SYSTEM32
+brush | -c "C:/Pruebas/apps/saludo.bat ana luis" => 2 nombres ;; gestor instalar coreutils ripgrep ;; -c "cd C:/Users && ls C:/Windows | rg System && ver && tasklist /nh && dir /b C:/Windows | rg System | tr a-z A-Z" | SYSTEM32
 yazi | C:\ | pantalla
 bottom | | pantalla
 helix | C:\Apps\helix\gestor.txt | pantalla

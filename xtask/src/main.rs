@@ -67,7 +67,7 @@ const SYSTEM: &str = r"C:\Windows\System32";
 const TESTS: &str = r"C:\Pruebas";
 const MANAGER: &str = r"C:\Windows\System32\gestor.exe";
 /// Nombre y carpeta de destino.
-const PROGRAMS: [(&str, &str); 63] = [
+const PROGRAMS: [(&str, &str); 64] = [
     ("ntdll.dll", SYSTEM),
     ("kernel32.dll", SYSTEM),
     ("msvcrt.dll", SYSTEM),
@@ -125,6 +125,7 @@ const PROGRAMS: [(&str, &str); 63] = [
     ("permisos.exe", TESTS),
     ("nombres.exe", TESTS),
     ("interprete.exe", TESTS),
+    ("lotes.exe", TESTS),
     ("sueltas.exe", TESTS),
     ("tzutil.exe", SYSTEM),
     ("zona.exe", TESTS),
@@ -162,7 +163,7 @@ const CUTS: u64 = 5;
 /// En lugar de una línea de órdenes: ejecuta `COMPARED`.
 const COMPARE: &str = "comparar";
 /// Programas que deben dar el mismo resultado en Windows y en mi-os.
-const COMPARED: [&str; 37] = [
+const COMPARED: [&str; 38] = [
     "hola-nt.exe",
     "hola.exe",
     "pruebas.exe uno  \"dos tres\"",
@@ -195,6 +196,7 @@ const COMPARED: [&str; 37] = [
     "permisos.exe",
     "nombres.exe",
     "interprete.exe",
+    "lotes.exe",
     "sueltas.exe comparar",
     "zona.exe",
     "tuberias.exe",
