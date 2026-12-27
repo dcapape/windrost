@@ -74,6 +74,7 @@ xh | --ignore-stdin --follow https://www.rust-lang.org | Rust
 miniserve | -i 127.0.0.1 C:\Pruebas\apps | Available at
 # Falla mientras no haya sockets RAW, con los que envía y recibe ICMP.
 trippy | --print-config-template => strategy ;; -m pretty -C 3 1.1.1.1 | 1.1.1.1
+iconos | gestor instalar iconos => Instalada en C:\Apps\iconos ;; gestor novedades | iconos: ;; al día
 resvg | C:\Pruebas\apps\dibujo.svg C:\Temp\dibujo.png ;; gestor instalar viu ;; orden C:\Apps\bin\viu.exe -b -w 16 C:\Temp\dibujo.png | \e[38;5;196m ;; \e[48;5;21m ;; \e[38;5;34m ;; \e[38;5;51m
 puressh | -V | puressh_0.
 mesa | gestor instalar mesa ;; gestor info mesa ;; orden C:\Pruebas\opengl.exe comparar | triángulo dibujado

@@ -1,6 +1,7 @@
 //! Procesos de usuario y sus hilos.
 
 use crate::arch::processor;
+use crate::console::{self, Shared};
 use crate::fs::{self, OpenOptions};
 use crate::memory::user::AddressSpace;
 use crate::object::HandleTable;
@@ -41,7 +42,7 @@ pub struct Process {
     /// Función que atiende los avisos de la consola, o cero.
     control_handler: AtomicU64,
     ignores_control_c: AtomicBool,
-    on_console: AtomicBool,
+    console: Mutex<Option<Shared>>,
     parent: u64,
     /// Procesadores en los que pueden correr sus hilos.
     affinity: AtomicU64,
@@ -221,7 +222,7 @@ impl Process {
             group: id,
             control_handler: AtomicU64::new(0),
             ignores_control_c: AtomicBool::new(false),
-            on_console: AtomicBool::new(true),
+            console: Mutex::new(Some(Shared::MAIN)),
             parent: 0,
             affinity: AtomicU64::new(u64::MAX),
             priority_class: AtomicU8::new(priority::NORMAL),
@@ -403,8 +404,28 @@ impl Process {
         self.ignores_control_c.store(ignore, Ordering::Relaxed);
     }
 
-    pub fn attach_console(&self, attach: bool) -> bool {
-        self.on_console.swap(attach, Ordering::Relaxed)
+    /// La consola a la que está unido.
+    pub fn console(&self) -> Option<Shared> {
+        self.console.lock().clone()
+    }
+
+    /// Lo une a una consola si no tiene ninguna.
+    pub fn attach_console(&self, new: Shared) -> bool {
+        let mut console = self.console.lock();
+        let free = console.is_none();
+        if free {
+            *console = Some(new);
+        }
+        free
+    }
+
+    /// Lo separa de la suya, y la devuelve.
+    pub fn detach_console(&self) -> Option<Shared> {
+        let old = self.console.lock().take();
+        if let Some(old) = &old {
+            console::process_ended(old);
+        }
+        old
     }
 
     /// ¿Han terminado ya todos sus hilos?
@@ -566,18 +587,18 @@ pub fn find(id: u64) -> Option<Arc<Process>> {
     all.into_iter().find(|process| process.id == id)
 }
 
-/// Procesos unidos a la consola.
-pub fn on_console() -> Vec<Arc<Process>> {
+/// Procesos unidos a una consola.
+pub fn on_console(console: &Shared) -> Vec<Arc<Process>> {
     let mut found = all();
-    found.retain(|process| process.on_console.load(Ordering::Relaxed));
+    found.retain(|process| process.console().as_ref() == Some(console));
     found
 }
 
-/// Avisa a los procesos de la consola, o solo a un grupo, de un Ctrl+C. Quien no
+/// Avisa a los procesos de una consola, o solo a un grupo, de un Ctrl+C. Quien no
 /// lo atiende, termina.
-pub fn send_control(event: u32, group: u64) -> bool {
+pub fn send_control(console: &Shared, event: u32, group: u64) -> bool {
     const STACK: u64 = 64 << 10;
-    let mut processes = on_console();
+    let mut processes = on_console(console);
     processes.retain(|process| group == 0 || process.group == group);
     for process in processes.iter().rev() {
         let ignores = process.ignores_control_c.load(Ordering::Relaxed);
@@ -619,6 +640,7 @@ pub fn exit_thread() -> ! {
             process.finish(thread.exit_status());
             process.usage.finish();
             process.ended.store(true, Ordering::Release);
+            process.detach_console();
         }
         scheduler::wake(process.live_key());
         thread.usage.finish();
@@ -743,8 +765,32 @@ pub fn run(path: &str, arguments: &str, interactive: bool) -> Result<Status, Sta
     Ok(wait(&process))
 }
 
+/// La consola de un programa de los que la usan: la de quien lo abre, si tiene, o una nueva
+/// en su propia ventana.
+fn choose_console(new: &mut Creation) -> Option<Shared> {
+    let wants_new = new.flags & NewProcess::NEW_CONSOLE != 0;
+    let inherited = match new.parent {
+        Some(parent) => parent.console(),
+        None => Some(Shared::MAIN),
+    };
+    if let Some(console) = inherited.filter(|_| !wants_new) {
+        return Some(console);
+    }
+    if !crate::desktop::is_ready() {
+        return (!wants_new).then_some(Shared::MAIN);
+    }
+    // Uno que solo habla con el programa que lo abre no necesita ninguna ventana.
+    if !wants_new && !new.handles.needs_console(&new.standard) {
+        return Some(Shared::MAIN);
+    }
+    let console = console::create();
+    console.set_title(new.path.encode_utf16().collect());
+    new.handles.use_console(&mut new.standard, &console);
+    Some(console)
+}
+
 /// Como en NT, el núcleo solo mapea el programa y `ntdll`; esta carga lo demás.
-pub fn create(new: Creation) -> Result<(Arc<Process>, Arc<UserThread>), Status> {
+pub fn create(mut new: Creation) -> Result<(Arc<Process>, Arc<UserThread>), Status> {
     let load = |path: &str| {
         let (file, _) = fs::open(&alloc::format!(r"\??\{path}"), &OpenOptions::read_only())?;
         Image::open(&file)
@@ -756,6 +802,13 @@ pub fn create(new: Creation) -> Result<(Arc<Process>, Arc<UserThread>), Status> 
     let exception = library.find_export("KiUserExceptionDispatcher")?;
     let stack_size = program.stack_size;
     let subsystem = program.subsystem as u32;
+
+    const GRAPHICAL: u32 = 2;
+    let console = if subsystem == GRAPHICAL || new.flags & NewProcess::NO_CONSOLE != 0 {
+        None
+    } else {
+        choose_console(&mut new)
+    };
 
     let mut space = AddressSpace::new()?;
     let program = program.map(&mut space)?;
@@ -834,9 +887,7 @@ pub fn create(new: Creation) -> Result<(Arc<Process>, Arc<UserThread>), Status> 
         thread: library.base + thread_start,
         exception: library.base + exception,
     };
-    const GRAPHICAL: u32 = 2;
-    let no_console = subsystem == GRAPHICAL || new.flags & NewProcess::NO_CONSOLE != 0;
-    process.on_console = AtomicBool::new(!no_console);
+    process.console = Mutex::new(console);
     let new_group = new.flags & NewProcess::NEW_GROUP != 0;
     if let Some(parent) = new.parent {
         process.parent = parent.id;

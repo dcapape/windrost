@@ -3,7 +3,7 @@
 use crate::graphics;
 use crate::native::*;
 use crate::text::{give, give_narrow};
-use crate::window::screen;
+use crate::window::{screen, work_area};
 use crate::{Bool, FALSE, TRUE, frame};
 use alloc::vec::Vec;
 use comun::nt::power;
@@ -15,37 +15,38 @@ const NOT_SUPPORTED: u32 = 50;
 pub extern "system" fn GetSystemMetrics(index: i32) -> i32 {
     let screen = screen();
     match index {
-        0 | 16 | 78 => screen.right, // CXSCREEN, CXFULLSCREEN, CXVIRTUALSCREEN
-        1 | 79 => screen.bottom,     // CYSCREEN, CYVIRTUALSCREEN
-        17 => screen.bottom - frame::CAPTION, // CYFULLSCREEN
-        2 | 3 | 20 | 21 => 17,       // barras de desplazamiento
-        4 | 51 => frame::CAPTION,    // CYCAPTION, CYSMCAPTION
-        5 | 6 => 1,                  // CXBORDER, CYBORDER
-        7 | 8 => 3,                  // CXFIXEDFRAME, CYFIXEDFRAME
-        9 | 10 => 17,                // CYVTHUMB, CXHTHUMB
-        11..=14 => 32,               // iconos y punteros
+        0 | 78 => screen.right,                        // CXSCREEN, CXVIRTUALSCREEN
+        1 | 79 => screen.bottom,                       // CYSCREEN, CYVIRTUALSCREEN
+        16 => work_area().width(),                     // CXFULLSCREEN
+        17 => work_area().height() - frame::CAPTION,   // CYFULLSCREEN
+        2 | 3 | 20 | 21 => 17,                         // barras de desplazamiento
+        4 | 51 => frame::CAPTION,                      // CYCAPTION, CYSMCAPTION
+        5 | 6 => 1,                                    // CXBORDER, CYBORDER
+        7 | 8 => 3,                                    // CXFIXEDFRAME, CYFIXEDFRAME
+        9 | 10 => 17,                                  // CYVTHUMB, CXHTHUMB
+        11..=14 => 32,                                 // iconos y punteros
         15 | 55 => frame::MENU - (index == 55) as i32, // CYMENU, CYMENUSIZE
-        19 | 75 => 1,                // MOUSEPRESENT, MOUSEWHEELPRESENT
-        28 | 34 => 136,              // CXMIN, CXMINTRACK
-        29 | 35 => 39,               // CYMIN, CYMINTRACK
+        19 | 75 => 1,                                  // MOUSEPRESENT, MOUSEWHEELPRESENT
+        28 | 34 => 136,                                // CXMIN, CXMINTRACK
+        29 | 35 => 39,                                 // CYMIN, CYMINTRACK
         30 | 31 | 54 => 36 - (index == 31) as i32 * 14 - (index == 54) as i32 * 17,
-        32 | 33 => frame::THICK,                // CXFRAME, CYFRAME
-        36 | 37 => 4,                           // CXDOUBLECLK, CYDOUBLECLK
-        38 | 39 => 75,                          // CXICONSPACING, CYICONSPACING
-        43 => 3,                                // CMOUSEBUTTONS
-        45 | 46 => 2,                           // CXEDGE, CYEDGE
-        47 | 48 => 160,                         // CXMINSPACING
-        49 | 50 => 16,                          // CXSMICON, CYSMICON
-        52 | 53 => 22,                          // CXSMSIZE
-        57 => 160,                              // CXMINIMIZED
-        58 => 31,                               // CYMINIMIZED
-        59 => screen.right + 20,                // CXMAXTRACK
-        60 => screen.bottom + 20,               // CYMAXTRACK
-        61 => screen.right + 2 * frame::THICK,  // CXMAXIMIZED
-        62 => screen.bottom + 2 * frame::THICK, // CYMAXIMIZED
-        68 | 69 => 4,                           // CXDRAG, CYDRAG
-        71 | 72 => 15,                          // CXMENUCHECK, CYMENUCHECK
-        80 | 81 => 1,                           // CMONITORS, SAMEDISPLAYFORMAT
+        32 | 33 => frame::THICK,                       // CXFRAME, CYFRAME
+        36 | 37 => 4,                                  // CXDOUBLECLK, CYDOUBLECLK
+        38 | 39 => 75,                                 // CXICONSPACING, CYICONSPACING
+        43 => 3,                                       // CMOUSEBUTTONS
+        45 | 46 => 2,                                  // CXEDGE, CYEDGE
+        47 | 48 => 160,                                // CXMINSPACING
+        49 | 50 => 16,                                 // CXSMICON, CYSMICON
+        52 | 53 => 22,                                 // CXSMSIZE
+        57 => 160,                                     // CXMINIMIZED
+        58 => 31,                                      // CYMINIMIZED
+        59 => screen.right + 20,                       // CXMAXTRACK
+        60 => screen.bottom + 20,                      // CYMAXTRACK
+        61 => work_area().width() + 2 * frame::THICK,  // CXMAXIMIZED
+        62 => work_area().height() + 2 * frame::THICK, // CYMAXIMIZED
+        68 | 69 => 4,                                  // CXDRAG, CYDRAG
+        71 | 72 => 15,                                 // CXMENUCHECK, CYMENUCHECK
+        80 | 81 => 1,                                  // CMONITORS, SAMEDISPLAYFORMAT
         _ => 0,
     }
 }
@@ -69,12 +70,31 @@ fn system_font() -> [u16; 46] {
     font
 }
 
+/// Cambia lo que dejan libre las barras. Sin rectángulo, es toda la pantalla.
+unsafe fn set_work_area(area: *const Rect, flags: u32) -> Bool {
+    const TELL_ALL: u32 = 2;
+    const SET_WORK_AREA: u64 = 0x2F;
+    let mut area = match area.is_null() {
+        true => screen(),
+        false => unsafe { area.read_unaligned() },
+    };
+    if request(operation::WORK_AREA, 0, [address(&mut area), 1, 0, 0]).is_err() {
+        return FALSE;
+    }
+    if flags & TELL_ALL != 0 {
+        for window in children(0) {
+            crate::message::post(window, wm::SETTING_CHANGE, SET_WORK_AREA, 0);
+        }
+    }
+    TRUE
+}
+
 #[unsafe(no_mangle)]
 pub unsafe extern "system" fn SystemParametersInfoW(
     action: u32,
     parameter: u32,
     target: *mut u8,
-    _: u32,
+    flags: u32,
 ) -> Bool {
     let write = |value: i32| {
         if !target.is_null() {
@@ -85,9 +105,10 @@ pub unsafe extern "system" fn SystemParametersInfoW(
     match action {
         0x30 => {
             // SPI_GETWORKAREA
-            unsafe { target.cast::<Rect>().write_unaligned(screen()) };
+            unsafe { target.cast::<Rect>().write_unaligned(work_area()) };
             TRUE
         }
+        0x2F => unsafe { set_work_area(target.cast(), flags) }, // SPI_SETWORKAREA
         0x1F => {
             // SPI_GETICONTITLELOGFONT
             unsafe { target.cast::<[u16; 46]>().write_unaligned(system_font()) };
@@ -317,7 +338,7 @@ unsafe fn monitor_info(monitor: u64, target: *mut MonitorInfo) -> bool {
         return false;
     }
     let target = unsafe { &mut *target };
-    (target.monitor, target.work, target.flags) = (screen(), screen(), PRIMARY);
+    (target.monitor, target.work, target.flags) = (screen(), work_area(), PRIMARY);
     true
 }
 

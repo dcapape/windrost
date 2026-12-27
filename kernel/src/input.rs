@@ -5,7 +5,7 @@ use crate::arch::port::{inb, outb};
 use crate::keyboard::{self, Keyboard};
 use crate::scheduler;
 use crate::sync::SpinLock;
-use crate::{terminal, window};
+use crate::window;
 use comun::nt::console::InputRecord;
 use comun::window::pretended;
 use core::sync::atomic::{AtomicBool, Ordering};
@@ -25,12 +25,12 @@ const QUEUE_SIZE: usize = 512;
 enum Item {
     Mouse(u8),
     Keyboard(u8),
-    /// Una tecla fingida por un programa: código, si es de las ampliadas y si se pulsa.
-    Pretended(u8, bool, bool),
+    /// Una tecla fingida por un hilo: código, si es de las ampliadas y si se pulsa.
+    Pretended(u64, u8, bool, bool),
     /// Un carácter sin tecla, y si se pulsa.
-    Character(u16, bool),
+    Character(u64, u16, bool),
     /// El ratón fingido, con lo de `mouse_event`: opciones, dónde y rueda.
-    PretendedMouse(u32, (i32, i32), i32),
+    PretendedMouse(u64, u32, (i32, i32), i32),
 }
 
 /// Lo recibido y aún sin atender. Si se llena, se pierde lo nuevo.
@@ -202,17 +202,17 @@ pub fn poll() {
 
 /// Una tecla que pide un programa con `SendInput`. Sigue el mismo camino que las del
 /// teclado, detrás de las que ya hubiera.
-pub fn pretend_key(scan: u8, character: u16, flags: u32) {
+pub fn pretend_key(by: u64, scan: u8, character: u16, flags: u32) {
     let down = flags & pretended::UP == 0;
     pretend(match flags & pretended::CHARACTER {
-        0 => Item::Pretended(scan, flags & pretended::EXTENDED != 0, down),
-        _ => Item::Character(character, down),
+        0 => Item::Pretended(by, scan, flags & pretended::EXTENDED != 0, down),
+        _ => Item::Character(by, character, down),
     });
 }
 
 /// Un movimiento, un botón o una vuelta de la rueda, por el mismo camino.
-pub fn pretend_mouse(flags: u32, place: (i32, i32), wheel: i32) {
-    pretend(Item::PretendedMouse(flags, place, wheel));
+pub fn pretend_mouse(by: u64, flags: u32, place: (i32, i32), wheel: i32) {
+    pretend(Item::PretendedMouse(by, flags, place, wheel));
 }
 
 /// Vuelve cuando ya ha tenido efecto: el programa puede preguntar enseguida por el puntero o
@@ -242,10 +242,11 @@ fn key() -> usize {
     &raw const QUEUE as usize
 }
 
-/// Da una tecla a la ventana que tenga el foco o, si no hay, a la consola.
-fn push(record: InputRecord) {
-    if !window::key(&record) {
-        terminal::push(record);
+/// Da una tecla a la ventana que tenga el foco o, si es de una consola o no hay ninguna, a
+/// la consola. `by` es el hilo que la finge, o cero.
+fn push(record: InputRecord, by: u64) {
+    if let Some(console) = window::key(&record, by) {
+        console.push(record);
     }
 }
 
@@ -268,18 +269,22 @@ fn serve() {
             })
         };
         busy = next.is_some();
+        let by = match next {
+            Some(Item::Pretended(by, ..) | Item::Character(by, ..)) => by,
+            _ => 0,
+        };
         let record = match next {
             Some(Item::Mouse(byte)) => {
                 mouse.feed(byte);
                 None
             }
             Some(Item::Keyboard(byte)) => keyboard.feed(byte),
-            Some(Item::Pretended(scan, extended, down)) => keyboard.press(scan, extended, down),
-            Some(Item::PretendedMouse(flags, place, wheel)) => {
-                window::pretend_mouse(flags, place, wheel);
+            Some(Item::Pretended(_, scan, extended, down)) => keyboard.press(scan, extended, down),
+            Some(Item::PretendedMouse(by, flags, place, wheel)) => {
+                window::pretend_mouse(by, flags, place, wheel);
                 None
             }
-            Some(Item::Character(character, down)) => Some(keyboard::packet(character, down)),
+            Some(Item::Character(_, character, down)) => Some(keyboard::packet(character, down)),
             None => {
                 scheduler::block_while(key(), || QUEUE.lock().length == 0);
                 None
@@ -288,12 +293,13 @@ fn serve() {
         let Some(record) = record else {
             continue;
         };
-        push(record);
+        push(record, by);
         if let Some(c) = keyboard.take_left_over() {
-            push(InputRecord {
+            let record = InputRecord {
                 character: c as u32 as u16,
                 ..record
-            });
+            };
+            push(record, by);
         }
     }
 }

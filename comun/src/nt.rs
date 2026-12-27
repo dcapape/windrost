@@ -1102,6 +1102,8 @@ pub struct NewProcess {
     pub thread: u64,
     pub process_id: u64,
     pub thread_id: u64,
+    /// La consola nueva a la que le falta su ventana, o cero.
+    pub console: u64,
 }
 
 impl NewProcess {
@@ -1109,6 +1111,8 @@ impl NewProcess {
     pub const NEW_GROUP: u64 = 1;
     /// No le llegan los avisos de la consola.
     pub const NO_CONSOLE: u64 = 2;
+    /// Con una consola nueva, en su propia ventana.
+    pub const NEW_CONSOLE: u64 = 4;
     /// Bit en el que empieza la clase de prioridad.
     pub const PRIORITY: u32 = 8;
 }
@@ -1151,8 +1155,37 @@ pub mod console {
     pub const SEND_CONTROL: u32 = 17;
     /// (destino, máximo, *cuántos)
     pub const PROCESSES: u32 = 18;
-    /// Une este proceso a la consola o lo separa: (sí o no)
+    /// Une este proceso a una consola o lo separa: (`DETACH`..., proceso, *consola nueva)
     pub const ATTACH: u32 = 19;
+    /// Enseña una consola en una ventana de este proceso: (consola, ventana, *`Host`)
+    pub const HOST: u32 = 20;
+    /// Cambia de tamaño una consola con ventana: (columnas, filas)
+    pub const RESIZE: u32 = 21;
+    /// Mira líneas anteriores, o posteriores si es negativo: (cuántas)
+    pub const LOOK: u32 = 22;
+    /// Marca texto: (`UNSELECT`..., columna, fila)
+    pub const SELECT: u32 = 23;
+    /// El texto marcado: (destino, máximo, *longitud)
+    pub const SELECTED: u32 = 24;
+    /// Termina los procesos unidos a la consola.
+    pub const CLOSE: u32 = 25;
+    /// La ventana en la que se ve la consola de este proceso, o cero: (*ventana)
+    pub const WINDOW: u32 = 26;
+
+    // De `ATTACH`. A la de otro proceso, que con `PARENT` es el que ha creado este.
+    pub const DETACH: u32 = 0;
+    pub const OF_PROCESS: u32 = 1;
+    pub const NEW: u32 = 2;
+    pub const PARENT: u32 = u32::MAX;
+
+    // De `SELECT`.
+    pub const UNSELECT: u32 = 0;
+    pub const START: u32 = 1;
+    pub const EXTEND: u32 = 2;
+
+    // Mensajes para la ventana de una consola: ha cambiado el título, y ya no queda nadie.
+    pub const TITLE_CHANGED: u32 = 0x8001;
+    pub const ENDED: u32 = 0x8002;
 
     pub const PEEK: u32 = 1;
     pub const NO_WAIT: u32 = 2;
@@ -1173,6 +1206,7 @@ pub mod console {
 
     pub const CONTROL_C: u32 = 0;
     pub const CONTROL_BREAK: u32 = 1;
+    pub const CONTROL_CLOSE: u32 = 2;
 
     // Estado de las teclas modificadoras.
     pub const RIGHT_ALT: u32 = 0x1;
@@ -1225,6 +1259,17 @@ pub mod console {
         pub attribute: u16,
         pub cursor_size: u16,
         pub cursor_visible: u32,
+    }
+
+    /// Lo que recibe quien enseña una consola en su ventana.
+    #[repr(C)]
+    #[derive(Clone, Copy, Default)]
+    pub struct Host {
+        pub input: u64,
+        pub output: u64,
+        /// Lo que mide cada letra.
+        pub width: u32,
+        pub height: u32,
     }
 
     /// `CHAR_INFO`.

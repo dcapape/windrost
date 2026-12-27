@@ -3,19 +3,22 @@
 //! El núcleo no llama a los programas. Deja los mensajes en la cola del hilo dueño
 //! de la ventana, y `user32` los recoge y llama a su función.
 
+use crate::console::Shared;
 use crate::desktop::{self, Canvas};
 use crate::process::UserThread;
+use crate::scheduler;
 use crate::sync::Mutex;
-use crate::{console, scheduler};
 use alloc::boxed::Box;
 use alloc::collections::{BTreeMap, VecDeque};
 use alloc::sync::Arc;
 use alloc::vec::Vec;
 use comun::nt::Status;
-use comun::nt::console::{ENHANCED, InputRecord, LEFT_ALT, LEFT_CONTROL, RIGHT_ALT, RIGHT_CONTROL};
+use comun::nt::console::{
+    ENHANCED, InputRecord, LEFT_ALT, LEFT_CONTROL, RIGHT_ALT, RIGHT_CONTROL, SHIFT,
+};
 use comun::window::{
-    ACTIVATED, CAPTURE_LOST, DEACTIVATED, InputState, Message, Placement, Rect, Retrieved,
-    WindowInfo, cursor, message, operation, style,
+    ACTIVATED, CAPTURE_LOST, DEACTIVATED, InputState, LOW_KEY, LOW_MOUSE, Message, Placement, Rect,
+    Retrieved, WindowInfo, cursor, message, operation, style,
 };
 use core::mem::take;
 use core::sync::atomic::{AtomicBool, AtomicU64, Ordering::Relaxed};
@@ -37,6 +40,8 @@ mod key {
     pub const SHIFT: u16 = 0x10;
     pub const CONTROL: u16 = 0x11;
     pub const MENU: u16 = 0x12;
+    pub const SPACE: u16 = 0x20;
+    pub const F4: u16 = 0x73;
     pub const F10: u16 = 0x79;
     /// Las de cada lado: izquierda y, sumando uno, derecha.
     pub const LEFT_SHIFT: usize = 0xA0;
@@ -90,6 +95,8 @@ struct Window {
     /// Lo que se ve de la ventana. Mide lo que `size`.
     pixels: Vec<u32>,
     size: (i32, i32),
+    /// La consola que se ve en su zona de dibujo.
+    console: Option<Shared>,
     layer: Layer,
     margin: i32,
     /// Respecto a la zona de dibujo.
@@ -119,6 +126,15 @@ struct Timer {
 struct Sent {
     message: Message,
     reply: u64,
+}
+
+/// Un hilo que ve el teclado o el ratón de todos antes que nadie.
+struct LowHook {
+    /// `LOW_KEY` o `LOW_MOUSE`.
+    kind: u32,
+    thread: u64,
+    /// Lo último que se le ha preguntado, si no ha contestado a tiempo.
+    late: Option<u64>,
 }
 
 struct Reply {
@@ -192,6 +208,10 @@ struct Desktop {
     clipboard_changes: u32,
     /// La ventana a la que se le cuentan los cambios.
     clipboard_viewer: u32,
+    /// Los últimos en ponerse, al final: son los primeros en enterarse.
+    low_hooks: Vec<LowHook>,
+    /// Lo que dejan libre las barras, y el proceso que lo ha dicho.
+    work: Option<(Rect, u64)>,
 }
 
 static DESKTOP: Mutex<Desktop> = Mutex::new(Desktop {
@@ -212,7 +232,12 @@ static DESKTOP: Mutex<Desktop> = Mutex::new(Desktop {
     clipboard: Vec::new(),
     clipboard_changes: 0,
     clipboard_viewer: 0,
+    low_hooks: Vec::new(),
+    work: None,
 });
+
+/// Hay algún gancho de los que ven la entrada de todos.
+static HOOKED: AtomicBool = AtomicBool::new(false);
 
 /// Hay alguna ventana: si no, las teclas van derechas a la consola.
 static IN_USE: AtomicBool = AtomicBool::new(false);
@@ -417,7 +442,7 @@ impl Desktop {
         let pointer = (self.pointer.0, self.pointer.1);
         let shape = (self.shape != cursor::NONE).then_some((self.shape, pointer.0, pointer.1));
         desktop::compose(&mut canvas, area, shape, |canvas, area| {
-            console::copy_to(canvas, area);
+            Shared::MAIN.copy_to(canvas, (0, 0), area);
             if !self.console_on_top {
                 for &handle in self.top.iter().rev() {
                     self.draw(canvas, handle, (0, 0), area);
@@ -472,6 +497,9 @@ impl Desktop {
         let client = window.client.offset(frame.left, frame.top);
         let area = area.intersect(&client);
         if !area.is_empty() {
+            if let Some(console) = &window.console {
+                console.copy_to(canvas, (client.left, client.top), &area.intersect(&shown));
+            }
             for &child in window.children.iter().rev() {
                 self.draw(canvas, child, (client.left, client.top), &area);
             }
@@ -601,7 +629,12 @@ impl Desktop {
             }
         }
         if self.foreground == handle {
-            let next = self.top.iter().copied().find(|&w| self.can_activate(w));
+            // Las minimizadas se quedan como están.
+            let is_open = |&w: &u32| {
+                let window = self.find(w).filter(|_| self.can_activate(w));
+                window.is_some_and(|window| window.style & style::MINIMIZED == 0)
+            };
+            let next = self.top.iter().copied().find(is_open);
             self.foreground = 0;
             if let Some(next) = next {
                 self.switch_to(next);
@@ -649,8 +682,9 @@ impl Desktop {
         };
     }
 
-    /// Reparte una tecla. Devuelve si era para una ventana.
-    fn key(&mut self, record: &InputRecord) -> bool {
+    /// Reparte una tecla. Devuelve la consola que la tiene que recibir, si no era para una
+    /// ventana.
+    fn key(&mut self, record: &InputRecord) -> Option<Shared> {
         let down = record.down != 0;
         let was_down = self.keys[record.key as usize & 0xFF] & 0x80 != 0;
         self.set_key(record.key as usize, down);
@@ -673,14 +707,20 @@ impl Desktop {
             if down {
                 self.switch_window();
             }
-            return true;
+            return None;
         }
-        if self.foreground == 0 {
-            return false;
-        }
-        let Some(queue) = self.queue_of(self.foreground) else {
-            return false;
+        let Some(window) = self.find(self.foreground) else {
+            return Some(Shared::MAIN);
         };
+        // Una consola lo recibe casi todo: quedan para su ventana cerrarla, su menú, y copiar y
+        // pegar, que son las de siempre con Mayúsculas.
+        let shift = record.state & SHIFT != 0;
+        let is_for_window = alt && !control && matches!(record.key, key::F4 | key::SPACE)
+            || control && shift && matches!(record.key, COPY | PASTE);
+        if let Some(console) = window.console.as_ref().filter(|_| !is_for_window) {
+            return Some(console.clone());
+        }
+        let queue = self.queue_of(self.foreground)?;
         let focus = queue.focus;
         let target = if focus != 0 { focus } else { self.foreground };
         let is_alt_gr = record.key == key::MENU && right && record.state & LEFT_CONTROL != 0;
@@ -710,7 +750,7 @@ impl Desktop {
                 message.lparam |= 1 << 29;
             }
         }
-        true
+        None
     }
 
     #[allow(clippy::too_many_arguments)]
@@ -1056,10 +1096,191 @@ impl Queue {
     }
 }
 
-/// Atiende una tecla. Devuelve si era para una ventana y no para la consola.
-pub fn key(record: &InputRecord) -> bool {
-    IN_USE.load(Relaxed) && DESKTOP.lock().key(record)
+/// Atiende una tecla. Devuelve la consola que la tiene que recibir, si no era para una
+/// ventana. `by` es el hilo que la finge, o cero.
+pub fn key(record: &InputRecord, by: u64) -> Option<Shared> {
+    if !IN_USE.load(Relaxed) {
+        return Some(Shared::MAIN);
+    }
+    if HOOKED.load(Relaxed) && ask_about_key(record, by) {
+        return None;
+    }
+    DESKTOP.lock().key(record)
 }
+
+/// Enseña una tecla a los ganchos. Devuelve si alguno se la queda.
+fn ask_about_key(record: &InputRecord, by: u64) -> bool {
+    const EXTENDED: u64 = 0x01;
+    const PRETENDED: u64 = 0x10;
+    const WITH_ALT: u64 = 0x20;
+    const UP: u64 = 0x80;
+    if record.key == 0 {
+        return false;
+    }
+    let down = record.down != 0;
+    let right = record.state & ENHANCED != 0;
+    let key = match record.key {
+        key::SHIFT => key::LEFT_SHIFT + (record.scan == 0x36) as usize,
+        key::CONTROL => key::LEFT_CONTROL + right as usize,
+        key::MENU => key::LEFT_MENU + right as usize,
+        key => key as usize,
+    };
+    let alt = record.state & (LEFT_ALT | RIGHT_ALT) != 0;
+    let control = record.state & (LEFT_CONTROL | RIGHT_CONTROL) != 0;
+    let system = (alt || record.key == key::MENU) && !control;
+    let kind = match (system, down) {
+        (false, true) => message::KEY_DOWN,
+        (false, false) => message::KEY_UP,
+        (true, true) => message::SYSTEM_KEY_DOWN,
+        (true, false) => message::SYSTEM_KEY_UP,
+    };
+    let flags = [
+        (right, EXTENDED),
+        (by != 0, PRETENDED),
+        (alt, WITH_ALT),
+        (!down, UP),
+    ];
+    let flags: u64 = flags.iter().filter(|flag| flag.0).map(|flag| flag.1).sum();
+    let wparam = (key as u64) << 32 | kind as u64;
+    ask(LOW_KEY, wparam, flags << 32 | record.scan as u64, by, true)
+}
+
+/// Pregunta a los ganchos, del último que se puso al primero, sin contar el de `by`, que
+/// está esperando. Devuelve si alguno se lo queda. Solo la llama el hilo de la entrada.
+fn ask(kind: u32, wparam: u64, lparam: u64, by: u64, wait: bool) -> bool {
+    /// Quien tarda más se queda sin opinar: si no, nadie podría usar el teclado.
+    const PATIENCE_MS: u64 = 300;
+    static ANSWERED: Mutex<Option<Arc<Signal>>> = Mutex::new(None);
+    let signal = ANSWERED
+        .lock()
+        .get_or_insert_with(|| Queue::new().signal)
+        .clone();
+    let mut at = usize::MAX;
+    loop {
+        let id = {
+            let mut desktop = DESKTOP.lock();
+            let desktop = &mut *desktop;
+            let mut hooks = desktop.low_hooks.iter_mut().enumerate().rev();
+            let next = hooks.find(|(index, hook)| *index < at && hook.kind == kind);
+            let Some((index, hook)) = next else {
+                return false;
+            };
+            at = index;
+            let is_late = |id: &u64| desktop.replies.get(id).is_some_and(|r| r.result.is_none());
+            if hook.thread == by || hook.late.as_ref().is_some_and(is_late) {
+                continue;
+            }
+            if let Some(answered) = hook.late.take() {
+                desktop.replies.remove(&answered);
+            }
+            let id = if wait { desktop.next_reply } else { 0 };
+            let thread = hook.thread;
+            if wait {
+                desktop.next_reply += 1;
+                let reply = Reply {
+                    signal: signal.clone(),
+                    thread,
+                    result: None,
+                };
+                desktop.replies.insert(id, reply);
+            }
+            let message = desktop.message(0, kind, wparam, lparam);
+            signal.ready.store(false, Relaxed);
+            let queue = desktop.queue(thread);
+            // Un movimiento que nadie ha mirado aún se queda en el último.
+            match queue.sent.back_mut() {
+                Some(last) if !wait && last.reply == 0 && last.message.message == kind => {
+                    last.message = message;
+                }
+                _ => queue.sent.push_back(Sent { message, reply: id }),
+            }
+            queue.signal.set();
+            id
+        };
+        if !wait {
+            continue;
+        }
+        let until = scheduler::deadline(PATIENCE_MS);
+        let is_pending = || !signal.is_ready() && scheduler::ticks() < until;
+        while is_pending() {
+            scheduler::block(
+                scheduler::WaitFor::Key(signal.key()),
+                Some(until),
+                is_pending,
+            );
+        }
+        let mut desktop = DESKTOP.lock();
+        let answer = desktop.replies.get(&id).and_then(|reply| reply.result);
+        match answer {
+            Some(answer) => {
+                desktop.replies.remove(&id);
+                if matches!(answer, Ok(taken) if taken != 0) {
+                    return true;
+                }
+            }
+            None => {
+                if let Some(hook) = desktop.low_hooks.get_mut(at) {
+                    hook.late = Some(id);
+                }
+            }
+        }
+    }
+}
+
+/// Pone o quita el gancho de un hilo.
+pub fn set_low_hook(thread: &UserThread, kind: u32, on: bool) -> Result {
+    if !matches!(kind, LOW_KEY | LOW_MOUSE) {
+        return Err(Status::INVALID_PARAMETER);
+    }
+    let mut desktop = DESKTOP.lock();
+    desktop.queue(thread.id);
+    let is_other = |hook: &LowHook| (hook.kind, hook.thread) != (kind, thread.id);
+    desktop.low_hooks.retain(is_other);
+    if on {
+        desktop.low_hooks.push(LowHook {
+            kind,
+            thread: thread.id,
+            late: None,
+        });
+    }
+    HOOKED.store(!desktop.low_hooks.is_empty(), Relaxed);
+    Ok(())
+}
+
+/// Lo que dejan libre las barras. Al cambiarlo vale hasta que termine el proceso.
+pub fn work_area(thread: &UserThread, new: Option<Rect>) -> Rect {
+    let mut desktop = DESKTOP.lock();
+    let screen = desktop.canvas.bounds();
+    if let Some(new) = new {
+        let area = new.intersect(&screen);
+        let whole = area.is_empty() || area == screen;
+        desktop.work = (!whole).then_some((area, thread.process.id));
+    }
+    desktop.work.map_or(screen, |(area, _)| area)
+}
+
+/// Enseña una consola en una ventana.
+pub fn show_console(thread: &UserThread, handle: u32, console: &Shared) -> Result {
+    let mut desktop = DESKTOP.lock();
+    let window = desktop.owned(thread, handle)?;
+    console.set_window(handle)?;
+    window.console = Some(console.clone());
+    desktop.redraw(handle);
+    Ok(())
+}
+
+/// Ha cambiado una zona de la consola de una ventana.
+pub fn console_changed(handle: u32, area: &Rect) {
+    let desktop = DESKTOP.lock();
+    if let Some(window) = desktop.find(handle) {
+        let client = desktop.client(window);
+        let area = area.offset(client.left, client.top).intersect(&client);
+        desktop::damage(area.intersect(&desktop.visible_area(window)));
+    }
+}
+
+const COPY: u16 = b'C' as u16;
+const PASTE: u16 = b'V' as u16;
 
 /// Lo que mide una vuelta de la rueda en los mensajes.
 const NOTCH: i32 = 120;
@@ -1079,28 +1300,55 @@ pub fn mouse(dx: i32, dy: i32, buttons: u8, wheel: i32) {
     if !IN_USE.load(Relaxed) {
         return;
     }
-    let mut desktop = DESKTOP.lock();
-    if desktop.shape == cursor::NONE && desktop.hovered == 0 {
-        desktop.set_shape(cursor::ARROW);
-    }
     if (dx, dy) != (0, 0) {
+        let mut desktop = DESKTOP.lock();
+        if desktop.shape == cursor::NONE && desktop.hovered == 0 {
+            desktop.set_shape(cursor::ARROW);
+        }
         let (x, y) = desktop.pointer;
         desktop.move_pointer(x + dx, y + dy);
+        drop(desktop);
+        ask_about_mouse(message::MOUSE_MOVE, 0, 0);
     }
     for (index, (key, down, up)) in BUTTONS.into_iter().enumerate() {
         let bit = 1 << index;
         if changed & bit != 0 {
-            desktop.button(key, if buttons & bit != 0 { down } else { up });
+            press(key, if buttons & bit != 0 { down } else { up }, 0);
         }
     }
     if wheel != 0 {
-        desktop.wheel(wheel * NOTCH);
+        turn_wheel(wheel * NOTCH, 0);
     }
+}
+
+fn press(key: usize, message: u32, by: u64) {
+    if !ask_about_mouse(message, 0, by) {
+        DESKTOP.lock().button(key, message);
+    }
+}
+
+fn turn_wheel(delta: i32, by: u64) {
+    if !ask_about_mouse(message::WHEEL, delta, by) {
+        DESKTOP.lock().wheel(delta);
+    }
+}
+
+/// Enseña a los ganchos algo del ratón. Devuelve si alguno se lo queda. De los movimientos
+/// solo se enteran: esperar por cada uno frenaría el puntero.
+fn ask_about_mouse(message: u32, wheel: i32, by: u64) -> bool {
+    if !HOOKED.load(Relaxed) {
+        return false;
+    }
+    let (x, y) = DESKTOP.lock().pointer;
+    let wparam = (wheel as u16 as u64) << 48 | message as u64;
+    let lparam = (y as u32 as u64) << 32 | x as u32 as u64;
+    let wait = message != message::MOUSE_MOVE;
+    ask(LOW_MOUSE, wparam, lparam, by, wait)
 }
 
 /// Lo que pide un programa con `mouse_event`. Los botones cambian en el orden de sus
 /// opciones, que van de dos en dos: pulsar y soltar.
-pub fn pretend_mouse(flags: u32, (x, y): (i32, i32), wheel: i32) {
+pub fn pretend_mouse(by: u64, flags: u32, (x, y): (i32, i32), wheel: i32) {
     const MOVE: u32 = 1;
     const WHEEL: u32 = 0x800;
     /// La pantalla mide entonces 65536 por cada lado.
@@ -1108,8 +1356,8 @@ pub fn pretend_mouse(flags: u32, (x, y): (i32, i32), wheel: i32) {
     if !IN_USE.load(Relaxed) {
         return;
     }
-    let mut desktop = DESKTOP.lock();
     if flags & MOVE != 0 {
+        let mut desktop = DESKTOP.lock();
         let scaled = |value: i32, size: i32| ((value as i64 * size as i64) >> 16) as i32;
         let place = match flags & ABSOLUTE {
             0 => {
@@ -1122,16 +1370,18 @@ pub fn pretend_mouse(flags: u32, (x, y): (i32, i32), wheel: i32) {
             ),
         };
         desktop.move_pointer(place.0, place.1);
+        drop(desktop);
+        ask_about_mouse(message::MOUSE_MOVE, 0, by);
     }
     for (index, (key, down, up)) in BUTTONS.into_iter().enumerate() {
         for (bit, message) in [(2, down), (4, up)] {
             if flags & bit << (index * 2) != 0 {
-                desktop.button(key, message);
+                press(key, message, by);
             }
         }
     }
     if flags & WHEEL != 0 {
-        desktop.wheel(wheel);
+        turn_wheel(wheel, by);
     }
 }
 
@@ -1173,6 +1423,12 @@ pub fn thread_ended(thread: &UserThread) {
         .into_iter()
         .for_each(|window| desktop.remove(window));
     desktop.queues.remove(&thread.id);
+    desktop.low_hooks.retain(|hook| hook.thread != thread.id);
+    HOOKED.store(!desktop.low_hooks.is_empty(), Relaxed);
+    if thread.process.is_finished() && desktop.work.is_some_and(|work| work.1 == thread.process.id)
+    {
+        desktop.work = None;
+    }
     // Quien esperaba una respuesta suya ya no la tendrá.
     for reply in desktop.replies.values_mut() {
         if reply.thread == thread.id && reply.result.is_none() {
@@ -1243,6 +1499,7 @@ pub fn create(thread: &UserThread, new: Creation) -> Result<u32> {
         title: new.title,
         pixels: alloc::vec![0; (size.0 * size.1) as usize],
         size,
+        console: None,
         layer: Layer {
             flags: 0,
             alpha: 255,

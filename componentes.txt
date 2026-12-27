@@ -15,11 +15,13 @@ coreutils | 0.13.0 | https://github.com/uutils/coreutils | MIT | `ls`, `cp`, `ca
 notepad0 | 0.2.0 | https://github.com/claudehenchoz/notepad0 | GPL-3.0-or-later | el bloc de notas que viene con mi-os, un programa aparte que se abre con `notepad`
 taskman | 0.1.47 | https://github.com/aufkrawall/taskman | MIT | el administrador de tareas que viene con mi-os, un programa aparte que se abre con `taskmgr`
 pinget | 0.16.0 | https://github.com/Devolutions/pinget | MIT | instala programas del catálogo de Windows; viene con mi-os, un programa aparte que se abre con `winget`
+rustshell | c6deeeed4de3 | https://github.com/Alttrest/RustShell | MIT | el escritorio, con su barra de tareas y su menú Inicio, que viene con mi-os y se abre al encender; se compila con los cambios de `xtask/parches/rustshell.patch`
 
 [Fuentes]
 # nombre | versión | origen | licencia | para qué
 selawik | 1.01 | https://github.com/microsoft/Selawik | OFL-1.1 | letra de las ventanas, con las medidas de Segoe UI
 cousine | e7c22d9f3e21 | https://github.com/google/fonts/tree/main/ofl/cousine | OFL-1.1 | letra de la consola y la de ancho fijo, con las medidas de Courier New
+iconos | b9d852d0c2b4 | https://github.com/microsoft/fluentui-system-icons | MIT | la letra de iconos, con los códigos de «Segoe Fluent Icons»; de ella solo viene lo que hay en `usuario/gestor/iconos.txt`
 
 [Bibliotecas]
 # nombre | para qué

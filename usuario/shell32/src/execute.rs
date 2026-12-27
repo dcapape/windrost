@@ -2,8 +2,8 @@
 //! documentos, con el programa que diga el registro o, si son de texto, con el bloc de notas.
 
 use crate::items::{Place, resolve};
-use crate::paths;
 use crate::text::*;
+use crate::{link, paths};
 use alloc::vec::Vec;
 use core::ptr::{null, null_mut};
 
@@ -111,7 +111,7 @@ fn attributes(path: &[u16]) -> u32 {
     unsafe { GetFileAttributesW(terminated(path).as_ptr()) }
 }
 
-fn expanded(text: &[u16]) -> Vec<u16> {
+pub fn expanded(text: &[u16]) -> Vec<u16> {
     let text = terminated(text);
     // SAFETY: el texto acaba en nulo y se dice cuánto cabe.
     unsafe {
@@ -264,6 +264,10 @@ unsafe fn open(information: &Information) -> Result<u64> {
     const BY_LIST: u32 = 4;
     const EXPAND: u32 = 0x200;
     const USE_SHOW: u32 = 1;
+    const SHOW_NORMAL: i32 = 1;
+    /// Los programas de consola van en una nueva, salvo que se pida lo contrario.
+    const SAME_CONSOLE: u32 = 0x8000;
+    const NEW_CONSOLE: u32 = 0x10;
     let verb = unsafe { units(information.verb) };
     // Sin permisos de usuario, ejecutar como administrador es lo mismo.
     let known = ["", "open", "runas"].map(wide);
@@ -277,7 +281,7 @@ unsafe fn open(information: &Information) -> Result<u64> {
             _ => expanded(text),
         }
     };
-    let (mut name, folder) = (text(information.file), text(information.folder));
+    let (mut name, mut folder) = (text(information.file), text(information.folder));
     if information.mask & BY_LIST != 0
         && let Some(place) = unsafe { resolve(information.list.cast()) }
     {
@@ -292,15 +296,28 @@ unsafe fn open(information: &Information) -> Result<u64> {
     if name.is_empty() {
         return Err(NO_ASSOCIATION); // sería abrir la carpeta
     }
-    let path = locate(&name, &folder)?;
-    let (program, line) = command(&path, &text(information.arguments))?;
+    let mut path = locate(&name, &folder)?;
+    let (mut arguments, mut show) = (text(information.arguments), information.show);
+    if let Some(link) = link::open(&path) {
+        path = locate(&link.target, &link.folder)?;
+        let space = !link.arguments.is_empty() && !arguments.is_empty();
+        let space = if space { &[b' ' as u16][..] } else { &[] };
+        arguments = [&link.arguments[..], space, &arguments[..]].concat();
+        if folder.is_empty() && attributes(&link.folder) & DIRECTORY != 0 {
+            folder = link.folder;
+        }
+        if show == SHOW_NORMAL {
+            show = link.show;
+        }
+    }
+    let (program, line) = command(&path, &arguments)?;
     let program = (!program.is_empty()).then(|| terminated(&program));
     let mut line = terminated(&line);
     let folder = (!folder.is_empty()).then(|| terminated(&folder));
     let startup = Startup {
         size: size_of::<Startup>() as u32,
         flags: USE_SHOW,
-        show: information.show as u16,
+        show: show as u16,
         ..Startup::default()
     };
     let mut created = Created::default();
@@ -309,8 +326,23 @@ unsafe fn open(information: &Information) -> Result<u64> {
         let folder = folder.as_ref().map_or(null(), |folder| folder.as_ptr());
         let program = program.as_ref().map_or(null(), |program| program.as_ptr());
         let line = line.as_mut_ptr();
-        // Hay una sola consola, y es la que usa: con una propia no se le vería.
-        if CreateProcessW(program, line, 0, 0, 0, 0, 0, folder, &startup, &mut created) == 0 {
+        let flags = match information.mask & SAME_CONSOLE {
+            0 => NEW_CONSOLE,
+            _ => 0,
+        };
+        if CreateProcessW(
+            program,
+            line,
+            0,
+            0,
+            0,
+            flags,
+            0,
+            folder,
+            &startup,
+            &mut created,
+        ) == 0
+        {
             return Err(GetLastError());
         }
         CloseHandle(created.thread);

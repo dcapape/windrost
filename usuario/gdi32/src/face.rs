@@ -19,16 +19,27 @@ pub struct Face {
 
 /// Unidades del tamaño de la letra en todas ellas.
 pub const UNITS: i32 = 2048;
-/// Los de ancho fijo van detrás, y cada negrita detrás de su normal.
+/// Los de ancho fijo van detrás, y cada negrita detrás de su normal. La de iconos, la última,
+/// es solo una.
 const FIXED: usize = 2;
 const BOLD: usize = 1;
-const COUNT: usize = 4;
+const ICONS: usize = 4;
+const COUNT: usize = 5;
+/// La hacen el gestor y `xtask`: ver `usuario/gestor/src/icons.rs`.
+const ICONS_FILE: &str = "iconos.ttf";
 
 static FACES: [Face; COUNT] = [
     Face::selawik("selawk.ttf", 1103, 2478),
     Face::selawik("selawkb.ttf", 1208, 2573),
     Face::cousine("Cousine-Regular.ttf"),
     Face::cousine("Cousine-Bold.ttf"),
+    Face {
+        file: ICONS_FILE,
+        ascent: UNITS,
+        descent: 0,
+        average: UNITS,
+        widest: UNITS,
+    },
 ];
 
 impl Face {
@@ -97,7 +108,7 @@ impl Shape {
     }
 }
 
-/// Una de las cuatro fuentes, a un tamaño.
+/// Una de las fuentes, a un tamaño.
 #[derive(Clone, Copy)]
 pub struct Sized {
     face: usize,
@@ -108,7 +119,15 @@ pub struct Sized {
 impl Sized {
     /// Con `height` negativa, el tamaño de la letra; positiva, el de la línea.
     pub fn new(fixed: bool, bold: bool, height: i32) -> Self {
-        let face = fixed as usize * FIXED + bold as usize * BOLD;
+        Self::of(fixed as usize * FIXED + bold as usize * BOLD, height)
+    }
+
+    /// La de iconos.
+    pub fn icons(height: i32) -> Self {
+        Self::of(ICONS, height)
+    }
+
+    fn of(face: usize, height: i32) -> Self {
         let Face {
             ascent, descent, ..
         } = FACES[face];
@@ -128,11 +147,11 @@ impl Sized {
     }
 
     pub fn is_fixed(&self) -> bool {
-        self.face >= FIXED
+        (FIXED..ICONS).contains(&self.face)
     }
 
     pub fn is_bold(&self) -> bool {
-        self.face & BOLD != 0
+        self.face < ICONS && self.face & BOLD != 0
     }
 
     pub fn height(&self) -> i32 {
@@ -156,7 +175,11 @@ impl Sized {
 
     /// En la fuente o, si no la tiene, en la de ancho fijo.
     fn find_exact(&self, c: char) -> Option<(&'static fontdue::Font, u16)> {
-        [self.face, self.face | FIXED].into_iter().find_map(|face| {
+        let other = match self.face {
+            ICONS => FIXED,
+            face => face | FIXED,
+        };
+        [self.face, other].into_iter().find_map(|face| {
             let font = load(face)?;
             match font.lookup_glyph_index(c) {
                 0 => None,
@@ -272,11 +295,18 @@ unsafe extern "system" {
 }
 
 fn read(name: &str) -> Option<Vec<u8>> {
+    // El gestor puede haber puesto una versión más nueva de la de iconos.
+    let newer = (name == ICONS_FILE).then(|| read_from("C:\\Apps\\bin\\", name));
+    newer
+        .flatten()
+        .or_else(|| read_from("C:\\Windows\\Fonts\\", name))
+}
+
+fn read_from(folder: &str, name: &str) -> Option<Vec<u8>> {
     const GENERIC_READ: u32 = 0x8000_0000;
     const SHARE_READ: u32 = 1;
     const OPEN_EXISTING: u32 = 3;
-    let path = ["C:\\Windows\\Fonts\\", name, "\0"].concat();
-    let path: Vec<u16> = path.encode_utf16().collect();
+    let path: Vec<u16> = [folder, name, "\0"].concat().encode_utf16().collect();
     // SAFETY: la ruta acaba en cero y `data` tiene el tamaño que se pide leer.
     unsafe {
         let file = CreateFileW(

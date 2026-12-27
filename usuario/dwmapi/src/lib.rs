@@ -107,6 +107,35 @@ no_composition! {
     DwmGetCompositionTimingInfo(u64, u64);
 }
 
+/// Miniaturas de otras ventanas: también las dibuja el compositor.
+#[unsafe(no_mangle)]
+pub unsafe extern "system" fn DwmRegisterThumbnail(
+    _target: u64,
+    _source: u64,
+    thumbnail: *mut u64,
+) -> i32 {
+    if thumbnail.is_null() {
+        return E_INVALIDARG;
+    }
+    unsafe { *thumbnail = 0 };
+    COMPOSITION_DISABLED
+}
+
+macro_rules! no_thumbnail {
+    ($($name:ident($($kind:ty),*);)*) => { $(
+        #[unsafe(no_mangle)]
+        pub extern "system" fn $name(_thumbnail: u64 $(, _: $kind)*) -> i32 {
+            E_INVALIDARG
+        }
+    )* };
+}
+
+no_thumbnail! {
+    DwmUnregisterThumbnail();
+    DwmQueryThumbnailSourceSize(u64);
+    DwmUpdateThumbnailProperties(u64);
+}
+
 /// No atiende ningún mensaje: le toca al programa o a `DefWindowProc`.
 #[unsafe(no_mangle)]
 pub extern "system" fn DwmDefWindowProc(

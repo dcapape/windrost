@@ -1,0 +1,737 @@
+diff --git a/Cargo.toml b/Cargo.toml
+index 6477d87..14601dd 100644
+--- a/Cargo.toml
++++ b/Cargo.toml
+@@ -32,6 +32,5 @@ winreg = "0.56"
+ [profile.release]
+ strip = true
+ 
+-
+-
+-
++# Se compila en una carpeta de mi-os, que tiene la suya.
++[workspace]
+diff --git a/build.rs b/build.rs
+index 8d65d30..914a67d 100644
+--- a/build.rs
++++ b/build.rs
+@@ -1,46 +1,2 @@
+-use std::{
+-    env, fs,
+-    path::{Path, PathBuf},
+-    process::Command,
+-};
+-fn resource_compiler() -> Option<PathBuf> {
+-    if let Some(paths) = env::var_os("PATH") {
+-        for dir in env::split_paths(&paths) {
+-            let p = dir.join("rc.exe");
+-            if p.is_file() {
+-                return Some(p);
+-            }
+-        }
+-    }
+-    let bin = Path::new(r"C:\Program Files (x86)\Windows Kits\10\bin");
+-    let mut dirs: Vec<_> = fs::read_dir(bin)
+-        .ok()?
+-        .flatten()
+-        .map(|d| d.path().join("x64/rc.exe"))
+-        .filter(|p| p.is_file())
+-        .collect();
+-    dirs.sort();
+-    dirs.pop()
+-}
+-fn main() {
+-    println!("cargo:rerun-if-changed=assets/rustshell.ico");
+-    if env::var("CARGO_CFG_TARGET_OS").as_deref() != Ok("windows") {
+-        return;
+-    }
+-    let out = PathBuf::from(env::var_os("OUT_DIR").unwrap());
+-    let icon =
+-        PathBuf::from(env::var_os("CARGO_MANIFEST_DIR").unwrap()).join("assets/rustshell.ico");
+-    let rc = out.join("rustshell.rc");
+-    let res = out.join("rustshell.res");
+-    let escaped = icon.to_string_lossy().replace('\\', "\\\\");
+-    fs::write(&rc, format!("1 ICON \"{escaped}\"\n")).unwrap();
+-    let compiler = resource_compiler().expect("Windows SDK resource compiler (rc.exe) is required");
+-    let status = Command::new(compiler)
+-        .arg("/nologo")
+-        .arg(format!("/fo{}", res.display()))
+-        .arg(rc)
+-        .status()
+-        .unwrap();
+-    assert!(status.success(), "Could not compile RustShell icon");
+-    println!("cargo:rustc-link-arg={}", res.display());
+-}
++// En mi-os no hay compilador de recursos: el programa va sin icono propio.
++fn main() {}
+diff --git a/src/calendar.rs b/src/calendar.rs
+index a8f08c1..71e0a05 100644
+--- a/src/calendar.rs
++++ b/src/calendar.rs
+@@ -93,7 +93,7 @@ impl Calendar {
+         c.fill(r(16, h - 43, w - 32, 1), 0xcdd3df);
+         c.text(
+             r(18, h - 39, w - 110, 32),
+-            &format!("Bugün · {}", today.format("%d.%m.%Y")),
++            &format!("Bugün · {}", today.format("%d/%m/%Y")),
+             13,
+             500,
+             SUB,
+diff --git a/src/main.rs b/src/main.rs
+index 6dc6f77..68eb129 100644
+--- a/src/main.rs
++++ b/src/main.rs
+@@ -207,13 +207,8 @@ impl App {
+                 fold(name).as_str(),
+                 "arke" | "rustfiles" | "file explorer" | "dosya gezgini"
+             ) {
+-                if use_arke() {
+-                    *name = "RustFiles".into();
+-                    *target = arke();
+-                } else {
+-                    *name = "Dosya Gezgini".into();
+-                    *target = system("explorer.exe");
+-                }
++                *name = "Dosya Gezgini".into();
++                *target = arke();
+             }
+         }
+         let catalog = app_catalog();
+@@ -928,7 +923,7 @@ impl App {
+         );
+         c.text(
+             r(w - 86, 24, 79, 19),
+-            &now.format("%d.%m.%Y").to_string(),
++            &now.format("%d/%m/%Y").to_string(),
+             11,
+             400,
+             bar_ink,
+@@ -1164,7 +1159,7 @@ impl App {
+         c.fill(r(22, 580, w - 44, 1), 0xd1d7e3);
+         c.round(r(w - 96, 594, 76, 36), 10, WHITE);
+         c.glyph(r(w - 90, 598, 28, 28), "\u{e7e8}", 16, INK);
+-        c.text(r(w - 60, 600, 38, 24), "Güç", 12, 500, INK);
++        c.text(r(w - 66, 600, 48, 24), "Güç", 12, 500, INK);
+         if let Some(i) = self.menu_focus {
+             if let Some(b) = self.menu_focus_rect(i, w) {
+                 c.round(b, 18, 0x4385ef);
+@@ -1193,7 +1188,7 @@ impl App {
+                         c.center(r(x + 6, y + 55, 94, 22), &it.name, 11, 400, INK);
+                     } else if i == 2 + n + 3 {
+                         c.glyph(r(b.x + 6, b.y + 4, 28, 28), "\u{e7e8}", 16, INK);
+-                        c.text(r(b.x + 36, b.y + 6, 38, 24), "Güç", 12, 500, INK);
++                        c.text(r(b.x + 30, b.y + 6, 48, 24), "Güç", 12, 500, INK);
+                     } else if i < 2 + n + 3 {
+                         let g = [
+                             "\u{e892}",
+@@ -1208,7 +1203,7 @@ impl App {
+                     }
+                 } else if i == self.menu_count() - 1 {
+                     c.glyph(r(b.x + 6, b.y + 4, 28, 28), "\u{e7e8}", 16, INK);
+-                    c.text(r(b.x + 36, b.y + 6, 38, 24), "Güç", 12, 500, INK);
++                    c.text(r(b.x + 30, b.y + 6, 48, 24), "Güç", 12, 500, INK);
+                 } else if let Some(it) =
+                     platform::results(&self.search, &self.catalog, &self.desktop, &quick_items())
+                         .get(i - 2)
+@@ -2267,6 +2262,8 @@ unsafe fn task_context(a: &mut App, task: isize) {
+ unsafe extern "system" fn wnd(h: HWND, m: u32, w: WPARAM, l: LPARAM) -> LRESULT {
+     let kind = GetWindowLongPtrW(h, GWLP_USERDATA);
+     match m {
++        // El fondo no pasa por delante de las ventanas al pulsarlo.
++        WM_MOUSEACTIVATE if kind == 1 => MA_NOACTIVATE as LRESULT,
+         m if m == WM_APP + 40 && kind == 0 => {
+             if let Some(app) = APP.get() {
+                 if let Ok(mut a) = app.lock() {
+@@ -4324,6 +4321,9 @@ unsafe fn show_menu(a: &mut App) {
+         return;
+     }
+     a.menu_focus = None;
++    a.search.clear();
++    // Por si se ha instalado algo desde la última vez.
++    a.catalog = app_catalog();
+     let (w, h) = screen();
+     let start = a.start(w);
+     let handle = create(
+@@ -4432,7 +4432,7 @@ unsafe fn show_network(hwnd: HWND) {
+     AppendMenuW(menu, MF_STRING | MF_GRAYED, 0, ui::wide(label).as_ptr());
+     if let Some(bars) = state.bars {
+         let signal = if ui::english() {
+-            format!("Wi-Fi signal: {}/4", bars.min(4))
++            format!("Señal Wi-Fi: {}/4", bars.min(4))
+         } else {
+             format!("Wi-Fi sinyali: {}/4", bars.min(4))
+         };
+@@ -4613,6 +4613,7 @@ fn main() {
+             return;
+         }
+         let _co = Com::init();
++        let _ = std::fs::create_dir_all(platform::desktop_dir());
+         let class = wide("RustShellV1");
+         let wc = WNDCLASSW {
+             style: CS_HREDRAW | CS_VREDRAW | CS_DBLCLKS,
+@@ -4638,6 +4639,9 @@ fn main() {
+             SWP_NOMOVE | SWP_NOSIZE | SWP_NOACTIVATE,
+         );
+         let bar = create(0, 0, h - BAR, w, BAR, true);
++        // En Windows se queda la que dejó el Explorador; aquí no hay otro que la ponga.
++        let mut work = r(0, 0, w, h - BAR).raw();
++        SystemParametersInfoW(SPI_SETWORKAREA, 0, (&mut work as *mut RECT).cast(), 2);
+         if let Some(app) = APP.get() {
+             let mut a = app.lock().unwrap();
+             a.bar = bar as isize;
+diff --git a/src/platform.rs b/src/platform.rs
+index 3265f90..db07f73 100644
+--- a/src/platform.rs
++++ b/src/platform.rs
+@@ -25,26 +25,15 @@ pub fn system(file: &str) -> String {
+         .into_owned()
+ }
+ pub fn arke() -> String {
+-    let bundled = std::env::current_exe()
+-        .ok()
+-        .and_then(|p| p.parent().map(|d| d.join(r"RustFiles\rustfiles.exe")));
+-    bundled
+-        .filter(|p| p.is_file())
+-        .unwrap_or_else(|| local().join(r"Programs\RustFiles\rustfiles.exe"))
+-        .to_string_lossy()
+-        .into_owned()
++    // Donde lo pone el gestor de mi-os.
++    r"C:\Apps\arke\arke.exe".into()
+ }
+ pub fn use_arke() -> bool {
+-    fs::read_to_string(local().join(r"RustShell\file-manager.txt"))
+-        .is_ok_and(|v| v.trim() == "rustfiles")
++    Path::new(&arke()).is_file()
+ }
+ pub fn terminal() -> String {
+-    let wt = local().join(r"Microsoft\WindowsApps\wt.exe");
+-    if wt.is_file() {
+-        wt.to_string_lossy().into_owned()
+-    } else {
+-        system("cmd.exe")
+-    }
++    // En mi-os, sin argumentos abre el intérprete de comandos en una ventana.
++    system("consola.exe")
+ }
+ pub fn known(id: &windows_sys::core::GUID) -> String {
+     unsafe {
+@@ -89,14 +78,11 @@ impl Preferences {
+             .unwrap_or_default();
+         if !prefs.initialized {
+             prefs.initialized = true;
+-            if use_arke() {
+-                prefs.pins.push(("RustFiles".into(), arke()));
+-            } else {
+-                prefs
+-                    .pins
+-                    .push(("Dosya Gezgini".into(), system("explorer.exe")));
+-            }
++            prefs.pins.push(("Dosya Gezgini".into(), arke()));
+             prefs.pins.push(("Terminal".into(), terminal()));
++            prefs
++                .pins
++                .push(("Not Defteri".into(), system("notepad.exe")));
+             let folder =
+                 roaming().join(r"Microsoft\Internet Explorer\Quick Launch\User Pinned\TaskBar");
+             for de in fs::read_dir(folder).into_iter().flatten().flatten() {
+@@ -374,8 +360,8 @@ pub fn wallpaper(w: i32, h: i32, custom: &str) -> Option<Pixels> {
+     None
+ }
+ pub fn quick_items() -> Vec<Item> {
+-    vec![
+-        Item::new("RustFiles", arke()),
++    let mut items = vec![
++        Item::new("Dosya Gezgini", arke()),
+         Item::new("Terminal", terminal()),
+         Item::new("Ayarlar", "ms-settings:"),
+         Item::new("Görev Yöneticisi", system("Taskmgr.exe")),
+@@ -387,7 +373,44 @@ pub fn quick_items() -> Vec<Item> {
+         Item::dir("Resimler", known(&FOLDERID_Pictures)),
+         Item::dir("Müzik", known(&FOLDERID_Music)),
+         Item::dir("Videolar", known(&FOLDERID_Videos)),
+-    ]
++    ];
++    // Solo lo que hay.
++    items.retain(|it| it.target.starts_with("ms-settings:") || Path::new(&it.target).exists());
++    items
++}
++/// Los programas con ventanas que ha instalado el gestor de mi-os, que no les hace accesos
++/// directos: cada uno está en su carpeta de `C:\Apps`.
++fn installed_apps() -> Vec<Item> {
++    let has_windows = |path: &Path| {
++        use std::io::Read;
++        const WINDOWS: u16 = 2;
++        let mut data = Vec::new();
++        let file = fs::File::open(path).map(|file| file.take(4096));
++        if file.and_then(|mut file| file.read_to_end(&mut data)).is_err() {
++            return false;
++        }
++        let long = |at: usize| {
++            let bytes = data.get(at..at + 4)?;
++            Some(u32::from_le_bytes([bytes[0], bytes[1], bytes[2], bytes[3]]))
++        };
++        // La cabecera, y dentro de ella el subsistema.
++        let header = long(0x3C).map(|at| at as usize);
++        header.and_then(|at| long(at + 0x5C)).map(|v| v as u16) == Some(WINDOWS)
++    };
++    let mut apps = Vec::new();
++    for folder in fs::read_dir(r"C:\Apps").into_iter().flatten().flatten() {
++        if folder.file_name() == "bin" {
++            continue;
++        }
++        for file in fs::read_dir(folder.path()).into_iter().flatten().flatten() {
++            let path = file.path();
++            let is_program = path.extension().is_some_and(|e| e.eq_ignore_ascii_case("exe"));
++            if is_program && !path.ends_with(r"arke\arke.exe") && has_windows(&path) {
++                apps.push(Item::new(&label(&path, false), path.to_string_lossy()));
++            }
++        }
++    }
++    apps
+ }
+ unsafe fn get_name(item: &ws::IShellItem, kind: ws::SIGDN) -> String {
+     let Ok(p) = item.GetDisplayName(kind) else {
+@@ -474,6 +497,7 @@ pub fn app_catalog() -> Vec<Item> {
+             }
+         }
+     }
++    apps.extend(installed_apps());
+     apps.sort_by_key(|it| fold(&it.name));
+     apps.dedup_by(|a, b| a.target == b.target);
+     apps
+@@ -507,7 +531,8 @@ pub fn results(query: &str, apps: &[Item], desktop: &[Item], quick: &[Item]) ->
+ }
+ pub fn arke_folder(path: &str) -> bool {
+     if !use_arke() {
+-        return shell_open(&system("explorer.exe"), path, "");
++        message("Para ver carpetas hace falta un explorador. En una terminal: gestor instalar arke");
++        return true;
+     }
+     let mut cmd = Command::new(arke());
+     if !path.is_empty() {
+@@ -519,6 +544,10 @@ pub fn shell_open(path: &str, args: &str, verb: &str) -> bool {
+     if path.trim().is_empty() {
+         return false;
+     }
++    if path.starts_with("ms-settings:") {
++        message("mi-os todavía no tiene estos ajustes.");
++        return true;
++    }
+     let (p, a, v) = (wide(path), wide(args), wide(verb));
+     unsafe {
+         (ShellExecuteW(
+@@ -538,7 +567,7 @@ pub fn launch(item: &Item) -> bool {
+         return arke_folder(target);
+     }
+     if target.eq_ignore_ascii_case(&arke()) {
+-        return Command::new(arke()).spawn().is_ok();
++        return arke_folder("");
+     }
+     if target.eq_ignore_ascii_case("explorer.exe")
+         || target.eq_ignore_ascii_case(&windows().join("explorer.exe").to_string_lossy())
+diff --git a/src/settings_view.rs b/src/settings_view.rs
+index e510a15..91c918c 100644
+--- a/src/settings_view.rs
++++ b/src/settings_view.rs
+@@ -194,7 +194,7 @@ impl Settings {
+             c.text(
+                 r(x + 22, 224, width - 90, 44),
+                 if self.options.english {
+-                    "Language · English"
++                    "Idioma · Español"
+                 } else {
+                     "Dil · Türkçe"
+                 },
+diff --git a/src/snipping.rs b/src/snipping.rs
+index d4e7a87..70ebe24 100644
+--- a/src/snipping.rs
++++ b/src/snipping.rs
+@@ -215,7 +215,7 @@ pub fn save_as(path: &Path) {
+             wide("MP4 video\0*.mp4\0")
+         } else {
+             wide(if ui::english() {
+-                "PNG image\0*.png\0"
++                "Imagen PNG\0*.png\0"
+             } else {
+                 "PNG görüntüsü\0*.png\0"
+             })
+diff --git a/src/ui.rs b/src/ui.rs
+index d881612..54c6e74 100644
+--- a/src/ui.rs
++++ b/src/ui.rs
+@@ -17,176 +17,188 @@ pub fn tr(s: &str) -> Cow<'_, str> {
+         return Cow::Borrowed(s);
+     }
+     let translated = match s {
+-        "Ara" => "Search",
+-        "Arke ile aç" => "Open with Arke",
+-        "Ayarlar" => "Settings",
+-        "Sonuçlar" => "Results",
+-        "İnternet bağlı" => "Internet connected",
+-        "İnternet bağlantısı yok" => "No internet connection",
+-        "Ağ bağlantısı" => "Network connection",
+-        "Mobil ağ" => "Mobile network",
+-        "Diğer" => "Other",
+-        "Sınırlı erişim" => "Limited access",
+-        "Yalnızca yerel ağ" => "Local network only",
+-        "Ağ ayarları" => "Network settings",
+-        "Wi-Fi ayarları" => "Wi-Fi settings",
+-        "Alt çubuk" => "Taskbar",
+-        "Alt çubuk görünümünü seç" => "Choose a taskbar appearance",
++        "Ara" => "Buscar",
++        "Yeni klasör" => "Nueva carpeta",
++        "Kişiselleştir" => "Personalizar",
++        "Diğer seçenekler" => "Más opciones",
++        "Hava efektleri" => "Efectos del tiempo",
++        "Oto" => "Auto",
++        "Kar" => "Nieve",
++        "Yaprak" => "Hojas",
++        "Yağmur" => "Lluvia",
++        "Hız" => "Velocidad",
++        "Yoğunluk" => "Cantidad",
++        "Hava ayarları" => "Ajustes del tiempo",
++        "Dosya Gezgini" => "Archivos",
++        "Arke ile aç" => "Abrir con Arke",
++        "Ayarlar" => "Ajustes",
++        "Sonuçlar" => "Resultados",
++        "İnternet bağlı" => "Conectado a internet",
++        "İnternet bağlantısı yok" => "Sin conexión a internet",
++        "Ağ bağlantısı" => "Conexión de red",
++        "Mobil ağ" => "Red móvil",
++        "Diğer" => "Otros",
++        "Sınırlı erişim" => "Acceso limitado",
++        "Yalnızca yerel ağ" => "Solo red local",
++        "Ağ ayarları" => "Ajustes de red",
++        "Wi-Fi ayarları" => "Ajustes de Wi-Fi",
++        "Alt çubuk" => "Barra de tareas",
++        "Alt çubuk görünümünü seç" => "Elige el aspecto de la barra de tareas",
+         "Genel" => "General",
+-        "Yazılım güncelleme" => "Software update",
++        "Yazılım güncelleme" => "Actualizaciones",
+         "Alt+Tab" => "Alt+Tab",
+-        "Aynı uygulamanın pencerelerini grupla" => "Group windows from the same app",
+-        "Yalnızca etkin monitör" => "Active monitor only",
+-        "Yuvarlak köşeler" => "Rounded corners",
+-        "Sade Alt+Tab teması" => "Minimal Alt+Tab theme",
+-        "Mac tarzı Dock" => "Mac-style Dock",
+-        "Windows (mevcut)" => "Windows (current)",
+-        "Windows Update'i aç" => "Open Windows Update",
++        "Aynı uygulamanın pencerelerini grupla" => "Agrupar las ventanas de cada aplicación",
++        "Yalnızca etkin monitör" => "Solo el monitor activo",
++        "Yuvarlak köşeler" => "Esquinas redondeadas",
++        "Sade Alt+Tab teması" => "Alt+Tab sencillo",
++        "Mac tarzı Dock" => "Dock como el de Mac",
++        "Windows (mevcut)" => "Windows (actual)",
++        "Windows Update'i aç" => "Abrir Windows Update",
+         "Windows güncellemelerini denetle ve yükleme seçeneklerini yönet." => {
+-            "Check for Windows updates and manage installation options."
++            "Busca actualizaciones de Windows y elige cómo se instalan."
+         }
+         "Denetleme ve yükleme Windows Ayarları üzerinden yapılır." => {
+-            "Checking and installation take place in Windows Settings."
++            "Se buscan e instalan desde Configuración de Windows."
+         }
+-        "Bilgisayarı kapat" => "Shut down",
+-        "Yeniden başlat" => "Restart",
+-        "Güç" => "Power",
++        "Bilgisayarı kapat" => "Apagar",
++        "Yeniden başlat" => "Reiniciar",
++        "Güç" => "Energía",
+         "Bilgisayar kapatılsın mı? Açık çalışmalarınızı kaydedin." => {
+-            "Shut down the PC? Save your open work."
++            "¿Apagar el equipo? Guarda antes lo que tengas abierto."
+         }
+         "Bilgisayar yeniden başlatılsın mı? Açık çalışmalarınızı kaydedin." => {
+-            "Restart the PC? Save your open work."
++            "¿Reiniciar el equipo? Guarda antes lo que tengas abierto."
+         }
+-        "Başlat" => "Start",
+-        "Başlangıç" => "Startup",
+-        "Başlangıç uygulamaları" => "Startup apps",
+-        "İşlemler" => "Processes",
+-        "Performans" => "Performance",
+-        "Ayrıntılar" => "Details",
+-        "Hizmetler" => "Services",
+-        "Windows hizmetleri" => "Windows services",
+-        "Ad" => "Name",
+-        "Bellek" => "Memory",
+-        "G/Ç" => "I/O",
+-        "Ağ" => "Network",
+-        "İşlemlerde ara…" => "Search processes…",
+-        "Görev Yöneticisi" => "Task Manager",
+-        "Görevi sonlandır" => "End task",
+-        "Uygulama ara" => "Search apps",
+-        "Uygulama ve dosya ara" => "Search apps and files",
+-        "Uygulama, dosya ve klasörleri arayın" => "Search apps, files and folders",
+-        "Tüm uygulamalar için aramaya yaz" => "Type to search all apps",
+-        "Sabitlenenler" => "Pinned",
+-        "Pencerelerde ara…" => "Search windows…",
+-        "Pencere" => "Window",
+-        "Pencereyi göster" => "Show window",
+-        "Pencereyi kapat" => "Close window",
+-        "Simge durumuna küçült" => "Minimize",
+-        "Seçili pencereyi küçült" => "Minimize selected window",
+-        "Seçili pencereyi kapat" => "Close selected window",
+-        "Küçültüldü" => "Minimized",
+-        "Yanıt yok" => "Not responding",
+-        "Zorla kapat" => "Force close",
+-        "Yenile" => "Refresh",
+-        "Masaüstü ayarları" => "Desktop settings",
+-        "Tümünü seç" => "Select all",
+-        "Seçilenlerin yollarını kopyala" => "Copy selected paths",
+-        "Geri dönüşüm kutusuna taşı" => "Move to Recycle Bin",
+-        "Masaüstü" => "Desktop",
+-        "İndirilenler" => "Downloads",
+-        "Belgeler" => "Documents",
+-        "Resimler" => "Pictures",
+-        "Müzik" => "Music",
+-        "Videolar" => "Videos",
+-        "Not Defteri" => "Notepad",
+-        "Hesap Makinesi" => "Calculator",
+-        "Ses denetimi" => "Volume control",
+-        "Ses çıkışı" => "Sound output",
+-        "Uygulama sesleri" => "App volume",
+-        "Şu anda ses kullanan uygulama yok" => "No apps are currently playing audio",
+-        "Şimdi çalıyor" => "Now playing",
+-        "Medya oturumu yok" => "No media session",
+-        "Görüntü" => "Screenshot",
+-        "Video" => "Video",
+-        "Süre" => "Duration",
+-        "Geri sayım" => "Countdown",
+-        "Sınırsız" => "Unlimited",
+-        "■ Kaydı durdur" => "■ Stop recording",
+-        "Ekran kaydı sürüyor" => "Screen recording in progress",
+-        "15 saniye" => "15 seconds",
+-        "30 saniye" => "30 seconds",
+-        "60 saniye" => "60 seconds",
+-        "3 saniye" => "3 seconds",
+-        "5 saniye" => "5 seconds",
+-        "10 saniye" => "10 seconds",
+-        "5 dakika" => "5 minutes",
+-        "Kapalı" => "Off",
+-        "Ekran alıntısı kaydedildi" => "Screenshot saved",
+-        "Video kaydedildi" => "Video saved",
+-        "Klasörde aç" => "Open in folder",
+-        "Dosya yolunu kopyala" => "Copy file path",
+-        "Görüntüyü kopyala" => "Copy image",
+-        "Farklı kaydet" => "Save as",
+-        "Bildirimi kapat" => "Dismiss notification",
+-        "Panoya kopyalandı" => "Copied to clipboard",
+-        "Ekran alıntısını farklı kaydet" => "Save screenshot as",
++        "Başlat" => "Inicio",
++        "Başlangıç" => "Arranque",
++        "Başlangıç uygulamaları" => "Aplicaciones de arranque",
++        "İşlemler" => "Procesos",
++        "Performans" => "Rendimiento",
++        "Ayrıntılar" => "Detalles",
++        "Hizmetler" => "Servicios",
++        "Windows hizmetleri" => "Servicios de Windows",
++        "Ad" => "Nombre",
++        "Bellek" => "Memoria",
++        "G/Ç" => "E/S",
++        "Ağ" => "Red",
++        "İşlemlerde ara…" => "Buscar procesos…",
++        "Görev Yöneticisi" => "Administrador de tareas",
++        "Görevi sonlandır" => "Finalizar tarea",
++        "Uygulama ara" => "Buscar aplicaciones",
++        "Uygulama ve dosya ara" => "Buscar aplicaciones y archivos",
++        "Uygulama, dosya ve klasörleri arayın" => "Buscar aplicaciones, archivos y carpetas",
++        "Tüm uygulamalar için aramaya yaz" => "Escribe para buscar en todas",
++        "Sabitlenenler" => "Ancladas",
++        "Pencerelerde ara…" => "Buscar ventanas…",
++        "Pencere" => "Ventana",
++        "Pencereyi göster" => "Mostrar la ventana",
++        "Pencereyi kapat" => "Cerrar la ventana",
++        "Simge durumuna küçült" => "Minimizar",
++        "Seçili pencereyi küçült" => "Minimizar la ventana elegida",
++        "Seçili pencereyi kapat" => "Cerrar la ventana elegida",
++        "Küçültüldü" => "Minimizada",
++        "Yanıt yok" => "No responde",
++        "Zorla kapat" => "Forzar el cierre",
++        "Yenile" => "Actualizar",
++        "Masaüstü ayarları" => "Ajustes del escritorio",
++        "Tümünü seç" => "Seleccionar todo",
++        "Seçilenlerin yollarını kopyala" => "Copiar las rutas elegidas",
++        "Geri dönüşüm kutusuna taşı" => "Mover a la papelera",
++        "Masaüstü" => "Escritorio",
++        "İndirilenler" => "Descargas",
++        "Belgeler" => "Documentos",
++        "Resimler" => "Imágenes",
++        "Müzik" => "Música",
++        "Videolar" => "Vídeos",
++        "Not Defteri" => "Bloc de notas",
++        "Hesap Makinesi" => "Calculadora",
++        "Ses denetimi" => "Control de volumen",
++        "Ses çıkışı" => "Salida de sonido",
++        "Uygulama sesleri" => "Volumen de las aplicaciones",
++        "Şu anda ses kullanan uygulama yok" => "Ninguna aplicación está sonando",
++        "Şimdi çalıyor" => "Sonando ahora",
++        "Medya oturumu yok" => "No suena nada",
++        "Görüntü" => "Captura",
++        "Vídeo" => "Vídeo",
++        "Süre" => "Duración",
++        "Geri sayım" => "Cuenta atrás",
++        "Sınırsız" => "Sin límite",
++        "■ Kaydı durdur" => "■ Parar la grabación",
++        "Ekran kaydı sürüyor" => "Grabando la pantalla",
++        "15 saniye" => "15 segundos",
++        "30 saniye" => "30 segundos",
++        "60 saniye" => "60 segundos",
++        "3 saniye" => "3 segundos",
++        "5 saniye" => "5 segundos",
++        "10 saniye" => "10 segundos",
++        "5 dakika" => "5 minutos",
++        "Kapalı" => "No",
++        "Ekran alıntısı kaydedildi" => "Captura guardada",
++        "Video kaydedildi" => "Vídeo guardado",
++        "Klasörde aç" => "Abrir la carpeta",
++        "Dosya yolunu kopyala" => "Copiar la ruta",
++        "Görüntüyü kopyala" => "Copiar la imagen",
++        "Farklı kaydet" => "Guardar como",
++        "Bildirimi kapat" => "Cerrar el aviso",
++        "Panoya kopyalandı" => "Copiado al portapapeles",
++        "Ekran alıntısını farklı kaydet" => "Guardar la captura como",
+         "Ekran kaydı başlatılamadı. FFmpeg kurulumunu ve Video klasörü erişimini kontrol edin." => {
+-            "Could not start recording. Check FFmpeg and access to the Videos folder."
++            "No se ha podido grabar. Comprueba FFmpeg y el acceso a la carpeta Vídeos."
+         }
+-        "Hava durumu" => "Weather",
+-        "Güneşli" => "Sunny",
+-        "Bulutlu" => "Cloudy",
+-        "Sisli" => "Foggy",
+-        "Fırtınalı" => "Stormy",
+-        "Karlı" => "Snowy",
+-        "Yağmurlu" => "Rainy",
+-        "Çevrimdışı" => "Offline",
+-        "Yükleniyor…" => "Loading…",
+-        "Ocak" => "January",
+-        "Şubat" => "February",
+-        "Mart" => "March",
+-        "Nisan" => "April",
+-        "Mayıs" => "May",
+-        "Haziran" => "June",
+-        "Temmuz" => "July",
+-        "Ağustos" => "August",
+-        "Eylül" => "September",
+-        "Ekim" => "October",
+-        "Kasım" => "November",
+-        "Aralık" => "December",
+-        "Pzt" => "Mon",
+-        "Sal" => "Tue",
+-        "Çar" => "Wed",
+-        "Per" => "Thu",
+-        "Cum" => "Fri",
+-        "Cmt" => "Sat",
+-        "Paz" => "Sun",
+-        "Bugün" => "Today",
+-        "Sağ tık · seçenekler" => "Right-click · options",
++        "Hava durumu" => "El tiempo",
++        "Güneşli" => "Soleado",
++        "Bulutlu" => "Nublado",
++        "Sisli" => "Niebla",
++        "Fırtınalı" => "Tormenta",
++        "Karlı" => "Nieve",
++        "Yağmurlu" => "Lluvia",
++        "Çevrimdışı" => "Sin conexión",
++        "Yükleniyor…" => "Cargando…",
++        "Ocak" => "Enero",
++        "Şubat" => "Febrero",
++        "Mart" => "Marzo",
++        "Nisan" => "Abril",
++        "Mayıs" => "Mayo",
++        "Haziran" => "Junio",
++        "Temmuz" => "Julio",
++        "Ağustos" => "Agosto",
++        "Eylül" => "Septiembre",
++        "Ekim" => "Octubre",
++        "Kasım" => "Noviembre",
++        "Aralık" => "Diciembre",
++        "Pzt" => "Lun",
++        "Sal" => "Mar",
++        "Çar" => "Mié",
++        "Per" => "Jue",
++        "Cum" => "Vie",
++        "Cmt" => "Sáb",
++        "Paz" => "Dom",
++        "Bugün" => "Hoy",
++        "Sağ tık · seçenekler" => "Botón derecho: opciones",
+         _ => {
+             let mut out = s.to_string();
+             for (a, b) in [
+-                ("Arka plan işlemleri (", "Background processes ("),
+-                ("Uygulamalar (", "Apps ("),
+-                ("Açılma gecikmesi · ", "Opening delay · "),
+-                ("Başlangıç · ", "Startup · "),
+-                ("Bugün · ", "Today · "),
+-                ("Bellek  %", "Memory  %"),
++                ("Arka plan işlemleri (", "Procesos en segundo plano ("),
++                ("Uygulamalar (", "Aplicaciones ("),
++                ("Açılma gecikmesi · ", "Espera al abrir · "),
++                ("Başlangıç · ", "Arranque · "),
++                ("Bugün · ", "Hoy · "),
++                ("Bellek  %", "Memoria  %"),
+                 (" MB/sn", " MB/s"),
+-                (" işlemi sonlandırılsın mı?", " end this process?"),
++                (" işlemi sonlandırılsın mı?", " ¿finalizar este proceso?"),
+                 (
+                     " zorla sonlandırılsın mı? Kaydedilmemiş veriler kaybolabilir.",
+-                    " force close? Unsaved data may be lost.",
++                    " ¿forzar el cierre? Se perderá lo que no esté guardado.",
+                 ),
+                 (
+                     " açılamadı. Uygulama veya dosya taşınmış olabilir.",
+-                    " could not be opened. It may have moved.",
++                    " no se ha podido abrir. Puede que se haya movido.",
+                 ),
+-                (" · eski", " · outdated"),
+-                ("Geri · ", "Countdown · "),
+-                ("Çekim başlıyor · ", "Capture starts · "),
+-                (" İptal", " Cancel"),
+-                (" sn", " sec"),
++                (" · eski", " · sin actualizar"),
++                ("Geri · ", "Cuenta atrás · "),
++                ("Çekim başlıyor · ", "Captura en · "),
++                (" İptal", " Cancelar"),
++                (" sn", " s"),
+             ] {
+                 out = out.replace(a, b);
+             }
+@@ -203,11 +215,11 @@ pub fn tr(s: &str) -> Cow<'_, str> {
+             }
+             if let Some(n) = out.strip_suffix(" pencere") {
+                 if n.parse::<usize>().is_ok() {
+-                    out = format!("{n} windows");
++                    out = format!("{n} ventanas");
+                 }
+             }
+             if let Some(n) = out.strip_prefix("Süre · ") {
+-                out = format!("Duration · {n}");
++                out = format!("Duración · {n}");
+             }
+             return if out == s {
+                 Cow::Borrowed(s)
+diff --git a/src/weather.rs b/src/weather.rs
+index 452136e..d24dba9 100644
+--- a/src/weather.rs
++++ b/src/weather.rs
+@@ -60,7 +60,8 @@ impl Weather {
+             }
+         }
+         let today = Local::now().date_naive();
+-        if !self.pending && Instant::now() >= self.next {
++        // Solo si se ha elegido una ciudad: si no, no se pregunta nada a internet.
++        if !self.pending && Instant::now() >= self.next && !Self::city().is_empty() {
+             self.pending = true;
+             let tx = self.tx.clone();
+             let generation = self.generation;
+@@ -110,7 +111,9 @@ impl Weather {
+         } else {
+             (
+                 "Hava durumu".into(),
+-                if self.pending {
++                if Self::city().is_empty() {
++                    "Elige una ciudad"
++                } else if self.pending {
+                     "Yükleniyor…"
+                 } else {
+                     "Çevrimdışı"

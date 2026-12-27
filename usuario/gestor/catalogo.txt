@@ -11,6 +11,10 @@
 # bajado solo se saca una.dll, y se pone con el nombre otra.dll donde todos la encuentran. Si
 # detrás de otra.dll van más, separadas por espacios, también se sacan: ya se llaman así, y
 # están en la misma carpeta que una.dll, que puede llevar delante el nombre de esa carpeta.
+#
+# Si en «archivo» hay una ruta con «/», es un archivo del código del proyecto, que no publica
+# versiones: la versión es el último cambio de ese archivo. Y si el programa acaba en «.ttf»,
+# es la letra de iconos, que se convierte al instalarla.
 
 [Consola]
 coreutils | uutils/coreutils | coreutils.exe | | MIT | ls, cp, cat, sort y demás órdenes básicas
@@ -99,6 +103,9 @@ mesa | mmozeiko/build-mesa | opengl32.dll = opengl32.dll | mesa-llvmpipe-x64 .7z
 lavapipe | mmozeiko/build-mesa | vulkan_lvp.dll = vulkan_lvp.dll | mesa-lavapipe-x64 .7z | MIT | Vulkan dibujado por la CPU, de Mesa
 dxvk | doitsujin/dxvk | x64/d3d11.dll = d3d11.dll d3d8.dll d3d9.dll d3d10core.dll dxgi.dll | dxvk- .tar.gz | Zlib | Direct3D 8, 9, 10 y 11, convertido en Vulkan
 servo | servo/servo | servoshell.exe | windows-msvc.zip | MPL-2.0 | motor web
+
+[Letras]
+iconos | microsoft/fluentui-system-icons | iconos.ttf = iconos.ttf | fonts/FluentSystemIcons-Regular.ttf | MIT | los iconos de Windows 11, para los programas que piden «Segoe Fluent Icons»; ya vienen con mi-os
 
 [Piezas para el sistema]
 ash | ash-rs/ash | - | es una biblioteca | MIT OR Apache-2.0 | usar Vulkan desde Rust

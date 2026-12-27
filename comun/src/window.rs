@@ -128,6 +128,14 @@ impl Retrieved {
     pub const FAILED: u32 = 6;
 }
 
+/// Lo que se manda, sin ventana, a un hilo con ganchos de los de todo el sistema. No son
+/// mensajes de Windows. Si contesta otra cosa que cero, nadie más lo recibe.
+///
+/// En las dos mitades de `wparam` van el mensaje y la tecla, o lo que gira la rueda; en las
+/// de `lparam`, su código y sus opciones, o dónde está el puntero.
+pub const LOW_KEY: u32 = 0x0001_0002;
+pub const LOW_MOUSE: u32 = 0x0001_0003;
+
 /// Avisos de `Retrieved::SYSTEM`.
 pub const ACTIVATED: u32 = 1;
 pub const DEACTIVATED: u32 = 2;
@@ -304,6 +312,11 @@ pub mod operation {
     /// Una tecla fingida, como en `SendInput`: su código en el teclado o, si no tiene, el
     /// carácter que escribe. `(código, carácter, opciones)`
     pub const KEY: u32 = 42;
+    /// La parte de la pantalla que dejan libre las barras. `(*Rect, cambiarla)`
+    pub const WORK_AREA: u32 = 43;
+    /// Este hilo quiere ver, antes que nadie, el teclado o el ratón de todos.
+    /// `(LOW_KEY o LOW_MOUSE, sí o no)`
+    pub const LOW_HOOK: u32 = 44;
 
     /// De `GET_MESSAGE`.
     pub const WAIT: u32 = 1;

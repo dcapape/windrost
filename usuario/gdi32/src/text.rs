@@ -149,10 +149,12 @@ impl Font {
         let fixed = log.pitch & 3 == FIXED_PITCH
             || log.pitch & FAMILY == MODERN
             || monospaced.iter().any(named);
-        Self {
-            log,
-            letters: Sized::new(fixed, log.weight >= 600, log.height),
-        }
+        let icons = ["segoe fluent icons", "segoe mdl2 assets"];
+        let letters = match icons.iter().any(|icons| name == icons.as_bytes()) {
+            true => Sized::icons(log.height),
+            false => Sized::new(fixed, log.weight >= 600, log.height),
+        };
+        Self { log, letters }
     }
 
     fn advance(&self, c: char) -> i32 {

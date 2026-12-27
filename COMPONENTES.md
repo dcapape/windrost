@@ -18,6 +18,7 @@ Todo lo ajeno que usa mi-os. Este archivo lo genera `cargo xtask componentes`: n
 | [notepad0](https://github.com/claudehenchoz/notepad0) | 0.2.0 | GPL-3.0-or-later | el bloc de notas que viene con mi-os, un programa aparte que se abre con `notepad` |
 | [taskman](https://github.com/aufkrawall/taskman) | 0.1.47 | MIT | el administrador de tareas que viene con mi-os, un programa aparte que se abre con `taskmgr` |
 | [pinget](https://github.com/Devolutions/pinget) | 0.16.0 | MIT | instala programas del catálogo de Windows; viene con mi-os, un programa aparte que se abre con `winget` |
+| [rustshell](https://github.com/Alttrest/RustShell) | c6deeeed4de3 | MIT | el escritorio, con su barra de tareas y su menú Inicio, que viene con mi-os y se abre al encender; se compila con los cambios de `xtask/parches/rustshell.patch` |
 
 ## Fuentes
 
@@ -25,6 +26,7 @@ Todo lo ajeno que usa mi-os. Este archivo lo genera `cargo xtask componentes`: n
 |---|---|---|---|
 | [selawik](https://github.com/microsoft/Selawik) | 1.01 | OFL-1.1 | letra de las ventanas, con las medidas de Segoe UI |
 | [cousine](https://github.com/google/fonts/tree/main/ofl/cousine) | e7c22d9f3e21 | OFL-1.1 | letra de la consola y la de ancho fijo, con las medidas de Courier New |
+| [iconos](https://github.com/microsoft/fluentui-system-icons) | b9d852d0c2b4 | MIT | la letra de iconos, con los códigos de «Segoe Fluent Icons»; de ella solo viene lo que hay en `usuario/gestor/iconos.txt` |
 
 ## Bibliotecas elegidas
 
@@ -209,3 +211,4 @@ No van dentro de mi-os. `gestor instalar` baja la última versión del repositor
 | [lavapipe](https://github.com/mmozeiko/build-mesa) | MIT | Vulkan dibujado por la CPU, de Mesa |
 | [dxvk](https://github.com/doitsujin/dxvk) | Zlib | Direct3D 8, 9, 10 y 11, convertido en Vulkan |
 | [servo](https://github.com/servo/servo) | MPL-2.0 | motor web |
+| [iconos](https://github.com/microsoft/fluentui-system-icons) | MIT | los iconos de Windows 11, para los programas que piden «Segoe Fluent Icons»; ya vienen con mi-os |

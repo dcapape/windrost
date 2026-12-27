@@ -112,7 +112,11 @@ extern "C" fn kmain() -> ! {
     if command.starts_with("prueba=") {
         tests::run(command);
     } else {
-        match command.strip_prefix("ejecutar=") {
+        let programs = command.strip_prefix("ejecutar=");
+        if programs.is_none() && is_installed(DESKTOP) {
+            keep_desktop();
+        }
+        match programs {
             Some(programs) => run_programs(programs),
             None if is_installed(SHELL) => {
                 keep_open(SHELL);
@@ -140,6 +144,8 @@ extern "C" fn kmain() -> ! {
 const DEFAULT_PROGRAMS: &str = r"C:\Pruebas\hola-nt.exe;C:\Pruebas\hola.exe";
 /// Lo que se abre al encender si no se pide otra cosa. Lo instala `gestor.exe`.
 const SHELL: &str = r"C:\Apps\brush\brush.exe";
+/// Y antes que él, el escritorio, que viene con mi-os.
+const DESKTOP: &str = r"C:\Windows\RustShell\rust-shell.exe";
 
 fn is_installed(program: &str) -> bool {
     let options = fs::OpenOptions {
@@ -152,13 +158,29 @@ fn is_installed(program: &str) -> bool {
     fs::open(&alloc::format!(r"\??\{program}"), &options).is_ok()
 }
 
+/// Abre el escritorio y lo vuelve a abrir cada vez que se cierra. Para si se cierra nada más
+/// abrirse: ha fallado, y volvería a hacerlo.
+fn keep_desktop() {
+    /// Diez segundos, en las unidades de `time::uptime`.
+    const TOO_SOON: i64 = 10 * 10_000_000;
+    loop {
+        let start = time::uptime();
+        run_program(DESKTOP);
+        if time::uptime() - start < TOO_SOON {
+            break;
+        }
+    }
+    println!("El escritorio se ha cerrado nada más abrirse: se sigue sin él.");
+}
+
 /// Abre un programa interactivo y lo vuelve a abrir cada vez que se sale de él. Para
 /// si se cierra sin haber leído ninguna tecla: ha fallado, y volvería a hacerlo.
 fn keep_open(program: &str) {
     loop {
-        let before = terminal::keys_read();
+        let main = console::Shared::MAIN;
+        let before = main.input.keys_read();
         run_program(program);
-        if terminal::keys_read() == before {
+        if main.input.keys_read() == before {
             break;
         }
     }
@@ -185,7 +207,6 @@ fn run_program(line: &str) {
     let (path, arguments) = line.split_once(' ').unwrap_or((line, ""));
     let result = process::run(path, arguments, interactive);
     console::reset();
-    terminal::reset();
     match result {
         Ok(status) => println!("[código de salida: {:#x}]", status.0),
         Err(error) => println!("[no se puede ejecutar: error {:#x}]", error.0),

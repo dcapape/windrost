@@ -1,5 +1,6 @@
 //! Objetos a los que un proceso accede por un identificador (`HANDLE`).
 
+use crate::console::Shared;
 use crate::fs::OpenFile;
 use crate::net::{Afd, Socket};
 use crate::pe::Image;
@@ -20,8 +21,8 @@ pub const STANDARD: [u64; 3] = [4, 8, 12];
 
 #[derive(Clone)]
 pub enum Object {
-    ConsoleInput,
-    ConsoleOutput,
+    ConsoleInput(Shared),
+    ConsoleOutput(Shared),
     /// Lo que se escribe se pierde, y no hay nada que leer.
     Null,
     Pipe(Arc<PipeEnd>),
@@ -48,9 +49,9 @@ pub enum Object {
 impl Object {
     pub fn waitable(&self) -> Result<Waitable, Status> {
         Ok(match self {
-            Self::ConsoleInput => Waitable::ConsoleInput,
+            Self::ConsoleInput(console) => Waitable::ConsoleInput(console.clone()),
             Self::Pipe(pipe) if pipe.is_asynchronous() => Waitable::Event(pipe.done().clone()),
-            Self::File(_) | Self::ConsoleOutput | Self::Null | Self::Pipe(_) | Self::Afd(_) => {
+            Self::File(_) | Self::ConsoleOutput(_) | Self::Null | Self::Pipe(_) | Self::Afd(_) => {
                 Waitable::Always
             }
             Self::Image(_) | Self::PipeFolder | Self::Socket(_) => {
@@ -134,10 +135,11 @@ impl HandleTable {
     /// Tabla con la entrada, la salida y los errores en la consola.
     pub fn with_console(interactive: bool) -> Self {
         let input = match interactive {
-            true => Object::ConsoleInput,
+            true => Object::ConsoleInput(Shared::MAIN),
             false => Object::Null,
         };
-        let objects = [input, Object::ConsoleOutput, Object::ConsoleOutput];
+        let output = Object::ConsoleOutput(Shared::MAIN);
+        let objects = [input, output.clone(), output];
         let entry = |object| {
             Some(Entry {
                 object,
@@ -160,6 +162,36 @@ impl HandleTable {
         Self {
             entries: entries.collect(),
             closed: false,
+        }
+    }
+
+    /// ¿Va alguno de los tres estándar a una consola, o a ningún sitio?
+    pub fn needs_console(&mut self, standard: &[u64; 3]) -> bool {
+        standard.iter().any(|&handle| self.is_console(handle))
+    }
+
+    fn is_console(&mut self, handle: u64) -> bool {
+        matches!(
+            self.get(handle),
+            Err(_) | Ok(Object::ConsoleInput(_) | Object::ConsoleOutput(_))
+        )
+    }
+
+    /// Lleva a otra consola los estándar que iban a alguna, o a ningún sitio.
+    pub fn use_console(&mut self, standard: &mut [u64; 3], console: &Shared) {
+        for (index, handle) in standard.iter_mut().enumerate() {
+            if !self.is_console(*handle) {
+                continue;
+            }
+            let object = match index {
+                0 => Object::ConsoleInput(console.clone()),
+                _ => Object::ConsoleOutput(console.clone()),
+            };
+            match self.slot(*handle) {
+                Ok(Some(entry)) => entry.object = object,
+                // La tabla de un proceso nuevo está abierta: siempre cabe.
+                _ => *handle = self.insert(object, true).unwrap_or(0),
+            }
         }
     }
 
