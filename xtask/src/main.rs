@@ -142,7 +142,7 @@ const ORDER_NAMES: [&str; 20] = [
     "rename", "taskkill", "tasklist", "taskmgr", "type", "ver", "where", "winget",
 ];
 
-/// Las órdenes de coreutils. Es la última carpeta del `PATH`: si el gestor instala otra
+/// Las órdenes de coreutils y el bloc de notas. Es la última carpeta del `PATH`: si el gestor instala otra
 /// versión, vale más la suya.
 const UNIX: &str = r"C:\Windows\Unix";
 /// Prueba que las lleva: a las demás no les hacen falta, y son 17 MB para cada disco.
@@ -492,11 +492,38 @@ fn build_all() -> Result<Build> {
     })
 }
 
-/// Con las órdenes de Unix. Es lo que se arranca con `run`.
+/// Con las órdenes de Unix y el bloc de notas. Es lo que se arranca con `run`.
 fn build_complete() -> Result<Build> {
     let mut build = build_all()?;
     build.files.extend(coreutils()?);
+    build.files.extend(notepad()?);
     Ok(build)
+}
+
+/// `notepad0.exe` en su carpeta, con su licencia, y un lanzador donde lo encuentra
+/// `notepad` si el gestor no ha instalado otra versión.
+fn notepad() -> Result<Vec<Installed>> {
+    const FOLDER: &str = r"C:\Windows\Notepad0";
+    let ([executable, license], origin) = components::notepad()?;
+    if !executable.exists() {
+        return Err("falta notepad0: ejecuta «cargo xtask componentes preparar»".into());
+    }
+    let program = format!("{FOLDER}\\notepad0.exe");
+    let target = shortcut::Target {
+        program: program.clone(),
+        argument: None,
+    };
+    let launcher = read(&programs_dir().join("lanzador.exe"))?;
+    let file = |destination, data| Installed { destination, data };
+    Ok(vec![
+        file(program, read(&executable)?),
+        file(format!("{FOLDER}\\LICENSE.txt"), read(&license)?),
+        file(format!("{FOLDER}\\ORIGEN.txt"), origin.into_bytes()),
+        file(
+            format!("{UNIX}\\notepad0.exe"),
+            shortcut::create(&launcher, &target),
+        ),
+    ])
 }
 
 /// `coreutils.exe`, su licencia y un lanzador con el nombre de cada orden.
@@ -707,7 +734,7 @@ const SCENARIOS: [Scenario<'static>; 37] = [
         name: WITH_COREUTILS,
         firmware: Firmware::Bios,
         // `env` busca las otras por el `PATH`, y `where` dice dónde están.
-        command_line: r"ejecutar=C:\Windows\Unix\env.exe ls C:\Windows;C:\Windows\Unix\env.exe seq 41 42;C:\Windows\System32\where.exe sort;C:\Windows\System32\gestor.exe lista coreutils",
+        command_line: r"ejecutar=C:\Windows\Unix\env.exe ls C:\Windows;C:\Windows\Unix\env.exe seq 41 42;C:\Windows\System32\where.exe sort;C:\Windows\System32\gestor.exe lista coreutils;C:\Windows\System32\where.exe notepad0;C:\Windows\System32\gestor.exe lista notepad0",
         disk: true,
         network: false,
         keys: &[],
@@ -716,6 +743,8 @@ const SCENARIOS: [Scenario<'static>; 37] = [
             "Unix",
             "41\n42",
             r"C:\Windows\Unix\sort.exe",
+            "[ya viene en el sistema]",
+            r"C:\Windows\Unix\notepad0.exe",
             "[ya viene en el sistema]",
             "[código de salida: 0x0]",
             PROGRAMS_DONE,
@@ -1018,7 +1047,16 @@ const SCENARIOS: [Scenario<'static>; 37] = [
                 "respuesta: 7",
                 "<ir 75,91><clic><ir 110,115><foto menu><clic>",
             ),
-            ("orden: 0x64", "<alt><abajo><abajo><esc><f5>"),
+            // Alt sola marca la barra sin abrir nada, y desde ella se elige una orden.
+            ("orden: 0x64", "<alt><foto menu-marcado><derecha><intro>"),
+            // Se baja a un menú, y al dejarlo se vuelve a la barra.
+            ("orden: 0x66", "<alt><abajo>"),
+            (
+                "menú: se abre",
+                "<foto menu-abierto><esc><foto menu-otra-vez>a",
+            ),
+            ("menú: se abre", "<alt>"),
+            ("menú: sale", "<f5>"),
             ("orden: 0x10064", "<ir 298,301><derecho>"),
             ("menú suelto", "<ir 320,336><clic>"),
             // Mover, cambiar de tamaño, maximizar y cerrar.
@@ -1035,6 +1073,8 @@ const SCENARIOS: [Scenario<'static>; 37] = [
             "con el foco: true",
             "carácter: Some('ñ')",
             "botón izquierdo: 210 200",
+            "menú: entra\nmenú: sale\norden: 0x66",
+            "menú: entra\nmenú: se abre\nmenú: se abre\nmenú: sale\norden: 0x10064",
             "colocada: Rect { left: 150, top: 90, right: 550, bottom: 390 } 384 241",
             "colocada: Rect { left: 150, top: 90, right: 600, bottom: 360 } 434 211",
             "fondo del texto: f0f0f0",
@@ -1544,6 +1584,7 @@ fn test_scenario(scenario: &Scenario, build: &Build, folder: &Path) -> Result {
     let mut build = build.clone();
     if scenario.name == WITH_COREUTILS {
         build.files.extend(coreutils()?);
+        build.files.extend(notepad()?);
     }
     if scenario.name == VULKAN {
         build.files.push(Installed {

@@ -34,7 +34,10 @@ const FONTS: [(&str, &[&str]); 2] = [
 /// Las órdenes de Unix, que vienen con mi-os.
 const COREUTILS: &str = "https://github.com/uutils/coreutils";
 const COREUTILS_FILES: [&str; 2] = ["coreutils.exe", "LICENSE"];
-/// Al lado de cada fuente, de SwiftShader y de coreutils, la versión que se bajó.
+/// El bloc de notas, que también viene con mi-os.
+const NOTEPAD: &str = "https://github.com/claudehenchoz/notepad0";
+const NOTEPAD_FILES: [&str; 2] = ["notepad0.exe", "LICENSE"];
+/// Al lado de cada fuente y de los programas ajenos, la versión que se bajó.
 const FONT_VERSION: &str = "version.txt";
 const SELAWIK: &str = "https://github.com/microsoft/Selawik";
 const GOOGLE_FONTS: &str = "https://github.com/google/fonts";
@@ -49,7 +52,8 @@ Uso: cargo xtask componentes [orden]
 
   (sin orden)   regenera COMPONENTES.md con todo lo que se usa
   comprobar     falla si COMPONENTES.md no está al día
-  preparar      baja Limine, las fuentes, coreutils y SwiftShader, si no están ya
+  preparar      baja Limine, las fuentes, coreutils, notepad0 y SwiftShader, si no
+                están ya
   novedades     muestra qué componentes tienen una versión nueva
   actualizar [nombre [versión]]
                 cambia ese componente, pasa todas las pruebas y, si alguna falla,
@@ -339,16 +343,28 @@ fn limine_is(folder: &Path, version: &str) -> Result<bool> {
         .any(|part| part == wanted.as_bytes()))
 }
 
-/// Lo que se baja y lleva al lado su versión: las fuentes, SwiftShader y coreutils.
+/// Lo que se baja y lleva al lado su versión: las fuentes y los programas ajenos.
 fn pinned_files() -> impl Iterator<Item = (&'static str, &'static [&'static str])> {
     let swiftshader: (_, &'static [_]) = ("swiftshader", &SWIFTSHADER_FILES);
     let coreutils: (_, &'static [_]) = ("coreutils", &COREUTILS_FILES);
-    FONTS.into_iter().chain([swiftshader, coreutils])
+    let notepad: (_, &'static [_]) = ("notepad0", &NOTEPAD_FILES);
+    FONTS.into_iter().chain([swiftshader, coreutils, notepad])
 }
 
 /// `coreutils.exe` y su licencia.
 pub fn coreutils() -> [PathBuf; 2] {
     COREUTILS_FILES.map(|file| font_folder("coreutils").join(file))
+}
+
+/// `notepad0.exe`, su licencia y de dónde sale su código, que la GPL pide decir.
+pub fn notepad() -> Result<([PathBuf; 2], String)> {
+    let version = tool("notepad0")?.version;
+    let files = NOTEPAD_FILES.map(|file| font_folder("notepad0").join(file));
+    let origin = format!(
+        "Notepad Zero {version}, sin cambios. Es software libre, con la licencia GPL, versión 3 \
+         o posterior (LICENSE.txt).\r\nSu código fuente: {NOTEPAD}/tree/v{version}\r\n"
+    );
+    Ok((files, origin))
 }
 
 /// La DLL de SwiftShader, para las pruebas.
@@ -495,6 +511,7 @@ fn latest(name: &str) -> Result<String> {
         "limine" => Ok(latest_release(LIMINE)?.trim_start_matches('v').into()),
         "selawik" => latest_release(SELAWIK),
         "coreutils" => latest_release(COREUTILS),
+        "notepad0" => Ok(latest_release(NOTEPAD)?.trim_start_matches('v').into()),
         "swiftshader" => Ok(latest_release(ELECTRON)?.trim_start_matches('v').into()),
         "cousine" => {
             // Esta lista no gasta las consultas por hora de la API de GitHub.
@@ -717,8 +734,8 @@ fn update_compatible() -> Result {
     })
 }
 
-/// Pone en `third_party` las versiones del inventario de Limine, de las fuentes, de
-/// SwiftShader y de coreutils, si no están ya.
+/// Pone en `third_party` las versiones del inventario de Limine, de las fuentes y de los
+/// programas ajenos, si no están ya.
 fn prepare() -> Result {
     for name in ["limine"]
         .into_iter()
@@ -826,20 +843,24 @@ fn download(name: &str, version: &str) -> Result<PathBuf> {
                 &format!("{COREUTILS}/releases/download/{version}/{file}"),
                 &archive,
             )?;
-            // El SHA-256 solo está en la ficha de la versión.
-            let api = COREUTILS.replace("github.com", "api.github.com/repos");
-            let release = fetch(&format!("{api}/releases/tags/{version}"))?;
-            let asset = release.split_once(&format!("\"{file}\""));
-            let digest = asset.and_then(|(_, rest)| rest.split_once("\"sha256:"));
-            let digest = digest.and_then(|(_, rest)| rest.get(..64));
-            let digest = digest.ok_or_else(|| format!("no está publicado el SHA-256 de {file}"))?;
-            check_hash(&archive, &format!("{digest}  {file}"), &file)?;
+            check_published(&archive, COREUTILS, version, &file)?;
             // Trae además cada orden suelta, y ocupan diez veces más.
             let files = COREUTILS_FILES.map(|name| format!("{inner}/{name}"));
             extract_only(&archive, &folder, &files.each_ref().map(String::as_str))?;
             for name in COREUTILS_FILES {
                 fs::rename(folder.join(&inner).join(name), folder.join(name))?;
             }
+        }
+        "notepad0" => {
+            let file = format!("notepad0-{version}-portable.zip");
+            let archive = folder.join(&file);
+            let tag = format!("v{version}");
+            save(
+                &format!("{NOTEPAD}/releases/download/{tag}/{file}"),
+                &archive,
+            )?;
+            check_published(&archive, NOTEPAD, &tag, &file)?;
+            extract_only(&archive, &folder, &NOTEPAD_FILES)?;
         }
         "cousine" => {
             for (_, files) in FONTS.iter().filter(|font| font.0 == name) {
@@ -859,6 +880,18 @@ fn save(url: &str, path: &Path) -> Result {
     let mut command = Command::new("curl");
     command.args(["-sSfL", "-m", "300", "-A", "xtask/1.0", "-o"]);
     output(command.arg(path).arg(url)).map(drop)
+}
+
+/// Comprueba un archivo con el SHA-256 que da GitHub, que solo está en la ficha de la
+/// versión.
+fn check_published(path: &Path, repository: &str, tag: &str, file: &str) -> Result {
+    let api = repository.replace("github.com", "api.github.com/repos");
+    let release = fetch(&format!("{api}/releases/tags/{tag}"))?;
+    let asset = release.split_once(&format!("\"{file}\""));
+    let digest = asset.and_then(|(_, rest)| rest.split_once("\"sha256:"));
+    let digest = digest.and_then(|(_, rest)| rest.get(..64));
+    let digest = digest.ok_or_else(|| format!("no está publicado el SHA-256 de {file}"))?;
+    check_hash(path, &format!("{digest}  {file}"), file)
 }
 
 /// Comprueba un archivo con una lista de SHA-256, con el formato de `sha256sum`.

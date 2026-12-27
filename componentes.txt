@@ -10,6 +10,7 @@ rust | 1.101.0 | https://github.com/rust-lang/rust | MIT OR Apache-2.0 | compila
 limine | 12.12.0 | https://github.com/limine-bootloader/limine | BSD-2-Clause | cargador de arranque, dentro de la ISO
 swiftshader | 45.8.2 | https://github.com/electron/electron | Apache-2.0 | Vulkan dibujado por la CPU, para las pruebas: es el que lleva dentro esa versión de Electron, y en mi-os lo instala el gestor
 coreutils | 0.13.0 | https://github.com/uutils/coreutils | MIT | `ls`, `cp`, `cat`, `sort` y las demás órdenes de Unix, que vienen con mi-os
+notepad0 | 0.2.0 | https://github.com/claudehenchoz/notepad0 | GPL-3.0-or-later | el bloc de notas que viene con mi-os, un programa aparte que se abre con `notepad`
 
 [Fuentes]
 # nombre | versión | origen | licencia | para qué

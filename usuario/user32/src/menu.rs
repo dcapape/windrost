@@ -812,8 +812,11 @@ struct Tracker {
     owner: u64,
     levels: Vec<Level>,
     /// La barra de la que cuelga: su menú, los sitios de sus elementos y cuál está
-    /// abierto.
+    /// abierto o marcado.
     bar: Option<(u64, Vec<Rect>, usize)>,
+    /// Al pasar a otro de la barra se abre. Tras pulsar Alt solo se marca, hasta que se
+    /// baja a uno.
+    opens: bool,
 }
 
 /// Lo que se hace al recibir algo mientras hay un menú abierto.
@@ -1077,7 +1080,7 @@ impl Tracker {
         }
     }
 
-    /// Abre otro de los menús de la barra.
+    /// Pasa a otro de los menús de la barra.
     fn open_bar(&mut self, at: usize) {
         self.close_below(0);
         let Some((bar, places, current)) = &mut self.bar else {
@@ -1094,12 +1097,28 @@ impl Tracker {
             ReleaseDC(self.owner, context);
         }
         let item = items(bar).get(at).cloned().unwrap_or_default();
-        if item.submenu != 0 && item.is_enabled() {
+        if self.opens && item.submenu != 0 && item.is_enabled() {
             let corner = Point {
                 x: place.left,
                 y: place.bottom,
             };
             self.open(item.submenu, at, corner, place);
+        }
+    }
+
+    /// Con el teclado, abre uno de la barra por su primer elemento, o lo elige si es una
+    /// orden.
+    fn enter_bar(&mut self, at: usize) -> Next {
+        self.opens = true;
+        self.open_bar(at);
+        if !self.levels.is_empty() {
+            self.select(0, Some(0), false);
+            return Next::Continue;
+        }
+        let bar = self.bar.as_ref().map_or(0, |bar| bar.0);
+        match items(bar).get(at) {
+            Some(item) if item.is_enabled() && item.submenu == 0 => Next::Choose(item.id),
+            _ => Next::Continue,
         }
     }
 
@@ -1129,7 +1148,8 @@ impl Tracker {
         if let Some((bar, places, current)) = &self.bar
             && let Some(at) = places.iter().position(|place| place.contains(x, y))
         {
-            if at != *current {
+            if at != *current || is_down && !self.opens {
+                self.opens |= is_down;
                 self.open_bar(at);
             } else if is_down {
                 return Next::Close;
@@ -1178,6 +1198,11 @@ impl Tracker {
         };
         match key {
             MENU => return Next::Close,
+            // Del primero se vuelve a la barra, que sigue marcada.
+            ESCAPE if depth == 1 && self.bar.is_some() => {
+                self.close_below(0);
+                self.opens = false;
+            }
             ESCAPE if depth <= 1 => return Next::Close,
             ESCAPE => self.close_below(depth - 1),
             LEFT if depth > 1 => self.close_below(depth - 1),
@@ -1198,6 +1223,13 @@ impl Tracker {
                     }
                 }
                 self.select(depth - 1, Some(at), false);
+            }
+            UP | DOWN | RETURN if depth == 0 => {
+                if let Some((.., at)) = self.bar {
+                    let next = self.enter_bar(at);
+                    // Las flechas abren, pero no eligen una orden.
+                    return if key == RETURN { next } else { Next::Continue };
+                }
             }
             RETURN => return self.press(selected),
             _ => {}
@@ -1225,7 +1257,11 @@ impl Tracker {
     /// La letra subrayada de un elemento.
     fn letter(&mut self, unit: u16) -> Next {
         let Some(level) = self.levels.last() else {
-            return Next::Continue;
+            let bar = self.bar.as_ref().map_or(0, |bar| bar.0);
+            return match with_letter(&items(bar), unit) {
+                Some(at) => self.enter_bar(at),
+                None => Next::Continue,
+            };
         };
         let found = with_letter(&items(level.menu), unit);
         self.press(found)
@@ -1308,6 +1344,7 @@ fn track(menu: u64, owner: u64, corner: Point, avoid: Rect) -> u64 {
         owner,
         levels: Vec::new(),
         bar: None,
+        opens: true,
     };
     tracker.open(menu, 0, corner, avoid);
     let chosen = tracker.run();
@@ -1359,7 +1396,7 @@ pub extern "system" fn EndMenu() -> Bool {
 }
 
 /// Atiende la barra de una ventana, por un clic o por el teclado. Con cero en `key`
-/// se empieza por el primero.
+/// se marca el primero, sin abrirlo.
 pub fn track_bar(window: u64, click: Option<(i32, i32)>, key: u32) {
     let (Some(bar), Some(area)) = (bar_of(window), frame::bar_area(window)) else {
         return;
@@ -1379,12 +1416,21 @@ pub fn track_bar(window: u64, click: Option<(i32, i32)>, key: u32) {
             owner: window,
             levels: Vec::new(),
             bar: Some((bar, places, first)),
+            opens: click.is_some(),
         };
-        tracker.open_bar(first);
-        if click.is_none() {
-            tracker.select(0, Some(0), false);
-        }
-        chosen = tracker.run();
+        let next = if click.is_none() && key != 0 {
+            tracker.enter_bar(first)
+        } else {
+            tracker.open_bar(first);
+            Next::Continue
+        };
+        chosen = match next {
+            Next::Choose(id) => {
+                frame::refresh(window);
+                id
+            }
+            _ => tracker.run(),
+        };
     }
     send(window, wm::EXIT_MENU_LOOP, 0, 0);
     if chosen != 0 {

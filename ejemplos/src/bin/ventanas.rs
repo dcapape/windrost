@@ -226,6 +226,9 @@ const KEY_DOWN: u32 = 0x100;
 const CHAR: u32 = 0x102;
 const COMMAND: u32 = 0x111;
 const TIMER: u32 = 0x113;
+const INIT_MENU_POPUP: u32 = 0x117;
+const ENTER_MENU_LOOP: u32 = 0x211;
+const EXIT_MENU_LOOP: u32 = 0x212;
 const USER: u32 = 0x400;
 
 /// Los mensajes que se comparan. Windows manda además algunos sin documentar.
@@ -1141,6 +1144,9 @@ unsafe extern "system" fn visible(window: Handle, message: u32, w: u64, l: u64) 
                 println!("elegido: {chosen}");
                 DestroyMenu(menu);
             }
+            ENTER_MENU_LOOP => println!("menú: entra"),
+            INIT_MENU_POPUP => println!("menú: se abre"),
+            EXIT_MENU_LOOP => println!("menú: sale"),
             WHEEL => println!("rueda: {}", high(w)),
             CHAR => println!("carácter: {:?}", char::from_u32(w as u32)),
             KEY_DOWN => println!("tecla: {w:#x}"),

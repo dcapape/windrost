@@ -127,7 +127,7 @@ carpeta. Admiten las opciones de Windows más usadas y terminan con sus mismos c
 | `type`, `where`, `ver` | enseña un archivo, busca un programa y dice la versión |
 | `tasklist`, `taskkill` | lista y cierra procesos: `/fo`, `/fi`, `/im`, `/pid`, `/t` |
 | `winget` | el gestor de aplicaciones: `install`, `uninstall`, `upgrade`, `list`, `search` |
-| `notepad` | abre `notepad0`, un bloc de notas con ventana, o si no `edit`; se instalan con el gestor |
+| `notepad` | abre el bloc de notas, `notepad0`, que viene con mi-os |
 | `taskmgr` | abre `bottom`, si se ha instalado con el gestor |
 
 Dentro de brush hay que tener en cuenta que:
@@ -162,6 +162,9 @@ de [uutils](https://github.com/uutils/coreutils), hechas en Rust: un solo progra
 `C:\Windows\System32\coreutils.exe`, con un acceso por cada orden en `C:\Windows\Unix`. Esa
 carpeta es la última del `PATH`, así que si instalas otra versión con
 `gestor instalar coreutils` se usa la tuya, y al quitarla vuelve la de mi-os.
+
+Lo mismo pasa con el bloc de notas, [notepad0](https://github.com/claudehenchoz/notepad0).
+Está en `C:\Windows\Notepad0`, con su licencia, y se abre con `notepad`.
 
 ## Qué programas funcionan
 
@@ -383,7 +386,7 @@ exactas: nada cambia sin pedirlo. Para usar una biblioteca nueva hay que fijarla
 ```powershell
 winget install Rustlang.Rustup
 winget install Oracle.VirtualBox
-cargo xtask componentes preparar     # baja Limine, el arrancador, las fuentes, coreutils y SwiftShader
+cargo xtask componentes preparar     # baja Limine, el arrancador, las fuentes, coreutils, notepad0 y SwiftShader
 ```
 
 Sin las herramientas de C++ de Visual Studio, Rust necesita el entorno GNU:
