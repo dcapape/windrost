@@ -93,21 +93,25 @@ mod cdm {
 const NAME: u64 = 0x480;
 
 thread_local! {
-    static STEPS: RefCell<Vec<Vec<u16>>> = const { RefCell::new(Vec::new()) };
-    static ANSWER: Cell<u64> = const { Cell::new(0) };
+    pub static STEPS: RefCell<Vec<Vec<u16>>> = const { RefCell::new(Vec::new()) };
+    pub static ANSWER: Cell<u64> = const { Cell::new(0) };
     /// Vueltas del reloj sin que pase nada.
-    static QUIET: Cell<u32> = const { Cell::new(0) };
+    pub static QUIET: Cell<u32> = const { Cell::new(0) };
     static LAST_ASKED: Cell<Handle> = const { Cell::new(0) };
     static REFUSE: Cell<bool> = const { Cell::new(false) };
 }
 
-fn base() -> PathBuf {
-    std::env::temp_dir().join("mi-os cuadros")
+pub fn base() -> PathBuf {
+    let own = format!("mi-os {}", std::process::id());
+    std::env::temp_dir().join(own).join("mi-os cuadros")
 }
 
 /// Las rutas, sin la parte que cambia de un sistema a otro.
-fn short(path: &str) -> String {
-    path.replace(&base().display().to_string(), "<base>")
+pub fn short(path: &str) -> String {
+    let base = base();
+    let path = path.replace(&base.display().to_string(), "<base>");
+    let above = base.parent().unwrap_or(&base).display().to_string();
+    path.replace(&above, "<encima>")
 }
 
 fn given(dialog: Handle, message: u32) -> String {
@@ -121,7 +125,7 @@ fn given(dialog: Handle, message: u32) -> String {
 }
 
 /// Contesta a la pregunta que el cuadro tenga abierta.
-unsafe fn answer(dialog: Handle) {
+pub unsafe fn answer(dialog: Handle) {
     const CLICK_BUTTON: u32 = 0x466;
     // SAFETY: no llevan punteros.
     unsafe {
@@ -312,7 +316,8 @@ fn try_case(case: &Case, room: u32) {
     }
 }
 
-pub fn compare() {
+/// Los archivos con los que se prueba.
+pub fn prepare() {
     let base = base();
     let _ = std::fs::remove_dir_all(&base);
     std::fs::create_dir_all(base.join("dentro")).unwrap();
@@ -327,6 +332,10 @@ pub fn compare() {
     ] {
         std::fs::write(base.join(name), name).unwrap();
     }
+}
+
+pub fn compare() {
+    prepare();
     ANSWER.set(6);
     let must_exist = flag::PATH_EXISTS | flag::FILE_EXISTS;
     for case in [
@@ -580,7 +589,12 @@ pub fn compare() {
             println!("  «{path}»: {result} {small} «{}»", narrow(&title));
         }
     }
-    let _ = std::fs::remove_dir_all(&base);
+    clean();
+}
+
+pub fn clean() {
+    let base = base();
+    let _ = std::fs::remove_dir_all(base.parent().unwrap_or(&base));
 }
 
 pub fn interactive(arguments: &[&str]) {

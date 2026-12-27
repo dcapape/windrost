@@ -201,6 +201,20 @@ unsafe extern "system" {
     pub fn BeginPaint(window: u64, paint: *mut Paint) -> u64;
     pub fn EndPaint(window: u64, paint: *const Paint) -> i32;
     pub fn InvalidateRect(window: u64, area: *const Rect, erase: i32) -> i32;
+    pub fn GetDC(window: u64) -> u64;
+    pub fn ReleaseDC(window: u64, context: u64) -> i32;
+    pub fn CreatePopupMenu() -> u64;
+    pub fn DestroyMenu(menu: u64) -> i32;
+    pub fn AppendMenuW(menu: u64, flags: u32, id: u64, text: *const u16) -> i32;
+    pub fn TrackPopupMenu(
+        menu: u64,
+        flags: u32,
+        x: i32,
+        y: i32,
+        reserved: i32,
+        window: u64,
+        area: *const Rect,
+    ) -> i32;
     pub fn GetSysColorBrush(index: i32) -> u64;
     pub fn FillRect(context: u64, area: *const Rect, brush: u64) -> i32;
     pub fn DestroyIcon(icon: u64) -> i32;
@@ -213,6 +227,8 @@ unsafe extern "system" {
 #[link(name = "gdi32")]
 unsafe extern "system" {
     pub fn CreateSolidBrush(color: u32) -> u64;
+    pub fn SelectObject(context: u64, object: u64) -> u64;
+    pub fn GetTextExtentPoint32W(c: u64, text: *const u16, count: i32, size: *mut Point) -> i32;
     pub fn DeleteObject(object: u64) -> i32;
     pub fn CreateFontIndirectW(font: *const LogFont) -> u64;
     pub fn SetTextColor(context: u64, color: u32) -> u32;
@@ -258,6 +274,10 @@ unsafe extern "system" {
         flags: u32,
     ) -> u64;
     pub fn SHGetFolderPathW(owner: u64, which: i32, token: u64, how: u32, target: *mut u16) -> i32;
+    pub fn SHSimpleIDListFromPath(path: *const u16) -> *mut u8;
+    pub fn SHCreateItemFromIDList(list: *const u8, id: *const u8, item: *mut u64) -> i32;
+    pub fn SHCreateShellItemArrayFromIDLists(n: u32, lists: *const *mut u8, array: *mut u64)
+    -> i32;
     pub fn SHParseDisplayName(
         name: *const u16,
         context: u64,
@@ -272,6 +292,7 @@ unsafe extern "system" {
 
 #[link(name = "combase")]
 unsafe extern "system" {
+    pub fn CoTaskMemAlloc(size: usize) -> *mut u8;
     pub fn CoTaskMemFree(block: *mut u8);
 }
 

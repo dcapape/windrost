@@ -25,7 +25,7 @@ fn ends_in_dots(path: &[u16]) -> bool {
 
 /// Escribe `%XX` en lugar de lo que no puede ir en una dirección. Lo que no es ASCII va
 /// en UTF-8, que es la página de códigos de mi-os.
-fn from_path(path: &[u16]) -> String {
+pub fn from_path(path: &[u16]) -> String {
     const BLANK: u16 = b' ' as u16;
     let start = path.iter().position(|&c| c > BLANK).unwrap_or(path.len());
     let end = path

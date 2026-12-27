@@ -3,6 +3,7 @@
 //! de uno, lo abre para usarlo.
 
 mod files;
+mod modern;
 mod others;
 
 use std::ptr::null;
@@ -122,11 +123,16 @@ fn main() {
     let arguments: Vec<&str> = arguments.iter().map(String::as_str).collect();
     match arguments[..] {
         ["comparar"] => {
+            // La primera: en Windows, los otros cuadros dejan COM iniciado en otro hilo.
+            modern::compare(None);
             files::compare();
             others::compare();
         }
         ["comparar", "archivos"] => files::compare(),
         ["comparar", "otros"] => others::compare(),
+        ["comparar", "nuevos"] => modern::compare(None),
+        ["comparar", "nuevos", part] => modern::compare(Some(part)),
+        ["nuevo", ..] => modern::interactive(&arguments[1..]),
         ["color" | "letra" | "buscar" | "reemplazar", ..] => others::interactive(arguments[0]),
         _ => files::interactive(&arguments),
     }
