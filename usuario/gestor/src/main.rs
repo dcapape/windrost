@@ -11,6 +11,7 @@ extern crate alloc;
 mod catalog;
 mod commands;
 mod http;
+mod icons;
 mod json;
 mod net;
 mod pe;
@@ -20,7 +21,6 @@ mod store;
 mod system;
 mod tar;
 mod tls;
-mod winget;
 mod zip;
 
 use alloc::string::{String, ToString};
@@ -29,6 +29,7 @@ use catalog::{App, Elsewhere};
 use core::fmt::Write;
 use http::Client;
 use json::Json;
+use sha1::Sha1;
 use sha2::{Digest, Sha256};
 use store::Installed;
 use system::split_word;
@@ -58,7 +59,7 @@ Uso: gestor <orden>\r
   quitar <app>...          la borra del disco\r
   revisar <app>            qué le falta a este sistema para ejecutarla\r
 \r
-También se llama winget, con sus órdenes: install, uninstall, upgrade, list, search y show";
+Para las del catálogo de Windows está winget.";
 
 /// Reserva memoria sin detener el programa si no hay bastante.
 fn reserve(size: usize) -> Result<Vec<u8>> {
@@ -87,8 +88,7 @@ extern "system" fn inicio() -> ! {
 fn run(order: &str, rest: &str) -> Result<u32> {
     let names: Vec<&str> = rest.split_whitespace().collect();
     match (order, &names[..]) {
-        ("winget", _) => return winget::run(rest),
-        ("lista", _) => list(rest.trim(), false),
+        ("lista", _) => list(rest.trim()),
         ("info", [name]) => information(name)?,
         ("instalar", [_, ..]) => {
             let client = Client::new()?;
@@ -103,7 +103,13 @@ fn run(order: &str, rest: &str) -> Result<u32> {
         ("ejecutar", [name, ..]) => {
             let app = find(name)?;
             if app.library.is_some() {
-                let text = "es una biblioteca: instálala, y la usarán los programas que la pidan";
+                let kind = if app.is_font() {
+                    "una letra"
+                } else {
+                    "una biblioteca"
+                };
+                let text =
+                    alloc::format!("es {kind}: instálala, y la usarán los programas que la pidan");
                 return Err(alloc::format!("{} {text}", app.id).into());
             }
             let installed = match store::installed(&app) {
@@ -128,6 +134,10 @@ fn run(order: &str, rest: &str) -> Result<u32> {
             let app = find(name)?;
             let installed = store::installed(&app)
                 .ok_or_else(|| alloc::format!("{} no está instalada", app.id))?;
+            if app.is_font() {
+                say!("{}: es una letra, y no le falta nada", app.id);
+                return Ok(0);
+            }
             review(&app, &system::read(&installed.program)?, true);
         }
         _ => {
@@ -160,8 +170,8 @@ fn find(name: &str) -> Result<App> {
     catalog::find(name).ok_or_else(missing)
 }
 
-/// Las apps que contienen ese texto: todas o solo las instaladas.
-fn list(text: &str, only_installed: bool) {
+/// Las apps que contienen ese texto.
+fn list(text: &str) {
     let text = text.to_lowercase();
     let mut group = "";
     let mut count = 0;
@@ -172,9 +182,6 @@ fn list(text: &str, only_installed: bool) {
             continue;
         }
         let installed = store::installed(&app);
-        if only_installed && installed.is_none() {
-            continue;
-        }
         if group != app.group {
             group = app.group;
             say!("\r\n{group}");
@@ -214,8 +221,57 @@ struct Asset {
     name: String,
     url: String,
     size: usize,
-    /// SHA-256 en hexadecimal; las versiones antiguas no lo tienen.
+    /// SHA-256 en hexadecimal; las versiones antiguas no lo tienen. De un archivo del código,
+    /// el SHA-1 con el que lo guarda Git.
     hash: Option<String>,
+}
+
+/// La última versión de una app o, si no publica ninguna, el último cambio de lo que se baja.
+fn latest(client: &Client, app: &App) -> Result<String> {
+    match app.is_source() {
+        true => client.latest_change(app.repository, app.asset),
+        false => client.latest(app.repository),
+    }
+}
+
+/// Un archivo del código de un proyecto, tal como estaba en un cambio.
+fn source(client: &Client, app: &App, version: String) -> Result<Release> {
+    let (folder, name) = app.asset.rsplit_once('/').unwrap_or_default();
+    let path = alloc::format!("repos/{}/contents/{folder}?ref={version}", app.repository);
+    let text = client.query(&path)?;
+    let json = Json::parse(&text).ok_or("GitHub ha dado una respuesta que no se entiende")?;
+    let field = |json: &Json, name: &str| json.get(name).and_then(Json::text).map(str::to_string);
+    let mut files = json.list().iter();
+    let file = files.find(|file| field(file, "name").as_deref() == Some(name));
+    let file = file.ok_or_else(|| alloc::format!("en {version} no está {}", app.asset))?;
+    Ok(Release {
+        version,
+        date: String::new(),
+        asset: Asset {
+            name: name.to_string(),
+            url: field(file, "download_url").ok_or("el archivo no tiene dirección")?,
+            size: file.get("size").and_then(Json::number).unwrap_or(0.0) as usize,
+            hash: field(file, "sha"),
+        },
+    })
+}
+
+/// El resumen de lo bajado: SHA-256, o el de Git si es un archivo del código.
+fn digest(app: &App, data: &[u8]) -> String {
+    let mut text = String::new();
+    let mut add = |bytes: &[u8]| {
+        for byte in bytes {
+            let _ = write!(text, "{byte:02x}");
+        }
+    };
+    if app.is_source() {
+        let start = alloc::format!("blob {}\0", data.len());
+        let hash = Sha1::new().chain_update(start).chain_update(data);
+        add(&hash.finalize());
+    } else {
+        add(&Sha256::digest(data));
+    }
+    text
 }
 
 fn release(client: &Client, app: &App, version: Option<&str>) -> Result<Release> {
@@ -231,13 +287,18 @@ fn release(client: &Client, app: &App, version: Option<&str>) -> Result<Release>
             }
             version.to_string()
         }
-        None => client.latest(app.repository)?,
+        None => latest(client, app)?,
     };
     if let Some(known) = store::remembered(app, &version) {
         return Ok(known);
     }
     if let Some(place) = app.elsewhere {
         let release = release_elsewhere(client, app, place, version)?;
+        store::remember(app, &release)?;
+        return Ok(release);
+    }
+    if app.is_source() {
+        let release = source(client, app, version)?;
         store::remember(app, &release)?;
         return Ok(release);
     }
@@ -338,13 +399,20 @@ fn information(name: &str) -> Result {
         }) => {
             say!("  Instalada: {version}, en {program}");
             say!("  Archivo:   {asset}");
-            say!("  SHA-256:   {hash}");
+            let kind = if app.is_source() {
+                "SHA-1:  "
+            } else {
+                "SHA-256:"
+            };
+            say!("  {kind}   {hash}");
         }
         None => say!("  Instalada: no"),
     }
     let last = release(&Client::new()?, &app, None)?;
-    let day = last.date.split('T').next().unwrap_or_default();
-    say!("  Última:    {}, del {day}", last.version);
+    match last.date.split('T').next().unwrap_or_default() {
+        "" => say!("  Última:    {}", last.version),
+        day => say!("  Última:    {}, del {day}", last.version),
+    }
     say!(
         "  Descarga:  {}, {}",
         last.asset.name,
@@ -357,7 +425,7 @@ fn install(client: &Client, app: &App, version: Option<&str>) -> Result<Installe
     if let Some(installed) = store::installed(app) {
         let wanted = match version {
             Some(version) => version.to_string(),
-            None => client.latest(app.repository)?,
+            None => latest(client, app)?,
         };
         if installed.version == wanted {
             say!("{}: ya está la versión {wanted}", app.id);
@@ -385,15 +453,16 @@ fn put(client: &Client, app: &App, release: &Release) -> Result<Installed> {
     print!("{} {version}: bajando {}", app.id, megabytes(asset.size));
     let domain = app.elsewhere.map(|place| place.domain);
     let data = client.download(&asset.url, asset.size, domain)?;
-    let mut hash = String::new();
-    for byte in Sha256::digest(&data) {
-        let _ = write!(hash, "{byte:02x}");
-    }
+    let hash = digest(app, &data);
+    let kind = if app.is_source() { "SHA-1" } else { "SHA-256" };
     match &asset.hash {
         Some(expected) if hash.eq_ignore_ascii_case(expected) => {
-            say!("  Comprobada con su SHA-256")
+            say!("  Comprobada con su {kind}")
         }
-        Some(_) => return Err("la descarga no coincide con su SHA-256: no se instala".into()),
+        Some(_) => {
+            let text = alloc::format!("la descarga no coincide con su {kind}: no se instala");
+            return Err(text.into());
+        }
         // Fuera de GitHub, la suma es lo único que dice que es el archivo revisado.
         None if domain.is_some() => return Err("no se sabe su SHA-256: no se instala".into()),
         None => say!("  Aviso: GitHub no publica el SHA-256 de este archivo"),
@@ -416,7 +485,11 @@ fn put(client: &Client, app: &App, release: &Release) -> Result<Installed> {
     let installed = store::installed(app).ok_or("la instalación no ha quedado bien")?;
     commands::withdraw(app)?;
     commands::publish(app, &installed)?;
-    review(app, &system::read(&installed.program)?, false);
+    if app.is_font() {
+        say!("  La usarán los programas que se abran desde ahora");
+    } else {
+        review(app, &system::read(&installed.program)?, false);
+    }
     Ok(installed)
 }
 
@@ -424,6 +497,14 @@ fn put(client: &Client, app: &App, release: &Release) -> Result<Installed> {
 fn unpack(app: &App, asset: &Asset, data: Vec<u8>, folder: &str) -> Result<String> {
     let name = app.program.unwrap_or_default();
     system::create_folder(folder)?;
+    if app.is_font() {
+        let (font, missing) = icons::convert(&data).ok_or("lo bajado no es una letra de iconos")?;
+        if !missing.is_empty() {
+            say!("  Aviso: ya no trae estos iconos: {}", missing.join(", "));
+        }
+        system::write(&alloc::format!("{folder}\\{name}"), &font)?;
+        return Ok(name.to_string());
+    }
     let file_name = asset.name.to_ascii_lowercase();
     let program = if file_name.ends_with(".zip") {
         let entries = zip::entries(&data)?;
@@ -630,7 +711,7 @@ fn news() -> Result {
     }
     let client = Client::new()?;
     for (app, current) in installed {
-        match client.latest(app.repository) {
+        match latest(&client, &app) {
             Ok(last) if last == current.version => say!("{}: {last}, al día", app.id),
             Ok(last) => say!("{}: {} -> {last}", app.id, current.version),
             Err(error) => say!("{}: {}", app.id, error.0),

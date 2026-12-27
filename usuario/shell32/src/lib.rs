@@ -9,10 +9,12 @@
 
 extern crate alloc;
 
+mod associations;
 mod browse;
 mod class;
 mod colors;
 mod crack;
+mod data;
 mod desktop;
 mod drag_image;
 mod dropped;
@@ -20,6 +22,7 @@ mod engine;
 mod escape;
 mod execute;
 mod explorer;
+mod folder;
 mod gestures;
 mod icons;
 mod info;
@@ -29,6 +32,7 @@ mod items;
 mod keys;
 #[path = "../../combase/src/lazy.rs"]
 mod lazy;
+mod link;
 mod logical;
 #[allow(dead_code)] // tiene también lo que solo usa `combase`
 #[path = "../../combase/src/object.rs"]

@@ -5,7 +5,14 @@ use alloc::vec::Vec;
 
 /// Los dos nombres de cada una: el de siempre en Windows, que es el que piden los programas,
 /// y el del archivo con el que se dibuja.
-const FAMILIES: [&str; 4] = ["Courier New", "Cousine", "Segoe UI", "Selawik"];
+const FAMILIES: [&str; 6] = [
+    "Courier New",
+    "Cousine",
+    "Segoe Fluent Icons",
+    "Segoe MDL2 Assets",
+    "Segoe UI",
+    "Selawik",
+];
 const STYLES: [(&str, i32, bool); 4] = [
     ("Normal", 400, false),
     ("Cursiva", 400, true),

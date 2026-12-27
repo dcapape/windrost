@@ -20,9 +20,9 @@ cargo xtask componentes                  # inventario de lo ajeno (ver más abaj
 
 `run` crea la máquina virtual la primera vez. Si ya está encendida, la apaga
 antes de arrancar la versión nueva. La salida también queda en `vm/serie.log`.
-Si no se le da un programa, mi-os abre `brush` al encender, y lo vuelve a abrir al salir
-de él. Para eso hay que instalarlo antes, con `cargo xtask gestor instalar brush`; mientras
-tanto, la pantalla lo recuerda.
+Si no se le da un programa, mi-os abre al encender el escritorio (ver más abajo), y lo vuelve
+a abrir si se cierra. Si falla nada más abrirse, abre `brush` en la pantalla entera; para eso
+hay que instalarlo antes, con `cargo xtask gestor instalar brush`.
 Para apagar desde dentro está `shutdown /s`, y `shutdown /r` reinicia (ver más abajo).
 En una copia de trabajo de git (`git worktree`) la máquina se llama `mi-os-<carpeta>`,
 para no tocar la de la copia principal.
@@ -126,7 +126,9 @@ carpeta. Admiten las opciones de Windows más usadas y terminan con sus mismos c
 | `md`, `rd` | crea y borra carpetas; `rd /s /q` borra lo que tengan |
 | `type`, `where`, `ver` | enseña un archivo, busca un programa y dice la versión |
 | `tasklist`, `taskkill` | lista y cierra procesos: `/fo`, `/fi`, `/im`, `/pid`, `/t` |
-| `winget` | el gestor de aplicaciones: `install`, `uninstall`, `upgrade`, `list`, `search` |
+| `reg` | consulta y cambia el registro: `query`, `add`, `delete`, `copy`, `compare`, `export`, `import` |
+| `autoria` | dice quién creó y quién cambió algo del registro; no es de Windows (ver [Registro](#registro)) |
+| `winget` | instala programas del catálogo de Windows, con [Pinget](https://github.com/Devolutions/pinget) (ver más abajo) |
 | `notepad` | abre el bloc de notas, `notepad0`, que viene con mi-os |
 | `taskmgr` | abre el administrador de tareas, `taskman`, que viene con mi-os |
 
@@ -165,7 +167,7 @@ de Windows, y exigen el mismo resultado. Lo que falta:
 `ls`, `cp`, `cat`, `rm`, `sort` y las demás de coreutils también vienen con mi-os. Son las
 de [uutils](https://github.com/uutils/coreutils), hechas en Rust: un solo programa,
 `C:\Windows\System32\coreutils.exe`, con un acceso por cada orden en `C:\Windows\Unix`. Esa
-carpeta es la última del `PATH`, así que si instalas otra versión con
+carpeta va en el `PATH` detrás de las del gestor, así que si instalas otra versión con
 `gestor instalar coreutils` se usa la tuya, y al quitarla vuelve la de mi-os.
 
 Lo mismo pasa con el bloc de notas, [notepad0](https://github.com/claudehenchoz/notepad0).
@@ -184,8 +186,8 @@ Los `.exe` de 64 bits cuyas funciones estén en las DLL de mi-os: `ntdll.dll`,
 `msimg32.dll`, `comctl32.dll`, `comdlg32.dll`, `msftedit.dll`, `version.dll`, `imm32.dll`,
 `dwmapi.dll`, `uxtheme.dll`, `dwrite.dll`, `gdiplus.dll`, `winmm.dll` y las que estas
 sustituyen, como `ole32.dll`, `shlwapi.dll`, `advapi32.dll`, `ucrtbase.dll` o `VCRUNTIME140.dll`.
-Entre ellos están los programas corrientes de Rust, los de C++ con excepciones y 45 de
-las 49 apps probadas del gestor (ver más abajo). Si falta una función, la pantalla dice cuál
+Entre ellos están los programas corrientes de Rust, los de C++ con excepciones y 46 de
+las 50 apps probadas del gestor (ver más abajo). Si falta una función, la pantalla dice cuál
 es cuando el programa intenta usarla.
 
 Las DLL solo tienen lo que piden las apps, y algunas partes contestan que no hay:
@@ -228,7 +230,8 @@ Windows 10.
 `comdlg32.dll` tiene los cuadros de abrir y guardar, color, letra, buscar y reemplazar. Los
 de abrir y guardar sirven para `GetOpenFileName` y para la forma nueva, por COM
 (`IFileDialog`), que también elige carpetas; en las dos, los programas pueden añadir sus
-controles. Los de imprimir contestan que no hay impresoras.
+controles. Los de imprimir contestan que no hay impresoras. También está aquí el de «Abrir
+con», que en Windows es otro programa.
 
 `msftedit.dll` tiene el cuadro de texto con formato, `RICHEDIT50W`: letras, colores,
 párrafos, listas, tabuladores, enlaces, deshacer por pasos, zoom, buscar y RTF, que lee,
@@ -268,7 +271,8 @@ raíz ni de la función de aviso.
 Los programas pueden leer y escribir en `HKEY_LOCAL_MACHINE`, `HKEY_CURRENT_USER`,
 `HKEY_CLASSES_ROOT` y `HKEY_USERS`. Lo que escribe uno lo ven los demás en el acto, y se
 conserva entre arranques. Al principio está vacío, salvo las claves `Software` y
-`Software\Classes`, que los programas dan por hechas, y la zona horaria.
+`Software\Classes`, que los programas dan por hechas, la zona horaria y una entrada que
+dice a `winget` que el paquete de Visual C++ ya está.
 
 Se guarda en `C:\Windows\System32\config`, en `registro.0` o `registro.1`: es un diario, y
 si una escritura se corta a medias solo se pierde ese cambio. Si se va la corriente se puede
@@ -276,12 +280,69 @@ perder el último segundo, salvo lo asegurado con `RegFlushKey`. Para vaciarlo, 
 archivos sin ningún programa abierto. `usuario/kernel32/src/registry/store.rs` explica el
 formato.
 
+De cada clave y de cada valor se guarda cuándo se creó y cuándo se cambió por última vez, y con
+qué programa y qué usuario. Windows solo tiene la fecha del último cambio de las claves.
+
+`regedit` abre el editor del registro, propio, con el árbol de claves a la izquierda y los
+valores a la derecha, como el de Windows. Además tiene columnas con quién cambió y quién creó
+cada valor y cuándo, por las que se puede ordenar, y abajo lo dice entero del valor o la clave
+que se elija. «Buscar» también mira en esos programas y usuarios. `regedit /s archivo.reg`
+importa sin preguntar, y `regedit /e archivo.reg [clave]` exporta. Los archivos `.reg` son los
+de Windows, en los dos sentidos, y se abren con él. Un `.reg` no lleva la autoría: lo que se
+importa pasa a ser de quien lo importa. Al cambiar de nombre una clave se conserva quién la
+creó; al cambiárselo a un valor, que Windows no sabe hacer sin copiarlo, empieza de nuevo.
+
+Desde brush se puede ver con una orden propia:
+
+| Orden | Qué enseña |
+|---|---|
+| `autoria HKCU/Software/Arke` | una clave y sus valores; con `/s`, también las de dentro |
+| `autoria HKCU/Software/Arke /v Ancho` | un solo valor; con `/ve`, el predeterminado |
+
+- Escribir lo que ya había no cuenta como un cambio. No hay historial, y lo que se borra se
+  lleva sus datos.
+- El programa es el `.exe` del proceso: lo que haga una DLL sale con el programa que la usa.
+- Lo apunta cada programa al escribir. Sirve para orientarse, no como prueba contra uno que
+  mienta.
+- De lo escrito con un mi-os anterior solo se sabe la fecha del último cambio de las claves. Al
+  revés no se puede: un mi-os anterior no entiende este registro, y empezaría otro vacío.
+
 No hay permisos por clave, enlaces entre claves, `HKEY_CURRENT_CONFIG` ni datos de
-rendimiento, y la vista de 32 bits es la misma que la de 64.
+rendimiento. La vista de 32 bits de `HKLM\Software` está aparte, en `WOW6432Node`, pero
+`Classes` es la misma entera en las dos.
+
+## Escritorio
+
+Es [RustShell](https://github.com/Alttrest/RustShell), hecho en Rust: una barra de tareas, un
+menú Inicio con buscador, iconos en el escritorio y Alt+Tab con las ventanas a la vista. Está
+en `C:\Windows\RustShell`, con su licencia. No se usa el programa que publica su autor: se
+compila aquí con los cambios de `xtask/parches/rustshell.patch`, que lo pasan al español, le
+hacen usar los programas de mi-os y le quitan lo que preguntaba a Internet sin pedirlo.
+
+- La **tecla Windows** abre el menú Inicio. En él salen los accesos directos y los programas
+  con ventanas que se instalen con el gestor.
+- «Terminal» abre `brush` si está instalado, y si no, `cmd`.
+- El explorador de archivos es arke, que no viene con mi-os: `gestor instalar arke`.
+- El tiempo solo se consulta, en `wttr.in`, si se elige una ciudad.
+- Los ajustes de Windows (pantalla, red, sonido…) no existen, y al pedirlos lo dice.
+- No hay vistas en miniatura de las ventanas al pasar por la barra.
+
+Para arrancar sin escritorio, da un programa: `cargo xtask run` con la ruta de uno.
+
+### Consolas
+
+Cada programa de consola que se abre desde una ventana sale en la suya, `consola.exe`, que hace
+de `conhost.exe`. La de la pantalla entera, la principal, queda al fondo.
+
+- La rueda enseña lo que ya ha pasado, hasta 3000 líneas, y al escribir se vuelve al final.
+- Se marca texto arrastrando. El botón derecho lo copia o, si no hay nada marcado, pega.
+  También valen Ctrl+Mayús+C y Ctrl+Mayús+V.
+- Al cambiar el tamaño de la ventana cambia el de la consola, y el programa se entera.
+- Al cerrarla, sus programas reciben `CTRL_CLOSE_EVENT` y tienen un segundo para acabar.
 
 ## Ventanas
 
-La consola queda al fondo y las ventanas se abren encima. Para ver una de prueba:
+Las ventanas se abren encima del escritorio. Para ver una de prueba:
 
 ```powershell
 cargo xtask build
@@ -300,6 +361,12 @@ Las letras de las ventanas son Selawik, con las medidas de Segoe UI, y las de an
 y la consola, Cousine, con las de Courier New. Están en `C:\Windows\Fonts` y las dibuja
 la biblioteca `fontdue`; las de la consola se dibujan al compilar. `letras.exe` las
 muestra a varios tamaños.
+
+Los programas modernos sacan sus iconos de otra letra, «Segoe Fluent Icons» (o «Segoe MDL2
+Assets»), que no es libre. En su lugar viene `iconos.ttf`, con los de
+[Fluent UI System Icons](https://github.com/microsoft/fluentui-system-icons), también de
+Microsoft y con licencia MIT. Solo lleva los de `usuario/gestor/iconos.txt`, que dice qué dibujo
+va en cada código de Windows: para añadir uno basta con una línea.
 
 ## Direct3D, Vulkan y OpenGL
 
@@ -333,9 +400,9 @@ cargo xtask run target\x86_64-pc-windows-gnu\usuario\opengl.exe
   no le van bien: los formatos de ventana con el rojo delante, que enseña con los colores
   cambiados, y la extensión `VK_EXT_graphics_pipeline_library`, con la que Direct3D 9 se queda
   parado.
-- lavapipe ocupa 55 MB y la OpenGL de Mesa, 58, en el disco y en la memoria mientras mi-os
-  está encendido, y otros tantos en cada programa que las use. Con 256 MB de memoria no
-  funcionan; con 512, sí. La máquina «mi-os» tiene 1024.
+- lavapipe ocupa 55 MB y la OpenGL de Mesa, 58, en el disco. En la memoria solo están las
+  partes que se usan, una vez para todos los programas, pero para arrancar tiene que caber la
+  imagen entera. La máquina «mi-os» tiene 1024 MB.
 - Mesa no publica estas DLL compiladas. Salen de
   [build-mesa](https://github.com/mmozeiko/build-mesa), que las compila en GitHub.
 - El administrador de tareas que viene con mi-os lleva al lado, en `C:\Windows\Taskman`, una
@@ -386,6 +453,9 @@ cargo xtask run
 - También instala bibliotecas, como `dxvk`, `lavapipe` y `mesa`. Se ponen en `C:\Apps\bin`, y las
   encuentra cualquier programa: las DLL se buscan en su carpeta, en la del sistema y, al
   final, en el `PATH`.
+- También instala la letra de iconos, `gestor instalar iconos`. Ya viene con mi-os; sirve para
+  tener una más nueva, que es la que usan los programas que se abran después. Como no publica
+  versiones, la suya es el último cambio de ese archivo, y se comprueba con el SHA-1 de Git.
 - Solo instala lo que está en `usuario/gestor/catalogo.txt`. Para añadir una app basta
   con una línea.
 - Solo habla por HTTPS con servidores de GitHub, y comprueba el certificado y el
@@ -405,9 +475,9 @@ cargo xtask run
 una, teclear en ella y comprobar lo que escribe. De los editores y demás programas
 interactivos guarda una captura en `target/apps`, que hay que mirar.
 
-De las 49 probadas, a 27 de diciembre de 2026:
+De las 50 probadas, a 27 de diciembre de 2026:
 
-- Hacen su trabajo (36): coreutils, ripgrep, grep, fd, findutils, sd, sed, diffutils, bat,
+- Hacen su trabajo (37): pinget, coreutils, ripgrep, grep, fd, findutils, sd, sed, diffutils, bat,
   eza, lsd, hexyl, dust, ouch, jaq, xan, choose, fend, hyperfine, difftastic, typst,
   nushell, brush, zoxide, starship, turso, xh, procs, viu, dfdu, just, rage, skim, boa,
   wasmi y resvg.
@@ -429,7 +499,8 @@ avisa, ni puede buscar actualizaciones, porque `wininet.dll` contesta que no hay
 probado con PDF, no con los demás formatos.
 
 arke es un explorador de archivos con ventana: crea carpetas, copia, pega, cambia nombres,
-borra y abre programas y textos. Necesita una máquina con 1 GB de memoria. No se entera de lo
+borra y abre archivos, también con el programa que se elija. Ocupa unos 110 MB de memoria,
+porque aquí lo dibuja el procesador, y funciona con 512. No se entera de lo
 que cambian otros programas en la carpeta que enseña (`ReadDirectoryChangesW`): hay que pulsar
 F5. Su menú no tiene lo que añaden otros programas, y al arrancar está negro un segundo.
 
@@ -441,6 +512,29 @@ en cada disco.
 
 También funciona en Windows, con la variable `GESTOR_CARPETA` para elegir dónde
 instala.
+
+## `winget`
+
+Para lo que no está en el catálogo del gestor, `winget` busca e instala programas del
+catálogo de Windows. Es [Pinget](https://github.com/Devolutions/pinget), una versión hecha en
+Rust que entiende sus órdenes. Viene con mi-os, en `C:\Windows\Pinget`, con su licencia. Si
+instalas otra versión con `gestor instalar pinget`, `winget` usa la tuya.
+
+```
+winget search hexyl
+winget install --id sharkdp.hexyl --exact
+hexyl archivo.bin
+winget uninstall --id sharkdp.hexyl --exact
+```
+
+- Instala los programas que vienen en un `.zip` o sueltos en un `.exe` (los «portables»). Los
+  `.msi` y los `.msix` no: harían falta `msi.dll` y PowerShell. Tampoco los instaladores
+  `.exe` de 32 bits, que son muchos; de los de 64 no se ha probado ninguno.
+- Que un programa esté en el catálogo no quiere decir que funcione en mi-os.
+- Muchos piden el paquete de Visual C++, y mi-os le dice que ya está, porque lleva
+  `VCRUNTIME140.dll`. Los de C++ que además necesiten `MSVCP140.dll` no funcionarán.
+- Los programas van a `AppData\Local\Microsoft\WinGet`, y sus órdenes son enlaces en la
+  carpeta `Links`, la última del `PATH`.
 
 ## Copiar archivos por SSH
 
@@ -479,7 +573,7 @@ exactas: nada cambia sin pedirlo. Para usar una biblioteca nueva hay que fijarla
 ```powershell
 winget install Rustlang.Rustup
 winget install Oracle.VirtualBox
-cargo xtask componentes preparar     # baja Limine, el arrancador, las fuentes, coreutils, notepad0, taskman, Mesa, lavapipe y DXVK
+cargo xtask componentes preparar     # baja Limine, el arrancador, las fuentes, coreutils, notepad0, taskman, Pinget, los iconos, Mesa, lavapipe y DXVK, y compila el escritorio
 ```
 
 Sin las herramientas de C++ de Visual Studio, Rust necesita el entorno GNU:
@@ -514,17 +608,21 @@ Sin las herramientas de C++ de Visual Studio, Rust necesita el entorno GNU:
   `dwmapi.dll` y `uxtheme.dll` (dicen que no hay), `winmm.dll`
   (avisos periódicos), `dwrite.dll` (letras), `gdiplus.dll` (dibujo e imágenes), `vulkan-1.dll` (pasa Vulkan a lavapipe), la
   `dxgi.dll` del administrador de tareas y `gestor.exe`, con el `lanzador.exe` que usa para
-  las órdenes. `ordenes/` tiene las de Windows, como `dir`, y `tzutil/` elige la zona
-  horaria. `scp/` compila el de `puressh`, y `shutdown/` es también `halt`, `poweroff` y
+  las órdenes. `ordenes/` tiene las de Windows, como `dir`, y `reg.exe`; `regedit/`, el
+  editor del registro, y `tzutil/` elige la zona horaria. `consola/` es la ventana de cada
+  consola. `scp/` compila el de `puressh`, y `shutdown/` es también `halt`, `poweroff` y
   `reboot`.
   - `kernel32/src/registry/`: el registro, del que el núcleo no sabe nada.
 - `programas/` y `ejemplos/`: programas de prueba; los segundos, enlazados como
   cualquier programa de Rust. `cargo xtask test comparar` los ejecuta en Windows y en
   mi-os, y exige la misma salida y el mismo código. Para el dibujo compara cada píxel.
+  El registro se prueba solo en mi-os: `cargo xtask test registro` compara con lo que
+  respondía Windows, guardado en `xtask/src/registro.txt`.
 - `usuario/gestor/pruebas.txt` y `pruebas/`: cómo se usa cada app en `cargo xtask apps`, y
   los archivos con los que trabaja.
 - `cortes/`: simula cortes de corriente sobre un disco en memoria.
-- `xtask/`: genera la ISO de arranque y maneja VirtualBox.
+- `xtask/`: genera la ISO de arranque y maneja VirtualBox. En `parches/`, los cambios al
+  escritorio.
 - `limine.conf`: configuración del arrancador.
 
 ## Limitaciones actuales
@@ -554,19 +652,30 @@ Sin las herramientas de C++ de Visual Studio, Rust necesita el entorno GNU:
   `mio`.
 - Las tuberías con nombre solo comunican programas del mismo equipo, no se pueden listar
   con `FindFirstFile` y su servidor no puede hacerse pasar por el cliente.
+- Los enlaces simbólicos (`CreateSymbolicLink`) solo se crean a archivos, no a carpetas, y no
+  hay enlaces duros. FAT no los tiene: si se abre el disco desde otro sistema, se ven como
+  archivos corrientes.
 - El disco atiende una sola petición cada vez. Usa DMA e interrupciones; si el controlador
   no lo admite o falla, pasa a mover los datos con la CPU, que mientras tanto no hace nada
   más.
 - No hay permisos de usuario: ejecutar como administrador es lo mismo que ejecutar.
 - `ShellExecute` abre programas, archivos `.bat` y `.cmd`, y documentos: con el programa que
   tengan en `HKEY_CLASSES_ROOT` y, si no tienen, los `.txt`, `.log` e `.ini` con el bloc de
-  notas. No abre carpetas ni direcciones de Internet, porque no tienen ninguno.
-- Solo hay una consola: un programa de consola abierto desde una ventana sale en la del fondo.
+  notas. Con los demás pregunta con qué programa abrirlos, y se puede elegir uno para
+  siempre. No abre carpetas ni direcciones de Internet, porque no tienen ninguno.
+- La memoria no se ocupa hasta que se usa, y lo que se lee de un ejecutable es la misma para
+  todos los programas que lo tengan abierto. No hay archivo de paginación: si se acaba, los
+  programas que pidan más fallan. Se puede cambiar o borrar un ejecutable en marcha; antes,
+  mi-os lo copia entero a la memoria.
+- Los accesos directos (`.lnk`) se abren, pero no hay `IShellLink`: los programas no pueden
+  crearlos ni leerlos.
+- Las consolas no tienen menú propio ni letra de otro tamaño, y no hay consolas virtuales
+  (`CreatePseudoConsole`).
 - Ventanas:
-  - Solo hay dos tipos de letra, cada uno con su negrita: los nombres de ancho fijo dan
-    Cousine y los demás, Selawik. En las listas de letras salen los dos y los de Windows
-    que miden lo mismo, `Courier New` y `Segoe UI`. La cursiva es la letra normal
-    inclinada, no hay texto girado, y un programa no puede añadir las suyas.
+  - Aparte de la de iconos, solo hay dos tipos de letra, cada uno con su negrita: los
+    nombres de ancho fijo dan Cousine y los demás, Selawik. En las listas de letras salen
+    los dos y los de Windows que miden lo mismo, `Courier New` y `Segoe UI`. La cursiva es
+    la letra normal inclinada, no hay texto girado, y un programa no puede añadir las suyas.
   - La primera letra de ancho fijo de cada programa tarda entre 0,1 y 0,2 segundos.
   - `Edit` no sabe de escritura de derecha a izquierda ni de letras que se unen, solo
     deshace lo último y no da su memoria (`EM_GETHANDLE`). Las listas no se llenan con
@@ -584,8 +693,10 @@ Sin las herramientas de C++ de Visual Studio, Rust necesita el entorno GNU:
   - Si un programa se cuelga, su ventana no se puede mover.
   - Los iconos de los archivos son dibujos propios, salvo los de los `.exe` que llevan el
     suyo y los lanzadores del gestor, que enseñan el del programa que abren.
-  - No hay ventanas con forma ni atajos globales. Los ganchos (`SetWindowsHookEx`) solo
-    ven los mensajes, el teclado y el ratón de un hilo del propio programa.
+  - No hay ventanas con forma ni atajos globales. De los ganchos (`SetWindowsHookEx`) para
+    todos los programas solo están los del teclado y el ratón (`WH_KEYBOARD_LL` y
+    `WH_MOUSE_LL`); los demás ven solo lo de un hilo del propio programa.
+  - `dwrite.dll` no conoce la letra de iconos: solo `gdi32.dll`.
 - Se siguen usando las tablas de páginas de Limine y no se recupera su memoria.
 
 ## Hitos

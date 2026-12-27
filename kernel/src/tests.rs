@@ -79,15 +79,17 @@ const USER: [Test; 5] = [
     ("PE dañados", damaged_images),
     ("programas", programs),
 ];
-const DISK: [Test; 8] = [
+const DISK: [Test; 10] = [
     ("fechas", dates),
     ("carpetas del sistema", system_folders),
     ("archivos", files),
     ("nombres de archivo", file_names),
     ("compartir y borrar", sharing),
+    ("enlaces", links),
     ("disco lleno", full_disk),
     ("archivos al azar", random_files),
     ("archivos a la vez", parallel_files),
+    ("programas compartidos", shared_images),
 ];
 
 fn run_all(tests: &[Test]) {
@@ -490,6 +492,20 @@ fn user_mode() {
         assert_eq!(run_code(bad_number, 0), Status::INVALID_SYSTEM_SERVICE);
         scheduler::sleep_ms(20);
     };
+    // La lista de procesos crece si varios esperan a la vez a que se los recoja, y ya no
+    // encoge. Que sea antes de medir.
+    let exit = code!(
+        "mov edx, ecx",
+        "mov r10, -1",
+        "xor eax, eax",
+        "syscall",
+        "ud2"
+    );
+    let many: Vec<_> = (0..16).map(|_| start_code(exit, 0)).collect();
+    for process in &many {
+        crate::process::wait(process);
+    }
+    drop(many);
     churn();
     let before = (available_frames(), heap::stats().0);
     churn();
@@ -597,7 +613,13 @@ fn damaged_images() {
         if let Ok(image) = Image::parse(&file) {
             let mut space = AddressSpace::new().unwrap();
             space.reserve(Some(0x1_4000_0000), 1).unwrap();
-            accepted += image.map(&mut space).is_ok() as u32;
+            if let Ok(mapped) = image.map(&mut space) {
+                accepted += 1;
+                // Lo que contiene no se lee hasta que alguien lo mira.
+                for page in (mapped.base..mapped.base + mapped.size).step_by(0x1000) {
+                    let _ = space.read(page, &mut [0]);
+                }
+            }
         }
         drop(file);
         if round == 1000 {
@@ -910,6 +932,68 @@ fn file_names() {
     assert_eq!(fs::free_clusters().unwrap(), free, "se pierde espacio");
 }
 
+/// Dos procesos con el mismo ejecutable usan la misma memoria hasta que uno la cambia, y
+/// siguen igual aunque cambie el archivo.
+fn shared_images() {
+    const NAME: &str = "comun.exe";
+    let original = module("minimo.exe");
+    let before = available_frames();
+    create(NAME).write(Some(0), original).unwrap();
+    let open_image = || {
+        let access = file::GENERIC_READ;
+        let file = open(NAME, access, SHARE_ALL, file::OPEN, 0).unwrap();
+        Image::open(&file).unwrap()
+    };
+    let start = |space: &AddressSpace, base| {
+        let mut data = [0; 2];
+        space.read(base, &mut data).unwrap();
+        data
+    };
+    let mut spaces = [(); 2].map(|()| AddressSpace::new().unwrap());
+    let image = open_image();
+    assert!(Arc::ptr_eq(&image, &open_image()));
+    let [first, second] = &mut spaces;
+    let base = image.map(first).unwrap().base;
+    assert_eq!(image.map(second).unwrap().base, base);
+    assert_eq!(first.usage().memory, 0);
+
+    assert_eq!((start(first, base), start(second, base)), (*b"MZ", *b"MZ"));
+    let used = |space: &AddressSpace| (space.usage().memory, space.usage().private);
+    assert_eq!(
+        (used(first), used(second)),
+        ((PAGE_SIZE, 0), (PAGE_SIZE, 0))
+    );
+    first.initialize(base, b"XY").unwrap();
+    assert_eq!((start(first, base), start(second, base)), (*b"XY", *b"MZ"));
+    assert_eq!(used(first), (PAGE_SIZE, PAGE_SIZE));
+    assert_eq!(used(second), (PAGE_SIZE, 0));
+
+    // Lo que aún no se ha leído es lo de antes, aunque ya no esté en el disco. Da igual que se
+    // cambie por un enlace.
+    let link = |access| {
+        let itself = file::OPEN_REPARSE_POINT;
+        open("atajo", access, SHARE_ALL, file::OPEN_IF, itself).unwrap()
+    };
+    link(READ_WRITE).set_link(&link_to(NAME)).unwrap();
+    create("atajo").write(Some(0), b"otra cosa").unwrap();
+    link(file::DELETE).set_delete(true).unwrap();
+    let mut other = AddressSpace::new().unwrap();
+    let mapped = Image::parse(original).unwrap().map(&mut other).unwrap();
+    assert_eq!(mapped.base, base);
+    for page in (base..base + mapped.size).step_by(PAGE_SIZE as usize) {
+        let mut data = [[0; PAGE_SIZE as usize]; 2];
+        second.read(page, &mut data[0]).unwrap();
+        other.read(page, &mut data[1]).unwrap();
+        assert!(data[0] == data[1], "{page:#x} ha cambiado");
+    }
+    let file = open(NAME, file::GENERIC_READ, SHARE_ALL, file::OPEN, 0).unwrap();
+    assert!(Image::open(&file).is_err());
+    drop(file);
+    delete(NAME).unwrap();
+    drop((spaces, other, image));
+    assert!(available_frames() + 8 >= before);
+}
+
 fn sharing() {
     const READ: u32 = file::GENERIC_READ;
     let try_open = |access, share| open("comun.txt", access, share, file::OPEN, 0);
@@ -978,6 +1062,110 @@ fn sharing() {
         .set_basic(file::ATTRIBUTE_ARCHIVE, 0, 0)
         .unwrap();
     delete("fijo.txt").unwrap();
+}
+
+/// Lo que se guarda en un enlace a `target`.
+fn link_to(target: &str) -> Vec<u8> {
+    let target: Vec<u8> = target.encode_utf16().flat_map(u16::to_le_bytes).collect();
+    let length = target.len() as u16;
+    let header = [0x0C, 0xA000, length + 12, 0, 0, length, 0, 0, 0, 0];
+    let header = header.iter().flat_map(|part: &u16| part.to_le_bytes());
+    header.chain(target).collect()
+}
+
+fn links() {
+    grow_root();
+    let free = fs::free_clusters().unwrap();
+    let itself = file::OPEN_REPARSE_POINT;
+    let make = |name: &str, target: &str| {
+        let opened = open(name, READ_WRITE, SHARE_ALL, file::CREATE, itself).unwrap();
+        opened.set_link(&link_to(target)).unwrap();
+    };
+    let read = |name: &str| fs::read_file(&alloc::format!(r"C:\{name}"));
+    let options = file::DIRECTORY_FILE;
+    drop(open("sitio", READ_WRITE, SHARE_ALL, file::CREATE, options).unwrap());
+    create(r"sitio\real.txt")
+        .write(Some(0), b"contenido")
+        .unwrap();
+
+    make("entero", r"\??\C:\sitio\real.txt");
+    make(r"sitio\vecino", "real.txt");
+    make(r"sitio\arriba", r"..\sitio\.\vecino");
+    make("raiz", r"\sitio\real.txt");
+    make("carpeta", "sitio");
+    for name in [
+        "entero",
+        r"sitio\vecino",
+        r"sitio\arriba",
+        "raiz",
+        r"carpeta\real.txt",
+    ] {
+        assert_eq!(read(name).unwrap(), b"contenido", "{name}");
+    }
+    let opened = open("entero", READ_WRITE, SHARE_ALL, file::OPEN, 0).unwrap();
+    assert_eq!(opened.path().unwrap(), r"\sitio\real.txt");
+    drop(opened);
+
+    // Abierto él mismo, no se lee ni se escribe lo del otro.
+    let access = READ_WRITE | file::DELETE;
+    let opened = open("entero", access, SHARE_ALL, file::OPEN, itself).unwrap();
+    assert_eq!(opened.path().unwrap(), r"\entero");
+    assert_eq!(opened.entry().unwrap().length(), 0);
+    assert_eq!(
+        opened.link_data().unwrap(),
+        link_to(r"\??\C:\sitio\real.txt")
+    );
+    assert_eq!(opened.read(0, &mut [0; 4]), Ok(0));
+    assert_eq!(opened.write(None, b"x"), Err(Status::INVALID_PARAMETER));
+    // Cambiar los atributos no lo convierte en un archivo.
+    opened.set_basic(file::ATTRIBUTE_NORMAL, 0, 0).unwrap();
+    opened.rename(r"\??\C:\otro", false).unwrap();
+    drop(opened);
+    fs::remount().unwrap();
+    assert_eq!(read("otro").unwrap(), b"contenido");
+    assert_eq!(read("entero"), Err(Status::OBJECT_NAME_NOT_FOUND));
+
+    // Escribir por el enlace crea aquello a lo que lleva.
+    make("futuro", r"sitio\nuevo.txt");
+    assert_eq!(read("futuro"), Err(Status::OBJECT_NAME_NOT_FOUND));
+    create("futuro").write(Some(0), b"ya").unwrap();
+    assert_eq!(read(r"sitio\nuevo.txt").unwrap(), b"ya");
+
+    make("bucle", "bucle");
+    assert_eq!(read("bucle"), Err(Status::REPARSE_POINT_NOT_RESOLVED));
+    let plain = open(
+        "sitio\\nuevo.txt",
+        READ_WRITE,
+        SHARE_ALL,
+        file::OPEN,
+        itself,
+    )
+    .unwrap();
+    assert_eq!(plain.link_data(), Err(Status::NOT_A_REPARSE_POINT));
+    assert_eq!(plain.set_link(&link_to("x")), Err(Status::NOT_SUPPORTED));
+    drop(plain);
+    let empty = create("vacio");
+    let good = link_to("abc");
+    for bad in [&good[..10], &good[..good.len() - 1], &link_to(""), &[0; 30]] {
+        assert_eq!(empty.set_link(bad), Err(Status::REPARSE_DATA_INVALID));
+    }
+    drop(empty);
+
+    let remove = |name: &str| {
+        let opened = open(name, file::DELETE, SHARE_ALL, file::OPEN, itself).unwrap();
+        opened.set_delete(true).unwrap();
+    };
+    for name in ["otro", "raiz", "carpeta", "futuro", "bucle", "vacio"] {
+        remove(name);
+    }
+    assert_eq!(read(r"sitio\real.txt").unwrap(), b"contenido");
+    for name in ["real.txt", "nuevo.txt", "vecino", "arriba"] {
+        remove(&alloc::format!(r"sitio\{name}"));
+    }
+    remove("sitio");
+    fs::flush().unwrap();
+    assert_eq!(fs::free_clusters().unwrap(), free, "se pierde espacio");
+    assert!(fs::check().unwrap().is_empty());
 }
 
 fn full_disk() {

@@ -1,7 +1,7 @@
 //! Las clases de objetos que hace `shell32` y su fábrica. Las usa `CoCreateInstance`.
 
 use crate::object::{Table, UNKNOWN, guid, interface};
-use crate::{E_INVALIDARG, S_OK, drag_image, engine, gestures};
+use crate::{E_INVALIDARG, S_OK, drag_image, engine, explorer, gestures};
 
 const E_NOINTERFACE: i32 = 0x8000_4002_u32 as i32;
 const FACTORY: u128 = interface(1);
@@ -25,7 +25,7 @@ static TABLE: Table<5> = Table([
 ]);
 
 /// Duran siempre.
-static FACTORIES: [Factory; 3] = [
+static FACTORIES: [Factory; 4] = [
     Factory {
         table: &TABLE,
         // `CLSID_DragDropHelper`.
@@ -43,6 +43,12 @@ static FACTORIES: [Factory; 3] = [
         // `DirectManipulationManager`.
         class: 0x54E211B6_3650_4F75_8334_FA359598E1C5,
         create: gestures::manager_query,
+    },
+    Factory {
+        table: &TABLE,
+        // El cuadro de «Abrir con», que en Windows es de `OpenWith.exe`.
+        class: 0xE44E9428_BDBC_4987_A099_40DC8FD255E7,
+        create: explorer::launcher_query,
     },
 ];
 

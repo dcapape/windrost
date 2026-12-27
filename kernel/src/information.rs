@@ -4,7 +4,8 @@
 use crate::arch::processor;
 use crate::memory::PAGE_SIZE;
 use crate::memory::frames;
-use crate::memory::user::{GRANULARITY, HIGHEST, Usage, bytes_of};
+use crate::memory::heap;
+use crate::memory::user::{GRANULARITY, HIGHEST, Usage, bytes_of, commitment};
 use crate::process::{self, Process};
 use crate::scheduler::{self, TICKS_PER_SECOND};
 use crate::time::{self, UNITS_PER_SECOND};
@@ -68,7 +69,11 @@ fn basic() -> SystemBasicInformation {
 }
 
 fn performance() -> SystemPerformanceInformation {
-    let (free, total) = frames::stats();
+    let (free, _) = frames::stats();
+    // Lo pedido por los programas y lo que ocupa el núcleo.
+    let (committed, limit) = commitment();
+    let kernel = (heap::stats().1 as u64 / PAGE_SIZE) as u32;
+    let committed = committed as u32 + kernel;
     let mut io = IoCounters::default();
     for process in process::all() {
         let one = process.io.counters();
@@ -89,11 +94,13 @@ fn performance() -> SystemPerformanceInformation {
         writes: io.writes as u32,
         others: 0,
         available_pages: free as u32,
-        // No se guarda nada en el disco: lo comprometido es lo que está ocupado.
-        committed_pages: (total - free) as u32,
-        commit_limit: total as u32,
-        peak_commitment: (total - free) as u32,
-        rest: [0; 63],
+        committed_pages: committed,
+        commit_limit: limit as u32,
+        peak_commitment: committed,
+        faults: [0; 13],
+        paged_pool: 0,
+        non_paged_pool: kernel,
+        rest: [0; 48],
     }
 }
 
@@ -145,10 +152,10 @@ fn processes(at: u64) -> Vec<u8> {
     add("System", kernel(SYSTEM_PROCESS, PRIORITY));
     for process in process::all() {
         let times = process.usage.times();
-        let memory = memory(process.space.lock().usage());
+        let usage = process.space.lock().usage();
         let handles = process.handles.lock().count() as u32;
         let information = SystemProcessInformation {
-            private_working_set: memory.working_set,
+            private_working_set: usage.private,
             created: times.created,
             user_time: times.user,
             kernel_time: times.kernel,
@@ -157,7 +164,7 @@ fn processes(at: u64) -> Vec<u8> {
             parent: process.parent(),
             handles,
             session: SESSION,
-            memory,
+            memory: memory(usage),
             io: process.io.counters(),
             ..EMPTY
         };
@@ -212,16 +219,15 @@ const EMPTY: SystemProcessInformation = SystemProcessInformation {
     },
 };
 
-/// Cada proceso tiene su propia copia de todo, también de las DLL: nada es compartido.
 fn memory(usage: Usage) -> VmCounters {
     VmCounters {
         peak_virtual_size: usage.peak_reserved,
         virtual_size: usage.reserved,
         peak_working_set: usage.peak_memory,
         working_set: usage.memory,
-        pagefile: usage.memory,
-        peak_pagefile: usage.peak_memory,
-        private: usage.memory,
+        pagefile: usage.committed,
+        peak_pagefile: usage.peak_committed,
+        private: usage.committed,
         ..VmCounters::default()
     }
 }

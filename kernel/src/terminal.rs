@@ -1,7 +1,7 @@
 //! Entrada de la consola: la cola de sucesos del teclado y la edición de líneas,
-//! que en Windows hace `conhost`.
+//! que en Windows hace `conhost`. Cada consola tiene la suya.
 
-use crate::console;
+use crate::console::{Console, Line, Shared};
 use crate::keyboard::key;
 use crate::process::{self, UserThread};
 use crate::scheduler;
@@ -25,33 +25,6 @@ struct Queue {
     length: usize,
 }
 
-static QUEUE: SpinLock<Queue> = SpinLock::new(Queue {
-    records: [InputRecord {
-        kind: 0,
-        padding: 0,
-        down: 0,
-        repeat: 0,
-        key: 0,
-        scan: 0,
-        character: 0,
-        state: 0,
-    }; QUEUE_SIZE],
-    start: 0,
-    length: 0,
-});
-
-/// Cuántos sucesos hay, para mirarlo desde el planificador.
-static COUNT: AtomicUsize = AtomicUsize::new(0);
-/// Teclas pulsadas que ya ha recibido algún programa.
-static KEYS_READ: AtomicUsize = AtomicUsize::new(0);
-static MODE: AtomicU32 = AtomicU32::new(DEFAULT_INPUT);
-/// Veces que se ha pulsado Ctrl+C: interrumpe las lecturas.
-static INTERRUPTIONS: AtomicUsize = AtomicUsize::new(0);
-/// La última interrupción no viene del teclado, así que no se escribe `^C`.
-static QUIET: AtomicBool = AtomicBool::new(false);
-/// Hay un hilo leyendo texto. Los demás esperan su turno.
-static READING: AtomicBool = AtomicBool::new(false);
-
 struct Text {
     /// Leído de una línea y aún sin entregar.
     units: Vec<u16>,
@@ -59,11 +32,22 @@ struct Text {
     history: Vec<Vec<u16>>,
 }
 
-static TEXT: Mutex<Text> = Mutex::new(Text {
-    units: Vec::new(),
-    bytes: Vec::new(),
-    history: Vec::new(),
-});
+/// Lo que se teclea en una consola.
+pub struct Input {
+    queue: SpinLock<Queue>,
+    /// Cuántos sucesos hay, para mirarlo desde el planificador.
+    count: AtomicUsize,
+    /// Teclas pulsadas que ya ha recibido algún programa.
+    keys_read: AtomicUsize,
+    mode: AtomicU32,
+    /// Veces que se ha pulsado Ctrl+C: interrumpe las lecturas.
+    interruptions: AtomicUsize,
+    /// La última interrupción no viene del teclado, así que no se escribe `^C`.
+    quiet: AtomicBool,
+    /// Hay un hilo leyendo texto. Los demás esperan su turno.
+    reading: AtomicBool,
+    text: Mutex<Text>,
+}
 
 impl Queue {
     fn push(&mut self, record: InputRecord) {
@@ -84,262 +68,313 @@ impl Queue {
     }
 }
 
-/// Recibe una tecla. Solo lo llama el hilo de entrada.
-pub fn push(record: InputRecord) {
-    let is_control = record.state & (LEFT_CONTROL | RIGHT_CONTROL) != 0
-        && record.state & RIGHT_ALT == 0
-        && record.down != 0;
-    if is_control && record.key == key::PAUSE {
-        flush();
-        interrupt(CONTROL_BREAK);
-        return;
-    }
-    if is_control && record.key == b'C' as u16 && mode() & PROCESSED_INPUT != 0 {
-        interrupt(CONTROL_C);
-        return;
-    }
-    add(&[record]);
-}
-
-/// Interrumpe la lectura de texto en marcha. Devuelve si había alguna.
-pub fn cancel() -> bool {
-    let reading = READING.load(Relaxed);
-    if reading {
-        QUIET.store(true, Relaxed);
-        INTERRUPTIONS.fetch_add(1, Relaxed);
-        scheduler::wake(wait_key());
-    }
-    reading
-}
-
-fn interrupt(event: u32) {
-    KEYS_READ.fetch_add(1, Relaxed);
-    QUIET.store(false, Relaxed);
-    INTERRUPTIONS.fetch_add(1, Relaxed);
-    scheduler::wake(wait_key());
-    process::send_control(event, 0);
-}
-
-pub fn add(records: &[InputRecord]) {
-    {
-        let mut queue = QUEUE.lock();
-        records.iter().for_each(|&record| queue.push(record));
-        COUNT.store(queue.length, Relaxed);
-    }
-    scheduler::wake(wait_key());
-}
-
-/// Contesta a una pregunta que un programa le hace al terminal.
-pub fn answer(text: &str) {
-    for character in text.encode_utf16() {
-        add(&[InputRecord {
-            kind: InputRecord::KEY,
-            down: 1,
-            repeat: 1,
-            character,
-            ..InputRecord::default()
-        }]);
-    }
-}
-
-pub fn flush() {
-    let mut queue = QUEUE.lock();
-    queue.length = 0;
-    COUNT.store(0, Relaxed);
-}
-
-pub fn wait_key() -> usize {
-    &raw const COUNT as usize
-}
-
-pub fn has_input() -> bool {
-    COUNT.load(Relaxed) > 0
-}
-
-pub fn count() -> usize {
-    COUNT.load(Relaxed)
-}
-
-/// Cuántas teclas pulsadas han recibido los programas desde el arranque.
-pub fn keys_read() -> usize {
-    KEYS_READ.load(Relaxed)
-}
-
-/// Apunta los sucesos que se entregan. Las respuestas del terminal no llevan tecla.
-fn note_read(records: &[InputRecord]) {
-    let is_press = |record: &&InputRecord| record.down != 0 && record.key != 0;
-    let presses = records.iter().filter(is_press).count();
-    KEYS_READ.fetch_add(presses, Relaxed);
-}
-
-pub fn mode() -> u32 {
-    MODE.load(Relaxed)
-}
-
-pub fn set_mode(mode: u32) {
-    MODE.store(mode, Relaxed);
-}
-
-/// Deja la entrada como al arrancar, para el siguiente programa.
-pub fn reset() {
-    set_mode(DEFAULT_INPUT);
-    let mut text = TEXT.lock();
-    text.units.clear();
-    text.bytes.clear();
-}
-
-fn pop() -> Option<InputRecord> {
-    let mut queue = QUEUE.lock();
-    let record = queue.pop();
-    COUNT.store(queue.length, Relaxed);
-    note_read(record.as_slice());
-    record
-}
-
-/// Espera al siguiente suceso. Falla si se pulsa Ctrl+C o el hilo debe terminar.
-fn next(thread: &UserThread, interruptions: usize) -> Result<InputRecord, Status> {
-    loop {
-        if thread.is_doomed() {
-            return Err(Status::THREAD_IS_TERMINATING);
+impl Shared {
+    /// Recibe una tecla. Solo lo llama el hilo de entrada.
+    pub fn push(&self, record: InputRecord) {
+        let is_control = record.state & (LEFT_CONTROL | RIGHT_CONTROL) != 0
+            && record.state & RIGHT_ALT == 0
+            && record.down != 0;
+        if is_control && record.key == key::PAUSE {
+            self.input.flush();
+            self.interrupt(CONTROL_BREAK);
+            return;
         }
-        if INTERRUPTIONS.load(Relaxed) != interruptions {
-            return Err(Status::CANCELLED);
+        let processed = self.input.mode() & PROCESSED_INPUT != 0;
+        if is_control && record.key == b'C' as u16 && processed {
+            self.interrupt(CONTROL_C);
+            return;
         }
-        if let Some(record) = pop() {
-            return Ok(record);
+        if record.down != 0 && record.character != 0 {
+            // Al escribir se vuelve a ver el final.
+            self.look(i32::MIN);
+            self.unselect();
         }
-        scheduler::block_while(wait_key(), || {
-            !has_input() && !thread.is_doomed() && INTERRUPTIONS.load(Relaxed) == interruptions
-        });
+        self.input.add(&[record]);
+    }
+
+    fn interrupt(&self, event: u32) {
+        let input = &self.input;
+        input.keys_read.fetch_add(1, Relaxed);
+        input.quiet.store(false, Relaxed);
+        input.interruptions.fetch_add(1, Relaxed);
+        scheduler::wake(input.wait_key());
+        process::send_control(self, event, 0);
     }
 }
 
-/// Sucesos tal cual: espera a que haya alguno, salvo que se pida lo contrario.
-pub fn records(
-    thread: &UserThread,
-    maximum: usize,
-    peek: bool,
-    wait: bool,
-) -> Result<Vec<InputRecord>, Status> {
-    let mut found = Vec::with_capacity(maximum.min(QUEUE_SIZE));
-    loop {
+impl Input {
+    pub const fn new() -> Self {
+        Self {
+            queue: SpinLock::new(Queue {
+                records: [InputRecord {
+                    kind: 0,
+                    padding: 0,
+                    down: 0,
+                    repeat: 0,
+                    key: 0,
+                    scan: 0,
+                    character: 0,
+                    state: 0,
+                }; QUEUE_SIZE],
+                start: 0,
+                length: 0,
+            }),
+            count: AtomicUsize::new(0),
+            keys_read: AtomicUsize::new(0),
+            mode: AtomicU32::new(DEFAULT_INPUT),
+            interruptions: AtomicUsize::new(0),
+            quiet: AtomicBool::new(false),
+            reading: AtomicBool::new(false),
+            text: Mutex::new(Text {
+                units: Vec::new(),
+                bytes: Vec::new(),
+                history: Vec::new(),
+            }),
+        }
+    }
+
+    /// Interrumpe la lectura de texto en marcha. Devuelve si había alguna.
+    pub fn cancel(&self) -> bool {
+        let reading = self.reading.load(Relaxed);
+        if reading {
+            self.quiet.store(true, Relaxed);
+            self.interruptions.fetch_add(1, Relaxed);
+            scheduler::wake(self.wait_key());
+        }
+        reading
+    }
+
+    pub fn add(&self, records: &[InputRecord]) {
         {
-            let mut queue = QUEUE.lock();
-            for index in 0..maximum.min(queue.length) {
-                let record = queue.records[(queue.start + index) % QUEUE_SIZE];
-                found.push(record);
+            let mut queue = self.queue.lock();
+            records.iter().for_each(|&record| queue.push(record));
+            self.count.store(queue.length, Relaxed);
+        }
+        scheduler::wake(self.wait_key());
+    }
+
+    /// Contesta a una pregunta que un programa le hace al terminal.
+    pub fn answer(&self, text: &str) {
+        for character in text.encode_utf16() {
+            self.add(&[InputRecord {
+                kind: InputRecord::KEY,
+                down: 1,
+                repeat: 1,
+                character,
+                ..InputRecord::default()
+            }]);
+        }
+    }
+
+    pub fn flush(&self) {
+        let mut queue = self.queue.lock();
+        queue.length = 0;
+        self.count.store(0, Relaxed);
+    }
+
+    pub fn wait_key(&self) -> usize {
+        &raw const self.count as usize
+    }
+
+    pub fn has_input(&self) -> bool {
+        self.count() > 0
+    }
+
+    pub fn count(&self) -> usize {
+        self.count.load(Relaxed)
+    }
+
+    /// Cuántas teclas pulsadas han recibido los programas desde el arranque.
+    pub fn keys_read(&self) -> usize {
+        self.keys_read.load(Relaxed)
+    }
+
+    /// Apunta los sucesos que se entregan. Las respuestas del terminal no llevan tecla.
+    fn note_read(&self, records: &[InputRecord]) {
+        let is_press = |record: &&InputRecord| record.down != 0 && record.key != 0;
+        let presses = records.iter().filter(is_press).count();
+        self.keys_read.fetch_add(presses, Relaxed);
+    }
+
+    pub fn mode(&self) -> u32 {
+        self.mode.load(Relaxed)
+    }
+
+    pub fn set_mode(&self, mode: u32) {
+        self.mode.store(mode, Relaxed);
+    }
+
+    /// Deja la entrada como al arrancar, para el siguiente programa.
+    pub fn reset(&self) {
+        self.set_mode(DEFAULT_INPUT);
+        let mut text = self.text.lock();
+        text.units.clear();
+        text.bytes.clear();
+    }
+
+    fn pop(&self) -> Option<InputRecord> {
+        let mut queue = self.queue.lock();
+        let record = queue.pop();
+        self.count.store(queue.length, Relaxed);
+        self.note_read(record.as_slice());
+        record
+    }
+
+    /// Espera al siguiente suceso. Falla si se pulsa Ctrl+C o el hilo debe terminar.
+    fn next(&self, thread: &UserThread, interruptions: usize) -> Result<InputRecord, Status> {
+        let interrupted = || self.interruptions.load(Relaxed) != interruptions;
+        loop {
+            if thread.is_doomed() {
+                return Err(Status::THREAD_IS_TERMINATING);
             }
-            if !peek {
-                queue.start = (queue.start + found.len()) % QUEUE_SIZE;
-                queue.length -= found.len();
-                COUNT.store(queue.length, Relaxed);
-                note_read(&found);
+            if interrupted() {
+                return Err(Status::CANCELLED);
             }
+            if let Some(record) = self.pop() {
+                return Ok(record);
+            }
+            scheduler::block_while(self.wait_key(), || {
+                !self.has_input() && !thread.is_doomed() && !interrupted()
+            });
         }
-        if !found.is_empty() || !wait || maximum == 0 {
-            return Ok(found);
+    }
+
+    /// Sucesos tal cual: espera a que haya alguno, salvo que se pida lo contrario.
+    pub fn records(
+        &self,
+        thread: &UserThread,
+        maximum: usize,
+        peek: bool,
+        wait: bool,
+    ) -> Result<Vec<InputRecord>, Status> {
+        let mut found = Vec::with_capacity(maximum.min(QUEUE_SIZE));
+        loop {
+            {
+                let mut queue = self.queue.lock();
+                for index in 0..maximum.min(queue.length) {
+                    let record = queue.records[(queue.start + index) % QUEUE_SIZE];
+                    found.push(record);
+                }
+                if !peek {
+                    queue.start = (queue.start + found.len()) % QUEUE_SIZE;
+                    queue.length -= found.len();
+                    self.count.store(queue.length, Relaxed);
+                    self.note_read(&found);
+                }
+            }
+            if !found.is_empty() || !wait || maximum == 0 {
+                return Ok(found);
+            }
+            if thread.is_doomed() {
+                return Err(Status::THREAD_IS_TERMINATING);
+            }
+            scheduler::block_while(self.wait_key(), || !self.has_input() && !thread.is_doomed());
         }
-        if thread.is_doomed() {
-            return Err(Status::THREAD_IS_TERMINATING);
-        }
-        scheduler::block_while(wait_key(), || !has_input() && !thread.is_doomed());
     }
 }
 
 /// Turno para leer texto.
-struct Turn;
+struct Turn<'a>(&'a AtomicBool);
 
-impl Turn {
-    fn take(thread: &UserThread) -> Result<Self, Status> {
-        let key = &raw const READING as usize;
-        while READING.swap(true, Relaxed) {
+impl<'a> Turn<'a> {
+    fn take(thread: &UserThread, reading: &'a AtomicBool) -> Result<Self, Status> {
+        let key = &raw const *reading as usize;
+        while reading.swap(true, Relaxed) {
             if thread.is_doomed() {
                 return Err(Status::THREAD_IS_TERMINATING);
             }
-            scheduler::block_while(key, || READING.load(Relaxed) && !thread.is_doomed());
+            scheduler::block_while(key, || reading.load(Relaxed) && !thread.is_doomed());
         }
-        Ok(Self)
+        Ok(Self(reading))
     }
 }
 
-impl Drop for Turn {
+impl Drop for Turn<'_> {
     fn drop(&mut self) {
-        READING.store(false, Relaxed);
-        scheduler::wake(&raw const READING as usize);
+        self.0.store(false, Relaxed);
+        scheduler::wake(&raw const *self.0 as usize);
     }
 }
 
-/// Lee texto UTF-16, como `ReadConsoleW`. `initial` es lo que ya hay escrito.
-pub fn read(
-    thread: &UserThread,
-    maximum: usize,
-    initial: Vec<u16>,
-    control: &ReadControl,
-) -> Result<Vec<u16>, Status> {
-    let _turn = Turn::take(thread)?;
-    read_units(thread, maximum, initial, control.wakeup)
-}
-
-fn read_units(
-    thread: &UserThread,
-    maximum: usize,
-    initial: Vec<u16>,
-    wakeup: u32,
-) -> Result<Vec<u16>, Status> {
-    if TEXT.lock().units.is_empty() {
-        let units = match mode() & LINE_INPUT {
-            0 => characters(thread)?,
-            _ => Editor::new(initial, wakeup).run(thread)?,
-        };
-        TEXT.lock().units = units;
+impl Console {
+    /// Lee texto UTF-16, como `ReadConsoleW`. `initial` es lo que ya hay escrito.
+    pub fn read(
+        &self,
+        thread: &UserThread,
+        maximum: usize,
+        initial: Vec<u16>,
+        control: &ReadControl,
+    ) -> Result<Vec<u16>, Status> {
+        let _turn = Turn::take(thread, &self.input.reading)?;
+        self.read_units(thread, maximum, initial, control.wakeup)
     }
-    let mut text = TEXT.lock();
-    let count = maximum.min(text.units.len());
-    Ok(text.units.drain(..count).collect())
-}
 
-/// Lee texto UTF-8, como `ReadFile`. Vacío es el final de la entrada.
-pub fn read_bytes(thread: &UserThread, maximum: usize) -> Result<Vec<u8>, Status> {
-    let _turn = Turn::take(thread)?;
-    if TEXT.lock().bytes.is_empty() {
-        let units = read_units(thread, usize::MAX, Vec::new(), 0)?;
-        if units.first() == Some(&CONTROL_Z) && mode() & PROCESSED_INPUT != 0 {
-            return Ok(Vec::new());
+    fn read_units(
+        &self,
+        thread: &UserThread,
+        maximum: usize,
+        initial: Vec<u16>,
+        wakeup: u32,
+    ) -> Result<Vec<u16>, Status> {
+        let text = &self.input.text;
+        if text.lock().units.is_empty() {
+            let units = match self.input.mode() & LINE_INPUT {
+                0 => self.characters(thread)?,
+                _ => Editor::new(self, initial, wakeup).run(thread)?,
+            };
+            text.lock().units = units;
         }
-        let decoded = char::decode_utf16(units);
-        let mut bytes = Vec::new();
-        for c in decoded.map(|c| c.unwrap_or(char::REPLACEMENT_CHARACTER)) {
-            bytes.extend(c.encode_utf8(&mut [0; 4]).bytes());
-        }
-        TEXT.lock().bytes = bytes;
+        let mut text = text.lock();
+        let count = maximum.min(text.units.len());
+        Ok(text.units.drain(..count).collect())
     }
-    let mut text = TEXT.lock();
-    let count = maximum.min(text.bytes.len());
-    Ok(text.bytes.drain(..count).collect())
-}
 
-/// Sin edición de líneas: los caracteres que haya, y al menos uno.
-fn characters(thread: &UserThread) -> Result<Vec<u16>, Status> {
-    let interruptions = INTERRUPTIONS.load(Relaxed);
-    let mut units = Vec::new();
-    while units.is_empty() || has_input() {
-        let record = next(thread, interruptions)?;
-        if record.kind != InputRecord::KEY || record.down == 0 {
-            continue;
+    /// Lee texto UTF-8, como `ReadFile`. Vacío es el final de la entrada.
+    pub fn read_bytes(&self, thread: &UserThread, maximum: usize) -> Result<Vec<u8>, Status> {
+        let _turn = Turn::take(thread, &self.input.reading)?;
+        let text = &self.input.text;
+        if text.lock().bytes.is_empty() {
+            let units = self.read_units(thread, usize::MAX, Vec::new(), 0)?;
+            let processed = self.input.mode() & PROCESSED_INPUT != 0;
+            if units.first() == Some(&CONTROL_Z) && processed {
+                return Ok(Vec::new());
+            }
+            let decoded = char::decode_utf16(units);
+            let mut bytes = Vec::new();
+            for c in decoded.map(|c| c.unwrap_or(char::REPLACEMENT_CHARACTER)) {
+                bytes.extend(c.encode_utf8(&mut [0; 4]).bytes());
+            }
+            text.lock().bytes = bytes;
         }
-        let start = units.len();
-        if mode() & VIRTUAL_INPUT != 0
-            && let Some(sequence) = escape_sequence(&record)
-        {
-            units.extend(sequence.encode_utf16());
-        } else if record.character != 0 {
-            units.push(record.character);
-        }
-        if mode() & ECHO_INPUT != 0 {
-            console::echo(&units[start..]);
-        }
+        let mut text = text.lock();
+        let count = maximum.min(text.bytes.len());
+        Ok(text.bytes.drain(..count).collect())
     }
-    Ok(units)
+
+    /// Sin edición de líneas: los caracteres que haya, y al menos uno.
+    fn characters(&self, thread: &UserThread) -> Result<Vec<u16>, Status> {
+        let input = &self.input;
+        let interruptions = input.interruptions.load(Relaxed);
+        let mut units = Vec::new();
+        while units.is_empty() || input.has_input() {
+            let record = input.next(thread, interruptions)?;
+            if record.kind != InputRecord::KEY || record.down == 0 {
+                continue;
+            }
+            let start = units.len();
+            if input.mode() & VIRTUAL_INPUT != 0
+                && let Some(sequence) = escape_sequence(&record)
+            {
+                units.extend(sequence.encode_utf16());
+            } else if record.character != 0 {
+                units.push(record.character);
+            }
+            if input.mode() & ECHO_INPUT != 0 {
+                self.echo(&units[start..]);
+            }
+        }
+        Ok(units)
+    }
 }
 
 /// Lo que manda un terminal por las teclas que no escriben nada.
@@ -374,36 +409,39 @@ fn escape_sequence(record: &InputRecord) -> Option<&'static str> {
 }
 
 /// Edición de una línea en pantalla.
-struct Editor {
+struct Editor<'a> {
+    console: &'a Console,
     line: Vec<u16>,
     cursor: usize,
     wakeup: u32,
-    echo: Option<console::Line>,
+    echo: Option<Line>,
     /// Entrada del historial que se está viendo.
     entry: usize,
 }
 
-impl Editor {
-    fn new(initial: Vec<u16>, wakeup: u32) -> Self {
-        let echo = mode() & ECHO_INPUT != 0;
+impl<'a> Editor<'a> {
+    fn new(console: &'a Console, initial: Vec<u16>, wakeup: u32) -> Self {
+        let echo = console.input.mode() & ECHO_INPUT != 0;
         Self {
+            console,
             cursor: initial.len(),
-            echo: echo.then(|| console::Line::begin(&initial)),
+            echo: echo.then(|| Line::begin(console, &initial)),
             line: initial,
             wakeup,
-            entry: TEXT.lock().history.len(),
+            entry: console.input.text.lock().history.len(),
         }
     }
 
     fn run(mut self, thread: &UserThread) -> Result<Vec<u16>, Status> {
-        let interruptions = INTERRUPTIONS.load(Relaxed);
+        let input = &self.console.input;
+        let interruptions = input.interruptions.load(Relaxed);
         loop {
-            let record = match next(thread, interruptions) {
+            let record = match input.next(thread, interruptions) {
                 Ok(record) => record,
                 Err(error) => {
                     self.draw(self.line.len());
-                    if error == Status::CANCELLED && !QUIET.load(Relaxed) {
-                        console::echo(&"^C\n".encode_utf16().collect::<Vec<_>>());
+                    if error == Status::CANCELLED && !input.quiet.load(Relaxed) {
+                        self.console.write("^C\n");
                     }
                     return Err(error);
                 }
@@ -479,10 +517,10 @@ impl Editor {
     fn finish(&mut self) {
         self.draw(self.line.len());
         if self.echo.is_some() {
-            console::finish_line(&self.line);
+            self.console.finish_line(&self.line);
         }
         if self.line.iter().any(|&c| c != 32) {
-            let history = &mut TEXT.lock().history;
+            let history = &mut self.console.input.text.lock().history;
             if history.last() != Some(&self.line) {
                 history.push(self.line.clone());
             }
@@ -502,7 +540,7 @@ impl Editor {
     }
 
     fn recall(&mut self, entry: usize) {
-        let text = TEXT.lock();
+        let text = self.console.input.text.lock();
         if entry > text.history.len() {
             return;
         }
@@ -513,7 +551,7 @@ impl Editor {
 
     fn draw(&mut self, cursor: usize) {
         if let Some(echo) = &mut self.echo {
-            echo.draw(&self.line, cursor);
+            echo.draw(self.console, &self.line, cursor);
         }
     }
 }

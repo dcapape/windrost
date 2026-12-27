@@ -6,6 +6,8 @@ use crate::ventanas::{
 };
 use crate::wide;
 use std::cell::{Cell, RefCell};
+use std::os::windows::fs::{FileTypeExt, symlink_dir, symlink_file};
+use std::path::Path;
 
 #[repr(C)]
 #[derive(Default)]
@@ -337,6 +339,11 @@ fn menu() {
 
 /// Los atajos de `shlwapi` para el registro, que nunca se prueban en un Windows de verdad.
 fn registry() {
+    // Un archivo que Windows no tiene.
+    if !std::fs::exists(r"C:\Windows\System32\zonas.txt").unwrap_or(false) {
+        println!("atajos del registro: solo en mi-os");
+        return;
+    }
     const CURRENT_USER: isize = 0x8000_0001_u32 as i32 as isize;
     const TEXT: u32 = 1;
     const NUMBER: u32 = 4;
@@ -513,7 +520,53 @@ fn drawn_by_the_program() {
     println!("dibujos del programa: bien");
 }
 
-pub fn run() {
+/// En Windows hacen falta permisos especiales para crearlos.
+fn links(folder: &Path) {
+    use std::fs;
+    let (real, link) = (folder.join("real.txt"), folder.join("enlace.txt"));
+    fs::write(&real, "contenido").unwrap();
+    symlink_file(&real, &link).unwrap();
+    assert_eq!(fs::read_link(&link).unwrap(), real);
+    assert_eq!(fs::read_to_string(&link).unwrap(), "contenido");
+    let own = fs::symlink_metadata(&link).unwrap();
+    assert!(own.file_type().is_symlink_file() && own.len() == 0);
+    let followed = fs::metadata(&link).unwrap();
+    assert!(followed.is_file() && followed.len() == 9);
+    let found = fs::read_dir(folder).unwrap().map(Result::unwrap);
+    let kinds: Vec<_> = found
+        .map(|entry| (entry.file_name(), entry.file_type().unwrap().is_symlink()))
+        .collect();
+    assert_eq!(
+        kinds,
+        [("real.txt".into(), false), ("enlace.txt".into(), true)]
+    );
+    assert!(symlink_file(&real, &link).is_err());
+    assert!(symlink_dir(folder, folder.join("carpeta")).is_err());
+
+    // Al cambiarlo de nombre o borrarlo, el archivo sigue ahí.
+    let other = folder.join("otro.txt");
+    fs::rename(&link, &other).unwrap();
+    fs::remove_file(&other).unwrap();
+    assert!(real.exists() && !other.exists());
+
+    // Relativo, y a un programa.
+    symlink_file("real.txt", &link).unwrap();
+    assert_eq!(fs::read_link(&link).unwrap(), Path::new("real.txt"));
+    assert_eq!(
+        fs::canonicalize(&link).unwrap(),
+        fs::canonicalize(&real).unwrap()
+    );
+    let program = folder.join("orden.exe");
+    symlink_file(r"C:\Windows\System32\ver.exe", &program).unwrap();
+    let output = std::process::Command::new(&program).output().unwrap();
+    assert!(output.status.success() && !output.stdout.is_empty());
+    fs::remove_file(&real).unwrap();
+    assert!(!link.exists() && link.is_symlink());
+    println!("enlaces: bien");
+}
+
+pub fn run(folder: &Path) {
+    links(folder);
     clipboard();
     mouse();
     menu();

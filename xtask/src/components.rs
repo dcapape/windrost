@@ -40,6 +40,18 @@ const NOTEPAD_FILES: [&str; 2] = ["notepad0.exe", "LICENSE"];
 /// Y el administrador de tareas.
 const TASKS: &str = "https://github.com/aufkrawall/taskman";
 const TASKS_FILES: [&str; 2] = ["taskman.exe", "LICENSE"];
+/// Y el que instala programas del catálogo de Windows.
+const PINGET: &str = "https://github.com/Devolutions/pinget";
+const PINGET_FILES: [&str; 2] = ["pinget.exe", "LICENSE"];
+/// Y el escritorio. Se compila aquí, con unos cambios para mi-os que van al lado.
+const DESKTOP: &str = "https://github.com/Alttrest/RustShell";
+const DESKTOP_NAME: &str = "rustshell";
+const DESKTOP_PATCH: &str = "rustshell.patch";
+const DESKTOP_FILES: [&str; 3] = ["rust-shell.exe", "LICENSE", DESKTOP_PATCH];
+/// Y la letra de la que salen los iconos, que no publica versiones.
+const ICONS: &str = "https://github.com/microsoft/fluentui-system-icons";
+const ICONS_NAME: &str = "iconos";
+const ICONS_FILES: [&str; 2] = ["FluentSystemIcons-Regular.ttf", "LICENSE"];
 /// Al lado de cada fuente y de los programas ajenos, la versión que se bajó.
 const FONT_VERSION: &str = "version.txt";
 const SELAWIK: &str = "https://github.com/microsoft/Selawik";
@@ -68,8 +80,8 @@ Uso: cargo xtask componentes [orden]
 
   (sin orden)   regenera COMPONENTES.md con todo lo que se usa
   comprobar     falla si COMPONENTES.md no está al día
-  preparar      baja Limine, las fuentes, coreutils, notepad0, taskman, Mesa,
-                lavapipe y DXVK, si no están ya
+  preparar      baja Limine, las fuentes, coreutils, notepad0, taskman, Pinget,
+                Mesa, lavapipe y DXVK, si no están ya
   novedades     muestra qué componentes tienen una versión nueva
   actualizar [nombre [versión]]
                 cambia ese componente, pasa todas las pruebas y, si alguna falla,
@@ -368,9 +380,12 @@ fn pinned_files() -> impl Iterator<Item = (&'static str, &'static [&'static str]
     let coreutils: (_, &'static [_]) = ("coreutils", &COREUTILS_FILES);
     let notepad: (_, &'static [_]) = ("notepad0", &NOTEPAD_FILES);
     let tasks: (_, &'static [_]) = ("taskman", &TASKS_FILES);
-    FONTS
-        .into_iter()
-        .chain([mesa, lavapipe, dxvk, coreutils, notepad, tasks])
+    let pinget: (_, &'static [_]) = ("pinget", &PINGET_FILES);
+    let desktop: (_, &'static [_]) = (DESKTOP_NAME, &DESKTOP_FILES);
+    let icons: (_, &'static [_]) = (ICONS_NAME, &ICONS_FILES);
+    FONTS.into_iter().chain([
+        mesa, lavapipe, dxvk, coreutils, notepad, tasks, pinget, desktop, icons,
+    ])
 }
 
 /// `coreutils.exe` y su licencia.
@@ -398,6 +413,95 @@ pub fn tasks() -> Result<([PathBuf; 2], String)> {
          Su código fuente: {TASKS}/tree/v{version}\r\n"
     );
     Ok((files, origin))
+}
+
+/// `pinget.exe`, su licencia y de dónde sale.
+pub fn pinget() -> Result<([PathBuf; 2], String)> {
+    let version = tool("pinget")?.version;
+    let files = PINGET_FILES.map(|file| font_folder("pinget").join(file));
+    let origin = format!(
+        "Pinget {version}, sin cambios, con la licencia MIT (LICENSE.txt).\r\n\
+         Su código fuente: {PINGET}/tree/v{version}\r\n"
+    );
+    Ok((files, origin))
+}
+
+/// La letra de iconos tal como se publica, y su licencia.
+pub fn icons() -> [PathBuf; 2] {
+    ICONS_FILES.map(|file| font_folder(ICONS_NAME).join(file))
+}
+
+/// `rust-shell.exe`, su licencia y de dónde sale.
+pub fn desktop() -> Result<([PathBuf; 2], String)> {
+    let version = tool(DESKTOP_NAME)?.version;
+    let folder = font_folder(DESKTOP_NAME);
+    let is_current = font_is(&folder, DESKTOP_NAME, &version) && has_patch(&folder)?;
+    if !is_current {
+        let order = "cargo xtask componentes preparar";
+        return Err(format!("el escritorio no está al día: ejecuta «{order}»").into());
+    }
+    let origin = format!(
+        "RustShell, con cambios para mi-os, y con la licencia MIT (LICENSE.txt).\r\n\
+         Su código fuente: {DESKTOP}/tree/{version}\r\n\
+         Los cambios están en xtask/parches/{DESKTOP_PATCH}, en el código de mi-os.\r\n"
+    );
+    let [program, license, _] = DESKTOP_FILES.map(|file| folder.join(file));
+    Ok(([program, license], origin))
+}
+
+fn desktop_patch() -> PathBuf {
+    root().join("xtask/parches").join(DESKTOP_PATCH)
+}
+
+/// Si el escritorio se compiló con los cambios de ahora.
+fn has_patch(folder: &Path) -> Result<bool> {
+    let used = fs::read(folder.join(DESKTOP_PATCH)).unwrap_or_default();
+    Ok(used == read(&desktop_patch())?)
+}
+
+/// Baja el código del escritorio, le aplica los cambios y lo compila en `folder`.
+fn build_desktop(folder: &Path, version: &str) -> Result {
+    let archive = folder.join("codigo.zip");
+    save(&format!("{DESKTOP}/archive/{version}.zip"), &archive)?;
+    let source = folder.join("codigo");
+    // Sin lo que dejara otra vez a medias, sobre lo que no se podrían aplicar.
+    if source.exists() {
+        fs::remove_dir_all(&source)?;
+    }
+    fs::create_dir(&source)?;
+    extract(&archive, &source)?;
+    let inner = fs::read_dir(&source)?.next();
+    let inner = inner.ok_or("el código del escritorio está vacío")??.path();
+    let run = |command: &mut Command, what: &str| -> Result {
+        if !command.current_dir(&inner).status()?.success() {
+            return Err(format!("no se puede {what} el escritorio").into());
+        }
+        Ok(())
+    };
+    let mut apply = Command::new("git");
+    // Esa carpeta no es de este repositorio, aunque esté dentro.
+    apply.env("GIT_CEILING_DIRECTORIES", &source);
+    apply.args(["apply", "--whitespace=nowarn"]);
+    run(apply.arg(desktop_patch()), "cambiar")?;
+    let target = folder.join("compilado");
+    let dlltool = format!("-Cdlltool={}", std::env::current_exe()?.display());
+    let mut cargo = Command::new(env!("CARGO"));
+    cargo
+        .args(["build", "--release", "--locked", "--quiet"])
+        .args(["--target", WINDOWS])
+        .arg("--target-dir")
+        .arg(&target)
+        // Los avisos son de su autor.
+        .env(
+            "CARGO_ENCODED_RUSTFLAGS",
+            format!("{dlltool}\x1F-Awarnings"),
+        );
+    run(&mut cargo, "compilar")?;
+    let program = target.join(WINDOWS).join("release").join(DESKTOP_FILES[0]);
+    fs::copy(program, folder.join(DESKTOP_FILES[0]))?;
+    fs::copy(inner.join(DESKTOP_FILES[1]), folder.join(DESKTOP_FILES[1]))?;
+    fs::copy(desktop_patch(), folder.join(DESKTOP_PATCH))?;
+    Ok(())
 }
 
 /// Unas DLL ajenas para dibujar en 3D.
@@ -586,8 +690,18 @@ fn latest_release(repository: &str) -> Result<String> {
         .into())
 }
 
-/// Última versión de una herramienta o una fuente. La de Cousine, que Google
-/// publica sin número, es el principio del último cambio de su carpeta.
+/// El principio del último cambio de una rama, o de una de sus carpetas.
+fn latest_change(repository: &str, branch: &str) -> Result<String> {
+    // Esta lista no gasta las consultas por hora de la API de GitHub.
+    let changes = fetch(&format!("{repository}/commits/{branch}.atom"))?;
+    let change = changes.split_once("Commit/").map(|(_, rest)| rest);
+    let change = change.and_then(|rest| rest.get(..12));
+    let error = || format!("GitHub no dice el último cambio de {repository}");
+    Ok(change.ok_or_else(error)?.into())
+}
+
+/// Última versión de una herramienta o una fuente. Las de Cousine, el escritorio y los iconos,
+/// que se publican sin número, son el principio del último cambio.
 fn latest(name: &str) -> Result<String> {
     match name {
         "limine" => Ok(latest_release(LIMINE)?.trim_start_matches('v').into()),
@@ -595,17 +709,12 @@ fn latest(name: &str) -> Result<String> {
         "coreutils" => latest_release(COREUTILS),
         "notepad0" => Ok(latest_release(NOTEPAD)?.trim_start_matches('v').into()),
         "taskman" => Ok(latest_release(TASKS)?.trim_start_matches('v').into()),
+        "pinget" => Ok(latest_release(PINGET)?.trim_start_matches('v').into()),
         "mesa" | "lavapipe" => latest_release(MESA),
         "dxvk" => Ok(latest_release(DXVK)?.trim_start_matches('v').into()),
-        "cousine" => {
-            // Esta lista no gasta las consultas por hora de la API de GitHub.
-            let changes = fetch(&format!("{GOOGLE_FONTS}/commits/main/ofl/cousine.atom"))?;
-            let change = changes.split_once("Commit/").map(|(_, rest)| rest);
-            let change = change.and_then(|rest| rest.get(..12));
-            Ok(change
-                .ok_or("GitHub no dice el último cambio de Cousine")?
-                .into())
-        }
+        "cousine" => latest_change(GOOGLE_FONTS, "main/ofl/cousine"),
+        DESKTOP_NAME => latest_change(DESKTOP, "main"),
+        ICONS_NAME => latest_change(ICONS, &format!("main/fonts/{}", ICONS_FILES[0])),
         _ => Err(format!("no se sabe buscar versiones de {name}").into()),
     }
 }
@@ -829,6 +938,7 @@ fn prepare() -> Result {
         let folder = root().join("third_party").join(name);
         let ready = match name {
             "limine" => folder.join(LIMINE_FILES[0]).exists() && limine_is(&folder, &version)?,
+            DESKTOP_NAME => font_is(&folder, name, &version) && has_patch(&folder)?,
             _ => font_is(&folder, name, &version),
         };
         if ready {
@@ -985,6 +1095,27 @@ fn download(name: &str, version: &str) -> Result<PathBuf> {
             extract_only(&archive, &folder, &TASKS_FILES[..1])?;
             let url = format!("{RAW}/aufkrawall/taskman/{tag}/LICENSE");
             save(&url, &folder.join(TASKS_FILES[1]))?;
+        }
+        "pinget" => {
+            let tag = format!("v{version}");
+            let file = "pinget-windows-x64.zip";
+            let archive = folder.join(file);
+            save(
+                &format!("{PINGET}/releases/download/{tag}/{file}"),
+                &archive,
+            )?;
+            check_published(&archive, PINGET, &tag, file)?;
+            // No lleva la licencia.
+            extract_only(&archive, &folder, &PINGET_FILES[..1])?;
+            let url = format!("{RAW}/Devolutions/pinget/{tag}/LICENSE");
+            save(&url, &folder.join(PINGET_FILES[1]))?;
+        }
+        DESKTOP_NAME => build_desktop(&folder, version)?,
+        ICONS_NAME => {
+            for (inner, file) in [("fonts/", ICONS_FILES[0]), ("", ICONS_FILES[1])] {
+                let url = format!("{RAW}/microsoft/fluentui-system-icons/{version}/{inner}{file}");
+                save(&url, &folder.join(file))?;
+            }
         }
         "cousine" => {
             for (_, files) in FONTS.iter().filter(|font| font.0 == name) {

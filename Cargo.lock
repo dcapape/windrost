@@ -225,6 +225,13 @@ name = "comun"
 version = "0.1.0"
 
 [[package]]
+name = "consola"
+version = "0.1.0"
+dependencies = [
+ "comun",
+]
+
+[[package]]
 name = "const-oid"
 version = "0.10.3"
 source = "registry+https://github.com/rust-lang/crates.io-index"
@@ -547,6 +554,7 @@ dependencies = [
  "miniz_oxide",
  "rustls",
  "rustls-rustcrypto",
+ "sha1",
  "sha2",
  "tar-no-std",
  "webpki-roots",
@@ -981,6 +989,13 @@ name = "rand_core"
 version = "0.10.1"
 source = "registry+https://github.com/rust-lang/crates.io-index"
 checksum = "63b8176103e19a2643978565ca18b50549f6101881c443590420e4dc998a3c69"
+
+[[package]]
+name = "regedit"
+version = "0.1.0"
+dependencies = [
+ "ordenes",
+]
 
 [[package]]
 name = "rfc6979"

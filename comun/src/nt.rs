@@ -120,6 +120,7 @@ impl Status {
     pub const NO_SUCH_FILE: Self = Self(0xC000_000F);
     pub const END_OF_FILE: Self = Self(0xC000_0011);
     pub const NO_MEMORY: Self = Self(0xC000_0017);
+    pub const IN_PAGE_ERROR: Self = Self(0xC000_0006);
     pub const CONFLICTING_ADDRESSES: Self = Self(0xC000_0018);
     pub const INVALID_SYSTEM_SERVICE: Self = Self(0xC000_001C);
     pub const INVALID_DEVICE_REQUEST: Self = Self(0xC000_0010);
@@ -165,6 +166,9 @@ impl Status {
     pub const CONTROL_C_EXIT: Self = Self(0xC000_013A);
     pub const STACK_OVERFLOW: Self = Self(0xC000_00FD);
     pub const DIRECTORY_NOT_EMPTY: Self = Self(0xC000_0101);
+    pub const NOT_A_REPARSE_POINT: Self = Self(0xC000_0275);
+    pub const REPARSE_DATA_INVALID: Self = Self(0xC000_0278);
+    pub const REPARSE_POINT_NOT_RESOLVED: Self = Self(0xC000_0280);
     pub const FILE_CORRUPT: Self = Self(0xC000_0102);
     pub const NOT_A_DIRECTORY: Self = Self(0xC000_0103);
     pub const CANNOT_DELETE: Self = Self(0xC000_0121);
@@ -375,11 +379,14 @@ pub mod file {
     pub const SYNCHRONOUS_ANY: u32 = 0x0030;
     pub const NON_DIRECTORY_FILE: u32 = 0x0040;
     pub const DELETE_ON_CLOSE: u32 = 0x1000;
+    /// Si es un enlace, abre el propio enlace y no a lo que lleva.
+    pub const OPEN_REPARSE_POINT: u32 = 0x0020_0000;
 
     pub const ATTRIBUTE_READ_ONLY: u32 = 0x01;
     pub const ATTRIBUTE_DIRECTORY: u32 = 0x10;
     pub const ATTRIBUTE_ARCHIVE: u32 = 0x20;
     pub const ATTRIBUTE_NORMAL: u32 = 0x80;
+    pub const ATTRIBUTE_REPARSE_POINT: u32 = 0x400;
 
     // Clases de información.
     pub const DIRECTORY_INFORMATION: u32 = 1;
@@ -416,6 +423,25 @@ pub mod file {
     pub const DEVICE_PIPE: u32 = 0x11;
     pub const DEVICE_NULL: u32 = 0x15;
     pub const DEVICE_CONSOLE: u32 = 0x50;
+}
+
+/// Enlaces a archivos: lo que en Windows es un punto de reanálisis de los simbólicos.
+pub mod link {
+    // Órdenes de `NtFsControlFile`.
+    pub const SET: u32 = 0x9_00A4;
+    pub const GET: u32 = 0x9_00A8;
+
+    /// `IO_REPARSE_TAG_SYMLINK`.
+    pub const TAG: u32 = 0xA000_000C;
+    /// El destino es relativo a la carpeta del enlace.
+    pub const RELATIVE: u16 = 1;
+    /// Lo que hay antes de los textos. De `REPARSE_DATA_BUFFER`, en números de 16 bits: la
+    /// etiqueta (dos), la longitud, un hueco, dónde está el destino y cuánto ocupa, lo mismo
+    /// del que se enseña a la gente, y las opciones (dos).
+    pub const HEADER: usize = 20;
+    /// El principio, que no cuenta en su longitud.
+    pub const START: usize = 8;
+    pub const MAX_SIZE: usize = 16 << 10;
 }
 
 /// Tuberías con nombre.
@@ -771,7 +797,11 @@ pub struct SystemPerformanceInformation {
     pub committed_pages: u32,
     pub commit_limit: u32,
     pub peak_commitment: u32,
-    pub rest: [u32; 63],
+    pub faults: [u32; 13],
+    pub paged_pool: u32,
+    /// Lo que ocupa el núcleo.
+    pub non_paged_pool: u32,
+    pub rest: [u32; 48],
 }
 
 const _: () = assert!(size_of::<SystemPerformanceInformation>() == 312);
@@ -1077,6 +1107,8 @@ pub struct NewProcess {
     pub thread: u64,
     pub process_id: u64,
     pub thread_id: u64,
+    /// La consola nueva a la que le falta su ventana, o cero.
+    pub console: u64,
 }
 
 impl NewProcess {
@@ -1084,6 +1116,8 @@ impl NewProcess {
     pub const NEW_GROUP: u64 = 1;
     /// No le llegan los avisos de la consola.
     pub const NO_CONSOLE: u64 = 2;
+    /// Con una consola nueva, en su propia ventana.
+    pub const NEW_CONSOLE: u64 = 4;
     /// Bit en el que empieza la clase de prioridad.
     pub const PRIORITY: u32 = 8;
 }
@@ -1126,8 +1160,37 @@ pub mod console {
     pub const SEND_CONTROL: u32 = 17;
     /// (destino, máximo, *cuántos)
     pub const PROCESSES: u32 = 18;
-    /// Une este proceso a la consola o lo separa: (sí o no)
+    /// Une este proceso a una consola o lo separa: (`DETACH`..., proceso, *consola nueva)
     pub const ATTACH: u32 = 19;
+    /// Enseña una consola en una ventana de este proceso: (consola, ventana, *`Host`)
+    pub const HOST: u32 = 20;
+    /// Cambia de tamaño una consola con ventana: (columnas, filas)
+    pub const RESIZE: u32 = 21;
+    /// Mira líneas anteriores, o posteriores si es negativo: (cuántas)
+    pub const LOOK: u32 = 22;
+    /// Marca texto: (`UNSELECT`..., columna, fila)
+    pub const SELECT: u32 = 23;
+    /// El texto marcado: (destino, máximo, *longitud)
+    pub const SELECTED: u32 = 24;
+    /// Termina los procesos unidos a la consola.
+    pub const CLOSE: u32 = 25;
+    /// La ventana en la que se ve la consola de este proceso, o cero: (*ventana)
+    pub const WINDOW: u32 = 26;
+
+    // De `ATTACH`. A la de otro proceso, que con `PARENT` es el que ha creado este.
+    pub const DETACH: u32 = 0;
+    pub const OF_PROCESS: u32 = 1;
+    pub const NEW: u32 = 2;
+    pub const PARENT: u32 = u32::MAX;
+
+    // De `SELECT`.
+    pub const UNSELECT: u32 = 0;
+    pub const START: u32 = 1;
+    pub const EXTEND: u32 = 2;
+
+    // Mensajes para la ventana de una consola: ha cambiado el título, y ya no queda nadie.
+    pub const TITLE_CHANGED: u32 = 0x8001;
+    pub const ENDED: u32 = 0x8002;
 
     pub const PEEK: u32 = 1;
     pub const NO_WAIT: u32 = 2;
@@ -1148,6 +1211,7 @@ pub mod console {
 
     pub const CONTROL_C: u32 = 0;
     pub const CONTROL_BREAK: u32 = 1;
+    pub const CONTROL_CLOSE: u32 = 2;
 
     // Estado de las teclas modificadoras.
     pub const RIGHT_ALT: u32 = 0x1;
@@ -1200,6 +1264,17 @@ pub mod console {
         pub attribute: u16,
         pub cursor_size: u16,
         pub cursor_visible: u32,
+    }
+
+    /// Lo que recibe quien enseña una consola en su ventana.
+    #[repr(C)]
+    #[derive(Clone, Copy, Default)]
+    pub struct Host {
+        pub input: u64,
+        pub output: u64,
+        /// Lo que mide cada letra.
+        pub width: u32,
+        pub height: u32,
     }
 
     /// `CHAR_INFO`.

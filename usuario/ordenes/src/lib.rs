@@ -1,11 +1,14 @@
 //! Las órdenes de Windows que no son un programa aparte (`dir`, `copy`, `cls`…) o que
-//! mi-os llama de otra manera. Las usan `ordenes.exe` y `cmd.exe`.
+//! mi-os llama de otra manera, y alguna propia, como `autoria`. Las usan `ordenes.exe` y `cmd.exe`.
 //!
 //! Admiten las opciones de Windows (`/s`, `/q`) y terminan con sus mismos códigos.
 
+pub mod authors;
 mod files;
 pub mod folders;
 mod processes;
+pub mod regfile;
+pub mod registry;
 pub mod words;
 
 use std::fmt;
@@ -64,13 +67,22 @@ pub fn failure(code: u8, text: impl fmt::Display) -> Failure {
 /// Pregunta algo y devuelve la primera letra de la respuesta, en mayúscula. Si no hay quien
 /// conteste, es que no.
 fn ask(question: &str) -> char {
-    print(format_args!("{question} "));
+    ask_letter(&format!("{question} "))
+}
+
+/// Lo mismo, sin añadir un espacio a la pregunta.
+pub fn ask_letter(question: &str) -> char {
+    print(format_args!("{question}"));
     let answer = read_line().unwrap_or_default();
     match answer.trim().chars().next() {
         Some('y' | 'Y') => 'S',
         Some(letter) => letter.to_ascii_uppercase(),
         None => 'N',
     }
+}
+
+pub fn confirm(question: &str) -> bool {
+    ask_letter(question) == 'S'
 }
 
 /// Lee una línea sin su final, o `None` si ya no hay más. No lee nada de lo que venga
@@ -136,6 +148,7 @@ fn open(name: &str, apps: &[(&str, &str)], arguments: &[String]) -> Result<u8> {
 /// Hace una orden y devuelve su código.
 pub fn run(order: &str, arguments: &[String]) -> Result<u8> {
     match order {
+        "autoria" => authors::list(arguments)?,
         // Hacia un archivo, Windows escribe un salto de página.
         "cls" if !io::stdout().is_terminal() => print(format_args!("\x0c")),
         "cls" | "clear" | "limpiar" => clear(),
@@ -170,6 +183,7 @@ pub fn run(order: &str, arguments: &[String]) -> Result<u8> {
             say!("mi-os {own} [Versión {major}.{minor}.{build}]");
         }
         "where" => files::find(arguments)?,
+        "winget" => return open(order, &[("pinget", "pinget")], arguments),
         _ => return Err(format!("«{order}» no es una orden de ordenes.exe").into()),
     }
     Ok(0)

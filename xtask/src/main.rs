@@ -6,6 +6,9 @@ mod apps;
 mod benchmark;
 mod components;
 mod folder;
+// La misma conversión que hace el gestor.
+#[path = "../../usuario/gestor/src/icons.rs"]
+mod icons;
 mod iso;
 #[path = "../../usuario/gestor/src/shortcut.rs"]
 #[allow(dead_code)]
@@ -30,7 +33,7 @@ type Result<T = ()> = std::result::Result<T, Box<dyn Error + Send + Sync>>;
 
 const WINDOWS: &str = "x86_64-pc-windows-gnu";
 /// Paquetes que se compilan, en orden: cada uno usa los anteriores.
-const PACKAGES: [&str; 29] = [
+const PACKAGES: [&str; 30] = [
     "ntdll",
     "kernel32",
     "msvcrt",
@@ -60,6 +63,7 @@ const PACKAGES: [&str; 29] = [
     "gestor",
     "shutdown",
     "tzutil",
+    "consola",
 ];
 /// Programas corrientes de Rust, enlazados como en cualquier Windows. Alguno necesita
 /// `dlltool`, por las DLL de las que Rust no trae la biblioteca de importación.
@@ -68,12 +72,16 @@ const EXAMPLES: &str = "ejemplos";
 const SCP: &str = "scp";
 /// Corriente también: las órdenes de Windows, como `dir` o `tasklist`, y `cmd.exe`.
 const ORDERS: &str = "ordenes";
+/// Y el editor del registro, que en Windows no está en `System32`.
+const EDITOR: &str = "regedit";
+const WINDOWS_FOLDER: &str = r"C:\Windows";
 const SYSTEM: &str = r"C:\Windows\System32";
 /// Los programas de prueba, y el que se le da a `run`.
 const TESTS: &str = r"C:\Pruebas";
 const MANAGER: &str = r"C:\Windows\System32\gestor.exe";
 /// Nombre y carpeta de destino.
-const PROGRAMS: [(&str, &str); 75] = [
+const PROGRAMS: [(&str, &str); 78] = [
+    ("consola.exe", SYSTEM),
     ("ntdll.dll", SYSTEM),
     ("kernel32.dll", SYSTEM),
     ("msvcrt.dll", SYSTEM),
@@ -113,6 +121,8 @@ const PROGRAMS: [(&str, &str); 75] = [
     ("shutdown.exe", SYSTEM),
     ("ordenes.exe", SYSTEM),
     ("cmd.exe", SYSTEM),
+    ("reg.exe", SYSTEM),
+    ("regedit.exe", WINDOWS_FOLDER),
     ("procesos.exe", TESTS),
     ("esfuerzo.exe", TESTS),
     ("monitor.exe", TESTS),
@@ -155,11 +165,12 @@ const POWER: &str = "shutdown.exe";
 const POWER_NAMES: [&str; 3] = ["halt.exe", "poweroff.exe", "reboot.exe"];
 /// La `vulkan-1.dll` de mi-os. Rust no admite el guion en el nombre de una biblioteca.
 const VULKAN_LIBRARY: (&str, &str) = ("vulkan_1.dll", "vulkan-1.dll");
-/// Las órdenes de `ordenes.exe`. Se llaman como en Windows, menos `clear` y `limpiar`.
+/// Las órdenes de `ordenes.exe`. Se llaman como en Windows, menos `autoria`, `clear` y
+/// `limpiar`.
 /// No están las que en Unix son otra cosa y ya hace coreutils, como `sort` o `mkdir`.
-const ORDER_NAMES: [&str; 20] = [
-    "clear", "cls", "copy", "del", "dir", "erase", "limpiar", "md", "move", "notepad", "rd", "ren",
-    "rename", "taskkill", "tasklist", "taskmgr", "type", "ver", "where", "winget",
+const ORDER_NAMES: [&str; 21] = [
+    "autoria", "clear", "cls", "copy", "del", "dir", "erase", "limpiar", "md", "move", "notepad",
+    "rd", "ren", "rename", "taskkill", "tasklist", "taskmgr", "type", "ver", "where", "winget",
 ];
 
 /// Las órdenes de coreutils, los programas ajenos y las DLL que dibujan en 3D. Es la última
@@ -172,6 +183,8 @@ const WITH_COREUTILS: &str = "coreutils";
 const SHELL: &str = r"C:\Apps\brush\brush.exe";
 /// Prueba en la que un programa propio ocupa el lugar de brush.
 const STARTUP: &str = "arranque";
+/// Prueba en la que se enciende con el escritorio.
+const DESKTOP: &str = "escritorio";
 /// Línea del núcleo que indica que los programas han terminado.
 const PROGRAMS_DONE: &str = "[ok] programas completados";
 /// Pruebas en las que se corta la corriente mientras se escribe: en el disco, donde además
@@ -181,10 +194,16 @@ const POWER_CUTS: [&str; 2] = ["cortes", "cortes-registro"];
 const CUTS: u64 = 5;
 /// En lugar de una línea de órdenes: ejecuta `COMPARED`.
 const COMPARE: &str = "comparar";
-/// La otra que habla con este Windows.
+/// La otra que se conecta con este Windows. Su programa solo se ejecuta en mi-os.
 const WATCHING: &str = "vigilancia";
-/// Programas que deben dar el mismo resultado en Windows y en mi-os.
-const COMPARED: [&str; 39] = [
+/// La prueba del registro. Solo se ejecuta en mi-os, y se compara con `REGISTRY_OUTPUT`.
+const REGISTRY: &str = "registro";
+/// Lo que respondía Windows. Ya no se le pregunta: probar el registro en el de verdad puede
+/// estropearlo, y una de esas pruebas coincidió con un pantallazo azul.
+const REGISTRY_OUTPUT: &str = include_str!("registro.txt");
+/// Programas que deben dar el mismo resultado en Windows y en mi-os. Aquí no puede haber
+/// ninguno que use el registro.
+const COMPARED: [&str; 38] = [
     "hola-nt.exe",
     "hola.exe",
     "pruebas.exe uno  \"dos tres\"",
@@ -214,7 +233,6 @@ const COMPARED: [&str; 39] = [
     "certificados.exe",
     "extras.exe comparar",
     "explorador.exe",
-    "registro.exe",
     "permisos.exe",
     "nombres.exe",
     "interprete.exe",
@@ -278,8 +296,8 @@ fn vm_name() -> String {
 const DISK_MEGABYTES: u32 = 1024;
 /// El de una de las pruebas, con otro tamaño de grupo y que se puede llenar.
 const SMALL_DISK_MEGABYTES: u32 = 64;
-/// Los programas se cargan enteros, y con ellos las DLL de Direct3D: arke, un explorador de
-/// archivos, se cierra con 512.
+/// Con 512 funciona hasta arke, un explorador de archivos que dibuja con Direct3D, pero al
+/// arrancar tiene que caber la imagen entera.
 const MEMORY_MEGABYTES: u32 = 1024;
 /// En las pruebas, para que quepan varias máquinas a la vez.
 const TEST_MEMORY_MEGABYTES: u32 = 256;
@@ -466,6 +484,7 @@ fn build_programs() -> Result<Vec<Installed>> {
     build(EXAMPLES, &dlltool, "unwind")?;
     build(SCP, &dlltool, "unwind")?;
     build(ORDERS, &[], "unwind")?;
+    build(EDITOR, &[], "unwind")?;
     let install = |(name, folder): &(&str, &str)| {
         Ok(Installed {
             destination: format!("{folder}\\{name}"),
@@ -491,10 +510,7 @@ fn build_programs() -> Result<Vec<Installed>> {
     })];
     let launcher = read(&programs_dir().join("lanzador.exe"))?;
     let orders = ORDER_NAMES.map(|name| {
-        let program = match name {
-            "winget" => MANAGER.into(),
-            _ => format!("{SYSTEM}\\{ORDERS}.exe"),
-        };
+        let program = format!("{SYSTEM}\\{ORDERS}.exe");
         let argument = Some(name.into());
         Ok(Installed {
             destination: format!("{SYSTEM}\\{name}.exe"),
@@ -511,8 +527,27 @@ fn build_programs() -> Result<Vec<Installed>> {
         .chain(vulkan)
         .chain(orders)
         .chain(fonts)
+        .chain(icon_font()?.map(Ok))
         .chain([zones]);
     files.collect()
+}
+
+/// La letra de iconos, con los códigos que tienen en Windows, y su licencia.
+fn icon_font() -> Result<[Installed; 2]> {
+    let [font, license] = components::icons();
+    let (data, missing) =
+        icons::convert(&read(&font)?).ok_or("la letra de iconos no se entiende")?;
+    if !missing.is_empty() {
+        return Err(format!("no están estos iconos: {}", missing.join(", ")).into());
+    }
+    let file = |name: &str, data| Installed {
+        destination: format!("C:\\Windows\\Fonts\\{name}"),
+        data,
+    };
+    Ok([
+        file("iconos.ttf", data),
+        file("iconos-LICENSE.txt", read(&license)?),
+    ])
 }
 
 fn programs_dir() -> PathBuf {
@@ -531,7 +566,8 @@ fn build_all() -> Result<Build> {
 fn build_complete() -> Result<Build> {
     let mut build = build_all()?;
     build.files.extend(coreutils()?);
-    build.files.extend(windowed()?);
+    build.files.extend(separate()?);
+    build.files.extend(desktop()?);
     build.files.extend(graphics(DIRECT3D)?);
     build.files.extend(graphics(OPENGL)?);
     Ok(build)
@@ -583,9 +619,9 @@ fn file_name(path: &Path) -> std::borrow::Cow<'_, str> {
 
 type Bundled = ([PathBuf; 2], String);
 
-/// Los programas con ventana que vienen con mi-os: el bloc de notas y el administrador de
-/// tareas.
-fn windowed() -> Result<Vec<Installed>> {
+/// Los programas ajenos que vienen con mi-os en su propia carpeta: el bloc de notas, el
+/// administrador de tareas y Pinget, que es el `winget`.
+fn separate() -> Result<Vec<Installed>> {
     let notepad = bundled("Notepad0", "notepad0", components::notepad()?)?;
     let tasks = bundled("Taskman", "taskman", components::tasks()?)?;
     // Solo pregunta qué tarjetas hay: con la de DXVK gastaría el triple de memoria.
@@ -593,12 +629,27 @@ fn windowed() -> Result<Vec<Installed>> {
         destination: r"C:\Windows\Taskman\dxgi.dll".into(),
         data: read(&programs_dir().join("dxgi.dll"))?,
     };
+    let pinget = bundled("Pinget", "pinget", components::pinget()?)?;
     let all = notepad.into_iter().chain(tasks).chain([no_adapters]);
-    Ok(all.collect())
+    Ok(all.chain(pinget).collect())
+}
+
+/// El escritorio, que el núcleo abre al encender si está.
+fn desktop() -> Result<Vec<Installed>> {
+    let ([program, license], origin) = components::desktop()?;
+    let file = |name: &str, data| Installed {
+        destination: format!("C:\\Windows\\RustShell\\{name}"),
+        data,
+    };
+    Ok(vec![
+        file("rust-shell.exe", read(&program)?),
+        file("LICENSE.txt", read(&license)?),
+        file("ORIGEN.txt", origin.into_bytes()),
+    ])
 }
 
 /// Un programa ajeno en su carpeta, con su licencia, y un lanzador donde lo encuentran
-/// `notepad` y `taskmgr` si el gestor no ha instalado otra versión.
+/// `notepad`, `taskmgr` y `winget` si el gestor no ha instalado otra versión.
 fn bundled(
     folder: &str,
     name: &str,
@@ -829,12 +880,65 @@ struct Scenario<'a> {
     expected: &'static [&'static str],
 }
 
-const SCENARIOS: [Scenario<'static>; 45] = [
+const SCENARIOS: [Scenario<'static>; 49] = [
+    Scenario {
+        name: REGISTRY,
+        firmware: Firmware::Bios,
+        command_line: r"ejecutar=C:\Pruebas\registro.exe;C:\Pruebas\registro.exe tandas",
+        disk: true,
+        network: false,
+        keys: &[],
+        // Lo demás lo mira `compare_registry`.
+        expected: &["en memoria: 2904", "en el disco: 2904", PROGRAMS_DONE],
+    },
+    Scenario {
+        name: "reg",
+        firmware: Firmware::Bios,
+        command_line: r"ejecutar=C:\Windows\System32\reg.exe add HKCU\Software\prueba\uno /v n /t REG_DWORD /d 42;C:\Windows\System32\reg.exe add HKCU\Software\prueba /v v /t REG_MULTI_SZ /d a\0b;C:\Windows\System32\reg.exe query HKCU\Software\prueba /s /z;C:\Windows\System32\reg.exe export HKCU\Software\prueba C:\Pruebas\p.reg;C:\Windows\System32\reg.exe delete HKCU\Software\prueba /f;C:\Windows\System32\reg.exe query HKCU\Software\prueba;C:\Windows\System32\reg.exe import C:\Pruebas\p.reg;C:\Windows\System32\reg.exe query HKCU\Software\prueba /s /f 42;C:\Windows\System32\reg.exe copy HKCU\Software\prueba HKCU\Software\otra;C:\Windows\System32\reg.exe compare HKCU\Software\prueba HKCU\Software\otra /s",
+        disk: true,
+        network: false,
+        keys: &[],
+        expected: &[
+            "    v    REG_MULTI_SZ (7)    a\\0b",
+            "    n    REG_DWORD (4)    0x2a",
+            "ERROR: El sistema no ha podido encontrar la clave o el valor del Registro",
+            "Fin de la búsqueda: 1 coincidencias encontradas.",
+            r"< Clave: HKEY_CURRENT_USER\Software\prueba\uno",
+            "Resultado comparado: diferente",
+            "[código de salida: 0x2]",
+            PROGRAMS_DONE,
+        ],
+    },
+    Scenario {
+        name: "regedit",
+        firmware: Firmware::Bios,
+        command_line: r"ejecutar=C:\Pruebas\registro.exe regedit",
+        disk: true,
+        network: false,
+        keys: &[
+            (
+                "editor abierto",
+                "<foto regedit-abierto><tab><abajo><abajo><abajo><abajo><intro><foto regedit-cadena>cambiado<intro><arriba><intro><foto regedit-numero>ff<intro><abajo><f2>Nombre<intro><foto regedit-valores><arriba><arriba><supr><foto regedit-borrar><intro><mayús+tab><alt+e>n<foto regedit-menu>c<foto regedit-nueva>Delta<intro><alt+d>HKCU/Software/mi-os-regedit/Gamma<intro><f2>Omega<intro><alt+d>HKCU<intro><ctrl+f>aguja<foto regedit-buscar><intro><foto regedit-encontrado><f3><foto regedit-siguiente><f5><alt+d>HKCU/Software/mi-os-regedit/Alfa<intro><supr><intro><alt+d>HKCU/Software/mi-os-regedit<intro><ir 780,114><clic><ir 600,400><derecho><foto regedit-orden><esc><alt+f4>",
+            ),
+            ("pregunta: true", "<foto regedit-pregunta><intro>"),
+        ],
+        expected: &[
+            "editor cerrado: exit code: 0",
+            "\"Número\"=dword:000000ff",
+            "\"Nombre\"=\"cambiado\"",
+            r"[HKEY_CURRENT_USER\Software\mi-os-regedit\Delta]",
+            // La que ha cambiado de nombre la había creado el otro programa.
+            "mi-os-regedit\\Omega\n| creación: <2026> C:\\Pruebas\\registro.exe  MI-OS\\usuario\n| último cambio: <2026> C:\\Windows\\regedit.exe",
+            r#"de vuelta: (["Beta", "Delta", "Omega"], 259) ([("Bytes", 3, 4), ("Nombre", 1, 18), ("Número", 4, 4), ("Varios", 7, 18)], 259)"#,
+            r#"importado: ["Beta", "Delta", "Omega"]"#,
+            PROGRAMS_DONE,
+        ],
+    },
     Scenario {
         name: WITH_COREUTILS,
         firmware: Firmware::Bios,
         // `env` busca las otras por el `PATH`, y `where` dice dónde están.
-        command_line: r"ejecutar=C:\Windows\Unix\env.exe ls C:\Windows;C:\Windows\Unix\env.exe seq 41 42;C:\Windows\System32\where.exe sort;C:\Windows\System32\gestor.exe lista coreutils;C:\Windows\System32\where.exe notepad0;C:\Windows\System32\gestor.exe lista notepad0;C:\Windows\System32\where.exe taskman;C:\Windows\System32\gestor.exe lista taskman;C:\Windows\System32\taskmgr.exe --selfcheck",
+        command_line: r"ejecutar=C:\Windows\Unix\env.exe ls C:\Windows;C:\Windows\Unix\env.exe seq 41 42;C:\Windows\System32\where.exe sort;C:\Windows\System32\gestor.exe lista coreutils;C:\Windows\System32\where.exe notepad0;C:\Windows\System32\gestor.exe lista notepad0;C:\Windows\System32\where.exe taskman;C:\Windows\System32\gestor.exe lista taskman;C:\Windows\System32\taskmgr.exe --selfcheck;C:\Windows\System32\where.exe pinget;C:\Windows\System32\gestor.exe lista pinget;C:\Windows\System32\winget.exe --version",
         disk: true,
         network: false,
         keys: &[],
@@ -849,6 +953,10 @@ const SCENARIOS: [Scenario<'static>; 45] = [
             r"C:\Windows\Unix\taskman.exe",
             "[ya viene en el sistema]",
             "\"error\":null",
+            r"C:\Windows\Unix\pinget.exe",
+            "[ya viene en el sistema]",
+            r"System32\winget.exe --version",
+            "0.",
             "[código de salida: 0x0]",
             PROGRAMS_DONE,
         ],
@@ -1038,6 +1146,26 @@ const SCENARIOS: [Scenario<'static>; 45] = [
         ],
     },
     Scenario {
+        name: DESKTOP,
+        firmware: Firmware::Bios,
+        command_line: "",
+        disk: true,
+        network: false,
+        keys: &[
+            (
+                r"> C:\Windows\RustShell\rust-shell.exe",
+                "<esperar 8000><foto escritorio-recien><win><esperar 1500><foto escritorio-menu>terminal<esperar 1000><foto escritorio-inicio><intro>",
+            ),
+            (r"C:\>", "echo hola desde su ventana<intro>"),
+            // Al cerrar el menú, el teclado vuelve a la ventana de antes.
+            (
+                "\nhola desde su ventana",
+                "<foto escritorio-consola><win><esperar 1500><esc><esperar 1500>echo de vuelta<intro>",
+            ),
+        ],
+        expected: &["\nhola desde su ventana", "\nde vuelta"],
+    },
+    Scenario {
         name: STARTUP,
         firmware: Firmware::Bios,
         command_line: "",
@@ -1111,13 +1239,14 @@ const SCENARIOS: [Scenario<'static>; 45] = [
         network: true,
         keys: &[],
         expected: &[
+            "enlaces: bien",
             "cadena del portapapeles: bien",
             "ratón fingido y última ventana activa: bien",
             "dibujos de los menús: bien",
             "atajos del registro: bien",
             "teclado en la ventana activa: bien",
             "dibujos del programa: bien",
-            r#"letras: 104 ["Courier New", "Cousine", "Segoe UI", "Selawik"]"#,
+            r#"letras: 106 ["Courier New", "Cousine", "Segoe Fluent Icons", "Segoe MDL2 Assets", "Segoe UI", "Selawik"]"#,
             r#"[("Segoe UI", "Normal", 400, 4), ("Segoe UI", "Cursiva", 400, 4), ("Segoe UI", "Negrita", 700, 4)"#,
             "hay red: 1 1",
             "[código de salida: 0x0]",
@@ -1539,11 +1668,19 @@ const SCENARIOS: [Scenario<'static>; 45] = [
         keys: &[],
         expected: &[
             "sin archivos: true",
+            // De un registro anterior a que se apuntara quién lo cambia.
+            "| último cambio: <2024> programa desconocido  usuario desconocido\n|     x\n\
+             | creación: no se sabe\n",
+            "versión: Some('1')",
+            "versión: Some('2') (0, 1, 10, [104, 0, 111, 0, 108, 0, 97, 0, 0, 0])",
+            "registro antiguo: 0",
+            "autores al escribir: true",
             "del equipo: 0 0",
             r#"(0, "de todos")"#,
             r#"(0, "del usuario") ([".abc", ".xyz"], 259)"#,
             r#"0 (0, "de todos")"#,
             "fijas: 5 5",
+            "vistas: bien",
             "archivos usados: 2",
             "tamaño contenido: true",
             "sin huecos: true",
@@ -1552,6 +1689,8 @@ const SCENARIOS: [Scenario<'static>; 45] = [
             "Reiniciando.",
             "tras reiniciar: ([], 259) 21",
             "está todo: true (0, 1, 38, [])",
+            // Tras reiniciar y pasar por varias copias del registro.
+            "autores tras reiniciar: true",
             "equipo: 0",
             "ha crecido: true",
             "segundo: (0, 4, 4, [2, 0, 0, 0])",
@@ -1896,7 +2035,11 @@ fn test_scenario(scenario: &Scenario, build: &Build, folder: &Path) -> Result {
     }
     // En la otra, para ver sus iconos.
     if [WITH_COREUTILS, WATCHING].contains(&scenario.name) {
-        build.files.extend(windowed()?);
+        build.files.extend(separate()?);
+    }
+    if scenario.name == DESKTOP {
+        build.files.extend(desktop()?);
+        build.files.extend(separate()?);
     }
     let draws = [DIRECT3D, VULKAN, OPENGL].contains(&scenario.name);
     if draws {
@@ -1922,6 +2065,9 @@ fn test_scenario(scenario: &Scenario, build: &Build, folder: &Path) -> Result {
         }
         Ok(())
     })?;
+    if scenario.name == REGISTRY {
+        compare_registry(folder)?;
+    }
     if draws {
         // Windows tiene las suyas, pero prefiere las que estén junto al programa. Cada prueba
         // usa su carpeta: no se puede reemplazar una DLL que otra esté usando.
@@ -2079,31 +2225,50 @@ fn compare_with_windows(
         let code = output.status.code().unwrap_or_default() as u32;
 
         let start = format!("> {TESTS}\\{} <nul\n", fill(line, HOST_FROM_VM));
-        let result = log
-            .split_once(&start)
-            .and_then(|(_, rest)| rest.split_once("[código de salida: "))
-            .and_then(|(output, rest)| Some((output, rest.split_once(']')?.0)));
-        let Some((actual, actual_code)) = result else {
-            differences += &format!("{line}: no ha terminado en mi-os\n");
-            continue;
-        };
-        // Cuando un programa falla, el núcleo de mi-os añade una explicación.
-        let failed = code >= 0x8000_0000;
-        let mut actual_lines = actual.lines();
-        for expected in expected.lines() {
-            let actual = actual_lines.next().unwrap_or("(nada)");
-            if actual != expected {
-                differences += &format!("{line}:\n  Windows: {expected}\n  mi-os:   {actual}\n");
-            }
-        }
-        if let (Some(extra), false) = (actual_lines.next(), failed) {
-            differences += &format!("{line}: en mi-os sobra «{extra}»\n");
-        }
-        if actual_code != format!("{code:#x}") {
-            differences +=
-                &format!("{line}: código {code:#x} en Windows y {actual_code} en mi-os\n");
+        differences += &differences_in(&log, &start, line, &expected, code);
+    }
+    no_differences(&differences)
+}
+
+/// Compara lo que ha escrito `registro.exe` en mi-os con lo que escribía en Windows.
+fn compare_registry(folder: &Path) -> Result {
+    let bytes = read(&folder.join(format!("{REGISTRY}.log")))?;
+    let log = String::from_utf8_lossy(&bytes).replace('\r', "");
+    let expected = REGISTRY_OUTPUT.replace('\r', "");
+    let start = format!("> {TESTS}\\registro.exe\n");
+    no_differences(&differences_in(&log, &start, "registro.exe", &expected, 0))
+}
+
+/// En qué se diferencia de Windows lo que ha escrito un programa en mi-os. Empieza
+/// después de `start`.
+fn differences_in(log: &str, start: &str, line: &str, expected: &str, code: u32) -> String {
+    let result = log
+        .split_once(start)
+        .and_then(|(_, rest)| rest.split_once("[código de salida: "))
+        .and_then(|(output, rest)| Some((output, rest.split_once(']')?.0)));
+    let Some((actual, actual_code)) = result else {
+        return format!("{line}: no ha terminado en mi-os\n");
+    };
+    let mut differences = String::new();
+    // Cuando un programa falla, el núcleo de mi-os añade una explicación.
+    let failed = code >= 0x8000_0000;
+    let mut actual_lines = actual.lines();
+    for expected in expected.lines() {
+        let actual = actual_lines.next().unwrap_or("(nada)");
+        if actual != expected {
+            differences += &format!("{line}:\n  Windows: {expected}\n  mi-os:   {actual}\n");
         }
     }
+    if let (Some(extra), false) = (actual_lines.next(), failed) {
+        differences += &format!("{line}: en mi-os sobra «{extra}»\n");
+    }
+    if actual_code != format!("{code:#x}") {
+        differences += &format!("{line}: código {code:#x} en Windows y {actual_code} en mi-os\n");
+    }
+    differences
+}
+
+fn no_differences(differences: &str) -> Result {
     if differences.is_empty() {
         Ok(())
     } else {
@@ -2121,6 +2286,9 @@ fn wait_output(vm: &Vm, scenario: &Scenario) -> Result {
     } else if scenario.name == benchmark::NAME {
         // Aquí lo lento no es un fallo.
         5 * BOOT_TIMEOUT
+    } else if scenario.name == REGISTRY {
+        // Escribe miles de valores.
+        3 * BOOT_TIMEOUT
     } else if STRESS.contains(&scenario.name) {
         4 * BOOT_TIMEOUT
     } else if SHUTDOWN.contains(&scenario.name) {

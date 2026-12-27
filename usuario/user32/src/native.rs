@@ -190,6 +190,7 @@ pub mod wm {
     pub const QUERY_OPEN: u32 = 0x0013;
     pub const ERASE_BACKGROUND: u32 = 0x0014;
     pub const SHOW_WINDOW: u32 = 0x0018;
+    pub const SETTING_CHANGE: u32 = 0x001A;
     pub const ACTIVATE_APP: u32 = 0x001C;
     pub const SET_CURSOR: u32 = 0x0020;
     pub const MOUSE_ACTIVATE: u32 = 0x0021;

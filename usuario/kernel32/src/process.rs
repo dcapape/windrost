@@ -347,9 +347,9 @@ pub unsafe extern "system" fn CreateProcessW(
     const UNICODE_ENVIRONMENT: u32 = 0x400;
     const USE_STANDARD: u32 = 0x100;
     const NEW_GROUP: u32 = 0x200;
-    /// `DETACHED_PROCESS`, `CREATE_NEW_CONSOLE` y `CREATE_NO_WINDOW`. No hay más
-    /// consolas: el proceso se queda sin ella.
-    const OTHER_CONSOLE: u32 = 0x8 | 0x10 | 0x0800_0000;
+    /// `DETACHED_PROCESS` y `CREATE_NO_WINDOW`: el proceso se queda sin consola.
+    const NO_CONSOLE: u32 = 0x8 | 0x0800_0000;
+    const NEW_CONSOLE: u32 = 0x10;
     let line = unsafe { wide(line) };
     let path = if program.is_null() {
         program_of(line)
@@ -420,8 +420,10 @@ pub unsafe extern "system" fn CreateProcessW(
             NewProcess::NEW_GROUP
         } else {
             0
-        } | if flags & OTHER_CONSOLE != 0 {
+        } | if flags & NO_CONSOLE != 0 {
             NewProcess::NO_CONSOLE
+        } else if flags & NEW_CONSOLE != 0 {
+            NewProcess::NEW_CONSOLE
         } else {
             0
         } | {
@@ -432,6 +434,7 @@ pub unsafe extern "system" fn CreateProcessW(
         thread: 0,
         process_id: 0,
         thread_id: 0,
+        console: 0,
     };
     if check(unsafe { NtCreateProcessFromRequest(&mut request) }) == FALSE {
         return FALSE;
@@ -444,7 +447,42 @@ pub unsafe extern "system" fn CreateProcessW(
             thread_id: request.thread_id as u32,
         }
     };
+    if request.console != 0 {
+        show_console(request.console as u32);
+    }
     TRUE
+}
+
+/// Abre la ventana de una consola nueva. Si no se puede, el programa sigue sin que se le vea.
+pub fn show_console(console: u32) {
+    let units = |text: &str| -> Vec<u16> { text.encode_utf16().collect() };
+    let line = units(&alloc::format!("consola.exe {console}"));
+    let path = units(r"C:\Windows\System32\consola.exe");
+    let folder = units(r"C:\Windows\System32\");
+    let environment = environment::block();
+    let mut request = NewProcess {
+        image_path: string(&path),
+        command_line: string(&line),
+        current_directory: string(&folder),
+        environment: environment.as_ptr(),
+        environment_length: environment.len() as u64,
+        standard: [0; 3],
+        inherit: 0,
+        suspended: 0,
+        flags: 0,
+        process: 0,
+        thread: 0,
+        process_id: 0,
+        thread_id: 0,
+        console: 0,
+    };
+    // SAFETY: los textos duran lo que la llamada, y los identificadores son de este proceso.
+    unsafe {
+        if NtCreateProcessFromRequest(&mut request) == Status::SUCCESS {
+            crate::file::CloseHandle(request.process);
+            crate::file::CloseHandle(request.thread);
+        }
+    }
 }
 
 #[unsafe(no_mangle)]

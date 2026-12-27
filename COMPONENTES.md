@@ -17,6 +17,8 @@ Todo lo ajeno que usa mi-os. Este archivo lo genera `cargo xtask componentes`: n
 | [coreutils](https://github.com/uutils/coreutils) | 0.13.0 | MIT | `ls`, `cp`, `cat`, `sort` y las demás órdenes de Unix, que vienen con mi-os |
 | [notepad0](https://github.com/claudehenchoz/notepad0) | 0.2.0 | GPL-3.0-or-later | el bloc de notas que viene con mi-os, un programa aparte que se abre con `notepad` |
 | [taskman](https://github.com/aufkrawall/taskman) | 0.1.47 | MIT | el administrador de tareas que viene con mi-os, un programa aparte que se abre con `taskmgr` |
+| [pinget](https://github.com/Devolutions/pinget) | 0.16.0 | MIT | instala programas del catálogo de Windows; viene con mi-os, un programa aparte que se abre con `winget` |
+| [rustshell](https://github.com/Alttrest/RustShell) | c6deeeed4de3 | MIT | el escritorio, con su barra de tareas y su menú Inicio, que viene con mi-os y se abre al encender; se compila con los cambios de `xtask/parches/rustshell.patch` |
 
 ## Fuentes
 
@@ -24,6 +26,7 @@ Todo lo ajeno que usa mi-os. Este archivo lo genera `cargo xtask componentes`: n
 |---|---|---|---|
 | [selawik](https://github.com/microsoft/Selawik) | 1.01 | OFL-1.1 | letra de las ventanas, con las medidas de Segoe UI |
 | [cousine](https://github.com/google/fonts/tree/main/ofl/cousine) | e7c22d9f3e21 | OFL-1.1 | letra de la consola y la de ancho fijo, con las medidas de Courier New |
+| [iconos](https://github.com/microsoft/fluentui-system-icons) | b9d852d0c2b4 | MIT | la letra de iconos, con los códigos de «Segoe Fluent Icons»; de ella solo viene lo que hay en `usuario/gestor/iconos.txt` |
 
 ## Bibliotecas elegidas
 
@@ -48,7 +51,7 @@ Todo lo ajeno que usa mi-os. Este archivo lo genera `cargo xtask componentes`: n
 | [tiny-skia-path](https://github.com/linebender/tiny-skia/tree/master/path) | 0.12.0 | BSD-3-Clause | el contorno de las líneas gruesas y de trazos en `gdiplus.dll` |
 | [tokio](https://github.com/tokio-rs/tokio) | 1.47.1 | MIT | probar las tuberías con nombre desde `tuberias_tokio.exe`, como las usan los programas de Rust |
 | [ttf-parser](https://github.com/harfbuzz/ttf-parser) | 0.25.1 | MIT OR Apache-2.0 | leer las medidas y los contornos de las fuentes en `dwrite.dll` |
-| [unicode-normalization](https://github.com/unicode-rs/unicode-normalization) | 0.1.26 | (MIT OR Apache-2.0) AND Unicode-3.0 | juntar y separar letras y acentos en `FoldStringW`, de `kernel32.dll` |
+| [unicode-normalization](https://github.com/unicode-rs/unicode-normalization) | 0.1.26 | (MIT OR Apache-2.0) AND Unicode-3.0 | juntar y separar letras y acentos en `NormalizeString` y `FoldStringW`, de `kernel32.dll` |
 | [webpki-roots](https://github.com/rustls/webpki-roots) | 1.0.12 | CDLA-Permissive-2.0 | autoridades de certificación en las que se confía |
 | [weezl](https://github.com/image-rs/weezl) | 0.2.1 | MIT OR Apache-2.0 | descomprimir los GIF y los TIFF en `gdiplus.dll` |
 | [zune-core](https://github.com/etemesi254/zune-image) | 0.5.6 | MIT OR Apache-2.0 OR Zlib | lo común de `zune-jpeg` |
@@ -182,6 +185,7 @@ No van dentro de mi-os. `gestor instalar` baja la última versión del repositor
 | [rage](https://github.com/str4d/rage) | MIT OR Apache-2.0 | cifrar archivos |
 | [typst](https://github.com/typst/typst) | Apache-2.0 | generar PDF |
 | [procs](https://github.com/dalance/procs) | MIT | lista de procesos |
+| [pinget](https://github.com/Devolutions/pinget) | MIT | instalar programas del catálogo de winget |
 | [edit](https://github.com/microsoft/edit) | MIT | editor de texto de Microsoft |
 | [kibi](https://github.com/ilai-deutel/kibi) | MIT OR Apache-2.0 | editor mínimo |
 | [nushell](https://github.com/nushell/nushell) | MIT | intérprete de comandos |
@@ -216,3 +220,4 @@ No van dentro de mi-os. `gestor instalar` baja la última versión del repositor
 | [lavapipe](https://github.com/mmozeiko/build-mesa) | MIT | Vulkan dibujado por la CPU, de Mesa |
 | [dxvk](https://github.com/doitsujin/dxvk) | Zlib | Direct3D 8, 9, 10 y 11, convertido en Vulkan |
 | [servo](https://github.com/servo/servo) | MPL-2.0 | motor web |
+| [iconos](https://github.com/microsoft/fluentui-system-icons) | MIT | los iconos de Windows 11, para los programas que piden «Segoe Fluent Icons»; ya vienen con mi-os |

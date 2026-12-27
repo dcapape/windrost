@@ -1650,6 +1650,8 @@ pub unsafe extern "system" fn TranslateAcceleratorW(
     let Some(found) = found else {
         return 0;
     };
+    // La ventana no llega a ver la tecla, y al soltar Alt creería que se ha pulsado sola.
+    remember_alt(false);
     // El uno de arriba dice que viene de un atajo.
     send(window, wm::COMMAND, 1 << 16 | found.command as u64, 0);
     TRUE

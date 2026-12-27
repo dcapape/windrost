@@ -1,6 +1,7 @@
 //! Las llamadas que tratan con tuberías.
 
 use super::*;
+use comun::nt::link;
 use comun::nt::pipe::{self as nt_pipe, WAIT_NAME};
 
 /// Nombre de la tubería de una ruta. Vacío si es la carpeta de todas.
@@ -149,13 +150,28 @@ impl Call<'_> {
 
     // NtFsControlFile(archivo, evento, rutina, contexto, *estado, orden, datos, tamaño,
     // respuesta, tamaño)
-    pub fn control_pipe(&self) -> Result<Status> {
+    pub fn control_file(&self) -> Result<Status> {
         let object = self.object(0)?;
         let order = self.arg(5)? as u32;
         let (input, input_size) = (self.arg(6)?, self.arg(7)? as u32 as usize);
         let (output, output_size) = (self.arg(8)?, self.arg(9)? as u32 as usize);
         let pipe = match &object {
             Object::Pipe(pipe) => pipe,
+            Object::File(opened) if order == link::GET => {
+                let data = opened.link_data()?;
+                if data.len() > output_size {
+                    return Err(Status::BUFFER_OVERFLOW);
+                }
+                self.process.space.lock().write(output, &data)?;
+                return self.finish_io(self.arg(4)?, data.len() as u64);
+            }
+            Object::File(opened) if order == link::SET => {
+                if input_size > link::MAX_SIZE {
+                    return Err(Status::REPARSE_DATA_INVALID);
+                }
+                opened.set_link(&self.read_bytes(input, input_size)?)?;
+                return self.finish_io(self.arg(4)?, 0);
+            }
             Object::PipeFolder if order == nt_pipe::WAIT => {
                 return self.wait_for_pipe(input, input_size);
             }

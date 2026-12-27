@@ -1,4 +1,4 @@
-//! Consola: lo que en Windows es una ventana de texto aquí es la pantalla entera.
+//! Consola: la principal, que es la pantalla entera, y las que tienen ventana.
 
 use crate::native::{NtConsoleControl, NtWriteFile, parameters};
 use crate::process::ExitProcess;
@@ -984,31 +984,70 @@ pub unsafe extern "system" fn GetConsoleProcessList(target: *mut u32, size: u32)
     count
 }
 
-fn attach(attach: bool) -> Bool {
-    match control(ATTACH, 0, [attach as u64, 0, 0, 0]) {
-        Ok(()) => TRUE,
-        Err(_) if attach => fail(error::ACCESS_DENIED), // ya tiene una
-        Err(status) => finish(Err(status)),
+/// Lleva a la consola del proceso la entrada y la salida que no iban a un archivo ni a una
+/// tubería.
+fn use_console() {
+    const READ_WRITE: u32 = 0xC000_0000;
+    const SHARE: u32 = 3;
+    const OPEN_EXISTING: u32 = 3;
+    const DISK: u32 = 1;
+    const PIPE: u32 = 3;
+    let names = [
+        (STD_INPUT, "CONIN$\0"),
+        (STD_OUTPUT, "CONOUT$\0"),
+        (STD_ERROR, "CONOUT$\0"),
+    ];
+    for (which, name) in names {
+        let is_redirected = |handle| matches!(crate::file::GetFileType(handle), DISK | PIPE);
+        if standard(which).is_none_or(|handle| *handle != 0 && is_redirected(*handle)) {
+            continue;
+        }
+        let name: Vec<u16> = name.encode_utf16().collect();
+        // SAFETY: el nombre acaba en nulo.
+        let console = unsafe {
+            let none = ptr::null();
+            let name = name.as_ptr();
+            crate::file::CreateFileW(name, READ_WRITE, SHARE, none, OPEN_EXISTING, 0, 0)
+        };
+        if console != u64::MAX {
+            SetStdHandle(which, console);
+        }
     }
 }
 
 #[unsafe(no_mangle)]
 pub extern "system" fn AllocConsole() -> Bool {
-    attach(true)
+    let mut new = 0u32;
+    let done = control(ATTACH, 0, [NEW as u64, 0, address(&mut new), 0]);
+    if finish(done) == FALSE {
+        return FALSE;
+    }
+    use_console();
+    if new != 0 {
+        crate::process::show_console(new);
+    }
+    TRUE
 }
 
 #[unsafe(no_mangle)]
-pub extern "system" fn AttachConsole(_process: u32) -> Bool {
-    attach(true)
+pub extern "system" fn AttachConsole(process: u32) -> Bool {
+    let done = control(ATTACH, 0, [OF_PROCESS as u64, process as u64, 0, 0]);
+    if finish(done) == FALSE {
+        return FALSE;
+    }
+    use_console();
+    TRUE
 }
 
 #[unsafe(no_mangle)]
 pub extern "system" fn FreeConsole() -> Bool {
-    attach(false)
+    finish(control(ATTACH, 0, [DETACH as u64, 0, 0, 0]))
 }
 
-/// La consola no está en ninguna ventana.
+/// La principal no está en ninguna ventana.
 #[unsafe(no_mangle)]
 pub extern "system" fn GetConsoleWindow() -> u64 {
-    0
+    let mut window = 0u64;
+    let _ = control(WINDOW, 0, [address(&mut window), 0, 0, 0]);
+    window
 }

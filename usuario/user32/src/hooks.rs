@@ -1,7 +1,11 @@
 //! Ganchos (`SetWindowsHookEx`): funciones del programa que ven los mensajes de un hilo
-//! suyo antes que las ventanas. No los hay para todos los programas a la vez.
+//! suyo antes que las ventanas. Para todos los programas a la vez solo hay los que ven el
+//! teclado y el ratón antes que nadie (`WH_KEYBOARD_LL` y `WH_MOUSE_LL`): a esos les pregunta
+//! el núcleo, en el hilo que los ha puesto.
 
-use crate::native::{Message, Point, error, set_error, thread_id};
+use crate::native::{
+    LOW_KEY, LOW_MOUSE, Message, Point, error, operation, request, set_error, thread_id,
+};
 use crate::{Bool, FALSE, TRUE};
 use alloc::collections::BTreeMap;
 use alloc::vec::Vec;
@@ -17,6 +21,9 @@ mod kind {
     pub const MOUSE: i32 = 7;
     /// Lo mismo que `SENT`, con lo que han contestado.
     pub const ANSWERED: i32 = 12;
+    /// El teclado y el ratón de todos los programas.
+    pub const LOW_KEYBOARD: i32 = 13;
+    pub const LOW_MOUSE: i32 = 14;
 }
 
 /// Lo primero que recibe la función: si el mensaje se quita de la cola o solo se mira.
@@ -57,11 +64,16 @@ pub extern "system" fn SetWindowsHookExW(
     _module: u64,
     thread: u32,
 ) -> u64 {
-    let is_known = matches!(
-        kind,
-        kind::KEYBOARD | kind::GET_MESSAGE | kind::SENT | kind::MOUSE | kind::ANSWERED
-    );
-    let Some(procedure) = procedure.filter(|_| is_known && thread != 0) else {
+    let own = thread_id();
+    // Los de todo el sistema son del hilo que los pone.
+    let (is_known, thread) = match kind {
+        kind::KEYBOARD | kind::GET_MESSAGE | kind::SENT | kind::MOUSE | kind::ANSWERED => {
+            (thread != 0, thread)
+        }
+        kind::LOW_KEYBOARD | kind::LOW_MOUSE => (thread == 0, own),
+        _ => (false, thread),
+    };
+    let Some(procedure) = procedure.filter(|_| is_known) else {
         const INVALID_FILTER: u32 = 1427;
         set_error(match procedure {
             None => INVALID_FILTER,
@@ -79,7 +91,19 @@ pub extern "system" fn SetWindowsHookExW(
         procedure,
     });
     COUNT.store(hooks.all.len(), Relaxed);
+    drop(hooks);
+    tell_kernel(kind, true);
     handle
+}
+
+/// Le dice al núcleo si este hilo tiene algún gancho de los de todo el sistema.
+fn tell_kernel(kind: i32, on: bool) {
+    let low = match kind {
+        kind::LOW_KEYBOARD => LOW_KEY,
+        kind::LOW_MOUSE => LOW_MOUSE,
+        _ => return,
+    };
+    let _ = request(operation::LOW_HOOK, 0, [low as u64, on as u64, 0, 0]);
 }
 
 #[unsafe(no_mangle)]
@@ -95,10 +119,16 @@ pub extern "system" fn SetWindowsHookExA(
 #[unsafe(no_mangle)]
 pub extern "system" fn UnhookWindowsHookEx(handle: u64) -> Bool {
     let mut hooks = HOOKS.lock();
-    let count = hooks.all.len();
-    hooks.all.retain(|hook| hook.handle != handle);
-    COUNT.store(hooks.all.len(), Relaxed);
-    if hooks.all.len() < count {
+    let found = hooks.all.iter().position(|hook| hook.handle == handle);
+    if let Some(at) = found {
+        let gone = hooks.all.remove(at);
+        COUNT.store(hooks.all.len(), Relaxed);
+        let same = |hook: &Hook| (hook.kind, hook.thread) == (gone.kind, gone.thread);
+        let last = !hooks.all.iter().any(same);
+        drop(hooks);
+        if last && gone.thread == thread_id() {
+            tell_kernel(gone.kind, false);
+        }
         return TRUE;
     }
     drop(hooks);
@@ -150,6 +180,64 @@ unsafe fn call(kind: i32, before: u64, code: i32, wparam: u64, lparam: u64) -> u
         }
     }
     result
+}
+
+/// `KBDLLHOOKSTRUCT`.
+#[repr(C)]
+struct LowKey {
+    key: u32,
+    scan: u32,
+    flags: u32,
+    time: u32,
+    extra: u64,
+}
+
+/// `MSLLHOOKSTRUCT`.
+#[repr(C)]
+struct LowMouse {
+    at: Point,
+    data: u32,
+    flags: u32,
+    time: u32,
+    extra: u64,
+}
+
+/// Contesta al núcleo, que enseña una tecla o algo del ratón antes de dárselo a nadie. Si no
+/// es cero, no lo recibe ninguna ventana.
+pub fn low(message: &Message) -> u64 {
+    let (wparam, lparam, time) = (message.wparam, message.lparam, message.time);
+    let kind = wparam as u32 as u64;
+    // SAFETY: cada gancho recibe lo que le corresponde, y vive hasta que vuelve.
+    unsafe {
+        if message.message == LOW_KEY {
+            let data = LowKey {
+                key: (wparam >> 32) as u32,
+                scan: lparam as u32,
+                flags: (lparam >> 32) as u32,
+                time,
+                extra: 0,
+            };
+            let data = &raw const data as u64;
+            return call(kind::LOW_KEYBOARD, u64::MAX, ACTION, kind, data);
+        }
+        let data = LowMouse {
+            at: Point {
+                x: lparam as i32,
+                y: (lparam >> 32) as i32,
+            },
+            data: (wparam >> 32) as u32,
+            flags: 0,
+            time,
+            extra: 0,
+        };
+        call(
+            kind::LOW_MOUSE,
+            u64::MAX,
+            ACTION,
+            kind,
+            &raw const data as u64,
+        )
+    }
 }
 
 /// `MOUSEHOOKSTRUCTEX`.

@@ -3,7 +3,7 @@
 
 use crate::arch::interrupts::TrapFrame;
 use crate::arch::processor;
-use crate::console;
+use crate::console::{self, Shared};
 use crate::fs::{self, OpenFile, OpenOptions};
 use crate::memory::user;
 use crate::memory::user::bytes_of;
@@ -14,7 +14,7 @@ use crate::pipe::{self, Access, Completion, Operation, PipeEnd};
 use crate::port::{Link, Port};
 use crate::process::{self, Apc, Creation, Process, UserThread};
 use crate::wait::{self, Event, Mutant, Semaphore, Timer};
-use crate::{exception, information, power, scheduler, terminal, time};
+use crate::{desktop, exception, information, power, scheduler, time};
 use alloc::string::String;
 use alloc::sync::Arc;
 use alloc::vec::Vec;
@@ -136,7 +136,7 @@ impl Call<'_> {
             syscall::QUERY_SOCKET => self.query_socket(),
             syscall::CONSOLE_CONTROL => self.console_control(),
             syscall::CREATE_PIPE => self.create_pipe(),
-            syscall::FS_CONTROL_FILE => self.control_pipe(),
+            syscall::FS_CONTROL_FILE => self.control_file(),
             syscall::CREATE_NAMED_PIPE => self.create_named_pipe(),
             syscall::CANCEL_IO => self.cancel_io(),
             syscall::DEVICE_IO_CONTROL => self.control_device(),
@@ -256,7 +256,8 @@ impl Call<'_> {
     }
 
     fn display_string(&self) -> Result<Status> {
-        console::write(&self.read_string(self.arg(0)?)?);
+        let console = self.process.console().unwrap_or(Shared::MAIN);
+        console.write(&self.read_string(self.arg(0)?)?);
         Ok(Status::SUCCESS)
     }
 
@@ -302,6 +303,7 @@ impl Call<'_> {
         }
         let device = path.strip_prefix(r"\??\").unwrap_or("");
         let is = |name: &str| name.eq_ignore_ascii_case(device);
+        let console = || self.process.console().unwrap_or(Shared::MAIN);
         let (object, information) = if let Some(name) = pipes::name(&path) {
             (self.open_pipe(name)?, file::OPENED)
         } else if Afd::is_path(&path) {
@@ -309,9 +311,9 @@ impl Call<'_> {
         } else if path.starts_with(r"\Device\") {
             return Err(Status::OBJECT_NAME_NOT_FOUND);
         } else if is("CONIN$") {
-            (Object::ConsoleInput, file::OPENED)
+            (Object::ConsoleInput(console()), file::OPENED)
         } else if is("CONOUT$") {
-            (Object::ConsoleOutput, file::OPENED)
+            (Object::ConsoleOutput(console()), file::OPENED)
         } else if is("NUL") {
             (Object::Null, file::OPENED)
         } else {
@@ -363,7 +365,7 @@ impl Call<'_> {
             let mut chunk: Vec<u8> = alloc::vec![0; CHUNK.min((length as u64 - done) as usize)];
             self.process.space.lock().read(buffer + done, &mut chunk)?;
             match &object {
-                Object::ConsoleOutput => console::write(&String::from_utf8_lossy(&chunk)),
+                Object::ConsoleOutput(console) => console.write(&String::from_utf8_lossy(&chunk)),
                 Object::Null => {}
                 Object::File(opened) => {
                     let mut position = opened.position.lock();
@@ -398,8 +400,8 @@ impl Call<'_> {
                 let operation = Operation::Read(length as usize);
                 return self.operate_pipe(&pipe, operation, buffer);
             }
-            Object::ConsoleInput => {
-                let data = terminal::read_bytes(self.thread, length as usize)?;
+            Object::ConsoleInput(console) => {
+                let data = console.read_bytes(self.thread, length as usize)?;
                 if data.is_empty() && length > 0 {
                     return Err(Status::END_OF_FILE);
                 }
@@ -482,8 +484,8 @@ impl Call<'_> {
                 reserved: 0,
             }),
             file::STANDARD_INFORMATION => self.answer(FileStandardInformation {
-                allocation_size: entry.size.next_multiple_of(512) as i64,
-                end_of_file: entry.size as i64,
+                allocation_size: entry.length().next_multiple_of(512) as i64,
+                end_of_file: entry.length() as i64,
                 links: 1,
                 delete_pending: opened.is_delete_pending()? as u8,
                 directory: entry.is_directory() as u8,
@@ -632,8 +634,8 @@ impl Call<'_> {
             last_access_time: entry.modified,
             last_write_time: entry.modified,
             change_time: entry.modified,
-            end_of_file: entry.size as i64,
-            allocation_size: entry.size.next_multiple_of(512) as i64,
+            end_of_file: entry.length() as i64,
+            allocation_size: entry.length().next_multiple_of(512) as i64,
             attributes: attributes(&entry),
             name_length: name.len() as u32,
         };
@@ -645,7 +647,7 @@ impl Call<'_> {
     // NtQueryVolumeInformationFile(archivo, estado, datos, tamaño, clase)
     fn query_volume(&self) -> Result<Status> {
         let device_type = match self.object(0)? {
-            Object::ConsoleInput | Object::ConsoleOutput => file::DEVICE_CONSOLE,
+            Object::ConsoleInput(_) | Object::ConsoleOutput(_) => file::DEVICE_CONSOLE,
             Object::Null => file::DEVICE_NULL,
             Object::Pipe(_) | Object::PipeFolder => file::DEVICE_PIPE,
             Object::File(_) => file::DEVICE_DISK,
@@ -675,7 +677,7 @@ impl Call<'_> {
             return Err(Status::NOT_SUPPORTED);
         }
         let image = Image::open(&*self.file(6)?)?;
-        self.insert(self.arg(0)?, Object::Image(Arc::new(image)), 0)?;
+        self.insert(self.arg(0)?, Object::Image(image), 0)?;
         Ok(Status::SUCCESS)
     }
 
@@ -1397,7 +1399,10 @@ impl Call<'_> {
         let undesired = {
             let mut bytes = [0; 8];
             let target = bytes.get_mut(..size).ok_or(Status::INVALID_PARAMETER)?;
-            self.process.space.lock().read(self.arg(1)?, target)?;
+            let space = self.process.space.lock();
+            space.read(self.arg(1)?, target)?;
+            // Mirarla da su memoria a la dirección, si aún no la tenía.
+            space.read(address, &mut [0; 8][..size])?;
             u64::from_le_bytes(bytes)
         };
         user::peek(root, address, size).ok_or(Status::ACCESS_VIOLATION)?;
@@ -1432,8 +1437,8 @@ impl Call<'_> {
         let any = match self.object(0)? {
             Object::Pipe(pipe) => pipe.cancel(self.process, self.arg(1)?),
             Object::Afd(afd) => afd.cancel(self.process, self.arg(1)?),
-            Object::ConsoleInput => terminal::cancel(),
-            Object::File(_) | Object::ConsoleOutput | Object::Null => false,
+            Object::ConsoleInput(console) => console.input.cancel(),
+            Object::File(_) | Object::ConsoleOutput(_) | Object::Null => false,
             _ => return Err(Status::OBJECT_TYPE_MISMATCH),
         };
         match any {
@@ -1494,13 +1499,24 @@ impl Call<'_> {
         const MAXIMUM: u64 = 1 << 20;
         let operation = self.arg(0)? as u32;
         let (a, b, c, d) = (self.arg(2)?, self.arg(3)?, self.arg(4)?, self.arg(5)?);
-        // Las operaciones del proceso no van con ninguna consola en particular.
-        let input = match operation {
-            GET_TITLE | SET_TITLE | SET_HANDLER | IGNORE_CONTROL_C | SEND_CONTROL | PROCESSES
-            | ATTACH => false,
+        // Sin identificador es la del proceso, para lo que no sea leer ni escribir.
+        let is_general = matches!(
+            operation,
+            GET_TITLE
+                | SET_TITLE
+                | SET_HANDLER
+                | IGNORE_CONTROL_C
+                | SEND_CONTROL
+                | PROCESSES
+                | ATTACH
+                | HOST
+                | WINDOW
+        );
+        let (console, input) = match self.arg(1)? {
+            0 if is_general => (self.process.console().unwrap_or(Shared::MAIN), false),
             _ => match self.object(1)? {
-                Object::ConsoleInput => true,
-                Object::ConsoleOutput => false,
+                Object::ConsoleInput(console) => (console, true),
+                Object::ConsoleOutput(console) => (console, false),
                 _ => return Err(Status::OBJECT_TYPE_MISMATCH),
             },
         };
@@ -1514,7 +1530,7 @@ impl Call<'_> {
                 return Err(Status::INVALID_HANDLE);
             }
             READ | READ_RECORDS | WRITE_RECORDS | READ_CELLS | WRITE_CELLS | GET_TITLE
-            | SET_TITLE | PROCESSES
+            | SET_TITLE | PROCESSES | SELECTED
                 if b as u32 as u64 > MAXIMUM =>
             {
                 return Err(Status::INVALID_PARAMETER);
@@ -1526,51 +1542,51 @@ impl Call<'_> {
             READ => {
                 let mut control: ReadControl = self.read(c)?;
                 let initial = self.read_many(a, (control.initial as usize).min(count))?;
-                let units = terminal::read(self.thread, count, initial, &control)?;
+                let units = console.read(self.thread, count, initial, &control)?;
                 self.write_many(a, &units)?;
                 control.count = units.len() as u32;
                 self.write(c, control)?;
             }
             READ_RECORDS => {
                 let (peek, wait) = (d as u32 & PEEK != 0, d as u32 & NO_WAIT == 0);
-                let records = terminal::records(self.thread, count, peek, wait)?;
+                let records = console.input.records(self.thread, count, peek, wait)?;
                 self.write_many(a, &records)?;
                 self.write(c, records.len() as u32)?;
             }
-            WRITE_RECORDS => terminal::add(&self.read_many::<InputRecord>(a, count)?),
-            FLUSH => terminal::flush(),
-            COUNT => self.write(a, terminal::count() as u32)?,
-            GET_MODE if input => self.write(a, terminal::mode())?,
-            GET_MODE => self.write(a, console::mode())?,
-            SET_MODE if input => terminal::set_mode(a as u32),
-            SET_MODE => console::set_mode(a as u32),
-            GET_SCREEN => self.write(a, console::info())?,
-            SET_POSITION => console::set_position(a as u16, b as u16)?,
-            SET_ATTRIBUTE => console::set_attribute(a as u16),
-            SET_CURSOR => console::set_cursor(a as u32 as u16, b as u32 != 0)?,
+            WRITE_RECORDS => console.input.add(&self.read_many::<InputRecord>(a, count)?),
+            FLUSH => console.input.flush(),
+            COUNT => self.write(a, console.input.count() as u32)?,
+            GET_MODE if input => self.write(a, console.input.mode())?,
+            GET_MODE => self.write(a, console.mode())?,
+            SET_MODE if input => console.input.set_mode(a as u32),
+            SET_MODE => console.set_mode(a as u32),
+            GET_SCREEN => self.write(a, console.info())?,
+            SET_POSITION => console.set_position(a as u16, b as u16)?,
+            SET_ATTRIBUTE => console.set_attribute(a as u16),
+            SET_CURSOR => console.set_cursor(a as u32 as u16, b as u32 != 0)?,
             READ_CELLS => {
-                let cells = console::read_cells(c as u16, d as u16, count)?;
+                let cells = console.read_cells(c as u16, d as u16, count)?;
                 self.write_many(a, &cells)?;
             }
             WRITE_CELLS => {
                 let cells = self.read_many::<CharInfo>(a, count)?;
-                console::write_cells(c as u16, d as u16, &cells)?;
+                console.write_cells(c as u16, d as u16, &cells)?;
             }
             GET_TITLE => {
-                let title = console::title();
+                let title = console.title();
                 self.write_many(a, &title[..title.len().min(count)])?;
                 self.write(c, title.len() as u32)?;
             }
-            SET_TITLE => console::set_title(self.read_many(a, count)?),
+            SET_TITLE => console.set_title(self.read_many(a, count)?),
             SET_HANDLER => self.process.set_control_handler(a),
             IGNORE_CONTROL_C => self.process.ignore_control_c(a as u32 != 0),
             SEND_CONTROL => {
-                if !process::send_control(a as u32, b as u32 as u64) {
+                if !process::send_control(&console, a as u32, b as u32 as u64) {
                     return Err(Status::INVALID_PARAMETER);
                 }
             }
             PROCESSES => {
-                let processes = process::on_console();
+                let processes = process::on_console(&console);
                 let ids = processes.iter().rev().map(|process| process.id as u32);
                 let ids: Vec<u32> = ids.collect();
                 if ids.len() <= count {
@@ -1579,10 +1595,75 @@ impl Call<'_> {
                 self.write(c, ids.len() as u32)?;
             }
             ATTACH => {
-                if self.process.attach_console(a as u32 != 0) == (a as u32 != 0) {
-                    return Err(Status::INVALID_HANDLE);
+                let done = match a as u32 {
+                    DETACH => self.process.detach_console().is_some(),
+                    NEW if self.process.console().is_none() && desktop::is_ready() => {
+                        let new = console::create();
+                        self.write(c, new.id())?;
+                        self.process.attach_console(new)
+                    }
+                    NEW => {
+                        self.write(c, 0u32)?;
+                        self.process.attach_console(Shared::MAIN)
+                    }
+                    OF_PROCESS => {
+                        let id = match b as u32 {
+                            PARENT => self.process.parent(),
+                            id => id as u64,
+                        };
+                        let other = process::find(id).ok_or(Status::INVALID_PARAMETER)?;
+                        let other = other.console().ok_or(Status::INVALID_HANDLE)?;
+                        self.process.attach_console(other)
+                    }
+                    _ => return Err(Status::INVALID_PARAMETER),
+                };
+                if !done {
+                    return Err(match a as u32 {
+                        DETACH => Status::INVALID_HANDLE,
+                        _ => Status::ACCESS_DENIED, // ya tiene una
+                    });
                 }
             }
+            HOST => {
+                let console = console::find(a as u32).ok_or(Status::NOT_FOUND)?;
+                crate::window::show_console(self.thread, b as u32, &console)?;
+                if process::on_console(&console).is_empty() {
+                    return Err(Status::NOT_FOUND);
+                }
+                let (input, output) = {
+                    let mut handles = self.process.handles.lock();
+                    (
+                        handles.insert(Object::ConsoleInput(console.clone()), false)?,
+                        handles.insert(Object::ConsoleOutput(console), false)?,
+                    )
+                };
+                let host = Host {
+                    input,
+                    output,
+                    width: console::CELL_W as u32,
+                    height: console::CELL_H as u32,
+                };
+                self.write(c, host)?;
+            }
+            RESIZE => console.resize(a as u32 as usize, b as u32 as usize)?,
+            LOOK => console.look(a as i32),
+            SELECT if a as u32 == UNSELECT => console.unselect(),
+            SELECT => {
+                let place = (b as u32 as usize, c as u32 as usize);
+                console.select(place, a as u32 == EXTEND);
+            }
+            SELECTED => {
+                let text: Vec<u16> = console.selected().encode_utf16().collect();
+                self.write_many(a, &text[..text.len().min(count)])?;
+                self.write(c, text.len() as u32)?;
+            }
+            CLOSE => {
+                let processes = process::on_console(&console);
+                processes
+                    .iter()
+                    .for_each(|process| process.finish(Status::CONTROL_C_EXIT));
+            }
+            WINDOW => self.write(a, console.window() as u64)?,
             _ => return Err(Status::INVALID_PARAMETER),
         }
         Ok(Status::SUCCESS)
@@ -1647,11 +1728,16 @@ impl Call<'_> {
             flags: new.flags,
         })?;
         (new.process_id, new.thread_id) = (process.id, thread.id);
+        let own_console = process.console();
+        let is_new_console = own_console != self.process.console();
         {
             let mut handles = self.process.handles.lock();
             new.process = handles.insert(Object::Process(process), false)?;
             new.thread = handles.insert(Object::Thread(thread), false)?;
         }
+        new.console = own_console
+            .filter(|_| is_new_console)
+            .map_or(0, |c| c.id() as u64);
         self.write(request, new)?;
         Ok(Status::SUCCESS)
     }
@@ -1759,6 +1845,9 @@ impl Call<'_> {
 /// Atributos de Win32 de un archivo.
 fn attributes(entry: &fs::Entry) -> u32 {
     match entry.attributes as u32 {
+        _ if entry.is_link() => {
+            (entry.attributes & !fs::LINK) as u32 | file::ATTRIBUTE_REPARSE_POINT
+        }
         0 => file::ATTRIBUTE_NORMAL,
         attributes => attributes,
     }

@@ -184,6 +184,12 @@ unsafe fn copy_cut<T: Copy + Default>(text: &[T], buffer: *mut T, size: u32) -> 
     size
 }
 
+/// Ruta del programa de este proceso, o nada si no se sabe.
+pub fn program_path() -> &'static [u16] {
+    // SAFETY: el bloque del proceso siempre es válido.
+    full_name(unsafe { (*peb()).image_base }).unwrap_or_default()
+}
+
 fn name_of(module: u64) -> Option<&'static [u16]> {
     // SAFETY: el bloque del proceso siempre es válido.
     let program = unsafe { (*peb()).image_base };

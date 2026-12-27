@@ -106,6 +106,7 @@ fn scancodes(key: &str) -> Option<Vec<u8>> {
     const SHIFT: u8 = 0x2A;
     const CONTROL: u8 = 0x1D;
     const ALT: u8 = 0x38;
+    const WINDOWS: u8 = 0x5B;
     let press = |code: u8| vec![code, code | 0x80];
     let extended = |code: u8| vec![0xE0, code, 0xE0, code | 0x80];
     let with = |modifier: u8, code: u8| vec![modifier, code, code | 0x80, modifier | 0x80];
@@ -127,24 +128,29 @@ fn scancodes(key: &str) -> Option<Vec<u8>> {
             "mayús" => SHIFT,
             "ctrl" => CONTROL,
             "alt" => ALT,
+            "win" => WINDOWS,
             _ => return None,
         };
         let key = match key.chars().count() {
             1 => key.to_owned(),
             _ => format!("<{key}>"),
         };
-        return Some([vec![modifier], scancodes(&key)?, vec![modifier | 0x80]].concat());
+        let prefix: &[u8] = if modifier == WINDOWS { &[0xE0] } else { &[] };
+        let (down, up) = ([modifier], [modifier | 0x80]);
+        return Some([prefix, &down, &scancodes(&key)?, prefix, &up].concat());
     }
     Some(match key {
         "<intro>" => press(0x1C),
         "<atrás>" => press(0x0E),
         "<f1>" => press(0x3B),
         "<f2>" => press(0x3C),
+        "<f3>" => press(0x3D),
         "<f4>" => press(0x3E),
         "<f5>" => press(0x3F),
         "<esc>" => press(0x01),
         "<tab>" => press(0x0F),
         "<alt>" => press(0x38),
+        "<win>" => extended(WINDOWS),
         "<abajo>" => extended(0x50),
         "<arriba>" => extended(0x48),
         "<izquierda>" => extended(0x4B),
@@ -430,6 +436,11 @@ impl Vm<'_> {
                 std::thread::sleep(std::time::Duration::from_millis(300));
                 let name = name.trim_end_matches('>');
                 self.screenshot(&self.folder.join(format!("{name}.png")))?;
+                continue;
+            }
+            if let Some(ms) = key.strip_prefix("<esperar ") {
+                let ms = ms.trim_end_matches('>').parse()?;
+                std::thread::sleep(std::time::Duration::from_millis(ms));
                 continue;
             }
             if let Some(ms) = key.strip_prefix("<mantener ") {

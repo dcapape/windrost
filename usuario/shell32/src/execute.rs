@@ -1,9 +1,11 @@
 //! Abrir cosas como el explorador (`ShellExecute`): programas, archivos de órdenes y
 //! documentos, con el programa que diga el registro o, si son de texto, con el bloc de notas.
 
+use crate::associations::notepad;
+use crate::explorer::choose_program;
 use crate::items::{Place, resolve};
-use crate::paths;
 use crate::text::*;
+use crate::{link, paths};
 use alloc::vec::Vec;
 use core::ptr::{null, null_mut};
 
@@ -104,6 +106,28 @@ pub struct Information {
 
 const _: () = assert!(size_of::<Information>() == 112);
 
+impl Information {
+    fn new(window: u64, show: i32) -> Self {
+        Self {
+            size: size_of::<Self>() as u32,
+            mask: 0,
+            window,
+            verb: null(),
+            file: null(),
+            arguments: null(),
+            folder: null(),
+            show,
+            instance: 0,
+            list: null(),
+            class: 0,
+            key: 0,
+            hot_key: 0,
+            icon: 0,
+            process: 0,
+        }
+    }
+}
+
 type Result<T> = core::result::Result<T, u32>;
 
 fn attributes(path: &[u16]) -> u32 {
@@ -111,7 +135,7 @@ fn attributes(path: &[u16]) -> u32 {
     unsafe { GetFileAttributesW(terminated(path).as_ptr()) }
 }
 
-fn expanded(text: &[u16]) -> Vec<u16> {
+pub fn expanded(text: &[u16]) -> Vec<u16> {
     let text = terminated(text);
     // SAFETY: el texto acaba en nulo y se dice cuánto cabe.
     unsafe {
@@ -124,7 +148,7 @@ fn expanded(text: &[u16]) -> Vec<u16> {
 }
 
 /// Busca un archivo donde lo haría una línea de órdenes. Sin carpetas, en las del `PATH`.
-fn search(folders: Option<&[u16]>, name: &[u16]) -> Option<Vec<u16>> {
+pub fn search(folders: Option<&[u16]>, name: &[u16]) -> Option<Vec<u16>> {
     let (folders, name) = (folders.map(terminated), terminated(name));
     let folders = folders.as_ref().map_or(null(), |folders| folders.as_ptr());
     [".exe", ".com", ".bat", ".cmd"]
@@ -156,6 +180,10 @@ fn locate(name: &[u16], folder: &[u16]) -> Result<Vec<u16>> {
         .flatten();
     if let Some(path) = there.or_else(|| search(None, name)) {
         return Ok(path);
+    }
+    // `SearchPathW` da por hecho que a un nombre sin extensión le falta.
+    if attributes(name) != INVALID_ATTRIBUTES {
+        return Ok(name.to_vec());
     }
     // Las direcciones, como `https:`, no son archivos: les falta el programa.
     let scheme = name.iter().position(|&c| c == COLON).unwrap_or(0);
@@ -196,14 +224,21 @@ fn class_text(key: &[u16]) -> Option<Vec<u16>> {
     (status == 0 && length > 0).then_some(text)
 }
 
+/// La línea de órdenes de una clase de archivos.
+pub fn class_command(class: &[u16]) -> Option<Vec<u16>> {
+    class_text(&[class, &wide(r"\shell\open\command")].concat())
+}
+
 /// La línea de órdenes para abrir los archivos con esa extensión, con «%1» donde va la ruta.
-fn associated(extension: &[u16]) -> Option<Vec<u16>> {
-    let command = |class: &[u16]| class_text(&[class, &wide(r"\shell\open\command")].concat());
-    let of_class = class_text(extension).and_then(|class| command(&class));
-    of_class.or_else(|| command(extension)).or_else(|| {
+pub fn associated(extension: &[u16]) -> Option<Vec<u16>> {
+    let of_class = class_text(extension).and_then(|class| class_command(&class));
+    of_class.or_else(|| class_command(extension)).or_else(|| {
+        if same(extension, &wide(".reg")) {
+            return Some(wide(r#""C:\Windows\regedit.exe" "%1""#));
+        }
         let texts = [".txt", ".log", ".ini"];
         let is_text = texts.iter().any(|kind| same(extension, &wide(kind)));
-        let notepad = is_text.then(|| search(None, &wide("notepad"))).flatten()?;
+        let notepad = is_text.then(notepad).flatten()?;
         Some([&[QUOTE], &notepad[..], &wide("\" \"%1\"")].concat())
     })
 }
@@ -259,15 +294,88 @@ fn command(path: &[u16], arguments: &[u16]) -> Result<(Vec<u16>, Vec<u16>)> {
     }
 }
 
-/// Lo abre y devuelve el proceso, que hay que cerrar.
+/// Abre un programa y devuelve el proceso, que hay que cerrar. Sin decir cuál es, es el
+/// primero de la línea. Si es de consola, puede tener la suya.
+pub fn launch(
+    program: &[u16],
+    line: &[u16],
+    folder: &[u16],
+    show: i32,
+    own_console: bool,
+) -> Result<u64> {
+    const USE_SHOW: u32 = 1;
+    const NEW_CONSOLE: u32 = 0x10;
+    let flags = if own_console { NEW_CONSOLE } else { 0 };
+    let program = (!program.is_empty()).then(|| terminated(program));
+    let mut line = terminated(line);
+    let folder = (!folder.is_empty()).then(|| terminated(folder));
+    let startup = Startup {
+        size: size_of::<Startup>() as u32,
+        flags: USE_SHOW,
+        show: show as u16,
+        ..Startup::default()
+    };
+    let mut created = Created::default();
+    // SAFETY: los textos acaban en nulo y todo dura hasta el final de la llamada.
+    unsafe {
+        let folder = folder.as_ref().map_or(null(), |folder| folder.as_ptr());
+        let program = program.as_ref().map_or(null(), |program| program.as_ptr());
+        let line = line.as_mut_ptr();
+        if CreateProcessW(
+            program,
+            line,
+            0,
+            0,
+            0,
+            flags,
+            0,
+            folder,
+            &startup,
+            &mut created,
+        ) == 0
+        {
+            return Err(GetLastError());
+        }
+        CloseHandle(created.thread);
+    }
+    Ok(created.process)
+}
+
+/// Suelta un proceso abierto aquí.
+pub fn close(process: u64) {
+    if process != 0 {
+        // SAFETY: es de quien lo ha abierto.
+        unsafe { CloseHandle(process) };
+    }
+}
+
+/// Lo que hace una orden del menú de un archivo.
+pub fn open_file(window: u64, verb: &str, file: &[u16]) -> Result<()> {
+    let folder = terminated(&file[..paths::name_start(file)]);
+    let (verb, file) = (terminated(&wide(verb)), terminated(file));
+    let information = Information {
+        verb: verb.as_ptr(),
+        file: file.as_ptr(),
+        folder: folder.as_ptr(),
+        ..Information::new(window, 1)
+    };
+    // SAFETY: los textos acaban en nulo.
+    unsafe { open(&information) }.map(close)
+}
+
+/// Lo abre y devuelve el proceso, que hay que cerrar, o cero si no ha hecho falta ninguno.
 unsafe fn open(information: &Information) -> Result<u64> {
     const BY_LIST: u32 = 4;
     const EXPAND: u32 = 0x200;
-    const USE_SHOW: u32 = 1;
+    const SILENT: u32 = 0x400;
+    /// Los programas de consola van en una nueva, salvo que se pida lo contrario.
+    const SAME_CONSOLE: u32 = 0x8000;
+    const SHOW_NORMAL: i32 = 1;
     let verb = unsafe { units(information.verb) };
+    let chooses = same(&wide("openas"), verb);
     // Sin permisos de usuario, ejecutar como administrador es lo mismo.
     let known = ["", "open", "runas"].map(wide);
-    if !known.iter().any(|known| same(known, verb)) {
+    if !chooses && !known.iter().any(|known| same(known, verb)) {
         return Err(NO_ASSOCIATION);
     }
     let text = |text: *const u16| {
@@ -277,7 +385,7 @@ unsafe fn open(information: &Information) -> Result<u64> {
             _ => expanded(text),
         }
     };
-    let (mut name, folder) = (text(information.file), text(information.folder));
+    let (mut name, mut folder) = (text(information.file), text(information.folder));
     if information.mask & BY_LIST != 0
         && let Some(place) = unsafe { resolve(information.list.cast()) }
     {
@@ -292,33 +400,45 @@ unsafe fn open(information: &Information) -> Result<u64> {
     if name.is_empty() {
         return Err(NO_ASSOCIATION); // sería abrir la carpeta
     }
-    let path = locate(&name, &folder)?;
-    let (program, line) = command(&path, &text(information.arguments))?;
-    let program = (!program.is_empty()).then(|| terminated(&program));
-    let mut line = terminated(&line);
-    let folder = (!folder.is_empty()).then(|| terminated(&folder));
-    let startup = Startup {
-        size: size_of::<Startup>() as u32,
-        flags: USE_SHOW,
-        show: information.show as u16,
-        ..Startup::default()
-    };
-    let mut created = Created::default();
-    // SAFETY: los textos acaban en nulo y todo dura hasta el final de la llamada.
-    unsafe {
-        let folder = folder.as_ref().map_or(null(), |folder| folder.as_ptr());
-        let program = program.as_ref().map_or(null(), |program| program.as_ptr());
-        let line = line.as_mut_ptr();
-        // Hay una sola consola, y es la que usa: con una propia no se le vería.
-        if CreateProcessW(program, line, 0, 0, 0, 0, 0, folder, &startup, &mut created) == 0 {
-            return Err(GetLastError());
+    let choose = |path: &[u16]| {
+        let path = terminated(path);
+        // SAFETY: el texto acaba en nulo.
+        match unsafe { choose_program(information.window, path.as_ptr(), 0) } {
+            0 => Ok(0),
+            status => Err(status as u32 & 0xFFFF),
         }
-        CloseHandle(created.thread);
+    };
+    if chooses {
+        return choose(&name);
     }
-    Ok(created.process)
+    let mut path = locate(&name, &folder)?;
+    let (mut arguments, mut show) = (text(information.arguments), information.show);
+    if let Some(link) = link::open(&path) {
+        path = locate(&link.target, &link.folder)?;
+        let space = !link.arguments.is_empty() && !arguments.is_empty();
+        let space = if space { &[b' ' as u16][..] } else { &[] };
+        arguments = [&link.arguments[..], space, &arguments[..]].concat();
+        if folder.is_empty() && attributes(&link.folder) & DIRECTORY != 0 {
+            folder = link.folder;
+        }
+        if show == SHOW_NORMAL {
+            show = link.show;
+        }
+    }
+    let is_file = attributes(&path) & DIRECTORY == 0;
+    let (program, line) = match command(&path, &arguments) {
+        Err(NO_ASSOCIATION) if is_file && information.mask & SILENT == 0 => {
+            // Quien lo pide ya ha terminado: que el usuario no elija ninguno no es un fallo.
+            return choose(&path).or(Ok(0));
+        }
+        command => command?,
+    };
+    let own_console = information.mask & SAME_CONSOLE == 0;
+    launch(&program, &line, &folder, show, own_console)
 }
 
-/// Los fallos solo se devuelven: no se enseña ningún aviso, aunque no se pida callarlo.
+/// Si no se sabe con qué abrir un archivo, se pregunta. Los demás fallos solo se devuelven:
+/// no se enseña ningún aviso, aunque no se pida callarlo.
 #[unsafe(no_mangle)]
 pub unsafe extern "system" fn ShellExecuteExW(information: *mut Information) -> i32 {
     const KEEP_PROCESS: u32 = 0x40;
@@ -340,8 +460,7 @@ pub unsafe extern "system" fn ShellExecuteExW(information: *mut Information) -> 
             if information.mask & KEEP_PROCESS != 0 {
                 information.process = process;
             } else {
-                // SAFETY: es de quien lo ha abierto.
-                unsafe { CloseHandle(process) };
+                close(process);
             }
             1
         }
@@ -369,21 +488,11 @@ pub unsafe extern "system" fn ShellExecuteW(
     show: i32,
 ) -> u64 {
     let mut information = Information {
-        size: size_of::<Information>() as u32,
-        mask: 0,
-        window,
         verb,
         file,
         arguments,
         folder,
-        show,
-        instance: 0,
-        list: null(),
-        class: 0,
-        key: 0,
-        hot_key: 0,
-        icon: 0,
-        process: 0,
+        ..Information::new(window, show)
     };
     unsafe { ShellExecuteExW(&mut information) };
     information.instance

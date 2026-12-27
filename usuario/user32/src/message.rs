@@ -55,7 +55,10 @@ fn answer(retrieved: &Retrieved) {
         lparam,
         ..
     } = retrieved.message;
-    let result = deliver_sent(window, message, wparam, lparam, true);
+    let result = match message {
+        LOW_KEY | LOW_MOUSE => hooks::low(&retrieved.message),
+        _ => deliver_sent(window, message, wparam, lparam, true),
+    };
     let _ = request(operation::REPLY, 0, [retrieved.reply, result, 0, 0]);
 }
 
