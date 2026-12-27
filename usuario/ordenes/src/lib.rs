@@ -1,8 +1,9 @@
 //! Las órdenes de Windows que no son un programa aparte (`dir`, `copy`, `cls`…) o que
-//! mi-os llama de otra manera. Las usan `ordenes.exe` y `cmd.exe`.
+//! mi-os llama de otra manera, y alguna propia, como `autoria`. Las usan `ordenes.exe` y `cmd.exe`.
 //!
 //! Admiten las opciones de Windows (`/s`, `/q`) y terminan con sus mismos códigos.
 
+mod authors;
 mod files;
 pub mod folders;
 mod processes;
@@ -136,6 +137,7 @@ fn open(name: &str, apps: &[(&str, &str)], arguments: &[String]) -> Result<u8> {
 /// Hace una orden y devuelve su código.
 pub fn run(order: &str, arguments: &[String]) -> Result<u8> {
     match order {
+        "autoria" => authors::list(arguments)?,
         // Hacia un archivo, Windows escribe un salto de página.
         "cls" if !io::stdout().is_terminal() => print(format_args!("\x0c")),
         "cls" | "clear" | "limpiar" => clear(),

@@ -20,7 +20,9 @@ const MAX_NUMBERS: u8 = 15;
 const EVERYONE: &[u8] = &[1, 1, 0, 0, 0, 0, 0, 1, 0, 0, 0, 0];
 /// `S-1-5-32-544`: los administradores.
 const ADMINISTRATORS: &[u8] = &[1, 2, 0, 0, 0, 0, 0, 5, 32, 0, 0, 0, 0x20, 2, 0, 0];
-/// `S-1-5-21-0-0-0-1000`: el único usuario.
+/// El único usuario.
+pub const USER_TEXT: &str = "S-1-5-21-0-0-0-1000";
+/// Lo mismo, como lo quieren las funciones.
 pub const USER: &[u8] = &[
     1, 5, 0, 0, 0, 0, 0, 5, 21, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0xE8, 3, 0, 0,
 ];

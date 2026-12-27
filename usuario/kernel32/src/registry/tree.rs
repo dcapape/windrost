@@ -2,7 +2,8 @@
 //! disco (ver `store.rs`).
 
 use crate::national::upper;
-use alloc::collections::BTreeMap;
+use crate::security::USER_TEXT;
+use alloc::collections::{BTreeMap, BTreeSet};
 use alloc::vec::Vec;
 use core::cmp::Ordering;
 
@@ -13,7 +14,7 @@ pub type Id = u64;
 pub const MACHINE: Id = 1;
 pub const USERS: Id = 2;
 pub const USER: Id = 3;
-const MACHINE_SOFTWARE: Id = 4;
+pub const MACHINE_SOFTWARE: Id = 4;
 const USER_SOFTWARE: Id = 5;
 pub const MACHINE_CLASSES: Id = 6;
 pub const USER_CLASSES: Id = 7;
@@ -37,14 +38,15 @@ const UNINSTALL: Id = LATER + 3;
 /// bits, no funciona en mi-os. Lo que casi siempre buscan en él, `VCRUNTIME140.dll`, ya está.
 pub const VISUAL_C: Id = LATER + 4;
 const ENVIRONMENT: Id = LATER + 5;
+/// La vista de 32 bits de `HKLM\SOFTWARE`.
+pub const SOFTWARE_32: Id = LATER + 6;
 
 /// Las que existen siempre, que no se guardan ni se pueden borrar. `Software` tiene que
 /// estar: hay programas que la abren sin crearla.
-const FIXED: [(Id, Id, &str); 19] = [
+const FIXED: [(Id, Id, &str); 20] = [
     (MACHINE, 0, ""),
     (USERS, 0, ""),
-    // El usuario de `security.rs`.
-    (USER, USERS, "S-1-5-21-0-0-0-1000"),
+    (USER, USERS, USER_TEXT),
     (MACHINE_SOFTWARE, MACHINE, "SOFTWARE"),
     (USER_SOFTWARE, USER, "Software"),
     (MACHINE_CLASSES, MACHINE_SOFTWARE, "Classes"),
@@ -66,10 +68,50 @@ const FIXED: [(Id, Id, &str); 19] = [
         "{0e3bb569-69d6-4c34-bff9-c2f81db5e5f0}",
     ),
     (ENVIRONMENT, USER, "Environment"),
+    (SOFTWARE_32, MACHINE_SOFTWARE, "WOW6432Node"),
 ];
 
 fn is_fixed(id: Id) -> bool {
     !(FIRST..LATER).contains(&id)
+}
+
+/// Un programa o un usuario: su número en `Tree::names`. Cero si no se sabe.
+type Name = u32;
+/// El «programa» de lo que viene de fábrica.
+const MIOS: Name = 1;
+
+/// Cuándo se hizo algo y quién lo hizo. Todo a cero en lo que se escribió antes de que se
+/// apuntara.
+#[derive(Clone, Copy, Default, PartialEq)]
+pub struct Mark {
+    pub time: i64,
+    pub program: Name,
+    pub user: Name,
+}
+
+/// La de lo que viene de fábrica.
+const FACTORY: Mark = Mark {
+    time: 0,
+    program: MIOS,
+    user: 0,
+};
+
+/// De quién son una clave o un valor. Windows solo guarda la fecha del último cambio de las
+/// claves.
+#[derive(Clone, Copy, Default, PartialEq)]
+pub struct Trace {
+    pub created: Mark,
+    pub modified: Mark,
+}
+
+impl Trace {
+    /// De algo que se acaba de crear.
+    fn new(mark: Mark) -> Self {
+        Self {
+            created: mark,
+            modified: mark,
+        }
+    }
 }
 
 #[derive(Default)]
@@ -77,7 +119,7 @@ pub struct Key {
     parent: Id,
     pub name: Vec<u16>,
     pub class: Vec<u16>,
-    pub modified: i64,
+    pub trace: Trace,
     /// Desaparece al reiniciar.
     pub volatile: bool,
     /// Ordenadas por su nombre en mayúsculas, como las enumera Windows.
@@ -91,6 +133,23 @@ pub struct Value {
     pub name: Vec<u16>,
     pub kind: u32,
     pub data: Vec<u8>,
+    pub trace: Trace,
+}
+
+impl Value {
+    /// Uno para guardarlo: de quién es lo pone `Tree::apply`.
+    pub fn new(name: Vec<u16>, kind: u32, data: Vec<u8>) -> Self {
+        Self {
+            name,
+            kind,
+            data,
+            trace: Trace::default(),
+        }
+    }
+
+    pub fn holds(&self, other: &Self) -> bool {
+        self.kind == other.kind && self.data == other.data
+    }
 }
 
 impl Key {
@@ -104,6 +163,10 @@ pub enum Change {
     /// Primer cambio desde que se encendió el equipo, en el segundo que se indica: las
     /// claves volátiles que hubiera son de la vez anterior.
     Boot(i64),
+    /// Un programa o un usuario, y el número con el que se le cita desde aquí.
+    Name(Name, Vec<u16>),
+    /// Quién hace los cambios que vienen detrás, y cuándo.
+    Author(Mark),
     Create {
         id: Id,
         parent: Id,
@@ -118,6 +181,9 @@ pub enum Change {
     DeleteValue(Id, Vec<u16>),
     /// Con todo lo que tenga dentro.
     DeleteKey(Id),
+    /// De quién es una clave. Este y el siguiente solo hacen falta en las copias.
+    SignKey(Id, Trace),
+    SignValue(Id, Vec<u16>, Trace),
 }
 
 pub struct Tree {
@@ -126,6 +192,9 @@ pub struct Tree {
     pub boot: i64,
     /// Claves que creó un programa antes de que fueran fijas, y cuál es ahora cada una.
     replaced: Vec<(Id, Id)>,
+    names: BTreeMap<Name, Vec<u16>>,
+    /// De quién es lo que se está aplicando.
+    author: Mark,
 }
 
 /// Orden de los nombres, sin distinguir mayúsculas.
@@ -145,29 +214,78 @@ impl Tree {
             next: FIRST,
             boot: 0,
             replaced: Vec::new(),
+            names: BTreeMap::new(),
+            author: FACTORY,
         }
     }
 
+    /// Solo con lo fijo. Lo que se le aplique es también de fábrica, hasta `finish_factory`.
     pub fn new() -> Self {
         let mut tree = Self::empty();
+        tree.names.insert(MIOS, "mi-os".encode_utf16().collect());
         for (id, parent, name) in FIXED {
             tree.insert(
                 id,
                 Key {
                     parent,
                     name: name.encode_utf16().collect(),
+                    trace: Trace::new(FACTORY),
                     ..Key::default()
                 },
             );
         }
-        if let Some(layout) = tree.keys.get_mut(&LAYOUT) {
-            layout.values.push(Value {
-                name: "Layout Text".encode_utf16().collect(),
-                kind: super::SZ,
-                data: super::to_bytes(&"Spanish\0".encode_utf16().collect::<Vec<_>>()),
-            });
-        }
+        let name = "Layout Text".encode_utf16().collect();
+        let data = super::to_bytes(&"Spanish\0".encode_utf16().collect::<Vec<_>>());
+        tree.apply(Change::Set(LAYOUT, Value::new(name, super::SZ, data)));
         tree
+    }
+
+    /// Lo que se aplique desde ahora no se sabe de quién es, mientras no se diga.
+    pub fn finish_factory(&mut self) {
+        self.author = Mark::default();
+    }
+
+    /// El texto de un programa o de un usuario, vacío si no se sabe.
+    pub fn name(&self, name: Name) -> &[u16] {
+        self.names.get(&name).map_or(&[], |text| text)
+    }
+
+    /// Lo que hay que poner delante de unos cambios para que se sepa de quién son.
+    pub fn sign(&self, time: i64, program: &[u16], user: &[u16]) -> Vec<Change> {
+        let mut changes = Vec::new();
+        let mut next = self.names.keys().next_back().map_or(MIOS, |&last| last) + 1;
+        let mut number = |text: &[u16]| {
+            if text.is_empty() {
+                return 0;
+            }
+            if let Some((&name, _)) = self.names.iter().find(|(_, known)| *known == text) {
+                return name;
+            }
+            changes.push(Change::Name(next, text.to_vec()));
+            next += 1;
+            next - 1
+        };
+        let (program, user) = (number(program), number(user));
+        changes.push(Change::Author(Mark {
+            time,
+            program,
+            user,
+        }));
+        changes
+    }
+
+    /// Olvida los programas y los usuarios de los que ya no queda nada.
+    pub fn forget_names(&mut self) {
+        let mut used = BTreeSet::from([MIOS]);
+        for key in self.keys.values() {
+            let values = key.values.iter().map(|value| value.trace);
+            for trace in values.chain([key.trace]) {
+                for mark in [trace.created, trace.modified] {
+                    used.extend([mark.program, mark.user]);
+                }
+            }
+        }
+        self.names.retain(|name, _| used.contains(name));
     }
 
     pub fn get(&self, id: Id) -> Option<&Key> {
@@ -252,6 +370,10 @@ impl Tree {
                 }
                 self.boot = boot;
             }
+            Change::Name(name, text) => {
+                self.names.insert(name, text);
+            }
+            Change::Author(author) => self.author = author,
             Change::Create {
                 id,
                 parent,
@@ -266,13 +388,26 @@ impl Tree {
                     self.replaced.push((id, fixed));
                     return;
                 }
+                let mark = Mark {
+                    time: modified,
+                    ..self.author
+                };
+                // En los diarios antiguos, la fecha puede ser la de un cambio posterior.
+                let created = if self.author.time == 0 {
+                    Mark::default()
+                } else {
+                    mark
+                };
                 self.insert(
                     id,
                     Key {
                         parent,
                         name,
                         class,
-                        modified,
+                        trace: Trace {
+                            created,
+                            modified: mark,
+                        },
                         volatile,
                         ..Key::default()
                     },
@@ -281,18 +416,29 @@ impl Tree {
             Change::Touch(id, time) => {
                 let id = self.actual(id);
                 if let Some(key) = self.keys.get_mut(&id) {
-                    key.modified = time;
+                    key.trace.modified = Mark {
+                        time,
+                        ..self.author
+                    };
                 }
             }
-            Change::Set(id, new) => {
+            Change::Set(id, mut new) => {
                 let id = self.actual(id);
                 let Some(key) = self.keys.get_mut(&id) else {
                     return;
                 };
                 match key.values.iter_mut().find(|old| same(&old.name, &new.name)) {
+                    // Escribir lo que ya había no es cambiarlo.
+                    Some(old) if old.holds(&new) => {}
                     // Las mayúsculas del nombre son las de la primera vez.
-                    Some(old) => (old.kind, old.data) = (new.kind, new.data),
-                    None => key.values.push(new),
+                    Some(old) => {
+                        (old.kind, old.data) = (new.kind, new.data);
+                        old.trace.modified = self.author;
+                    }
+                    None => {
+                        new.trace = Trace::new(self.author);
+                        key.values.push(new);
+                    }
                 }
             }
             Change::DeleteValue(id, name) => {
@@ -312,12 +458,28 @@ impl Tree {
                 }
                 id => self.remove(id),
             },
+            Change::SignKey(id, trace) => {
+                let id = self.actual(id);
+                if let Some(key) = self.keys.get_mut(&id) {
+                    key.trace = trace;
+                }
+            }
+            Change::SignValue(id, name, trace) => {
+                let id = self.actual(id);
+                let values = self.keys.get_mut(&id).map(|key| key.values.iter_mut());
+                let found = values.and_then(|mut all| all.find(|v| same(&v.name, &name)));
+                if let Some(value) = found {
+                    value.trace = trace;
+                }
+            }
         }
     }
 
     /// Los cambios que, aplicados a un registro nuevo, dan este.
     pub fn snapshot(&self) -> Vec<Change> {
         let mut changes = alloc::vec![Change::Boot(self.boot)];
+        let names = self.names.iter().filter(|(name, _)| **name != MIOS);
+        changes.extend(names.map(|(&name, text)| Change::Name(name, text.clone())));
         // Las madres van antes que las hijas porque su número es menor.
         for (&id, key) in &self.keys {
             if !is_fixed(id) {
@@ -325,15 +487,18 @@ impl Tree {
                     id,
                     parent: key.parent,
                     volatile: key.volatile,
-                    modified: key.modified,
+                    modified: key.trace.modified.time,
                     name: key.name.clone(),
                     class: key.class.clone(),
                 });
-            } else if key.modified != 0 {
-                changes.push(Change::Touch(id, key.modified));
             }
-            let values = key.values.iter().cloned();
-            changes.extend(values.map(|value| Change::Set(id, value)));
+            if !is_fixed(id) || key.trace != Trace::new(FACTORY) {
+                changes.push(Change::SignKey(id, key.trace));
+            }
+            for value in &key.values {
+                changes.push(Change::Set(id, value.clone()));
+                changes.push(Change::SignValue(id, value.name.clone(), value.trace));
+            }
         }
         changes
     }
@@ -350,6 +515,11 @@ const TOUCH: u8 = 3;
 const SET: u8 = 4;
 const DELETE_VALUE: u8 = 5;
 const DELETE_KEY: u8 = 6;
+// Desde aquí, solo en los diarios de la versión 2.
+const NAME: u8 = 7;
+const AUTHOR: u8 = 8;
+const SIGN_KEY: u8 = 9;
+const SIGN_VALUE: u8 = 10;
 
 fn put_bytes(target: &mut Vec<u8>, data: &[u8]) {
     target.extend((data.len() as u32).to_le_bytes());
@@ -359,6 +529,17 @@ fn put_bytes(target: &mut Vec<u8>, data: &[u8]) {
 fn put_text(target: &mut Vec<u8>, text: &[u16]) {
     target.extend((text.len() as u32 * 2).to_le_bytes());
     target.extend(text.iter().flat_map(|unit| unit.to_le_bytes()));
+}
+
+fn put_mark(target: &mut Vec<u8>, mark: &Mark) {
+    target.extend(mark.time.to_le_bytes());
+    target.extend(mark.program.to_le_bytes());
+    target.extend(mark.user.to_le_bytes());
+}
+
+fn put_trace(target: &mut Vec<u8>, trace: &Trace) {
+    put_mark(target, &trace.created);
+    put_mark(target, &trace.modified);
 }
 
 impl Change {
@@ -405,6 +586,26 @@ impl Change {
                 target.push(DELETE_KEY);
                 target.extend(id.to_le_bytes());
             }
+            Self::Name(name, text) => {
+                target.push(NAME);
+                target.extend(name.to_le_bytes());
+                put_text(target, text);
+            }
+            Self::Author(mark) => {
+                target.push(AUTHOR);
+                put_mark(target, mark);
+            }
+            Self::SignKey(id, trace) => {
+                target.push(SIGN_KEY);
+                target.extend(id.to_le_bytes());
+                put_trace(target, trace);
+            }
+            Self::SignValue(id, name, trace) => {
+                target.push(SIGN_VALUE);
+                target.extend(id.to_le_bytes());
+                put_text(target, name);
+                put_trace(target, trace);
+            }
         }
     }
 }
@@ -433,8 +634,32 @@ impl<'a> Reader<'a> {
         Some(crate::registry::units(self.bytes()?))
     }
 
+    fn mark(&mut self) -> Option<Mark> {
+        Some(Mark {
+            time: self.number()? as i64,
+            program: u32::from_le_bytes(self.array()?),
+            user: u32::from_le_bytes(self.array()?),
+        })
+    }
+
+    fn trace(&mut self) -> Option<Trace> {
+        Some(Trace {
+            created: self.mark()?,
+            modified: self.mark()?,
+        })
+    }
+
     fn change(&mut self) -> Option<Change> {
         let [kind] = self.array()?;
+        // Son los dos que no empiezan por un número de ocho bytes.
+        match kind {
+            NAME => {
+                let name = u32::from_le_bytes(self.array()?);
+                return Some(Change::Name(name, self.text()?));
+            }
+            AUTHOR => return self.mark().map(Change::Author),
+            _ => {}
+        }
         let number = self.number()?;
         Some(match kind {
             BOOT => Change::Boot(number as i64),
@@ -447,16 +672,15 @@ impl<'a> Reader<'a> {
                 class: self.text()?,
             },
             TOUCH => Change::Touch(number, self.number()? as i64),
-            SET => Change::Set(
-                number,
-                Value {
-                    kind: u32::from_le_bytes(self.array()?),
-                    name: self.text()?,
-                    data: self.bytes()?.to_vec(),
-                },
-            ),
+            SET => {
+                let kind = u32::from_le_bytes(self.array()?);
+                let name = self.text()?;
+                Change::Set(number, Value::new(name, kind, self.bytes()?.to_vec()))
+            }
             DELETE_VALUE => Change::DeleteValue(number, self.text()?),
             DELETE_KEY => Change::DeleteKey(number),
+            SIGN_KEY => Change::SignKey(number, self.trace()?),
+            SIGN_VALUE => Change::SignValue(number, self.text()?, self.trace()?),
             _ => return None,
         })
     }

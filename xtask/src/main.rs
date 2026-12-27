@@ -152,11 +152,12 @@ const POWER: &str = "shutdown.exe";
 const POWER_NAMES: [&str; 3] = ["halt.exe", "poweroff.exe", "reboot.exe"];
 /// La `vulkan-1.dll` de mi-os. Rust no admite el guion en el nombre de una biblioteca.
 const VULKAN_LIBRARY: (&str, &str) = ("vulkan_1.dll", "vulkan-1.dll");
-/// Las órdenes de `ordenes.exe`. Se llaman como en Windows, menos `clear` y `limpiar`.
+/// Las órdenes de `ordenes.exe`. Se llaman como en Windows, menos `autoria`, `clear` y
+/// `limpiar`.
 /// No están las que en Unix son otra cosa y ya hace coreutils, como `sort` o `mkdir`.
-const ORDER_NAMES: [&str; 20] = [
-    "clear", "cls", "copy", "del", "dir", "erase", "limpiar", "md", "move", "notepad", "rd", "ren",
-    "rename", "taskkill", "tasklist", "taskmgr", "type", "ver", "where", "winget",
+const ORDER_NAMES: [&str; 21] = [
+    "autoria", "clear", "cls", "copy", "del", "dir", "erase", "limpiar", "md", "move", "notepad",
+    "rd", "ren", "rename", "taskkill", "tasklist", "taskmgr", "type", "ver", "where", "winget",
 ];
 
 /// Las órdenes de coreutils, los programas ajenos y las DLL que dibujan en 3D. Es la última
@@ -1494,11 +1495,19 @@ const SCENARIOS: [Scenario<'static>; 44] = [
         keys: &[],
         expected: &[
             "sin archivos: true",
+            // De un registro anterior a que se apuntara quién lo cambia.
+            "| último cambio: <2024> programa desconocido  usuario desconocido\n|     x\n\
+             | creación: no se sabe\n",
+            "versión: Some('1')",
+            "versión: Some('2') (0, 1, 10, [104, 0, 111, 0, 108, 0, 97, 0, 0, 0])",
+            "registro antiguo: 0",
+            "autores al escribir: true",
             "del equipo: 0 0",
             r#"(0, "de todos")"#,
             r#"(0, "del usuario") ([".abc", ".xyz"], 259)"#,
             r#"0 (0, "de todos")"#,
             "fijas: 5 5",
+            "vistas: bien",
             "archivos usados: 2",
             "tamaño contenido: true",
             "sin huecos: true",
@@ -1507,6 +1516,8 @@ const SCENARIOS: [Scenario<'static>; 44] = [
             "Reiniciando.",
             "tras reiniciar: ([], 259) 21",
             "está todo: true (0, 1, 38, [])",
+            // Tras reiniciar y pasar por varias copias del registro.
+            "autores tras reiniciar: true",
             "equipo: 0",
             "ha crecido: true",
             "segundo: (0, 4, 4, [2, 0, 0, 0])",
