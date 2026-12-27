@@ -29,6 +29,22 @@ pub extern "system" fn CredDeleteW(_name: *const u16, _kind: u32, _flags: u32) -
 }
 
 #[unsafe(no_mangle)]
+pub extern "system" fn CredDeleteA(_name: *const u8, _kind: u32, _flags: u32) -> Bool {
+    fail(error::NOT_FOUND)
+}
+
+/// Un certificado o un usuario escritos como un nombre: tampoco hay ninguno guardado.
+#[unsafe(no_mangle)]
+pub extern "system" fn CredMarshalCredentialW(_kind: u32, _value: u64, _target: u64) -> Bool {
+    fail(error::NOT_SUPPORTED)
+}
+
+#[unsafe(no_mangle)]
+pub extern "system" fn CredUnmarshalCredentialW(_text: u64, _kind: u64, _target: u64) -> Bool {
+    fail(error::INVALID_PARAMETER)
+}
+
+#[unsafe(no_mangle)]
 pub unsafe extern "system" fn CredEnumerateW(
     _filter: *const u16,
     _flags: u32,

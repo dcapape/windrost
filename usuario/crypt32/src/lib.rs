@@ -2,7 +2,12 @@
 //! cadenas. De las firmas, las fechas, los usos y los nombres se encarga `webpki`, la
 //! misma biblioteca que usa `rustls` en el gestor, y las raíces son las de Mozilla.
 //!
+//! También traduce de su formato a estructuras y al revés, y guarda secretos con una clave
+//! que se queda en el equipo.
+//!
 //! También abre lo firmado, como la firma de los programas, y hace de `wintrust.dll`.
+//!
+//! También hace de `bcrypt.dll`, que es lo que usan los programas para cifrar.
 //!
 //! No sabe si un certificado se ha revocado: a quien lo pregunta le dice que no se sabe.
 
@@ -13,14 +18,27 @@
 
 extern crate alloc;
 
+mod ansi_wide;
+mod bcrypt;
+mod catalog;
 mod certificate;
 mod chain;
+mod decode;
 mod der;
+mod encode;
+mod fields;
 mod file;
+mod functions;
 mod hash;
+mod keys;
 mod layout;
+mod memory;
 mod message;
 mod names;
+mod oids;
+mod personal;
+mod property;
+mod protect;
 mod signed;
 mod store;
 mod text;
@@ -52,6 +70,15 @@ mod error {
     pub const NO_ATTRIBUTES: u32 = 0x8009_100F;
     pub const NO_MATCH: u32 = 0x8009_2009;
     pub const BAD_TAG: u32 = 0x8009_310B;
+    pub const NO_KEY: u32 = 0x8009_200B;
+    pub const SELF_SIGNED: u32 = 0x8009_2007;
+    pub const BAD_HASH: u32 = 0x8009_1007;
+    pub const NO_SIGNER: u32 = 0x8009_200E;
+    pub const SIGNER_NOT_FOUND: u32 = 0x8009_100E;
+    pub const BAD_SIGNATURE: u32 = 0x8009_0006;
+    pub const BAD_ALGORITHM: u32 = 0x8009_0008;
+    pub const KEY_NOT_SUPPORTED: u32 = 0x8009_0029;
+    pub const INVALID_NAME: u32 = 0x8009_2023;
 }
 
 #[link(name = "kernel32")]
@@ -98,6 +125,15 @@ impl Blob {
         Self {
             size: data.len() as u32,
             data: data.as_ptr(),
+        }
+    }
+
+    /// Los datos de uno que da el programa.
+    unsafe fn bytes<'a>(self) -> &'a [u8] {
+        match self.data.is_null() {
+            true => &[],
+            // SAFETY: lo garantiza quien llama.
+            false => unsafe { core::slice::from_raw_parts(self.data, self.size as usize) },
         }
     }
 }

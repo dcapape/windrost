@@ -35,12 +35,25 @@ struct View {
     /// Archivo al que devolver los cambios, o cero.
     file: u64,
     offset: u64,
-    owned: bool,
+    /// Principio de la memoria de la que es parte. Se libera cuando ya no la usa nadie.
+    memory: u64,
 }
 
 struct State {
     mappings: Vec<Mapping>,
     views: Vec<View>,
+}
+
+impl State {
+    /// Libera una memoria si no queda ni la sección ni ninguna proyección suya.
+    fn release(&self, memory: u64) {
+        let is_used = self.views.iter().any(|v| v.memory == memory)
+            || self.mappings.iter().any(|m| m.memory == memory);
+        if memory != 0 && !is_used {
+            // SAFETY: nadie la está usando.
+            unsafe { VirtualFree(memory, 0, memory::RELEASE) };
+        }
+    }
 }
 
 static STATE: Lock<State> = Lock::new(State {
@@ -71,16 +84,7 @@ pub fn closed(handle: u64) {
             // SAFETY: es la copia propia.
             unsafe { NtClose(mapping.file) };
         }
-        // Lo que aún se esté viendo se libera con su última proyección.
-        let used = state.views.iter_mut().find(|v| v.address == mapping.memory);
-        match used {
-            Some(view) => view.owned = true,
-            None if mapping.memory != 0 => {
-                // SAFETY: nadie la está usando.
-                unsafe { VirtualFree(mapping.memory, 0, memory::RELEASE) };
-            }
-            None => {}
-        }
+        state.release(mapping.memory);
     }
 }
 
@@ -194,7 +198,7 @@ pub extern "system" fn MapViewOfFile(
         size,
         file: 0,
         offset,
-        owned: false,
+        memory,
     };
     if file != 0 {
         let kind = memory::RESERVE | memory::COMMIT;
@@ -202,7 +206,7 @@ pub extern "system" fn MapViewOfFile(
         if view.address == 0 {
             return 0;
         }
-        view.owned = true;
+        view.memory = view.address;
         let mut done = 0;
         while done < size {
             let count = (size - done).min(CHUNK) as u32;
@@ -280,9 +284,6 @@ pub extern "system" fn UnmapViewOfFile(address: u64) -> Bool {
         // SAFETY: es la copia propia.
         unsafe { NtClose(view.file) };
     }
-    if view.owned {
-        // SAFETY: es la memoria de la proyección, que ya no vale.
-        unsafe { VirtualFree(view.address, 0, memory::RELEASE) };
-    }
+    state.release(view.memory);
     TRUE
 }

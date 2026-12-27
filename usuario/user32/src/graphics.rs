@@ -186,12 +186,17 @@ pub unsafe extern "system" fn DrawFrameControl(
     kind: u32,
     state: u32,
 ) -> Bool {
+    const CAPTION: u32 = 1;
     const BUTTON: u32 = 4;
     const PUSH: u32 = 0x10;
     const RADIO: u32 = 4;
     const PRESSED: u32 = 0x200;
     const CHECKED: u32 = 0x400;
     let area = unsafe { &*area };
+    if kind == CAPTION {
+        crate::frame::draw_loose_button(context, area, state);
+        return TRUE;
+    }
     if kind == BUTTON && state & PUSH == 0 {
         mark(context, area, state & RADIO != 0, state & CHECKED != 0);
         return TRUE;

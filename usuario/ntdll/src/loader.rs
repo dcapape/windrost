@@ -3,6 +3,7 @@
 //!
 //! Las imágenes ya están validadas y en su sitio, así que se leen directamente.
 
+use crate::strings::AnsiString;
 use crate::sync::{CriticalSection, Lock};
 use crate::syscalls::*;
 use crate::{heap, path, peb, thread};
@@ -22,6 +23,7 @@ use core::sync::atomic::{AtomicBool, AtomicU32, Ordering};
 const DIRECTORY_EXPORTS: usize = 0;
 const DIRECTORY_IMPORTS: usize = 1;
 const DIRECTORY_EXCEPTIONS: usize = 3;
+const DIRECTORY_LATE_IMPORTS: usize = 13;
 const DIRECTORY_TLS: usize = 9;
 const BY_ORDINAL: u64 = 1 << 63;
 const PROCESS_DETACH: u32 = 0;
@@ -199,9 +201,25 @@ fn find_export(base: u64, symbol: Symbol) -> Result<Export> {
     }
 }
 
+/// Las funciones que tienen dos nombres: las de C que usan las DLL de Windows, `_o_malloc`, y
+/// las llamadas al núcleo, `ZwClose`.
+fn other_name(name: &CStr) -> Option<&CStr> {
+    let bytes = name.to_bytes_with_nul();
+    if let Some(rest) = bytes.strip_prefix(b"_o_") {
+        return CStr::from_bytes_with_nul(rest).ok();
+    }
+    let rest = bytes.strip_prefix(b"Zw")?;
+    let known: Vec<u8> = [b"Nt", rest].concat();
+    // Se buscan pocas, y siempre las mismas.
+    CStr::from_bytes_with_nul(known.leak()).ok()
+}
+
 /// Dirección de una función, siguiendo las que remiten a otra DLL.
 fn resolve(base: u64, symbol: Symbol, pending: &mut Vec<&'static Module>) -> Result<u64> {
-    let mut found = find_export(base, symbol)?;
+    let mut found = find_export(base, symbol).or_else(|status| match symbol {
+        Symbol::Name(name) => find_export(base, Symbol::Name(other_name(name).ok_or(status)?)),
+        Symbol::Ordinal(_) => Err(status),
+    })?;
     for _ in 0..8 {
         let text = match found {
             Export::Address(address) => return Ok(address),
@@ -268,6 +286,14 @@ fn module_at(address: u64) -> Option<&'static Module> {
     modules.find(|m| (m.base..m.base + m.size as u64).contains(&address))
 }
 
+/// Una función de `kernel32`, que siempre está cargada, o cero.
+pub fn from_kernel32(name: &CStr) -> u64 {
+    let library: Vec<u16> = "kernel32.dll".encode_utf16().collect();
+    let module = find_module(&library);
+    let found = module.map(|module| resolve(module.base, Symbol::Name(name), &mut Vec::new()));
+    found.and_then(Result::ok).unwrap_or(0)
+}
+
 /// Nombre real de las DLL que en Windows solo son otro nombre de una del sistema.
 fn real_name(name: &[u16]) -> Option<&'static str> {
     let starts = |prefix: &str| {
@@ -275,14 +301,50 @@ fn real_name(name: &[u16]) -> Option<&'static str> {
         name.len() > prefix.len() && same_name(&name[..prefix.len()], &prefix)
     };
     let is = |other: &str| same_name(name, &other.encode_utf16().collect::<Vec<_>>());
-    if starts("api-ms-win-core-winrt-") || starts("api-ms-win-core-com-") || is("ole32.dll") {
+    let any = |prefixes: &[&str]| prefixes.iter().any(|prefix| starts(prefix));
+    if is("ole32.dll")
+        || any(&[
+            "api-ms-win-core-winrt-",
+            "api-ms-win-core-com-",
+            "api-ms-win-ro-typeresolution-",
+            "api-ms-win-downlevel-ole32-",
+        ])
+    {
         Some("combase.dll")
-    } else if starts("api-ms-win-shcore-scaling-") {
+    } else if any(&[
+        "api-ms-win-shcore-scaling-",
+        "api-ms-win-ntuser-",
+        "api-ms-win-rtcore-ntuser-",
+        "api-ms-win-core-string-l2-",
+        "api-ms-win-downlevel-user32-",
+        "ext-ms-win-ntuser-",
+        "ext-ms-win-rtcore-ntuser-",
+    ]) {
         Some("user32.dll")
+    } else if any(&[
+        "ext-ms-win-gdi-",
+        "ext-ms-win-rtcore-gdi-",
+        "api-ms-win-gdi-",
+    ]) {
+        Some("gdi32.dll")
+    } else if any(&[
+        "api-ms-win-shcore-",
+        "api-ms-win-core-shlwapi-",
+        "api-ms-win-downlevel-shlwapi-",
+        "api-ms-win-downlevel-shell32-",
+        "api-ms-win-shell-",
+    ]) {
+        Some("shell32.dll")
+    } else if starts("api-ms-win-core-version-") || starts("api-ms-win-downlevel-version-") {
+        Some("version.dll")
+    } else if starts("api-ms-win-mm-") {
+        Some("winmm.dll")
     } else if is("propsys.dll") {
         Some("oleaut32.dll")
     } else if is("shlwapi.dll") {
         Some("shell32.dll")
+    } else if is("bcrypt.dll") {
+        Some("crypt32.dll")
     } else if is("sspicli.dll") || is("security.dll") {
         Some("secur32.dll")
     } else if starts("api-ms-win-crt-") || is("ucrtbase.dll") || is("vcruntime140.dll") {
@@ -292,7 +354,6 @@ fn real_name(name: &[u16]) -> Option<&'static str> {
             "kernelbase.dll",
             "advapi32.dll",
             "userenv.dll",
-            "bcrypt.dll",
             "bcryptprimitives.dll",
             // Los procesos y los contadores que piden los monitores del sistema.
             "psapi.dll",
@@ -312,13 +373,48 @@ fn real_name(name: &[u16]) -> Option<&'static str> {
 }
 
 /// La DLL que tiene las pocas funciones de otra que hay en mi-os. Solo vale para los
-/// programas que la piden al arrancar, porque dicen cuáles van a usar: a quien la busca
-/// por su cuenta para ver qué tiene le conviene más que no esté. Si el programa trae la
+/// programas que dicen en su archivo cuáles van a usar, al arrancar o más tarde: a quien la
+/// busca por su cuenta para ver qué tiene le conviene más que no esté. Si el programa trae la
 /// suya, se usa esa.
 fn stand_in(name: &[u16]) -> Option<&'static str> {
     let is = |other: &str| same_name(name, &other.encode_utf16().collect::<Vec<_>>());
     let found = STAND_INS.into_iter().find(|(asked, _)| is(asked));
     found.map(|(_, real)| real)
+}
+
+/// ¿Dice algún módulo cargado que pedirá esta DLL cuando le haga falta?
+fn is_expected_later(name: &[u16]) -> bool {
+    /// Principio de `IMAGE_DELAYLOAD_DESCRIPTOR`.
+    #[repr(C)]
+    struct Descriptor {
+        attributes: u32,
+        library: u32,
+        rest: [u32; 6],
+    }
+    /// Los números son distancias desde el principio de la imagen.
+    const RELATIVE: u32 = 1;
+    let modules = MODULES.lock();
+    let mut modules = modules.iter();
+    modules.any(|module| {
+        // SAFETY: las tablas son de una imagen ya validada, y acaban en un hueco vacío.
+        unsafe {
+            let Some((offset, _)) = directory(module.base, DIRECTORY_LATE_IMPORTS) else {
+                return false;
+            };
+            let first = at::<Descriptor>(module.base, offset);
+            let descriptors = (0..).map(|index| &*first.add(index));
+            let mut descriptors = descriptors.take_while(|descriptor| descriptor.library != 0);
+            descriptors.any(|descriptor| {
+                let library = || CStr::from_ptr(at::<c_char>(module.base, descriptor.library));
+                descriptor.attributes & RELATIVE != 0
+                    && library()
+                        .to_bytes()
+                        .iter()
+                        .map(|&b| b as u16)
+                        .eq(name.iter().copied())
+            })
+        }
+    })
 }
 
 /// DLL de Windows que mi-os puede no tener. Un programa que las pide arranca igual, y
@@ -419,6 +515,73 @@ fn register(base: u64, full_path: &[u16]) -> &'static Module {
     }
 }
 
+/// Las carpetas donde buscar DLL que añade el programa.
+struct Folders {
+    /// La de `SetDllDirectory`, que va antes que las del sistema.
+    first: Option<Vec<u16>>,
+    /// Las de `AddDllDirectory`, con el número con el que se quitan.
+    more: Vec<(u64, Vec<u16>)>,
+    /// Las de las DLL que se están cargando por su ruta: lo que necesiten puede estar a su
+    /// lado.
+    loading: Vec<Vec<u16>>,
+}
+
+static FOLDERS: Lock<Folders> = Lock::new(Folders {
+    first: None,
+    more: Vec::new(),
+    loading: Vec::new(),
+});
+
+#[unsafe(no_mangle)]
+pub unsafe extern "system" fn LdrAddDllDirectory(
+    folder: *const UnicodeString,
+    cookie: *mut u64,
+) -> Status {
+    static NEXT: core::sync::atomic::AtomicU64 = core::sync::atomic::AtomicU64::new(1);
+    let number = NEXT.fetch_add(1, Ordering::Relaxed);
+    let folder = path::units(unsafe { &*folder }).to_vec();
+    FOLDERS.lock().more.push((number, folder));
+    unsafe { *cookie = number };
+    Status::SUCCESS
+}
+
+#[unsafe(no_mangle)]
+pub extern "system" fn LdrRemoveDllDirectory(cookie: u64) -> Status {
+    let mut folders = FOLDERS.lock();
+    let before = folders.more.len();
+    folders.more.retain(|(number, _)| *number != cookie);
+    match folders.more.len() < before {
+        true => Status::SUCCESS,
+        false => Status::INVALID_PARAMETER,
+    }
+}
+
+/// Sin texto, como al principio.
+#[unsafe(no_mangle)]
+pub unsafe extern "system" fn LdrSetDllDirectory(folder: *const UnicodeString) -> Status {
+    let folder = path::units(unsafe { &*folder }).to_vec();
+    FOLDERS.lock().first = (!folder.is_empty()).then_some(folder);
+    Status::SUCCESS
+}
+
+/// Copia el texto si cabe. La estructura sale siempre con lo que mide.
+#[unsafe(no_mangle)]
+pub unsafe extern "system" fn LdrGetDllDirectory(target: *mut UnicodeString) -> Status {
+    const BUFFER_TOO_SMALL: Status = Status(0xC000_0023);
+    let folder = FOLDERS.lock().first.clone().unwrap_or_default();
+    unsafe {
+        (*target).length = folder.len() as u16 * 2;
+        if ((*target).maximum_length as usize) < (folder.len() + 1) * 2 {
+            return BUFFER_TOO_SMALL;
+        }
+        (*target)
+            .buffer
+            .copy_from_nonoverlapping(folder.as_ptr(), folder.len());
+        *(*target).buffer.add(folder.len()) = 0;
+    }
+    Status::SUCCESS
+}
+
 /// Mapea una DLL desde el disco.
 fn map_file(dos_path: &[u16]) -> Result<u64> {
     let nt_path = path::to_nt(dos_path);
@@ -498,8 +661,18 @@ fn load(name: &[u16], pending: &mut Vec<&'static Module>) -> Result<&'static Mod
         if !same_name(&name, &"kernel32.dll".encode_utf16().collect::<Vec<_>>()) {
             candidates.push([folder, &name].concat());
         }
+        let inside = |folder: &Vec<u16>| {
+            let has_separator = folder.last() == Some(&(b'\\' as u16));
+            let separator: &[u16] = if has_separator { &[] } else { &[b'\\' as u16] };
+            [folder, separator, &name].concat()
+        };
+        let folders = FOLDERS.lock();
+        candidates.extend(folders.loading.last().map(inside));
+        candidates.extend(folders.first.as_ref().map(inside));
         let system: Vec<u16> = r"C:\Windows\System32\".encode_utf16().collect();
         candidates.push([&system[..], &name].concat());
+        candidates.extend(folders.more.iter().map(|(_, folder)| inside(folder)));
+        drop(folders);
         // Al final, las carpetas del `PATH`, como en Windows.
         let folders = path::search_path();
         let folders = folders.split(|&c| c == b';' as u16);
@@ -841,8 +1014,21 @@ pub unsafe extern "system" fn LdrLoadDll(
 ) -> Status {
     let _locked = Locked::new();
     let mut pending = Vec::new();
-    let result = load(path::units(unsafe { &*name }), &mut pending)
-        .and_then(|module| initialize(pending).map(|()| module));
+    let name = path::units(unsafe { &*name });
+    let folder = &name[..name.len() - file_name(name).len()];
+    if !folder.is_empty() {
+        FOLDERS.lock().loading.push(folder.to_vec());
+    }
+    let loaded = load(name, &mut pending).or_else(|status| match stand_in(name) {
+        Some(real) if status == Status::DLL_NOT_FOUND && is_expected_later(name) => {
+            load(&real.encode_utf16().collect::<Vec<_>>(), &mut pending)
+        }
+        _ => Err(status),
+    });
+    if !folder.is_empty() {
+        FOLDERS.lock().loading.pop();
+    }
+    let result = loaded.and_then(|module| initialize(pending).map(|()| module));
     match result {
         Ok(module) => {
             unsafe { *base = module.base };
@@ -873,14 +1059,6 @@ pub unsafe extern "system" fn LdrGetDllHandle(
         }
         None => Status::DLL_NOT_FOUND,
     }
-}
-
-/// `ANSI_STRING`.
-#[repr(C)]
-pub struct AnsiString {
-    length: u16,
-    maximum_length: u16,
-    buffer: *const u8,
 }
 
 /// Si `name` es nulo, busca por número.
@@ -936,4 +1114,30 @@ pub extern "system" fn LdrDisableThreadCalloutsForDll(base: u64) -> Status {
         }
         None => Status::DLL_NOT_FOUND,
     }
+}
+
+/// Que nadie cargue nada mientras tanto. Da un número con el que luego se suelta.
+#[unsafe(no_mangle)]
+pub unsafe extern "system" fn LdrLockLoaderLock(
+    _flags: u32,
+    state: *mut u32,
+    cookie: *mut u64,
+) -> Status {
+    const ACQUIRED: u32 = 1;
+    LOADER.enter();
+    unsafe {
+        if !state.is_null() {
+            *state = ACQUIRED;
+        }
+        *cookie = 1;
+    }
+    Status::SUCCESS
+}
+
+#[unsafe(no_mangle)]
+pub extern "system" fn LdrUnlockLoaderLock(_flags: u32, cookie: u64) -> Status {
+    if cookie != 0 {
+        LOADER.leave();
+    }
+    Status::SUCCESS
 }

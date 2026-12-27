@@ -2,6 +2,7 @@
 
 use crate::certificate::Certificate;
 use crate::der::{self, Item, Reader};
+use crate::memory::give_narrow;
 use crate::{Blob, ansi};
 use alloc::format;
 use alloc::string::String;
@@ -42,7 +43,7 @@ fn parse(name: &[u8]) -> Vec<Vec<Part<'_>>> {
     groups
 }
 
-fn value(item: Item) -> String {
+pub fn value(item: Item) -> String {
     const UTF8: u8 = 0x0C;
     const LATIN: [u8; 5] = [0x12, 0x13, 0x14, 0x16, 0x1A];
     const FOUR_BYTES: u8 = 0x1C;
@@ -259,5 +260,299 @@ pub unsafe extern "system" fn CertGetNameStringW(
             _ => None,
         };
         give(&text.unwrap_or_default(), target, size)
+    }
+}
+
+// --- Con otras letras ---
+
+#[unsafe(no_mangle)]
+pub unsafe extern "system" fn CertNameToStrA(
+    _encoding: u32,
+    name: *const Blob,
+    kind: u32,
+    target: *mut u8,
+    size: u32,
+) -> u32 {
+    // SAFETY: lo garantiza quien llama.
+    unsafe { give_narrow(&write((*name).bytes(), kind), target, size) }
+}
+
+/// Las clases de texto (`CERT_RDN_*`) y cómo se marcan en un certificado.
+const KINDS: [(u32, u8); 12] = [
+    (2, der::OCTET_STRING),
+    (3, 0x12),
+    (4, der::PRINTABLE_STRING),
+    (5, 0x14),
+    (6, 0x15),
+    (7, der::IA5_STRING),
+    (8, 0x19),
+    (9, 0x1A),
+    (10, 0x1B),
+    (11, 0x1C),
+    (12, der::TWO_BYTE_STRING),
+    (13, der::UTF8_STRING),
+];
+
+pub fn text_kind(tag: u8) -> u32 {
+    const ENCODED: u32 = 1;
+    let known = KINDS.iter().find(|(_, known)| *known == tag);
+    known.map_or(ENCODED, |&(kind, _)| kind)
+}
+
+pub fn text_tag(kind: u32) -> u8 {
+    let known = KINDS.iter().find(|(known, _)| *known == kind & 0xFF);
+    known.map_or(der::UTF8_STRING, |&(_, tag)| tag)
+}
+
+/// Un texto con esa clase o, si es cero, con la más sencilla en la que quepa.
+pub fn write_value(text: &str, kind: u32) -> Vec<u8> {
+    let plain = |c: char| c.is_ascii_alphanumeric() || " '()+,-./:=?".contains(c);
+    let tag = match kind & 0xFF {
+        0 if text.chars().all(plain) => der::PRINTABLE_STRING,
+        0 => der::UTF8_STRING,
+        kind => text_tag(kind),
+    };
+    match tag {
+        der::TWO_BYTE_STRING => {
+            let units: Vec<u8> = text.encode_utf16().flat_map(u16::to_be_bytes).collect();
+            der::item(tag, &[&units])
+        }
+        _ => der::item(tag, &[text.as_bytes()]),
+    }
+}
+
+fn plain_value(kind: u32, value: &Blob) -> String {
+    let content = unsafe { value.bytes() };
+    super::names::value(Item {
+        tag: text_tag(kind),
+        whole: content,
+        content,
+    })
+}
+
+#[unsafe(no_mangle)]
+pub unsafe extern "system" fn CertRDNValueToStrW(
+    kind: u32,
+    value: *const Blob,
+    target: *mut u16,
+    size: u32,
+) -> u32 {
+    // SAFETY: lo garantiza quien llama.
+    unsafe { give(&plain_value(kind, &*value), target, size) }
+}
+
+#[unsafe(no_mangle)]
+pub unsafe extern "system" fn CertRDNValueToStrA(
+    kind: u32,
+    value: *const Blob,
+    target: *mut u8,
+    size: u32,
+) -> u32 {
+    // SAFETY: lo garantiza quien llama.
+    unsafe { give_narrow(&plain_value(kind, &*value), target, size) }
+}
+
+/// Un nombre escrito, `CN=Pepe, O="Una, y otra"`, como va en un certificado.
+fn parse_text(text: &str, kind: u32) -> Option<Vec<u8>> {
+    const SEMICOLONS: u32 = 0x4000_0000;
+    const COMMAS: u32 = 0x0400_0000;
+    const LINES: u32 = 0x0800_0000;
+    const NO_PLUS: u32 = 0x2000_0000;
+    const REVERSED: u32 = 0x0200_0000;
+    let separates = |c: char| match kind & (SEMICOLONS | COMMAS | LINES) {
+        SEMICOLONS => c == ';',
+        COMMAS => c == ',',
+        LINES => c == '\r' || c == '\n',
+        _ => c == ',' || c == ';',
+    };
+    let mut groups: Vec<Vec<Vec<u8>>> = Vec::new();
+    let mut group = Vec::new();
+    let mut rest = text.trim_start();
+    while !rest.is_empty() {
+        let (name, after) = rest.split_once('=')?;
+        let after = after.trim_start_matches(' ');
+        let (value, after) = match after.strip_prefix('"') {
+            Some(quoted) => {
+                let mut value = String::new();
+                let mut left = quoted;
+                loop {
+                    let (part, next) = left.split_once('"')?;
+                    value.push_str(part);
+                    // Dos comillas seguidas son una.
+                    match next.strip_prefix('"') {
+                        Some(next) => {
+                            value.push('"');
+                            left = next;
+                        }
+                        None => break (value, next.trim_start_matches(' ')),
+                    }
+                }
+            }
+            None => {
+                let ends = |c: char| separates(c) || c == '+' && kind & NO_PLUS == 0;
+                let end = after.find(ends).unwrap_or(after.len());
+                (after[..end].trim_end().into(), &after[end..])
+            }
+        };
+        let id = identifier(name.trim())?;
+        let id = der::item(der::OID, &[&der::oid_from_text(&id)?]);
+        let forced = match name.trim() {
+            "E" | "DC" => 7,
+            _ => 0,
+        };
+        group.push(der::item(
+            der::SEQUENCE,
+            &[&id, &write_value(&value, forced)],
+        ));
+        let is_joined = after.starts_with('+') && kind & NO_PLUS == 0;
+        let ends = |c: char| separates(c) || c == '+' || c == ' ';
+        rest = after.trim_start_matches(ends);
+        if !is_joined {
+            group.sort();
+            groups.push(core::mem::take(&mut group));
+        }
+    }
+    if kind & REVERSED != 0 {
+        groups.reverse();
+    }
+    let groups = groups
+        .iter()
+        .map(|group| der::item(der::SET, &[&group.concat()]));
+    Some(der::item(
+        der::SEQUENCE,
+        &[&groups.collect::<Vec<_>>().concat()],
+    ))
+}
+
+/// El identificador de unas letras: `CN`, o ya escrito con números.
+fn identifier(name: &str) -> Option<String> {
+    const OTHERS: [(&str, &str); 6] = [
+        ("Email", EMAIL),
+        ("ST", "2.5.4.8"),
+        ("Title", "2.5.4.12"),
+        ("GivenName", "2.5.4.42"),
+        ("Initials", "2.5.4.43"),
+        ("DomainComponent", "0.9.2342.19200300.100.1.25"),
+    ];
+    let known = KNOWN
+        .iter()
+        .find(|&&id| letters(id).is_some_and(|own| own.eq_ignore_ascii_case(name)));
+    if let Some(&id) = known {
+        return Some(id.into());
+    }
+    let other = OTHERS
+        .iter()
+        .find(|(own, _)| own.eq_ignore_ascii_case(name));
+    if let Some((_, id)) = other {
+        return Some((*id).into());
+    }
+    let number = name
+        .strip_prefix("OID.")
+        .or(name.strip_prefix("oid."))
+        .unwrap_or(name);
+    let is_number = number.starts_with(|c: char| c.is_ascii_digit());
+    is_number.then(|| number.into())
+}
+
+const KNOWN: [&str; 18] = [
+    COMMON_NAME,
+    EMAIL,
+    "2.5.4.4",
+    "2.5.4.5",
+    "2.5.4.6",
+    "2.5.4.7",
+    "2.5.4.8",
+    "2.5.4.9",
+    "2.5.4.10",
+    "2.5.4.11",
+    "2.5.4.12",
+    "2.5.4.13",
+    "2.5.4.17",
+    "2.5.4.18",
+    "2.5.4.20",
+    "2.5.4.42",
+    "2.5.4.43",
+    "0.9.2342.19200300.100.1.25",
+];
+
+unsafe fn give_name(text: &str, kind: u32, target: *mut u8, size: *mut u32) -> crate::Bool {
+    crate::finish(match parse_text(text, kind) {
+        // SAFETY: lo garantiza quien llama.
+        Some(name) => unsafe { crate::layout::give(&name, target, size) },
+        None => Err(crate::error::INVALID_NAME),
+    })
+}
+
+#[unsafe(no_mangle)]
+pub unsafe extern "system" fn CertStrToNameW(
+    _encoding: u32,
+    text: *const u16,
+    kind: u32,
+    _reserved: u64,
+    target: *mut u8,
+    size: *mut u32,
+    wrong: *mut *const u16,
+) -> crate::Bool {
+    // SAFETY: lo garantiza quien llama.
+    unsafe {
+        let length = (0..).take_while(|&at| *text.add(at) != 0).count();
+        let plain = String::from_utf16_lossy(slice::from_raw_parts(text, length));
+        let done = give_name(&plain, kind, target, size);
+        if !wrong.is_null() {
+            *wrong = if done != 0 { core::ptr::null() } else { text };
+        }
+        done
+    }
+}
+
+#[unsafe(no_mangle)]
+pub unsafe extern "system" fn CertStrToNameA(
+    _encoding: u32,
+    text: *const u8,
+    kind: u32,
+    _reserved: u64,
+    target: *mut u8,
+    size: *mut u32,
+    wrong: *mut *const u8,
+) -> crate::Bool {
+    // SAFETY: lo garantiza quien llama.
+    unsafe {
+        let plain = String::from_utf8_lossy(ansi(text)).into_owned();
+        let done = give_name(&plain, kind, target, size);
+        if !wrong.is_null() {
+            *wrong = if done != 0 { core::ptr::null() } else { text };
+        }
+        done
+    }
+}
+
+/// Lo mismo, en UTF-8.
+#[unsafe(no_mangle)]
+pub unsafe extern "system" fn CertGetNameStringA(
+    certificate: *const Certificate,
+    kind: u32,
+    flags: u32,
+    parameter: *const u8,
+    target: *mut u8,
+    size: u32,
+) -> u32 {
+    unsafe {
+        let count = |target, size| {
+            CertGetNameStringW(certificate, kind, flags, parameter, target, size) as usize
+        };
+        let mut units = alloc::vec![0u16; count(core::ptr::null_mut(), 0)];
+        let length = count(units.as_mut_ptr(), units.len() as u32);
+        let mut text = String::from_utf16_lossy(&units[..length.saturating_sub(1)]);
+        if target.is_null() || size == 0 {
+            return text.len() as u32 + 1;
+        }
+        let mut end = text.len().min(size as usize - 1);
+        while !text.is_char_boundary(end) {
+            end -= 1;
+        }
+        text.truncate(end);
+        target.copy_from_nonoverlapping(text.as_ptr(), end);
+        *target.add(end) = 0;
+        end as u32 + 1
     }
 }

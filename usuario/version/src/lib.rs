@@ -259,3 +259,18 @@ pub unsafe extern "system" fn VerQueryValueA(
     }
     1
 }
+
+/// Como `GetFileVersionInfoW`, con el archivo ya abierto. El bloque lo da `VirtualAlloc`, que
+/// es como lo suelta quien llama.
+#[unsafe(no_mangle)]
+pub extern "system" fn GetFileVersionInfoByHandle(
+    _flags: u32,
+    _file: u64,
+    _target: *mut *mut u8,
+    _size: *mut u32,
+) -> Bool {
+    const NOT_SUPPORTED: u32 = 50;
+    // SAFETY: no tiene requisitos.
+    unsafe { SetLastError(NOT_SUPPORTED) };
+    0
+}

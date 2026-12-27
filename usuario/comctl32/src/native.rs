@@ -203,6 +203,10 @@ unsafe extern "system" {
         flags: u32,
     ) -> i32;
     pub fn GetParent(window: u64) -> u64;
+    pub fn EnableWindow(window: u64, enable: i32) -> i32;
+    pub fn GetWindowDC(window: u64) -> u64;
+    pub fn MapVirtualKeyW(code: u32, how: u32) -> u32;
+    pub fn GetKeyNameTextW(key: i32, target: *mut u16, size: i32) -> i32;
     pub fn SetParent(window: u64, parent: u64) -> u64;
     pub fn GetWindow(window: u64, which: u32) -> u64;
     pub fn GetAncestor(window: u64, which: u32) -> u64;
@@ -416,6 +420,7 @@ pub mod wm {
     pub const HORIZONTAL_SCROLL: u32 = 0x0114;
     pub const VERTICAL_SCROLL: u32 = 0x0115;
     pub const MENU_SELECT: u32 = 0x011F;
+    pub const CONTROL_COLOR_FIRST: u32 = 0x0132;
     pub const CONTROL_COLOR_STATIC: u32 = 0x0138;
     pub const MOUSE_FIRST: u32 = 0x0200;
     pub const MOUSE_MOVE: u32 = 0x0200;

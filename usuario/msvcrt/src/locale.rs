@@ -463,3 +463,23 @@ pub unsafe extern "C" fn wcsrtombs(
         count
     }
 }
+
+/// Solo hay un local y no se cambia, así que no hay que protegerlo.
+#[unsafe(no_mangle)]
+pub extern "C" fn _lock_locales() {}
+
+#[unsafe(no_mangle)]
+pub extern "C" fn _unlock_locales() {}
+
+/// Lo que mide un texto, como mucho `size`.
+#[unsafe(no_mangle)]
+pub unsafe extern "C" fn __strncnt(text: *const u8, size: usize) -> usize {
+    (0..size)
+        .find(|&at| unsafe { *text.add(at) } == 0)
+        .unwrap_or(size)
+}
+
+#[unsafe(no_mangle)]
+pub extern "C" fn iswascii(c: u16) -> i32 {
+    (c < 0x80) as i32
+}

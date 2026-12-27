@@ -572,7 +572,7 @@ pub unsafe extern "system" fn CopyFile2(
 }
 
 /// `LPPROGRESS_ROUTINE`.
-type Progress = extern "system" fn(i64, i64, i64, i64, u32, u32, u64, u64, u64) -> u32;
+pub type Progress = extern "system" fn(i64, i64, i64, i64, u32, u32, u64, u64, u64) -> u32;
 
 #[unsafe(no_mangle)]
 pub unsafe extern "system" fn GetTempPathW(size: u32, buffer: *mut u16) -> u32 {

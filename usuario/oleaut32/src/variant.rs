@@ -1,0 +1,398 @@
+//! `VARIANT`: un valor con su tipo. Copiarlos, soltarlos y pasarlos de un tipo a otro.
+
+use crate::array::{Array, SafeArrayCopy, SafeArrayDestroy};
+use crate::object::{add_reference, method, release};
+use crate::value::{Decimal, Value};
+use crate::{E_INVALIDARG, E_OUTOFMEMORY, S_OK, SysAllocStringByteLen, SysFreeString};
+use crate::{SysStringByteLen, SysStringLen, TYPE_MISMATCH};
+use core::ptr;
+
+const BAD_KIND: i32 = 0x8002_0008_u32 as i32;
+
+/// Un tipo de dos bytes y, en el octavo, el valor.
+pub const SIZE: usize = 24;
+
+/// `VARENUM`.
+pub mod kind {
+    pub const EMPTY: u16 = 0;
+    pub const NULL: u16 = 1;
+    pub const I2: u16 = 2;
+    pub const I4: u16 = 3;
+    pub const R4: u16 = 4;
+    pub const R8: u16 = 5;
+    pub const CY: u16 = 6;
+    pub const DATE: u16 = 7;
+    pub const BSTR: u16 = 8;
+    pub const DISPATCH: u16 = 9;
+    pub const ERROR: u16 = 10;
+    pub const BOOL: u16 = 11;
+    pub const VARIANT: u16 = 12;
+    pub const UNKNOWN: u16 = 13;
+    pub const DECIMAL: u16 = 14;
+    pub const I1: u16 = 16;
+    pub const UI1: u16 = 17;
+    pub const UI2: u16 = 18;
+    pub const UI4: u16 = 19;
+    pub const I8: u16 = 20;
+    pub const UI8: u16 = 21;
+    pub const INT: u16 = 22;
+    pub const UINT: u16 = 23;
+    pub const ARRAY: u16 = 0x2000;
+    pub const BY_REFERENCE: u16 = 0x4000;
+}
+
+pub unsafe fn kind_of(variant: *const u8) -> u16 {
+    unsafe { variant.cast::<u16>().read() }
+}
+
+/// El valor, que casi siempre cabe en ocho bytes.
+pub unsafe fn content<T: Copy>(variant: *const u8) -> T {
+    unsafe { variant.add(8).cast::<T>().read() }
+}
+
+fn is_valid(kind: u16) -> bool {
+    let simple = kind & !(kind::ARRAY | kind::BY_REFERENCE);
+    match simple {
+        // Vacíos, solo tal cual, y otro `VARIANT`, solo de fuera.
+        kind::EMPTY | kind::NULL => kind == simple,
+        kind::VARIANT => kind != simple,
+        15 => false,
+        _ => simple <= kind::UINT,
+    }
+}
+
+pub unsafe extern "system" fn VariantInit(variant: *mut u8) {
+    unsafe { variant.write_bytes(0, SIZE) };
+}
+
+pub unsafe extern "system" fn VariantClear(variant: *mut u8) -> i32 {
+    unsafe {
+        let kind = kind_of(variant);
+        if !is_valid(kind) {
+            return BAD_KIND;
+        }
+        if kind & kind::BY_REFERENCE == 0 {
+            if kind & kind::ARRAY != 0 {
+                let status = SafeArrayDestroy(content(variant));
+                if status != S_OK {
+                    return status;
+                }
+            } else if kind == kind::BSTR {
+                SysFreeString(content(variant));
+            } else if matches!(kind, kind::UNKNOWN | kind::DISPATCH) {
+                release(content(variant));
+            }
+        }
+        variant.cast::<u16>().write(kind::EMPTY);
+    }
+    S_OK
+}
+
+/// Copia un valor en un sitio sin nada que soltar.
+unsafe fn duplicate(source: *const u8, target: *mut u8) -> i32 {
+    unsafe {
+        let kind = kind_of(source);
+        let mut copy = source.cast::<[u64; SIZE / 8]>().read();
+        if kind & kind::BY_REFERENCE == 0 {
+            if kind & kind::ARRAY != 0 {
+                let mut array = ptr::null_mut();
+                let status = SafeArrayCopy(content(source), &mut array);
+                if status != S_OK {
+                    return status;
+                }
+                copy[1] = array as u64;
+            } else if kind == kind::BSTR {
+                let text: *const u16 = content(source);
+                if !text.is_null() {
+                    let text = SysAllocStringByteLen(text.cast(), SysStringByteLen(text));
+                    if text.is_null() {
+                        return E_OUTOFMEMORY;
+                    }
+                    copy[1] = text as u64;
+                }
+            } else if matches!(kind, kind::UNKNOWN | kind::DISPATCH) && copy[1] != 0 {
+                add_reference(copy[1]);
+            }
+        }
+        target.cast::<[u64; SIZE / 8]>().write(copy);
+    }
+    S_OK
+}
+
+/// Pone en su sitio un valor recién hecho, después de soltar lo que hubiera.
+unsafe fn replace(target: *mut u8, status: i32, new: [u64; SIZE / 8]) -> i32 {
+    if status != S_OK {
+        return status;
+    }
+    let mut new = new;
+    unsafe {
+        let cleared = VariantClear(target);
+        if cleared != S_OK {
+            VariantClear((&raw mut new).cast());
+            return cleared;
+        }
+        target.cast::<[u64; SIZE / 8]>().write(new);
+    }
+    S_OK
+}
+
+pub unsafe extern "system" fn VariantCopy(target: *mut u8, source: *const u8) -> i32 {
+    unsafe {
+        if !is_valid(kind_of(source)) {
+            return BAD_KIND;
+        }
+        if ptr::eq(target, source) {
+            return S_OK;
+        }
+        let mut new = [0; SIZE / 8];
+        let status = duplicate(source, (&raw mut new).cast());
+        replace(target, status, new)
+    }
+}
+
+/// Lo que ocupa un valor al que se apunta.
+fn size_of_kind(kind: u16) -> Option<usize> {
+    Some(match kind {
+        kind::I1 | kind::UI1 => 1,
+        kind::I2 | kind::UI2 | kind::BOOL => 2,
+        kind::I4 | kind::UI4 | kind::R4 | kind::ERROR | kind::INT | kind::UINT => 4,
+        kind::I8 | kind::UI8 | kind::R8 | kind::CY | kind::DATE => 8,
+        kind::BSTR | kind::UNKNOWN | kind::DISPATCH => 8,
+        _ => return None,
+    })
+}
+
+/// El valor que hay detrás de un puntero, sin copiar lo que tenga.
+pub unsafe fn follow(source: *const u8) -> Result<[u64; SIZE / 8], i32> {
+    unsafe {
+        let kind = kind_of(source);
+        if !is_valid(kind) {
+            return Err(BAD_KIND);
+        }
+        if kind & kind::BY_REFERENCE == 0 {
+            return Ok(source.cast::<[u64; SIZE / 8]>().read());
+        }
+        let inside: *const u8 = content(source);
+        if inside.is_null() {
+            return Err(E_INVALIDARG);
+        }
+        let mut found = [0; SIZE / 8];
+        let start = (&raw mut found).cast::<u8>();
+        match kind & !kind::BY_REFERENCE {
+            kind::VARIANT => {
+                let inner = kind_of(inside);
+                // Uno que apunta a otro que apunta a otro no vale.
+                if inner == kind::VARIANT | kind::BY_REFERENCE {
+                    return Err(E_INVALIDARG);
+                }
+                return follow(inside);
+            }
+            // Ocupa el sitio del tipo, que se escribe después.
+            kind::DECIMAL => start.copy_from_nonoverlapping(inside, 16),
+            simple if simple & kind::ARRAY != 0 => found[1] = inside.cast::<u64>().read(),
+            simple => {
+                let size = size_of_kind(simple).ok_or(BAD_KIND)?;
+                start.add(8).copy_from_nonoverlapping(inside, size);
+            }
+        }
+        start.cast::<u16>().write(kind & !kind::BY_REFERENCE);
+        Ok(found)
+    }
+}
+
+/// Como `VariantCopy`, pero si apunta a un valor copia ese valor.
+pub unsafe extern "system" fn VariantCopyInd(target: *mut u8, source: *const u8) -> i32 {
+    unsafe {
+        if kind_of(source) & kind::BY_REFERENCE == 0 {
+            return VariantCopy(target, source);
+        }
+        let mut new = [0; SIZE / 8];
+        let status = match follow(source) {
+            Ok(found) => duplicate((&raw const found).cast(), (&raw mut new).cast()),
+            Err(status) => status,
+        };
+        replace(target, status, new)
+    }
+}
+
+/// Lee un valor sin punteros.
+pub unsafe fn read(source: *const u8) -> Result<Value<'static>, i32> {
+    unsafe {
+        Ok(match kind_of(source) {
+            kind::EMPTY => Value::Empty,
+            kind::I1 => Value::Integer(content::<i8>(source) as i128),
+            kind::UI1 => Value::Integer(content::<u8>(source) as i128),
+            kind::I2 => Value::Integer(content::<i16>(source) as i128),
+            kind::UI2 => Value::Integer(content::<u16>(source) as i128),
+            kind::I4 | kind::INT => Value::Integer(content::<i32>(source) as i128),
+            kind::UI4 | kind::UINT => Value::Integer(content::<u32>(source) as i128),
+            kind::I8 => Value::Integer(content::<i64>(source) as i128),
+            kind::UI8 => Value::Integer(content::<u64>(source) as i128),
+            kind::R4 => Value::Single(content(source)),
+            kind::R8 => Value::Real(content(source)),
+            kind::CY => Value::Money(content(source)),
+            kind::DATE => Value::Date(content(source)),
+            kind::BOOL => Value::Bool(content::<i16>(source) != 0),
+            kind::BSTR => Value::Text(text(content(source))),
+            kind::DECIMAL => Value::Decimal(Decimal::read(source)),
+            _ => return Err(TYPE_MISMATCH),
+        })
+    }
+}
+
+/// Las letras de un texto de COM. Sin él, ninguna.
+pub unsafe fn text<'a>(text: *const u16) -> &'a [u16] {
+    match text.is_null() {
+        true => &[],
+        false => unsafe { core::slice::from_raw_parts(text, SysStringLen(text) as usize) },
+    }
+}
+
+/// Escribe `true` como «True» y no como «-1».
+const ALPHA_BOOL: u16 = 2;
+
+pub unsafe fn convert(source: *const u8, wanted: u16, flags: u16) -> Result<[u64; SIZE / 8], i32> {
+    const NO_VALUE: u32 = 0x8002_0004;
+    unsafe {
+        let mut new = [0; SIZE / 8];
+        let target = (&raw mut new).cast::<u8>();
+        let kind = kind_of(source);
+        if kind == wanted {
+            return match duplicate(source, target) {
+                S_OK => Ok(new),
+                status => Err(status),
+            };
+        }
+        // De una interfaz a otra del mismo objeto.
+        if let (kind::UNKNOWN | kind::DISPATCH, kind::UNKNOWN | kind::DISPATCH) = (kind, wanted) {
+            type Query = unsafe extern "system" fn(u64, *const u8, *mut u64) -> i32;
+            let mut id = [0; 16];
+            id[8..].copy_from_slice(&[0xC0, 0, 0, 0, 0, 0, 0, 0x46]);
+            if wanted == kind::DISPATCH {
+                id[1..3].copy_from_slice(&[4, 2]);
+            }
+            let object: u64 = content(source);
+            let mut found = 0;
+            if object != 0 && method::<Query>(object, 0)(object, id.as_ptr(), &mut found) < 0 {
+                return Err(TYPE_MISMATCH);
+            }
+            new[1] = found;
+            target.cast::<u16>().write(wanted);
+            return Ok(new);
+        }
+        if kind == kind::ERROR && content::<u32>(source) == NO_VALUE {
+            // El hueco de un argumento que no se ha dado.
+            return Err(0x8002_0004_u32 as i32);
+        }
+        let value = read(source)?;
+        // El tipo va antes: en un decimal se escribe encima.
+        let data = target.add(8);
+        macro_rules! integer {
+            ($type:ty) => {
+                data.cast::<$type>().write(value.integer()?)
+            };
+        }
+        match wanted {
+            kind::EMPTY | kind::NULL => return Err(TYPE_MISMATCH),
+            kind::I1 => integer!(i8),
+            kind::UI1 => integer!(u8),
+            kind::I2 => integer!(i16),
+            kind::UI2 => integer!(u16),
+            kind::I4 | kind::INT => integer!(i32),
+            kind::UI4 | kind::UINT => integer!(u32),
+            kind::I8 => integer!(i64),
+            kind::UI8 => integer!(u64),
+            kind::R4 => data.cast::<f32>().write(value.single()?),
+            kind::R8 => data.cast::<f64>().write(value.real()?),
+            kind::CY => data.cast::<i64>().write(value.money()?),
+            kind::DATE => data.cast::<f64>().write(value.date()?),
+            kind::BOOL => data.cast::<i16>().write(-(value.boolean()? as i16)),
+            kind::DECIMAL => value.decimal()?.write(target),
+            kind::BSTR => {
+                let text = value.text(flags & ALPHA_BOOL != 0)?;
+                new[1] = crate::new_text(&text)? as u64;
+            }
+            kind if is_valid(kind) => return Err(TYPE_MISMATCH),
+            _ => return Err(BAD_KIND),
+        }
+        (&raw mut new).cast::<u16>().write(wanted);
+        Ok(new)
+    }
+}
+
+/// El idioma da igual: en mi-os solo hay uno.
+pub unsafe extern "system" fn VariantChangeTypeEx(
+    target: *mut u8,
+    source: *const u8,
+    _language: u32,
+    flags: u16,
+    wanted: u16,
+) -> i32 {
+    if target.is_null() || source.is_null() {
+        return E_INVALIDARG;
+    }
+    unsafe {
+        let result =
+            follow(source).and_then(|source| convert((&raw const source).cast(), wanted, flags));
+        match result {
+            Ok(new) => replace(target, S_OK, new),
+            Err(status) => status,
+        }
+    }
+}
+
+pub unsafe extern "system" fn VariantChangeType(
+    target: *mut u8,
+    source: *const u8,
+    flags: u16,
+    wanted: u16,
+) -> i32 {
+    unsafe { VariantChangeTypeEx(target, source, 0, flags, wanted) }
+}
+
+pub unsafe fn compare(first: *const u8, second: *const u8) -> Result<core::cmp::Ordering, i32> {
+    unsafe { read(first)?.compare(&read(second)?) }
+}
+
+/// Menor, igual, mayor, o que uno de los dos no es nada. Un número va antes que un texto.
+pub unsafe extern "system" fn VarCmp(
+    first: *const u8,
+    second: *const u8,
+    language: u32,
+    flags: u32,
+) -> i32 {
+    const LESS: i32 = 0;
+    const GREATER: i32 = 2;
+    const NOTHING: i32 = 3;
+    unsafe {
+        let (first, second) = match (follow(first), follow(second)) {
+            (Ok(first), Ok(second)) => (first, second),
+            (Err(status), _) | (_, Err(status)) => return status,
+        };
+        let (a, b) = ((&raw const first).cast(), (&raw const second).cast());
+        match (kind_of(a), kind_of(b)) {
+            (kind::NULL, _) | (_, kind::NULL) => NOTHING,
+            (kind::BSTR, kind::BSTR) => {
+                crate::errors::VarBstrCmp(content(a), content(b), language, flags)
+            }
+            (kind::BSTR, kind::EMPTY) => {
+                crate::errors::VarBstrCmp(content(a), ptr::null(), language, flags)
+            }
+            (kind::EMPTY, kind::BSTR) => {
+                crate::errors::VarBstrCmp(ptr::null(), content(b), language, flags)
+            }
+            (kind::BSTR, _) => GREATER,
+            (_, kind::BSTR) => LESS,
+            _ => compare(a, b).map_or_else(|status| status, |order| order as i32 + 1),
+        }
+    }
+}
+
+/// Un `VARIANT` con una lista, para `InitVariantFromBuffer`.
+pub unsafe fn write_array(target: *mut u8, element: u16, array: *mut Array) {
+    unsafe {
+        VariantInit(target);
+        target.cast::<u16>().write(kind::ARRAY | element);
+        target.add(8).cast::<*mut Array>().write(array);
+    }
+}

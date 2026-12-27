@@ -60,8 +60,8 @@ fn long(data: &[u8], at: usize) -> Option<u32> {
 }
 
 fn units_of(data: &[u8]) -> Vec<u16> {
-    let pairs = data.chunks_exact(2);
-    pairs.map(|p| u16::from_le_bytes([p[0], p[1]])).collect()
+    let pairs = data.as_chunks().0.iter();
+    pairs.map(|&pair| u16::from_le_bytes(pair)).collect()
 }
 
 /// Un texto que acaba en nulo, de los de un byte por letra.

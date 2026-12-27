@@ -832,7 +832,12 @@ unsafe fn missing() {
         // Funciones sin nombre de Windows, que hay programas que buscan por su número.
         let module = GetModuleHandleW(w("uxtheme.dll").ptr());
         let numbered = [49, 104, 132, 133, 135, 136].map(|n| GetProcAddress(module, n));
-        say!("sin nombre: {}", numbered.iter().all(|&at| at == 0));
+        let module = GetModuleHandleW(w("dwmapi.dll").ptr());
+        let others = [104, 113, 118, 122, 124, 127].map(|n| GetProcAddress(module, n));
+        say!(
+            "sin nombre: {}",
+            numbered.iter().chain(&others).all(|&at| at == 0)
+        );
 
         let mut limits = [0; 2];
         timeGetDevCaps(&mut limits, 8);

@@ -44,11 +44,23 @@ unsafe extern "system" {
 /// `SHFILEINFOW`.
 #[repr(C)]
 pub struct FileInfo {
-    icon: u64,
-    index: i32,
-    attributes: u32,
-    name: [u16; 260],
-    kind: [u16; 80],
+    pub icon: u64,
+    pub index: i32,
+    pub attributes: u32,
+    pub name: [u16; 260],
+    pub kind: [u16; 80],
+}
+
+impl FileInfo {
+    pub const fn new() -> Self {
+        Self {
+            icon: 0,
+            index: 0,
+            attributes: 0,
+            name: [0; 260],
+            kind: [0; 80],
+        }
+    }
 }
 
 fn copy_into(target: &mut [u16], text: &[u16]) {

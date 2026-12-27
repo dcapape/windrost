@@ -269,13 +269,6 @@ macro_rules! no_paths {
 
 no_paths! { GetDisplayConfigBufferSizes QueryDisplayConfig DisplayConfigGetDeviceInfo }
 
-/// El ratón y el teclado solo llegan como mensajes corrientes.
-#[unsafe(no_mangle)]
-pub extern "system" fn GetRawInputData(_: u64, _: u32, _: u64, _: u64, _: u32) -> u32 {
-    set_error(NOT_SUPPORTED);
-    u32::MAX
-}
-
 /// Si el programa de la ventana lleva cinco segundos sin mirar sus mensajes ni esperarlos.
 #[unsafe(no_mangle)]
 pub extern "system" fn IsHungAppWindow(window: u64) -> Bool {
@@ -525,6 +518,34 @@ pub unsafe extern "system" fn GetDpiForMonitor(
     0
 }
 
+/// `PROCESS_DPI_AWARENESS`: cada pantalla con su escala. Aquí todos son así desde el
+/// principio. Con una sola escala da igual lo que se pida, así que se acepta.
+const PER_MONITOR: i32 = 2;
+
+#[unsafe(no_mangle)]
+pub extern "system" fn SetProcessDpiAwareness(wanted: i32) -> i32 {
+    const E_INVALIDARG: i32 = 0x8007_0057_u32 as i32;
+    match wanted {
+        0..=PER_MONITOR => 0,
+        _ => E_INVALIDARG,
+    }
+}
+
+#[unsafe(no_mangle)]
+pub unsafe extern "system" fn GetProcessDpiAwareness(_process: u64, target: *mut i32) -> i32 {
+    // SAFETY: lo garantiza quien llama.
+    unsafe { *target = PER_MONITOR };
+    0
+}
+
+/// Por cuánto se amplía todo, en tanto por ciento.
+#[unsafe(no_mangle)]
+pub unsafe extern "system" fn GetScaleFactorForMonitor(_monitor: u64, target: *mut u32) -> i32 {
+    // SAFETY: lo garantiza quien llama.
+    unsafe { *target = DPI * 100 / 96 };
+    0
+}
+
 #[unsafe(no_mangle)]
 pub extern "system" fn MessageBeep(_: u32) -> Bool {
     TRUE
@@ -721,11 +742,11 @@ pub extern "system" fn ExitWindowsEx(flags: u32, _reason: u32) -> Bool {
 #[repr(C)]
 pub struct DisplayDevice {
     size: u32,
-    name: [u8; 32],
-    description: [u8; 128],
-    flags: u32,
-    id: [u8; 128],
-    key: [u8; 128],
+    pub name: [u8; 32],
+    pub description: [u8; 128],
+    pub flags: u32,
+    pub id: [u8; 128],
+    pub key: [u8; 128],
 }
 
 /// La única pantalla que hay, o su monitor si se da el nombre de la pantalla.
@@ -758,5 +779,29 @@ pub unsafe extern "system" fn EnumDisplayDevicesA(
     device.flags = ATTACHED_AND_PRIMARY;
     device.id = [0; 128];
     device.key = [0; 128];
+    TRUE
+}
+
+/// Cuánto se agranda todo en una pantalla, en tanto por ciento. También es de `shcore.dll`.
+#[unsafe(no_mangle)]
+pub extern "system" fn GetScaleFactorForDevice(_device: u32) -> i32 {
+    100
+}
+
+/// ¿Se está destruyendo? Cuando se puede preguntar, o está entera o ya no está.
+#[unsafe(no_mangle)]
+pub extern "system" fn IsWindowInDestroy(_window: u64) -> Bool {
+    FALSE
+}
+
+/// En qué capa está una ventana: todas, en la corriente del escritorio.
+#[unsafe(no_mangle)]
+pub unsafe extern "system" fn GetWindowBand(window: u64, target: *mut u32) -> Bool {
+    const DESKTOP: u32 = 1;
+    if target.is_null() || crate::window::IsWindow(window) == FALSE {
+        return FALSE;
+    }
+    // SAFETY: lo garantiza quien llama.
+    unsafe { *target = DESKTOP };
     TRUE
 }

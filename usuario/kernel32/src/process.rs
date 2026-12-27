@@ -62,11 +62,22 @@ pub extern "system" fn GetProcessId(process: u64) -> u32 {
     }
 }
 
+static ERROR_MODE: AtomicU32 = AtomicU32::new(0);
+
 /// Un error siempre termina el proceso sin preguntar, así que solo se recuerda.
 #[unsafe(no_mangle)]
 pub extern "system" fn SetErrorMode(mode: u32) -> u32 {
-    static MODE: AtomicU32 = AtomicU32::new(0);
-    MODE.swap(mode, Ordering::Relaxed)
+    ERROR_MODE.swap(mode, Ordering::Relaxed)
+}
+
+#[unsafe(no_mangle)]
+pub extern "system" fn GetErrorMode() -> u32 {
+    ERROR_MODE.load(Ordering::Relaxed)
+}
+
+#[unsafe(no_mangle)]
+pub extern "system" fn GetThreadErrorMode() -> u32 {
+    GetErrorMode()
 }
 
 /// Las clases de prioridad de Win32, que sirven también para `CreateProcessW`, y las del

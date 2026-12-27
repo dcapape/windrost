@@ -6,7 +6,10 @@
 //! ni enlaces entre claves; las dos vistas, la de 32 bits y la de 64, comparten las clases
 //! enteras; y no existen `HKEY_CURRENT_CONFIG` ni los datos de rendimiento.
 
+mod former;
+mod more;
 mod notify;
+mod old;
 mod store;
 mod tree;
 mod zone;

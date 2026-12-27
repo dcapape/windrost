@@ -81,7 +81,7 @@ pub struct ShortClass {
     cursor: u64,
     background: u64,
     menu: u64,
-    name: u64,
+    pub name: u64,
 }
 
 impl ShortClass {
@@ -265,7 +265,7 @@ pub unsafe extern "system" fn GetClassInfoW(
 }
 
 /// Lee y, si se pide, cambia un dato de la clase de una ventana.
-fn long(window: u64, index: i32, new: Option<u64>) -> u64 {
+pub fn long_as(window: u64, index: i32, new: Option<u64>) -> u64 {
     let Some(class) = crate::window::with(window, |window| window.class.clone()) else {
         return 0;
     };
@@ -298,22 +298,22 @@ fn long(window: u64, index: i32, new: Option<u64>) -> u64 {
 
 #[unsafe(no_mangle)]
 pub extern "system" fn GetClassLongPtrW(window: u64, index: i32) -> u64 {
-    long(window, index, None)
+    long_as(window, index, None)
 }
 
 #[unsafe(no_mangle)]
 pub extern "system" fn SetClassLongPtrW(window: u64, index: i32, new: u64) -> u64 {
-    long(window, index, Some(new))
+    long_as(window, index, Some(new))
 }
 
 #[unsafe(no_mangle)]
 pub extern "system" fn GetClassLongW(window: u64, index: i32) -> u32 {
-    long(window, index, None) as u32
+    long_as(window, index, None) as u32
 }
 
 #[unsafe(no_mangle)]
 pub extern "system" fn SetClassLongW(window: u64, index: i32, new: u32) -> u32 {
-    long(window, index, Some(new as u64)) as u32
+    long_as(window, index, Some(new as u64)) as u32
 }
 
 #[unsafe(no_mangle)]

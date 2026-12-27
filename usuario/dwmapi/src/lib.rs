@@ -9,6 +9,7 @@
 #![allow(clippy::missing_safety_doc)]
 
 comun::runtime!();
+comun::numbers_above!(1000);
 
 const S_OK: i32 = 0;
 const E_HANDLE: i32 = 0x8007_0006_u32 as i32;
@@ -105,6 +106,23 @@ no_composition! {
     DwmFlush();
     DwmGetColorizationColor(u64, u64);
     DwmGetCompositionTimingInfo(u64, u64);
+    DwmSetIconicThumbnail(u64, u64, u32);
+    DwmSetIconicLivePreviewBitmap(u64, u64, u64, u32);
+    DwmInvalidateIconicBitmaps(u64);
+    DwmEnableMMCSS(i32);
+    DwmShowContact(u32, u32);
+}
+
+/// Apagarla ya lo está.
+pub extern "system" fn enable_composition(enable: u32) -> i32 {
+    match enable {
+        0 => S_OK,
+        _ => COMPOSITION_DISABLED,
+    }
+}
+
+comun::numbered! {
+    DwmEnableComposition: enable_composition = 102;
 }
 
 /// Miniaturas de otras ventanas: también las dibuja el compositor.

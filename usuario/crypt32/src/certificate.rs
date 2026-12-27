@@ -2,6 +2,7 @@
 
 use crate::der::{self, Reader};
 use crate::layout::{Layout, give};
+use crate::property::Properties;
 use crate::store::Store;
 use crate::{Blob, Bool, Result, duplicate, error, finish, hash, release};
 use alloc::boxed::Box;
@@ -17,42 +18,42 @@ pub const X509: u32 = 1;
 
 /// `CRYPT_ALGORITHM_IDENTIFIER`.
 #[repr(C)]
-struct Algorithm {
-    id: *const u8,
-    parameters: Blob,
+pub struct Algorithm {
+    pub id: *const u8,
+    pub parameters: Blob,
 }
 
 /// `CRYPT_BIT_BLOB`.
 #[repr(C)]
-struct Bits {
-    data: Blob,
-    unused: u32,
+pub struct Bits {
+    pub data: Blob,
+    pub unused: u32,
 }
 
 /// `CERT_EXTENSION`.
 #[repr(C)]
-struct Extension {
-    id: *const u8,
-    critical: Bool,
-    value: Blob,
+pub struct Extension {
+    pub id: *const u8,
+    pub critical: Bool,
+    pub value: Blob,
 }
 
 /// `CERT_INFO`. Las fechas son `FILETIME`, que solo pide alineación de 4.
 #[repr(C)]
 pub struct Info {
-    version: u32,
-    serial: Blob,
-    signature: Algorithm,
-    issuer: Blob,
-    not_before: [u32; 2],
-    not_after: [u32; 2],
-    subject: Blob,
-    key_algorithm: Algorithm,
-    key: Bits,
-    issuer_id: Bits,
-    subject_id: Bits,
-    extension_count: u32,
-    extensions: *const Extension,
+    pub version: u32,
+    pub serial: Blob,
+    pub signature: Algorithm,
+    pub issuer: Blob,
+    pub not_before: [u32; 2],
+    pub not_after: [u32; 2],
+    pub subject: Blob,
+    pub key_algorithm: Algorithm,
+    pub key: Bits,
+    pub issuer_id: Bits,
+    pub subject_id: Bits,
+    pub extension_count: u32,
+    pub extensions: *const Extension,
 }
 
 const _: () = assert!(size_of::<Info>() == 208 && size_of::<Extension>() == 32);
@@ -65,6 +66,8 @@ pub struct Data {
     _serial: Vec<u8>,
     _texts: Vec<String>,
     extensions: Vec<Extension>,
+    /// Lo que añade el programa. Lo ven todos los que comparten el certificado.
+    pub properties: Properties,
 }
 
 // SAFETY: los punteros señalan a memoria suya, que nadie cambia.
@@ -169,6 +172,7 @@ impl Data {
             _serial: serial,
             _texts: texts,
             extensions,
+            properties: Properties::default(),
         }))
     }
 
@@ -224,6 +228,15 @@ impl Data {
         }
     }
 
+    /// Si es el de ese emisor con ese número, ya del byte menos importante al más.
+    pub fn is_of(&self, issuer: &[u8], serial: &[u8]) -> bool {
+        self.issuer() == issuer && self.field(self.info.serial) == serial
+    }
+
+    pub fn info(&self) -> &Info {
+        &self.info
+    }
+
     /// Un emisor no repite números de serie.
     pub fn is_same(&self, other: &Self) -> bool {
         let key = |data: &Self| (data.info.issuer, data.info.serial);
@@ -250,8 +263,8 @@ pub struct Certificate {
     store_handle: *const Store,
     pub data: Arc<Data>,
     /// El almacén en el que está, que no desaparece mientras quede uno de estos.
-    _store: Option<Arc<Store>>,
-    /// Su posición en él.
+    pub store: Option<Arc<Store>>,
+    /// Su número en él.
     pub index: usize,
 }
 
@@ -272,7 +285,7 @@ impl Certificate {
             info: &data.info,
             store_handle: store.as_ref().map_or(ptr::null(), Arc::as_ptr),
             data,
-            _store: store,
+            store,
             index,
         })
     }
@@ -340,6 +353,10 @@ pub unsafe extern "system" fn CertGetCertificateContextProperty(
         return finish(Err(error::INVALID_ARGUMENT));
     };
     let data = &certificate.data;
+    if let Some(layout) = data.properties.get(property) {
+        // SAFETY: igual que arriba.
+        return unsafe { layout.give(target, size) };
+    }
     let value = match property {
         SHA1 => data.hash(hash::SHA1),
         MD5 => data.hash(hash::MD5),
@@ -356,19 +373,4 @@ pub unsafe extern "system" fn CertGetCertificateContextProperty(
     };
     // SAFETY: igual que arriba.
     finish(unsafe { give(&value, target, size) })
-}
-
-/// Las propiedades que se añaden son notas sobre el certificado, como la respuesta OCSP que manda el
-/// servidor. Ninguna función de esta DLL las lee todavía, así que no se guardan.
-#[unsafe(no_mangle)]
-pub extern "system" fn CertSetCertificateContextProperty(
-    certificate: *const Certificate,
-    _property: u32,
-    _flags: u32,
-    _value: u64,
-) -> Bool {
-    finish(match certificate.is_null() {
-        true => Err(error::INVALID_ARGUMENT),
-        false => Ok(()),
-    })
 }

@@ -14,14 +14,25 @@ extern crate alloc;
 
 mod bitmap;
 mod blit;
+mod colors;
 mod context;
+mod direct2d;
 mod draw;
 mod face;
 mod fonts;
+mod glyphs;
+mod matrix;
+mod metafile;
+mod more;
 mod objects;
+mod old_metafile;
 mod opengl;
+mod path;
 mod printing;
+mod raster;
+mod record;
 mod region;
+mod stroke;
 mod text;
 
 use alloc::vec::Vec;

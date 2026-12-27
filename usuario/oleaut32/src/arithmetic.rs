@@ -1,0 +1,639 @@
+//! Cuentas con `VARIANT`, como las hacen los operadores de Visual Basic: el tipo del
+//! resultado sale de los de los dos valores, y si no cabe se pasa a uno mayor.
+
+use crate::lazy::lazy;
+use crate::value::{Decimal, Value};
+use crate::variant::{content, convert, follow, kind, kind_of, read};
+use crate::{E_INVALIDARG, OVERFLOW, S_OK, TYPE_MISMATCH};
+
+lazy! { c"msvcrt.dll":
+    fn pow(base: f64, exponent: f64) -> f64;
+}
+
+const DIVIDED_BY_ZERO: i32 = 0x8002_0012_u32 as i32;
+
+type Raw = [u64; crate::variant::SIZE / 8];
+type Result<T = Raw> = core::result::Result<T, i32>;
+
+fn address(value: &Raw) -> *const u8 {
+    value.as_ptr().cast()
+}
+
+const NULL: Raw = [kind::NULL as u64, 0, 0];
+
+fn real(value: f64) -> Raw {
+    [kind::R8 as u64, value.to_bits(), 0]
+}
+
+fn decimal(value: Decimal) -> Raw {
+    let mut new = [0; 3];
+    // SAFETY: cabe. El tipo va en los dos primeros bytes, que el decimal deja sin tocar.
+    unsafe {
+        let target = (&raw mut new).cast::<u8>();
+        value.write(target);
+        target.cast::<u16>().write(kind::DECIMAL);
+    }
+    new
+}
+
+fn whole(value: i64) -> Raw {
+    [kind::I8 as u64, value as u64, 0]
+}
+
+/// Pasa un resultado a su tipo o, si no cabe, al primero mayor en el que quepa.
+fn fit(value: Raw, mut wanted: u16) -> Result {
+    loop {
+        // SAFETY: es un valor bien hecho, y sin punteros.
+        match unsafe { convert(address(&value), wanted, 0) } {
+            Err(OVERFLOW) => {
+                wanted = match wanted {
+                    kind::UI1 => kind::I2,
+                    kind::I2 => kind::I4,
+                    kind::I4 | kind::I8 | kind::R4 => kind::R8,
+                    _ => return Err(OVERFLOW),
+                }
+            }
+            other => return other,
+        }
+    }
+}
+
+/// El tipo con el que cuenta cada uno: los que Visual Basic no tiene van al que los abarca.
+fn plain_kind(kind: u16) -> Result<u16> {
+    Ok(match kind {
+        kind::EMPTY | kind::BOOL | kind::I1 | kind::I2 => kind::I2,
+        kind::UI2 | kind::I4 | kind::INT => kind::I4,
+        kind::UI4 | kind::UINT | kind::I8 => kind::I8,
+        kind::UI8 => kind::DECIMAL,
+        kind::BSTR => kind::R8,
+        kind::UI1 | kind::R4 | kind::R8 | kind::CY | kind::DATE | kind::DECIMAL => kind,
+        _ => return Err(TYPE_MISMATCH),
+    })
+}
+
+/// El más preciso de dos, en el orden de esa operación.
+fn widest(first: u16, second: u16, order: &[u16]) -> u16 {
+    let place = |kind| order.iter().position(|&other| other == kind);
+    match place(first) > place(second) {
+        true => first,
+        false => second,
+    }
+}
+
+#[derive(Clone, Copy, PartialEq)]
+enum Operation {
+    Add,
+    Subtract,
+    Multiply,
+}
+use Operation::{Add, Multiply, Subtract};
+
+fn result_kind(first: u16, second: u16, operation: Operation) -> u16 {
+    use kind::{CY, DATE, DECIMAL, I2, I4, I8, R4, R8, UI1};
+    const SUM: [u16; 8] = [UI1, I2, I4, I8, R4, R8, CY, DECIMAL];
+    const PRODUCT: [u16; 8] = [UI1, I2, I4, I8, R4, CY, R8, DECIMAL];
+    let date_as_real = |kind| if kind == DATE { R8 } else { kind };
+    match (first, second) {
+        (DATE, DATE) if operation == Subtract => return R8,
+        (DATE, _) | (_, DATE) if operation != Multiply => return DATE,
+        (R4, I4 | I8) | (I4 | I8, R4) => return R8,
+        _ => {}
+    }
+    let order = if operation == Multiply {
+        &PRODUCT
+    } else {
+        &SUM
+    };
+    widest(date_as_real(first), date_as_real(second), order)
+}
+
+fn compute(first: &Value, second: &Value, wanted: u16, operation: Operation) -> Result {
+    if let kind::R4 | kind::R8 | kind::DATE = wanted {
+        let (a, b) = (first.real()?, second.real()?);
+        let value = match operation {
+            Add => a + b,
+            Subtract => a - b,
+            Multiply => a * b,
+        };
+        return match value.is_finite() {
+            true => fit(real(value), wanted),
+            false => Err(OVERFLOW),
+        };
+    }
+    let (a, b) = (first.decimal()?, second.decimal()?);
+    let value = match operation {
+        Add => a.add(b),
+        Subtract => a.add(b.negated()),
+        Multiply => a.multiply(b),
+    };
+    match value {
+        Ok(value) => fit(decimal(value), wanted),
+        // Dos enteros muy grandes no caben ni en un decimal.
+        Err(OVERFLOW) if wanted == kind::I8 => compute(first, second, kind::R8, operation),
+        Err(status) => Err(status),
+    }
+}
+
+/// Los dos valores, sin punteros. Se leen sin copiarlos.
+unsafe fn both(first: *const u8, second: *const u8) -> Result<(Raw, Raw)> {
+    unsafe { Ok((follow(first)?, follow(second)?)) }
+}
+
+/// Escribe el resultado, que puede ir encima de uno de los valores.
+unsafe fn finish(target: *mut u8, result: Result) -> i32 {
+    if target.is_null() {
+        return E_INVALIDARG;
+    }
+    match result {
+        // SAFETY: lo garantiza quien llama.
+        Ok(new) => unsafe {
+            target.cast::<Raw>().write_unaligned(new);
+            S_OK
+        },
+        Err(status) => status,
+    }
+}
+
+fn arithmetic(first: &Raw, second: &Raw, operation: Operation) -> Result {
+    let (a, b) = (address(first), address(second));
+    // SAFETY: son dos valores bien hechos.
+    unsafe {
+        let kinds = (kind_of(a), kind_of(b));
+        if kinds.0 == kind::NULL || kinds.1 == kind::NULL {
+            return Ok(NULL);
+        }
+        if operation == Add && kinds == (kind::BSTR, kind::BSTR) {
+            return join(first, second);
+        }
+        let wanted = result_kind(plain_kind(kinds.0)?, plain_kind(kinds.1)?, operation);
+        compute(&read(a)?, &read(b)?, wanted, operation)
+    }
+}
+
+fn join(first: &Raw, second: &Raw) -> Result {
+    const ALPHA_BOOL: bool = true;
+    let mut text = alloc::vec::Vec::new();
+    for value in [first, second] {
+        // SAFETY: es un valor bien hecho.
+        unsafe {
+            if kind_of(address(value)) != kind::NULL {
+                text.extend(read(address(value))?.text(ALPHA_BOOL)?);
+            }
+        }
+    }
+    let text = crate::new_text(&text)?;
+    Ok([kind::BSTR as u64, text as u64, 0])
+}
+
+fn divide(first: &Raw, second: &Raw) -> Result {
+    let (a, b) = (address(first), address(second));
+    // SAFETY: son dos valores bien hechos.
+    unsafe {
+        let kinds = (kind_of(a), kind_of(b));
+        if kinds.0 == kind::NULL || kinds.1 == kind::NULL {
+            return Ok(NULL);
+        }
+        let kinds = (plain_kind(kinds.0)?, plain_kind(kinds.1)?);
+        let (a, b) = (read(a)?, read(b)?);
+        if b.real()? == 0.0 {
+            return Err(DIVIDED_BY_ZERO);
+        }
+        if kinds.0 == kind::DECIMAL || kinds.1 == kind::DECIMAL {
+            return Ok(decimal(a.decimal()?.divide(b.decimal()?)?));
+        }
+        let is_short = |kind| matches!(kind, kind::UI1 | kind::I2 | kind::R4);
+        let has_single = kinds.0 == kind::R4 || kinds.1 == kind::R4;
+        let value = a.real()? / b.real()?;
+        if !value.is_finite() {
+            return Err(OVERFLOW);
+        }
+        match has_single && is_short(kinds.0) && is_short(kinds.1) {
+            true => fit(real(value), kind::R4),
+            false => Ok(real(value)),
+        }
+    }
+}
+
+/// Con los dos redondeados a enteros. El resultado es del mayor de los dos.
+fn whole_division(first: &Raw, second: &Raw, wants_rest: bool) -> Result {
+    let (a, b) = (address(first), address(second));
+    // SAFETY: son dos valores bien hechos.
+    unsafe {
+        let kinds = (kind_of(a), kind_of(b));
+        if kinds.0 == kind::NULL || kinds.1 == kind::NULL {
+            return Ok(NULL);
+        }
+        let wanted = widest(
+            whole_kind(plain_kind(kinds.0)?),
+            whole_kind(plain_kind(kinds.1)?),
+            &WHOLE,
+        );
+        let (a, b): (i64, i64) = (read(a)?.integer()?, read(b)?.integer()?);
+        if b == 0 {
+            return Err(DIVIDED_BY_ZERO);
+        }
+        let value = match wants_rest {
+            true => a.wrapping_rem(b),
+            false => a.checked_div(b).ok_or(OVERFLOW)?,
+        };
+        fit(whole(value), wanted)
+    }
+}
+
+const WHOLE: [u16; 4] = [kind::UI1, kind::I2, kind::I4, kind::I8];
+
+fn whole_kind(kind: u16) -> u16 {
+    match kind {
+        kind::UI1 | kind::I2 | kind::I8 => kind,
+        _ => kind::I4,
+    }
+}
+
+fn power(first: &Raw, second: &Raw) -> Result {
+    let (a, b) = (address(first), address(second));
+    // SAFETY: son dos valores bien hechos.
+    unsafe {
+        if kind_of(a) == kind::NULL || kind_of(b) == kind::NULL {
+            return Ok(NULL);
+        }
+        let (a, b) = (read(a)?.real()?, read(b)?.real()?);
+        let value = pow(a, b);
+        match value.is_finite() {
+            true => Ok(real(value)),
+            false => Err(OVERFLOW),
+        }
+    }
+}
+
+// --- Operaciones de bits ---
+
+/// Dos valores de sí o no dan otro. Con los demás se hace bit a bit, como enteros.
+fn bitwise(first: &Raw, second: &Raw, operation: fn(i64, i64) -> i64) -> Result {
+    let (a, b) = (address(first), address(second));
+    // SAFETY: son dos valores bien hechos.
+    unsafe {
+        let kinds = (kind_of(a), kind_of(b));
+        match kinds {
+            (kind::NULL, kind::NULL) => return Ok(NULL),
+            // Con algo desconocido, solo se sabe el resultado si no depende de ello.
+            (kind::NULL, other) | (other, kind::NULL) => {
+                let is_first = kinds.0 == kind::NULL;
+                let known = read(if is_first { b } else { a })?;
+                let known: i64 = known.integer()?;
+                let results = [0, -1].map(|unknown| match is_first {
+                    true => operation(unknown, known),
+                    false => operation(known, unknown),
+                });
+                return match results[0] == results[1] {
+                    true => fit(whole(results[0]), bits_kind(other, other)?),
+                    false => Ok(NULL),
+                };
+            }
+            _ => {}
+        }
+        let (a, b): (i64, i64) = (read(a)?.integer()?, read(b)?.integer()?);
+        fit(whole(operation(a, b)), bits_kind(kinds.0, kinds.1)?)
+    }
+}
+
+fn bits_kind(first: u16, second: u16) -> Result<u16> {
+    if (first, second) == (kind::BOOL, kind::BOOL) {
+        return Ok(kind::BOOL);
+    }
+    let (first, second) = (plain_kind(first)?, plain_kind(second)?);
+    Ok(widest(whole_kind(first), whole_kind(second), &WHOLE))
+}
+
+// --- Con un solo valor ---
+
+#[derive(Clone, Copy)]
+enum Change {
+    Negate,
+    Absolute,
+    /// Sin decimales, hacia el cero.
+    Cut,
+    /// Sin decimales, hacia abajo.
+    Lower,
+    Round(u8),
+}
+
+/// Los de verdad enormes no tienen decimales.
+fn without_decimals(value: f64, always_down: bool) -> f64 {
+    const EXACT: f64 = 9_007_199_254_740_992.0;
+    if value.abs() >= EXACT {
+        return value;
+    }
+    let cut = value as i64 as f64;
+    if always_down && cut > value {
+        cut - 1.0
+    } else {
+        cut
+    }
+}
+
+fn changed(value: &Raw, change: Change) -> Result {
+    let at = address(value);
+    // SAFETY: es un valor bien hecho.
+    unsafe {
+        let own = kind_of(at);
+        if own == kind::NULL {
+            return Ok(NULL);
+        }
+        let value = read(at)?;
+        let wanted = match (plain_kind(own)?, change) {
+            // Con el signo cambiado, un byte ya no lo es.
+            (kind::UI1, Change::Negate) => kind::I2,
+            (wanted, _) => wanted,
+        };
+        let is_real = matches!(wanted, kind::R4 | kind::R8 | kind::DATE);
+        if is_real && !matches!(change, Change::Round(_)) {
+            let value = value.real()?;
+            return fit(
+                real(match change {
+                    Change::Negate => -value,
+                    Change::Absolute => value.abs(),
+                    Change::Lower => without_decimals(value, true),
+                    _ => without_decimals(value, false),
+                }),
+                wanted,
+            );
+        }
+        if is_real && value.real()?.abs() >= 1e15 {
+            return fit(real(value.real()?), wanted);
+        }
+        let value = value.decimal()?;
+        fit(
+            decimal(match change {
+                Change::Negate => value.negated(),
+                Change::Absolute => value.absolute(),
+                Change::Cut => value.whole(false)?,
+                Change::Lower => value.whole(true)?,
+                Change::Round(decimals) => value.rounded(decimals),
+            }),
+            wanted,
+        )
+    }
+}
+
+fn opposite(value: &Raw) -> Result {
+    let at = address(value);
+    // SAFETY: es un valor bien hecho.
+    unsafe {
+        match kind_of(at) {
+            kind::NULL => Ok(NULL),
+            kind::BOOL => fit(whole((content::<i16>(at) == 0) as i64), kind::BOOL),
+            kind::UI1 => fit(whole(!content::<u8>(at) as i64), kind::UI1),
+            own => {
+                let value: i64 = read(at)?.integer()?;
+                fit(whole(!value), whole_kind(plain_kind(own)?))
+            }
+        }
+    }
+}
+
+macro_rules! with_two {
+    ($($name:ident($first:ident, $second:ident) = $value:expr;)*) => { $(
+        pub unsafe extern "system" fn $name(
+            first: *const u8,
+            second: *const u8,
+            target: *mut u8,
+        ) -> i32 {
+            // SAFETY: lo garantiza quien llama.
+            unsafe {
+                match both(first, second) {
+                    Ok((first, second)) => {
+                        let ($first, $second) = (&first, &second);
+                        finish(target, $value)
+                    }
+                    Err(status) => status,
+                }
+            }
+        }
+    )* };
+}
+
+with_two! {
+    VarAdd(a, b) = arithmetic(a, b, Add);
+    VarSub(a, b) = arithmetic(a, b, Subtract);
+    VarMul(a, b) = arithmetic(a, b, Multiply);
+    VarDiv(a, b) = divide(a, b);
+    VarIdiv(a, b) = whole_division(a, b, false);
+    VarMod(a, b) = whole_division(a, b, true);
+    VarPow(a, b) = power(a, b);
+    VarCat(a, b) = concatenate(a, b);
+    VarAnd(a, b) = bitwise(a, b, |a, b| a & b);
+    VarOr(a, b) = bitwise(a, b, |a, b| a | b);
+    VarXor(a, b) = bitwise(a, b, |a, b| a ^ b);
+    VarEqv(a, b) = bitwise(a, b, |a, b| !(a ^ b));
+    VarImp(a, b) = bitwise(a, b, |a, b| !a | b);
+}
+
+/// Une los dos como textos. Solo da nada si ninguno es nada.
+fn concatenate(first: &Raw, second: &Raw) -> Result {
+    let is_null = |value| unsafe { kind_of(address(value)) == kind::NULL };
+    match is_null(first) && is_null(second) {
+        true => Ok(NULL),
+        false => join(first, second),
+    }
+}
+
+macro_rules! with_one {
+    ($($name:ident($value:ident) = $result:expr;)*) => { $(
+        pub unsafe extern "system" fn $name(value: *const u8, target: *mut u8) -> i32 {
+            // SAFETY: lo garantiza quien llama.
+            unsafe {
+                match follow(value) {
+                    Ok(value) => {
+                        let $value = &value;
+                        finish(target, $result)
+                    }
+                    Err(status) => status,
+                }
+            }
+        }
+    )* };
+}
+
+with_one! {
+    VarNeg(value) = changed(value, Change::Negate);
+    VarAbs(value) = changed(value, Change::Absolute);
+    VarFix(value) = changed(value, Change::Cut);
+    VarInt(value) = changed(value, Change::Lower);
+    VarNot(value) = opposite(value);
+}
+
+pub unsafe extern "system" fn VarRound(value: *const u8, decimals: i32, target: *mut u8) -> i32 {
+    let Ok(decimals) = u8::try_from(decimals) else {
+        return E_INVALIDARG;
+    };
+    // SAFETY: lo garantiza quien llama.
+    unsafe {
+        match follow(value) {
+            Ok(value) => finish(target, changed(&value, Change::Round(decimals))),
+            Err(status) => status,
+        }
+    }
+}
+
+// --- Números escritos, por partes ---
+
+/// `NUMPARSE`.
+#[repr(C)]
+pub struct Parts {
+    /// Cuántas cifras caben, y después cuántas hay.
+    count: i32,
+    allowed: u32,
+    found: u32,
+    used: i32,
+    bits: i32,
+    power: i32,
+}
+
+/// Lee un número y deja sus cifras, sin ceros a los lados. Solo en decimal.
+pub unsafe extern "system" fn VarParseNumFromStr(
+    text: *const u16,
+    _language: u32,
+    _flags: u32,
+    parts: *mut Parts,
+    digits: *mut u8,
+) -> i32 {
+    const NEGATIVE: u32 = 0x1_0000;
+    const INEXACT: u32 = 0x2_0000;
+    if text.is_null() || parts.is_null() || digits.is_null() {
+        return E_INVALIDARG;
+    }
+    // SAFETY: lo garantiza quien llama. En `digits` caben `count` cifras.
+    unsafe {
+        let text = crate::text(text);
+        let (negative, all, whole) = match crate::value::split(text) {
+            Ok(found) => found,
+            Err(status) => return status,
+        };
+        let parts = &mut *parts;
+        let kept = all.trim_end_matches('0');
+        let room = parts.count.max(0) as usize;
+        let count = kept.len().min(room);
+        for (at, digit) in kept[..count].bytes().enumerate() {
+            digits.add(at).write(digit - b'0');
+        }
+        parts.found = parts.allowed & 0xFFFF;
+        if negative {
+            parts.found |= NEGATIVE;
+        }
+        if count < kept.len() {
+            parts.found |= INEXACT;
+        }
+        parts.used = text.len() as i32;
+        parts.bits = 0;
+        parts.power = if count == 0 { 0 } else { whole - count as i32 };
+        parts.count = count.max(1) as i32;
+        if count == 0 && room > 0 {
+            digits.write(0);
+        }
+    }
+    S_OK
+}
+
+/// Hace un número con esas cifras, del primer tipo de los pedidos en el que quepa entero o,
+/// si no hay ninguno, de uno con decimales.
+pub unsafe extern "system" fn VarNumFromParseNum(
+    parts: *const Parts,
+    digits: *const u8,
+    wanted: u32,
+    target: *mut u8,
+) -> i32 {
+    const NEGATIVE: u32 = 0x1_0000;
+    const WHOLE: [u16; 8] = [
+        kind::I1,
+        kind::UI1,
+        kind::I2,
+        kind::UI2,
+        kind::I4,
+        kind::UI4,
+        kind::I8,
+        kind::UI8,
+    ];
+    const OTHERS: [u16; 4] = [kind::R4, kind::R8, kind::CY, kind::DECIMAL];
+    if parts.is_null() || digits.is_null() || target.is_null() {
+        return E_INVALIDARG;
+    }
+    // SAFETY: lo garantiza quien llama.
+    unsafe {
+        let parts = &*parts;
+        let mut text = alloc::string::String::new();
+        if parts.found & NEGATIVE != 0 {
+            text.push('-');
+        }
+        for at in 0..parts.count.max(0) as usize {
+            text.push((b'0' + digits.add(at).read() % 10) as char);
+        }
+        // Un número en binario, octal o hexadecimal dice cuántos bits, y no se da aquí.
+        text.push_str(&alloc::format!("e{}", parts.power));
+        let text: alloc::vec::Vec<u16> = text.encode_utf16().collect();
+        let value = Value::Text(&text);
+        let is_whole = parts.power >= 0;
+        let whole = WHOLE.iter().filter(|_| is_whole);
+        for &one in whole.chain(&OTHERS) {
+            if wanted & 1 << one == 0 {
+                continue;
+            }
+            let source = match one {
+                kind::R4 | kind::R8 => value.real().map(real),
+                _ => value.decimal().map(decimal),
+            };
+            match source.and_then(|source| convert(address(&source), one, 0)) {
+                Ok(new) => return finish(target, Ok(new)),
+                Err(OVERFLOW) => {}
+                Err(status) => return status,
+            }
+        }
+        OVERFLOW
+    }
+}
+
+// --- Nombres ---
+
+/// Un número para cada nombre, sin mirar mayúsculas. En Windows depende también del idioma;
+/// aquí no hay bibliotecas de tipos hechas con los suyos con las que tenga que coincidir.
+fn hash(name: impl Iterator<Item = u16>) -> u32 {
+    let step = |hash: u32, unit: u16| {
+        let unit =
+            char::from_u32(unit as u32).map_or(unit as u32, |c| c.to_ascii_lowercase() as u32);
+        hash.wrapping_mul(37).wrapping_add(unit)
+    };
+    let hash = name.fold(0x0DEA_DBEE, step);
+    // Arriba va para qué sistema es: Windows de 64 bits.
+    const SYSTEM: u32 = 3;
+    SYSTEM << 16 | ((hash % 65_599) & 0xFFFF)
+}
+
+pub unsafe extern "system" fn LHashValOfNameSys(
+    _system: u32,
+    _language: u32,
+    name: *const u16,
+) -> u32 {
+    match name.is_null() {
+        true => 0,
+        // SAFETY: lo garantiza quien llama.
+        false => hash(unsafe { crate::text(name) }.iter().copied()),
+    }
+}
+
+pub unsafe extern "system" fn LHashValOfNameSysA(
+    _system: u32,
+    _language: u32,
+    name: *const u8,
+) -> u32 {
+    if name.is_null() {
+        return 0;
+    }
+    // SAFETY: lo garantiza quien llama.
+    let name = unsafe { core::ffi::CStr::from_ptr(name.cast()) }.to_string_lossy();
+    hash(name.encode_utf16())
+}
+
+pub extern "system" fn OaBuildVersion() -> u32 {
+    // La de Windows 10: 10.0.
+    const MAJOR: u32 = 10;
+    MAJOR << 16
+}

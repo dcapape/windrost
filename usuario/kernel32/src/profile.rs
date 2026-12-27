@@ -1,19 +1,19 @@
 //! Archivos `.ini`: grupos entre corchetes con líneas `nombre=valor`.
 
 use crate::file::{CloseHandle, CreateFileW, GetFileSize};
-use crate::overlapped::ReadFile;
-use crate::text::{copy_text, wide};
-use crate::{INVALID_HANDLE, SetLastError, error};
+use crate::overlapped::{ReadFile, WriteFile};
+use crate::text::{copy_text, pointer, to_wide, wide};
+use crate::{Bool, FALSE, INVALID_HANDLE, SetLastError, TRUE, error};
 use alloc::string::String;
 use alloc::vec::Vec;
 use core::ptr;
 
+const UTF16_MARK: &[u8] = &[0xFF, 0xFE];
+const INVALID_DATA: u32 = 13;
+const UTF8_MARK: &[u8] = b"\xEF\xBB\xBF";
+
 /// Un nombre sin carpeta es de un archivo de la de Windows; sin nombre, `win.ini`.
-unsafe fn read(file: *const u16) -> Option<String> {
-    const GENERIC_READ: u32 = 0x8000_0000;
-    const SHARE_ALL: u32 = 7;
-    const OPEN_EXISTING: u32 = 3;
-    const MAXIMUM: u32 = 16 << 20;
+unsafe fn path_of(file: *const u16) -> Vec<u16> {
     let name = unsafe { wide(file) };
     let is_separator = |&c: &u16| c == b'\\' as u16 || c == b'/' as u16 || c == b':' as u16;
     let folder = match name.iter().any(is_separator) {
@@ -22,8 +22,16 @@ unsafe fn read(file: *const u16) -> Option<String> {
     };
     let usual = if name.is_empty() { "win.ini" } else { "" };
     let path = folder.encode_utf16().chain(name.iter().copied());
-    let path: Vec<u16> = path.chain(usual.encode_utf16()).chain([0]).collect();
+    path.chain(usual.encode_utf16()).chain([0]).collect()
+}
+
+fn read_bytes(path: &[u16]) -> Option<Vec<u8>> {
+    const GENERIC_READ: u32 = 0x8000_0000;
+    const SHARE_ALL: u32 = 7;
+    const OPEN_EXISTING: u32 = 3;
+    const MAXIMUM: u32 = 16 << 20;
     let mut data;
+    // SAFETY: `path` acaba en nulo y los demás punteros son de aquí.
     unsafe {
         let (path, none) = (path.as_ptr(), ptr::null_mut());
         let file = CreateFileW(
@@ -45,7 +53,19 @@ unsafe fn read(file: *const u16) -> Option<String> {
         CloseHandle(file);
         data.truncate(read as usize);
     }
-    Some(match data.strip_prefix(&[0xFF, 0xFE]) {
+    Some(data)
+}
+
+/// El principio de un archivo cualquiera.
+pub fn start_of(path: &[u16], size: usize) -> Option<Vec<u8>> {
+    let path: Vec<u16> = path.iter().copied().chain([0]).collect();
+    let mut data = read_bytes(&path)?;
+    data.truncate(size);
+    Some(data)
+}
+
+fn decode(data: &[u8]) -> String {
+    match data.strip_prefix(UTF16_MARK) {
         Some(units) => {
             let units = units
                 .as_chunks()
@@ -55,10 +75,15 @@ unsafe fn read(file: *const u16) -> Option<String> {
             String::from_utf16_lossy(&units.collect::<Vec<_>>())
         }
         None => {
-            let text = data.strip_prefix(b"\xEF\xBB\xBF").unwrap_or(&data);
+            let text = data.strip_prefix(UTF8_MARK).unwrap_or(data);
             String::from_utf8_lossy(text).into_owned()
         }
-    })
+    }
+}
+
+unsafe fn read(file: *const u16) -> Option<String> {
+    let data = read_bytes(&unsafe { path_of(file) })?;
+    Some(decode(&data))
 }
 
 enum Line<'a> {
@@ -242,4 +267,328 @@ pub unsafe extern "system" fn GetPrivateProfileSectionNamesW(
     }
     let content = content.unwrap_or_default();
     unsafe { give_list(&section_names(&content), target, size) }
+}
+
+/// Las líneas del grupo tal como están, `nombre=valor`, sin las que son comentarios.
+#[unsafe(no_mangle)]
+pub unsafe extern "system" fn GetPrivateProfileSectionW(
+    section: *const u16,
+    target: *mut u16,
+    size: u32,
+    file: *const u16,
+) -> u32 {
+    let content = unsafe { read(file) };
+    if content.is_none() {
+        SetLastError(error::FILE_NOT_FOUND);
+    }
+    let content = content.unwrap_or_default();
+    let section = unsafe { text(section) };
+    let lines: Vec<String> = values(&content, &section)
+        .map(|(name, value)| alloc::format!("{name}={value}"))
+        .collect();
+    let lines: Vec<&str> = lines.iter().map(String::as_str).collect();
+    unsafe { give_list(&lines, target, size) }
+}
+
+/// Pone un valor en el texto de un archivo, o quita el valor o el grupo entero. Lo demás se
+/// queda como estaba.
+fn edit(content: &str, section: &str, key: Option<&str>, value: Option<&str>) -> String {
+    let is_header = |line: &str| match lines(line).next() {
+        Some(Line::Section(name)) => Some(same(name, section)),
+        _ => None,
+    };
+    let all: Vec<&str> = content.split_inclusive('\n').collect();
+    let mut result = String::with_capacity(content.len() + 64);
+    let add_line = |result: &mut String, text: &[&str]| {
+        if !result.is_empty() && !result.ends_with('\n') {
+            result.push_str("\r\n");
+        }
+        text.iter().for_each(|part| result.push_str(part));
+        result.push_str("\r\n");
+    };
+    let Some(start) = all.iter().position(|line| is_header(line) == Some(true)) else {
+        result.push_str(content);
+        if let (Some(key), Some(value)) = (key, value) {
+            add_line(&mut result, &["[", section, "]"]);
+            add_line(&mut result, &[key, "=", value]);
+        }
+        return result;
+    };
+    let inside = &all[start + 1..];
+    let count = inside.iter().position(|line| is_header(line).is_some());
+    let (inside, after) = inside.split_at(count.unwrap_or(inside.len()));
+    all[..start].iter().for_each(|line| result.push_str(line));
+    let Some(key) = key else {
+        after.iter().for_each(|line| result.push_str(line));
+        return result;
+    };
+    result.push_str(all[start]);
+    let name_of = |line: &str| match lines(line).next() {
+        Some(Line::Value(name, _)) => Some(same(name, key)),
+        _ => None,
+    };
+    let old = inside.iter().position(|line| name_of(line) == Some(true));
+    // Uno nuevo va detrás del último que haya, antes de los comentarios y los huecos.
+    let last = inside.iter().rposition(|line| name_of(line).is_some());
+    let end = old.or(last.map(|last| last + 1)).unwrap_or(0);
+    inside[..end].iter().for_each(|line| result.push_str(line));
+    if let Some(value) = value {
+        // De la línea anterior se guardan el final y cómo estaba escrito el nombre.
+        match old.and_then(|at| inside[at].split_once('=')) {
+            Some((name, before)) => {
+                [name, "=", value]
+                    .iter()
+                    .for_each(|part| result.push_str(part));
+                let end = before.trim_end_matches(['\r', '\n']).len();
+                result.push_str(&before[end..]);
+            }
+            None => add_line(&mut result, &[key, "=", value]),
+        }
+    }
+    let rest = &inside[end + old.is_some() as usize..];
+    for line in rest.iter().chain(after) {
+        result.push_str(line);
+    }
+    result
+}
+
+/// Sin `value` quita el valor, y sin `key`, el grupo. El archivo sigue en la codificación que
+/// tenía; uno nuevo es de UTF-8.
+#[unsafe(no_mangle)]
+pub unsafe extern "system" fn WritePrivateProfileStringW(
+    section: *const u16,
+    key: *const u16,
+    value: *const u16,
+    file: *const u16,
+) -> Bool {
+    if section.is_null() {
+        // Es la forma de pedir que se guarde lo pendiente, y aquí no queda nada.
+        return FALSE;
+    }
+    let optional = |pointer: *const u16| (!pointer.is_null()).then(|| unsafe { text(pointer) });
+    let (section, key, value) = unsafe { (text(section), optional(key), optional(value)) };
+    let creates = key.is_some() && value.is_some();
+    // SAFETY: lo garantiza quien llama.
+    unsafe {
+        change(file, creates, |content| {
+            edit(content, &section, key.as_deref(), value.as_deref())
+        })
+    }
+}
+
+/// Reescribe un archivo. Si no está, solo lo crea si `creates`.
+unsafe fn change(file: *const u16, creates: bool, edit: impl FnOnce(&str) -> String) -> Bool {
+    const GENERIC_WRITE: u32 = 0x4000_0000;
+    const SHARE_READ: u32 = 1;
+    const CREATE_ALWAYS: u32 = 2;
+    let path = unsafe { path_of(file) };
+    let before = read_bytes(&path);
+    if before.is_none() && !creates {
+        return TRUE;
+    }
+    let before = before.unwrap_or_default();
+    let content = decode(&before);
+    let mut edited = edit(&content);
+    // Como Windows, no deja la última línea sin acabar.
+    if !edited.is_empty() && !edited.ends_with('\n') {
+        edited.push_str("\r\n");
+    }
+    if edited == content {
+        return TRUE;
+    }
+    let mut data = Vec::with_capacity(edited.len() + 3);
+    if before.starts_with(UTF16_MARK) {
+        data.extend_from_slice(UTF16_MARK);
+        data.extend(edited.encode_utf16().flat_map(u16::to_le_bytes));
+    } else {
+        if before.starts_with(UTF8_MARK) {
+            data.extend_from_slice(UTF8_MARK);
+        }
+        data.extend_from_slice(edited.as_bytes());
+    }
+    // SAFETY: `path` acaba en nulo y los demás punteros son de aquí.
+    unsafe {
+        let file = CreateFileW(
+            path.as_ptr(),
+            GENERIC_WRITE,
+            SHARE_READ,
+            ptr::null(),
+            CREATE_ALWAYS,
+            0,
+            0,
+        );
+        if file == INVALID_HANDLE {
+            return FALSE;
+        }
+        let mut written = 0;
+        let (bytes, size) = (data.as_ptr(), data.len() as u32);
+        let done = WriteFile(file, bytes, size, &mut written, ptr::null_mut());
+        CloseHandle(file);
+        (done != FALSE && written == size) as Bool
+    }
+}
+
+#[unsafe(no_mangle)]
+pub unsafe extern "system" fn WritePrivateProfileStringA(
+    section: *const u8,
+    key: *const u8,
+    value: *const u8,
+    file: *const u8,
+) -> Bool {
+    // SAFETY: lo garantiza quien llama.
+    unsafe {
+        let [section, key, value, file] = [section, key, value, file].map(|text| to_wide(text));
+        WritePrivateProfileStringW(
+            pointer(&section),
+            pointer(&key),
+            pointer(&value),
+            pointer(&file),
+        )
+    }
+}
+
+/// Las líneas nuevas de un grupo, en lugar de las que tenía.
+fn replace(content: &str, section: &str, new: &[String]) -> String {
+    let is_header = |line: &str| match lines(line).next() {
+        Some(Line::Section(name)) => Some(same(name, section)),
+        _ => None,
+    };
+    let all: Vec<&str> = content.split_inclusive('\n').collect();
+    let start = all.iter().position(|line| is_header(line) == Some(true));
+    let (before, after) = match start {
+        Some(start) => {
+            let (before, rest) = all.split_at(start + 1);
+            let end = rest.iter().position(|line| is_header(line).is_some());
+            (before.concat(), rest[end.unwrap_or(rest.len())..].concat())
+        }
+        None => (content.into(), String::new()),
+    };
+    let mut result = before;
+    if !result.is_empty() && !result.ends_with('\n') {
+        result.push_str("\r\n");
+    }
+    if start.is_none() {
+        result.push_str(&alloc::format!("[{section}]\r\n"));
+    }
+    for line in new {
+        result.push_str(line);
+        result.push_str("\r\n");
+    }
+    result + &after
+}
+
+unsafe fn write_section(section: *const u16, lines: Option<Vec<String>>, file: *const u16) -> Bool {
+    // SAFETY: lo garantiza quien llama.
+    unsafe {
+        if section.is_null() {
+            return FALSE;
+        }
+        let section = text(section);
+        change(file, lines.is_some(), |content| match &lines {
+            Some(lines) => replace(content, &section, lines),
+            None => edit(content, &section, None, None),
+        })
+    }
+}
+
+/// `lines` son varios textos seguidos, `nombre=valor`, y al final uno vacío.
+#[unsafe(no_mangle)]
+pub unsafe extern "system" fn WritePrivateProfileSectionW(
+    section: *const u16,
+    lines: *const u16,
+    file: *const u16,
+) -> Bool {
+    // SAFETY: lo garantiza quien llama.
+    unsafe {
+        let list = (!lines.is_null()).then(|| {
+            let mut at = lines;
+            let next = || {
+                let line = wide(at);
+                at = at.add(line.len() + 1);
+                (!line.is_empty()).then(|| String::from_utf16_lossy(line))
+            };
+            core::iter::from_fn(next).collect()
+        });
+        write_section(section, list, file)
+    }
+}
+
+#[unsafe(no_mangle)]
+pub unsafe extern "system" fn WritePrivateProfileSectionA(
+    section: *const u8,
+    lines: *const u8,
+    file: *const u8,
+) -> Bool {
+    // SAFETY: lo garantiza quien llama.
+    unsafe {
+        let list = (!lines.is_null()).then(|| {
+            let mut at = lines;
+            let next = || {
+                let line = core::ffi::CStr::from_ptr(at.cast()).to_bytes();
+                at = at.add(line.len() + 1);
+                (!line.is_empty()).then(|| String::from_utf8_lossy(line).into_owned())
+            };
+            core::iter::from_fn(next).collect()
+        });
+        let (section, file) = (to_wide(section), to_wide(file));
+        write_section(pointer(&section), list, pointer(&file))
+    }
+}
+
+// --- Datos ---
+
+/// Los datos van en hexadecimal, y detrás la suma de todos para saber si están enteros.
+#[unsafe(no_mangle)]
+pub unsafe extern "system" fn WritePrivateProfileStructW(
+    section: *const u16,
+    key: *const u16,
+    data: *const u8,
+    size: u32,
+    file: *const u16,
+) -> Bool {
+    // SAFETY: lo garantiza quien llama.
+    unsafe {
+        if data.is_null() {
+            return WritePrivateProfileStringW(section, key, ptr::null(), file);
+        }
+        let data = core::slice::from_raw_parts(data, size as usize);
+        let sum = data.iter().fold(0u8, |sum, &byte| sum.wrapping_add(byte));
+        let bytes = data.iter().chain([&sum]);
+        let text: String = bytes.map(|byte| alloc::format!("{byte:02X}")).collect();
+        let text: Vec<u16> = text.encode_utf16().chain([0]).collect();
+        WritePrivateProfileStringW(section, key, text.as_ptr(), file)
+    }
+}
+
+#[unsafe(no_mangle)]
+pub unsafe extern "system" fn GetPrivateProfileStructW(
+    section: *const u16,
+    key: *const u16,
+    target: *mut u8,
+    size: u32,
+    file: *const u16,
+) -> Bool {
+    // SAFETY: lo garantiza quien llama.
+    unsafe {
+        let content = read(file).unwrap_or_default();
+        let Some(found) = value(&content, &text(section), &text(key)) else {
+            SetLastError(error::FILE_NOT_FOUND);
+            return FALSE;
+        };
+        let digits = found.as_bytes().as_chunks::<2>().0.iter();
+        let byte = |pair: &[u8; 2]| u8::from_str_radix(str::from_utf8(pair).ok()?, 16).ok();
+        let bytes: Option<Vec<u8>> = digits.map(byte).collect();
+        let is_right = |bytes: &Vec<u8>| {
+            bytes.len() == size as usize + 1 && found.len() == bytes.len() * 2 && {
+                let sum = |sum: u8, &byte: &u8| sum.wrapping_add(byte);
+                bytes[..size as usize].iter().fold(0, sum) == bytes[size as usize]
+            }
+        };
+        let Some(bytes) = bytes.filter(is_right) else {
+            SetLastError(INVALID_DATA);
+            return FALSE;
+        };
+        target.copy_from_nonoverlapping(bytes.as_ptr(), size as usize);
+        TRUE
+    }
 }

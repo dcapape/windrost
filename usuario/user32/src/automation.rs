@@ -36,7 +36,38 @@ no_objects! {
     UiaGetReservedMixedAttributeValue()
 }
 
-/// Avisos que no recoge nadie.
+/// Nadie escucha: los programas lo preguntan para no preparar avisos en balde.
+#[unsafe(no_mangle)]
+pub extern "system" fn UiaClientsAreListening() -> i32 {
+    0
+}
+
+/// El intérprete de los objetos de la accesibilidad de antes, que tampoco está.
+#[unsafe(no_mangle)]
+pub unsafe extern "system" fn UiaProviderFromIAccessible(
+    _object: u64,
+    _child: i32,
+    _flags: u32,
+    target: *mut u64,
+) -> i32 {
+    // SAFETY: lo garantiza quien llama.
+    unsafe { *target = 0 };
+    E_NOTIMPL
+}
+
+#[unsafe(no_mangle)]
+pub unsafe extern "system" fn UiaIAccessibleFromProvider(
+    _provider: u64,
+    _flags: u32,
+    target: *mut u64,
+    _child: u64,
+) -> i32 {
+    // SAFETY: lo garantiza quien llama.
+    unsafe { *target = 0 };
+    E_NOTIMPL
+}
+
+/// Avisos que no recoge nadie, y olvidar a quien los daba.
 macro_rules! unheard {
     ($($name:ident)*) => { $(
         #[unsafe(no_mangle)]
@@ -46,4 +77,6 @@ macro_rules! unheard {
     )* };
 }
 
-unheard! { UiaRaiseAutomationEvent UiaRaiseAutomationPropertyChangedEvent }
+unheard! { UiaRaiseAutomationEvent UiaRaiseAutomationPropertyChangedEvent
+UiaRaiseStructureChangedEvent UiaRaiseNotificationEvent UiaRaiseChangesEvent
+UiaRaiseTextEditTextChangedEvent UiaDisconnectProvider UiaDisconnectAllProviders }

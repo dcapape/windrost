@@ -1,6 +1,7 @@
 //! `combase.dll` de mi-os, que también hace de `ole32.dll`: la memoria y los
-//! identificadores de COM, el portapapeles y arrastrar y soltar. Solo se pueden crear los
-//! objetos de las propias DLL de mi-os; los demás fallan como en Windows cuando no están
+//! identificadores de COM, los archivos en memoria, los nombres de objetos, los textos de
+//! Windows Runtime, el portapapeles y arrastrar y soltar. Solo se pueden crear los objetos
+//! de las propias DLL de mi-os; los demás fallan como en Windows cuando no están
 //! registrados.
 
 #![no_std]
@@ -10,16 +11,26 @@
 
 extern crate alloc;
 
+mod advise;
 mod apartment;
+mod block;
 mod class;
 mod clipboard;
+mod composite;
 mod context;
 mod create;
 mod drag;
+mod embed;
+mod hstring;
 mod lazy;
 mod marshal;
 mod medium;
+mod moniker;
 mod object;
+mod others;
+mod runtime;
+mod thread;
+mod variant;
 
 use comun::user::process_heap;
 use core::cell::UnsafeCell;
@@ -57,9 +68,12 @@ const ONCE: u64 = 2;
 #[unsafe(no_mangle)]
 pub extern "system" fn inicio_combase(_module: u64, reason: u32, _reserved: u64) -> i32 {
     const PROCESS_ATTACH: u32 = 1;
-    if reason == PROCESS_ATTACH {
+    const THREAD_DETACH: u32 = 3;
+    match reason {
         // SAFETY: todavía no la usa nadie más.
-        unsafe { *INDEX.0.get() = TlsAlloc() };
+        PROCESS_ATTACH => unsafe { *INDEX.0.get() = TlsAlloc() },
+        THREAD_DETACH => thread::finish(),
+        _ => {}
     }
     1
 }
@@ -70,9 +84,13 @@ fn state() -> u64 {
 }
 
 fn set_state(value: u64) {
+    let is_last = value == 0;
     apartment::changed(state(), value);
     // SAFETY: igual que arriba.
     unsafe { TlsSetValue(*INDEX.0.get(), value) };
+    if is_last {
+        runtime::ended();
+    }
 }
 
 // --- Inicio ---
@@ -81,7 +99,7 @@ fn set_state(value: u64) {
 pub extern "system" fn CoInitializeEx(_reserved: u64, mode: u32) -> i32 {
     const APARTMENT_THREADED: u32 = 2;
     let alone = (mode & APARTMENT_THREADED != 0) as u64 * ALONE;
-    match state() {
+    thread::start(mode, || match state() {
         0 => {
             set_state(ONCE | alone);
             S_OK
@@ -91,7 +109,7 @@ pub extern "system" fn CoInitializeEx(_reserved: u64, mode: u32) -> i32 {
             set_state(before + ONCE);
             S_FALSE
         }
-    }
+    })
 }
 
 #[unsafe(no_mangle)]
@@ -112,11 +130,14 @@ pub extern "system" fn RoInitialize(kind: u32) -> i32 {
 
 #[unsafe(no_mangle)]
 pub extern "system" fn CoUninitialize() {
-    match state() {
+    if state() == 0 {
+        return;
+    }
+    thread::end(|| match state() {
         0 => {}
         last if last & !ALONE == ONCE => set_state(0),
         before => set_state(before - ONCE),
-    }
+    });
 }
 
 #[unsafe(no_mangle)]
@@ -166,16 +187,6 @@ pub extern "system" fn CoSetProxyBlanket() -> i32 {
     E_NOINTERFACE
 }
 
-#[unsafe(no_mangle)]
-pub unsafe extern "system" fn RoGetActivationFactory(
-    _class: u64,
-    _interface: *const Guid,
-    factory: *mut u64,
-) -> i32 {
-    unsafe { *factory = 0 };
-    REGDB_E_CLASSNOTREG
-}
-
 /// Un error con su explicación. No hay dónde guardarla, y contesta que sí.
 #[unsafe(no_mangle)]
 pub extern "system" fn RoOriginateErrorW(_error: i32, _length: u32, _text: *const u16) -> i32 {
@@ -197,19 +208,6 @@ pub extern "system" fn CoDisableCallCancellation(_reserved: u64) -> i32 {
 pub extern "system" fn CoCancelCall(_thread: u32, _seconds: u32) -> i32 {
     const CO_E_CANCEL_DISABLED: i32 = 0x8001_0140_u32 as i32;
     CO_E_CANCEL_DISABLED
-}
-
-/// Un objeto por un nombre escrito, como `Elevation:…`. No se entiende ninguno.
-#[unsafe(no_mangle)]
-pub unsafe extern "system" fn CoGetObject(
-    _name: *const u16,
-    _options: u64,
-    _interface: *const Guid,
-    target: *mut u64,
-) -> i32 {
-    const MK_E_SYNTAX: i32 = 0x8004_01E4_u32 as i32;
-    unsafe { *target = 0 };
-    MK_E_SYNTAX
 }
 
 /// Un archivo con carpetas dentro (`IStorage`).
@@ -258,25 +256,6 @@ pub unsafe extern "system" fn CoTaskMemFree(block: *mut u8) {
     }
 }
 
-/// `PROPVARIANT`: solo tienen algo que soltar los textos y los bloques.
-#[unsafe(no_mangle)]
-pub unsafe extern "system" fn PropVariantClear(variant: *mut u8) -> i32 {
-    const SIZE: usize = 24;
-    const TEXT: u16 = 30;
-    const WIDE_TEXT: u16 = 31;
-    const CLASS: u16 = 72;
-    if variant.is_null() {
-        return S_OK;
-    }
-    unsafe {
-        if let TEXT | WIDE_TEXT | CLASS = *variant.cast::<u16>() {
-            CoTaskMemFree(*variant.add(8).cast::<*mut u8>());
-        }
-        variant.write_bytes(0, SIZE);
-    }
-    S_OK
-}
-
 // --- Identificadores ---
 
 /// `GUID`.
@@ -287,6 +266,18 @@ pub struct Guid {
     second: u16,
     third: u16,
     rest: [u8; 8],
+}
+
+impl From<u128> for Guid {
+    /// Con las partes en el orden en que se escriben.
+    fn from(value: u128) -> Self {
+        Self {
+            first: (value >> 96) as u32,
+            second: (value >> 80) as u16,
+            third: (value >> 64) as u16,
+            rest: (value as u64).to_be_bytes(),
+        }
+    }
 }
 
 #[unsafe(no_mangle)]
@@ -363,4 +354,9 @@ pub unsafe extern "system" fn StringFromCLSID(guid: *const Guid, target: *mut *m
         StringFromGUID2(guid, block, GUID_TEXT as i32);
     }
     S_OK
+}
+
+#[unsafe(no_mangle)]
+pub unsafe extern "system" fn StringFromIID(guid: *const Guid, target: *mut *mut u16) -> i32 {
+    unsafe { StringFromCLSID(guid, target) }
 }

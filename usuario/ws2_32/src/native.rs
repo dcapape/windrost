@@ -1,7 +1,12 @@
-//! Lo que se usa de `ntdll.dll`.
+//! Lo que se usa de `ntdll.dll` y `kernel32.dll`.
 
-use comun::nt::{Endpoint, NetworkInformation, SocketInformation, Status, Teb};
+pub use comun::nt::CompletionPacket;
+use comun::nt::{
+    AfdPollInfo, Endpoint, IoStatus, NetworkInformation, ObjectAttributes, SocketInformation,
+    Status, Teb,
+};
 use core::arch::asm;
+use core::ffi::c_char;
 use core::mem::offset_of;
 
 #[link(name = "ntdll")]
@@ -44,6 +49,70 @@ unsafe extern "system" {
     ) -> Status;
     pub fn NtFinishSocket(socket: u64) -> Status;
     pub fn NtQuerySocket(socket: u64, information: *mut SocketInformation) -> Status;
+
+    pub fn NtCreateFile(
+        handle: *mut u64,
+        access: u32,
+        attributes: *const ObjectAttributes,
+        io: *mut IoStatus,
+        allocation: *const i64,
+        file_attributes: u32,
+        share: u32,
+        disposition: u32,
+        options: u32,
+        extended: *const u8,
+        extended_length: u32,
+    ) -> Status;
+    pub fn NtDeviceIoControlFile(
+        file: u64,
+        event: u64,
+        routine: u64,
+        context: u64,
+        io: *mut IoStatus,
+        code: u32,
+        input: *const AfdPollInfo,
+        input_size: u32,
+        output: *mut AfdPollInfo,
+        output_size: u32,
+    ) -> Status;
+    pub fn NtCancelIoFileEx(file: u64, operation: *const IoStatus, io: *mut IoStatus) -> Status;
+}
+
+#[link(name = "kernel32")]
+unsafe extern "system" {
+    pub fn CloseHandle(handle: u64) -> i32;
+    pub fn CreateEventW(security: u64, manual: i32, signaled: i32, name: u64) -> u64;
+    pub fn CreateIoCompletionPort(file: u64, port: u64, key: u64, threads: u32) -> u64;
+    pub fn CreateThread(
+        security: u64,
+        stack: usize,
+        start: unsafe extern "system" fn(u64) -> u32,
+        argument: u64,
+        flags: u32,
+        id: *mut u32,
+    ) -> u64;
+    pub fn GetProcAddress(module: u64, name: *const c_char) -> u64;
+    pub fn GetQueuedCompletionStatusEx(
+        port: u64,
+        packets: *mut CompletionPacket,
+        count: u32,
+        removed: *mut u32,
+        ms: u32,
+        alertable: i32,
+    ) -> i32;
+    pub fn LoadLibraryA(name: *const c_char) -> u64;
+    pub fn ResetEvent(event: u64) -> i32;
+    pub fn SetEvent(event: u64) -> i32;
+    pub fn TlsAlloc() -> u32;
+    pub fn TlsGetValue(index: u32) -> u64;
+    pub fn TlsSetValue(index: u32, value: u64) -> i32;
+    pub fn WaitForMultipleObjectsEx(
+        count: u32,
+        handles: *const u64,
+        all: i32,
+        ms: u32,
+        alertable: i32,
+    ) -> u32;
 }
 
 /// Plazo relativo para las llamadas del núcleo, que cuentan en unidades de 100 ns.

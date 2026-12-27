@@ -4,7 +4,7 @@
 use crate::loader;
 use crate::sync::Lock;
 use alloc::vec::Vec;
-use comun::nt::{Context, RuntimeFunction};
+use comun::nt::{Context, RuntimeFunction, Status};
 
 pub const EXCEPTION_HANDLER: u8 = 1;
 pub const TERMINATION_HANDLER: u8 = 2;
@@ -18,6 +18,21 @@ struct DynamicTable {
 }
 
 static DYNAMIC: Lock<Vec<DynamicTable>> = Lock::new(Vec::new());
+
+/// Da la función a la que pertenece una dirección, o nulo.
+type FindFunction = extern "system" fn(u64, u64) -> *const RuntimeFunction;
+
+/// Un trozo de código cuyas funciones dice el programa cuando se le pregunta.
+#[derive(Clone, Copy)]
+struct Asked {
+    identifier: u64,
+    base: u64,
+    size: u32,
+    find: FindFunction,
+    context: u64,
+}
+
+static ASKED: Lock<Vec<Asked>> = Lock::new(Vec::new());
 
 fn search(functions: *const RuntimeFunction, count: usize, offset: u32) -> *const RuntimeFunction {
     // SAFETY: es la tabla de una imagen, ordenada, con ese número de entradas.
@@ -48,8 +63,70 @@ pub unsafe extern "system" fn RtlLookupFunctionEntry(
             }
         }
     }
+    let holds = |asked: &&Asked| pc.wrapping_sub(asked.base) < asked.size as u64;
+    let asked = ASKED.lock().iter().find(holds).copied();
+    if let Some(asked) = asked {
+        // Sin el cerrojo: es código del programa.
+        let found = (asked.find)(pc, asked.context);
+        if !found.is_null() {
+            unsafe { *image_base = asked.base };
+            return found;
+        }
+    }
     unsafe { *image_base = 0 };
     core::ptr::null()
+}
+
+/// El identificador lleva puestos los dos bits bajos, para distinguirlo de una tabla.
+#[unsafe(no_mangle)]
+pub extern "system" fn RtlInstallFunctionTableCallback(
+    identifier: u64,
+    base: u64,
+    size: u32,
+    find: FindFunction,
+    context: u64,
+    _debugger_library: *const u16,
+) -> u8 {
+    if identifier & 3 != 3 {
+        return 0;
+    }
+    ASKED.lock().push(Asked {
+        identifier,
+        base,
+        size,
+        find,
+        context,
+    });
+    1
+}
+
+/// Una tabla con sitio para más funciones, que se van contando con `RtlGrowFunctionTable`.
+/// El identificador es la dirección de la tabla.
+#[unsafe(no_mangle)]
+pub unsafe extern "system" fn RtlAddGrowableFunctionTable(
+    target: *mut u64,
+    functions: *const RuntimeFunction,
+    count: u32,
+    _maximum: u32,
+    start: u64,
+    _end: u64,
+) -> Status {
+    RtlAddFunctionTable(functions, count, start);
+    unsafe { *target = functions as u64 };
+    Status::SUCCESS
+}
+
+#[unsafe(no_mangle)]
+pub extern "system" fn RtlGrowFunctionTable(table: u64, count: u32) {
+    let mut tables = DYNAMIC.lock();
+    if let Some(table) = tables.iter_mut().find(|one| one.functions as u64 == table) {
+        table.count = count as usize;
+    }
+}
+
+#[unsafe(no_mangle)]
+pub extern "system" fn RtlDeleteGrowableFunctionTable(table: u64) {
+    RtlDeleteFunctionTable(table as *const RuntimeFunction);
 }
 
 #[unsafe(no_mangle)]
@@ -68,6 +145,12 @@ pub extern "system" fn RtlAddFunctionTable(
 
 #[unsafe(no_mangle)]
 pub extern "system" fn RtlDeleteFunctionTable(functions: *const RuntimeFunction) -> u8 {
+    if functions as u64 & 3 == 3 {
+        let mut asked = ASKED.lock();
+        let before = asked.len();
+        asked.retain(|one| one.identifier != functions as u64);
+        return (asked.len() < before) as u8;
+    }
     let mut tables = DYNAMIC.lock();
     let before = tables.len();
     tables.retain(|table| table.functions != functions);

@@ -1,6 +1,7 @@
-//! `SysTabControl32`: pestañas, en una o varias filas, arriba o abajo.
+//! `SysTabControl32`: pestañas, en una o varias filas, arriba, abajo o a los lados.
 //!
-//! No están las verticales: salen arriba.
+//! Las verticales se colocan como si fueran las de arriba o las de abajo, con el ancho y el
+//! alto cambiados, y se les da la vuelta al enseñarlas.
 
 use crate::arrows;
 use crate::base::{
@@ -123,9 +124,15 @@ pub struct Tabs {
     extended: u32,
     tips: u64,
     owns_tips: bool,
+    is_vertical: bool,
     /// Las flechas, y cuántas pestañas quedan a la izquierda.
     arrows: u64,
     first: i32,
+}
+
+/// Cambia lo horizontal por lo vertical, y al revés.
+fn turned(area: Rect) -> Rect {
+    Rect::new(area.top, area.left, area.bottom, area.right)
 }
 
 /// Entre la imagen y el nombre.
@@ -181,7 +188,11 @@ impl Tabs {
     /// Coloca las pestañas. Con varias filas, la de la elegida es la más cercana a la página.
     fn arrange(&mut self, window: u64) {
         let style = style_of(window);
-        let area = client(window);
+        self.is_vertical = style & style::VERTICAL != 0;
+        let area = match self.is_vertical {
+            true => turned(client(window)),
+            false => client(window),
+        };
         let height = self.height();
         let gap = if style & style::BUTTONS != 0 {
             BUTTON_GAP
@@ -255,7 +266,7 @@ impl Tabs {
             };
             (item.area.top, item.area.bottom) = (top, top + height);
         }
-        self.set_arrows(window, !has_rows, limit);
+        self.set_arrows(window, !has_rows && !self.is_vertical, limit);
         self.update_tips(window);
     }
 
@@ -338,6 +349,9 @@ impl Tabs {
 
     fn area_of(&self, at: i32) -> Option<Rect> {
         let item = self.items.get(usize::try_from(at).ok()?)?;
+        if self.is_vertical {
+            return Some(turned(item.area));
+        }
         let shift = self.shift();
         Some(Rect {
             left: item.area.left - shift,
@@ -462,19 +476,26 @@ fn key_down(window: u64, w: u64) {
         0 => found.current,
         _ => found.focus,
     };
+    let (previous, next, before, after) = match found.is_vertical {
+        true => (key::UP, key::DOWN, key::LEFT, key::RIGHT),
+        false => (key::LEFT, key::RIGHT, key::UP, key::DOWN),
+    };
     let to = match w {
-        key::LEFT => now - 1,
-        key::RIGHT => now + 1,
+        _ if w == previous => now - 1,
+        _ if w == next => now + 1,
         key::HOME => 0,
         key::END => last,
-        key::UP | key::DOWN if found.rows > 1 => {
-            // La que quede encima o debajo.
+        _ if (w == before || w == after) && found.rows > 1 => {
+            // La que quede en la fila de al lado.
             let Some(area) = found.area_of(now) else {
                 return;
             };
-            let height = area.height();
-            let y = area.top + height / 2 + if w == key::UP { -height } else { height };
-            found.at((area.left + area.right) / 2, y)
+            let sign = if w == before { -1 } else { 1 };
+            let (x, y) = ((area.left + area.right) / 2, (area.top + area.bottom) / 2);
+            match found.is_vertical {
+                true => found.at(x + sign * area.width(), y),
+                false => found.at(x, y + sign * area.height()),
+            }
         }
         key::SPACE | key::RETURN if now != found.current => {
             choose(window, now);
@@ -535,9 +556,11 @@ fn draw(window: u64, context: u64, whole: &Rect) {
     let has_buttons = style & style::BUTTONS != 0;
     let band = found.band() + if found.rows > 0 { EDGE } else { 0 };
     if !has_buttons {
-        let page = match style & style::BOTTOM {
-            0 => Rect::new(0, band, whole.right, whole.bottom),
-            _ => Rect::new(0, 0, whole.right, whole.bottom - band),
+        let page = match (found.is_vertical, style & style::BOTTOM) {
+            (false, 0) => Rect::new(0, band, whole.right, whole.bottom),
+            (false, _) => Rect::new(0, 0, whole.right, whole.bottom - band),
+            (true, 0) => Rect::new(band, 0, whole.right, whole.bottom),
+            (true, _) => Rect::new(0, 0, whole.right - band, whole.bottom),
         };
         fill(context, &page, theme::WINDOW);
         frame(context, &page, theme::EDGE);
@@ -563,8 +586,11 @@ fn draw_tab(window: u64, context: u64, at: i32, style: u32, whole: &Rect) {
     if area.right <= 0 || area.left >= whole.right {
         return;
     }
-    let item = &found.items[at as usize];
     let is_current = at == found.current;
+    let is_vertical = found.is_vertical;
+    if is_vertical {
+        area = turned(area);
+    }
     let has_buttons = style & style::BUTTONS != 0;
     let is_bottom = style & style::BOTTOM != 0;
     if is_current && !has_buttons {
@@ -575,10 +601,87 @@ fn draw_tab(window: u64, context: u64, at: i32, style: u32, whole: &Rect) {
             false => (area.top, area.bottom) = (area.top - EDGE, area.bottom + 1),
         }
     }
+    let seen = if is_vertical { turned(area) } else { area };
     if style & style::OWNER_DRAWN != 0 {
-        owner_draw(window, context, at, is_current, area);
+        owner_draw(window, context, at, is_current, seen);
         return;
     }
+    if !is_vertical {
+        paint_tab(window, context, at, style, area);
+        return;
+    }
+    // Se dibuja como si fuera de las de arriba y se gira: a la izquierda se lee hacia arriba
+    // y a la derecha, hacia abajo.
+    let flat = Rect::sized(0, 0, area.width(), area.height());
+    let upright = style & !(style::BOTTOM | style::VERTICAL);
+    let pixels = crate::images::rendered(&flat, found.font, |context| {
+        paint_tab(window, context, at, upright, flat);
+    });
+    let (length, thickness) = (flat.right, flat.bottom);
+    let mut out = Vec::with_capacity(pixels.len());
+    for y in 0..length {
+        for x in 0..thickness {
+            let (along, across) = match is_bottom {
+                false => (length - 1 - y, x),
+                true => (y, thickness - 1 - x),
+            };
+            out.push(pixels[(across * length + along) as usize]);
+        }
+    }
+    crate::images::blit(context, &seen, &out, thickness, length, 255);
+    // Las imágenes no se giran.
+    let Some(found) = tabs(window) else {
+        return;
+    };
+    let item = &found.items[at as usize];
+    if item.image >= 0
+        && let Some((width, height)) = size_of_images(found.images)
+    {
+        let start = image_start(window, at, &flat, style);
+        let y = match is_bottom {
+            false => seen.bottom - start - width,
+            true => seen.top + start,
+        } + (width - height) / 2;
+        let x = (seen.left + seen.right - width) / 2;
+        ImageList_Draw(found.images, item.image, context, x, y, ild::TRANSPARENT);
+    }
+}
+
+/// Lo que ocupan la imagen y el nombre.
+fn used_width(found: &Tabs, item: &Item, context: u64) -> i32 {
+    let image = match item.image {
+        at if at >= 0 => size_of_images(found.images),
+        _ => None,
+    };
+    let width = measure(context, &without_prefix(&item.text)).x;
+    width + image.map_or(0, |(width, _)| width + IMAGE_GAP)
+}
+
+/// Dónde empieza lo que lleva una pestaña, a lo largo de ella.
+fn image_start(window: u64, at: i32, area: &Rect, style: u32) -> i32 {
+    let Some(found) = tabs(window) else {
+        return 0;
+    };
+    let item = &found.items[at as usize];
+    let is_left = style & style::FIXED != 0 && style & (style::LABEL_LEFT | style::ICON_LEFT) != 0;
+    match is_left {
+        true => area.left + item.padding,
+        false => {
+            let used = measuring(found.font, |context| used_width(found, item, context));
+            (area.left + area.right - used) / 2
+        }
+    }
+}
+
+/// Dibuja una pestaña en horizontal.
+fn paint_tab(window: u64, context: u64, at: i32, style: u32, area: Rect) {
+    let Some(found) = tabs(window) else {
+        return;
+    };
+    let item = &found.items[at as usize];
+    let is_current = at == found.current;
+    let has_buttons = style & style::BUTTONS != 0;
+    let is_bottom = style & style::BOTTOM != 0;
     let is_hot = found.hot == at && !is_current;
     let is_lit = item.state & 3 != 0;
     let (back, edge) = match (is_current, is_hot || is_lit) {
@@ -590,7 +693,7 @@ fn draw_tab(window: u64, context: u64, at: i32, style: u32, whole: &Rect) {
         _ => (theme::FACE, theme::EDGE),
     };
     let mut shape = area;
-    if !is_current && !has_buttons {
+    if !is_current && !has_buttons && !found.is_vertical {
         // Las rayas de dos vecinas van una sobre otra.
         shape.right += (at + 1 < found.items.len() as i32) as i32;
     }
@@ -603,21 +706,14 @@ fn draw_tab(window: u64, context: u64, at: i32, style: u32, whole: &Rect) {
         };
         fill(context, &joint, theme::WINDOW);
     }
-    let clean = without_prefix(&item.text);
-    let width = measure(context, &clean).x;
-    let image = match item.image {
-        at if at >= 0 => size_of_images(found.images),
-        _ => None,
-    };
-    let used = width + image.map_or(0, |(width, _)| width + IMAGE_GAP);
-    let is_left = style & style::FIXED != 0 && style & (style::LABEL_LEFT | style::ICON_LEFT) != 0;
-    let mut x = match is_left {
-        true => area.left + item.padding,
-        false => (area.left + area.right - used) / 2,
-    };
-    if let Some((image_width, height)) = image {
-        let y = (area.top + area.bottom - height) / 2;
-        ImageList_Draw(found.images, item.image, context, x, y, ild::TRANSPARENT);
+    let mut x = image_start(window, at, &area, style);
+    if item.image >= 0
+        && let Some((image_width, height)) = size_of_images(found.images)
+    {
+        if !found.is_vertical {
+            let y = (area.top + area.bottom - height) / 2;
+            ImageList_Draw(found.images, item.image, context, x, y, ild::TRANSPARENT);
+        }
         x += image_width + IMAGE_GAP;
     }
     let space = Rect::new(x, area.top, area.right - 2, area.bottom);
@@ -699,6 +795,7 @@ impl Control for Tabs {
             extended: 0,
             tips: 0,
             owns_tips: false,
+            is_vertical: false,
             arrows: 0,
             first: 0,
         }
@@ -948,7 +1045,11 @@ unsafe fn handle(window: u64, message: u32, w: u64, l: u64) -> u64 {
                 test[2] = NOWHERE;
                 if let Some(area) = found.area_of(at) {
                     let edge = found.items[at as usize].padding;
-                    let is_text = (area.left + edge..area.right - edge).contains(&test[0]);
+                    let (start, end, along) = match found.is_vertical {
+                        true => (area.top, area.bottom, test[1]),
+                        false => (area.left, area.right, test[0]),
+                    };
+                    let is_text = (start + edge..end - edge).contains(&along);
                     test[2] = if is_text { LABEL } else { ANYWHERE };
                 }
                 at as i64 as u64
@@ -961,9 +1062,12 @@ unsafe fn handle(window: u64, message: u32, w: u64, l: u64) -> u64 {
                 area.right -= MARGIN * sign;
                 area.top += MARGIN * sign;
                 area.bottom -= MARGIN * sign;
-                match style_of(window) & style::BOTTOM {
-                    0 => area.top += found.band() * sign,
-                    _ => area.bottom -= found.band() * sign,
+                let band = found.band() * sign;
+                match (found.is_vertical, style_of(window) & style::BOTTOM) {
+                    (false, 0) => area.top += band,
+                    (false, _) => area.bottom -= band,
+                    (true, 0) => area.left += band,
+                    (true, _) => area.right -= band,
                 }
                 0
             }

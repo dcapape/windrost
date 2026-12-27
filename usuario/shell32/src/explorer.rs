@@ -141,17 +141,23 @@ pub extern "system" fn SHFormatDrive(_owner: u64, _drive: u32, _kind: u32, _how:
     FAILED
 }
 
+comun::numbered! {
+    SHRestricted: SHRestricted = 100;
+    SHChangeNotifyRegister: SHChangeNotifyRegister = 2;
+    SHChangeNotifyDeregister: SHChangeNotifyDeregister = 4;
+    SHDefExtractIconW: SHDefExtractIconW = 6;
+    SHCreateStdEnumFmtEtc: SHCreateStdEnumFmtEtc = 74;
+}
+
 /// Ninguna restricción puesta por un administrador.
-#[unsafe(no_mangle)]
-pub extern "system" fn SHRestricted(_which: u32) -> u32 {
+extern "system" fn SHRestricted(_which: u32) -> u32 {
     0
 }
 
 // --- Avisos de cambios ---
 
 /// Cero: no se ha podido apuntar la ventana.
-#[unsafe(no_mangle)]
-pub extern "system" fn SHChangeNotifyRegister(
+extern "system" fn SHChangeNotifyRegister(
     _window: u64,
     _sources: i32,
     _events: i32,
@@ -162,8 +168,7 @@ pub extern "system" fn SHChangeNotifyRegister(
     0
 }
 
-#[unsafe(no_mangle)]
-pub extern "system" fn SHChangeNotifyDeregister(_id: u32) -> i32 {
+extern "system" fn SHChangeNotifyDeregister(_id: u32) -> i32 {
     0
 }
 
@@ -208,8 +213,7 @@ pub extern "system" fn SHUpdateRecycleBinIcon() {}
 // --- Iconos ---
 
 /// Un icono de un archivo en dos tamaños, que van juntos en `sizes`.
-#[unsafe(no_mangle)]
-pub unsafe extern "system" fn SHDefExtractIconW(
+unsafe extern "system" fn SHDefExtractIconW(
     path: *const u16,
     index: i32,
     _flags: u32,
@@ -253,8 +257,7 @@ unsafe extern "system" {
     fn DoDragDrop(data: u64, source: u64, allowed: u32, effect: *mut u32) -> i32;
 }
 
-#[unsafe(no_mangle)]
-pub unsafe extern "system" fn SHCreateStdEnumFmtEtc(
+unsafe extern "system" fn SHCreateStdEnumFmtEtc(
     count: u32,
     formats: *const crate::data::Format,
     target: *mut u64,

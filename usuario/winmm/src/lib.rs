@@ -8,11 +8,18 @@
 
 extern crate alloc;
 
+mod devices;
+mod foundation;
+mod pieces;
+mod text;
 mod timer;
 
 use core::ptr;
 
 comun::runtime!();
+
+/// `MMSYSERR_INVALHANDLE`.
+const INVALID_HANDLE: u32 = 5;
 
 #[unsafe(no_mangle)]
 pub extern "system" fn inicio_winmm(_module: u64, _reason: u32, _reserved: u64) -> i32 {
@@ -65,6 +72,16 @@ pub extern "system" fn PlaySoundA(sound: u64, _module: u64, _flags: u32) -> i32 
     play(sound)
 }
 
+#[unsafe(no_mangle)]
+pub extern "system" fn sndPlaySoundW(sound: u64, _flags: u32) -> i32 {
+    play(sound)
+}
+
+#[unsafe(no_mangle)]
+pub extern "system" fn sndPlaySoundA(sound: u64, _flags: u32) -> i32 {
+    play(sound)
+}
+
 /// Órdenes de texto como `open musica.mp3 alias m`. No hay controladores, así que no se
 /// abre nada, y las demás órdenes van a algo que no está abierto.
 #[unsafe(no_mangle)]
@@ -102,33 +119,4 @@ pub unsafe extern "system" fn mciSendStringW(
         (Some(order), Some(device)) if is(order, "close") && is(device, "all") => 0,
         _ => INVALID_DEVICE_NAME,
     }
-}
-
-// --- Vídeo (`mfplat.dll`) ---
-
-const E_NOTIMPL: i32 = 0x8000_4001_u32 as i32;
-
-/// Media Foundation, que en mi-os no está: como en las ediciones de Windows sin ella.
-#[unsafe(no_mangle)]
-pub extern "system" fn MFStartup(_version: u32, _flags: u32) -> i32 {
-    E_NOTIMPL
-}
-
-#[unsafe(no_mangle)]
-pub extern "system" fn MFShutdown() -> i32 {
-    0
-}
-
-#[unsafe(no_mangle)]
-pub unsafe extern "system" fn MFCreateAttributes(target: *mut u64, _count: u32) -> i32 {
-    // SAFETY: lo garantiza quien llama.
-    unsafe { *target = 0 };
-    E_NOTIMPL
-}
-
-#[unsafe(no_mangle)]
-pub unsafe extern "system" fn MFCreateDXGIDeviceManager(token: *mut u32, target: *mut u64) -> i32 {
-    // SAFETY: lo garantiza quien llama.
-    unsafe { (*token, *target) = (0, 0) };
-    E_NOTIMPL
 }

@@ -8,6 +8,7 @@ use crate::message::send;
 use crate::native::*;
 use crate::notice::SetFocus;
 use crate::paint::{GetDC, ReleaseDC};
+use crate::symbol;
 use crate::text::{units, wide};
 use crate::window::{
     self, CreateWindowExW, GetDlgItem, GetWindowLongPtrW, SetWindowLongPtrW, ShowWindow,
@@ -74,30 +75,20 @@ unsafe extern "system" fn procedure(window: u64, message: u32, wparam: u64, _: u
     }
 }
 
-/// Símbolo de un mensaje: un círculo o un triángulo con un signo.
 fn draw_symbol(context: u64, at: Point, kind: u32) {
-    let (color, sign) = match kind {
-        0x10 => (0x23_11E8, 'x'),
-        0x20 => (0xD7_7800, '?'),
-        0x30 => (0x00_B9FF, '!'),
-        _ => (0xD7_7800, 'i'),
-    };
-    for row in 0..32 {
-        let half = match kind {
-            0x30 => row / 2,
-            // Del círculo, la mitad de la cuerda de esa fila.
-            _ => ((16 * 16 * 4 - (2 * row - 31) * (2 * row - 31)).max(0) as u32).isqrt() as i32 / 2,
-        };
+    let symbol = symbol::symbol(kind);
+    for (row, half) in symbol.halves.into_iter().enumerate() {
+        let middle = at.x + symbol::SIZE / 2;
         fill(
             context,
-            &Rect::sized(at.x + 16 - half, at.y + row, 2 * half, 1),
-            color,
+            &Rect::sized(middle - half, at.y + row as i32, 2 * half, 1),
+            symbol.color,
         );
     }
     unsafe {
-        SetTextColor(context, if kind == 0x30 { 0 } else { 0xFF_FFFF });
-        let area = Rect::sized(at.x, at.y + if kind == 0x30 { 5 } else { 0 }, 32, 32);
-        draw_text(context, &[sign as u16], &area, 0x25);
+        SetTextColor(context, symbol.sign_color);
+        let area = Rect::sized(at.x, at.y + symbol.sign_top, symbol::SIZE, symbol::SIZE);
+        draw_text(context, &[symbol.sign], &area, 0x25);
         SetTextColor(context, 0);
     }
 }

@@ -280,11 +280,6 @@ pub extern "system" fn SetThreadInformation(_thread: u64, _: u32, _: u64, _size:
     TRUE
 }
 
-#[unsafe(no_mangle)]
-pub extern "system" fn SetThreadDescription(_thread: u64, _name: *const u16) -> u32 {
-    0
-}
-
 /// Devuelve los que tenía antes, o cero si falla.
 #[unsafe(no_mangle)]
 pub extern "system" fn SetThreadAffinityMask(thread: u64, mask: u64) -> u64 {
@@ -383,4 +378,36 @@ pub extern "system" fn FlsGetValue(index: u32) -> u64 {
         check(status);
     }
     value
+}
+
+/// `GROUP_AFFINITY`.
+#[repr(C)]
+pub struct GroupAffinity {
+    mask: u64,
+    group: u16,
+    reserved: [u16; 3],
+}
+
+/// Todos los procesadores son del mismo grupo.
+#[unsafe(no_mangle)]
+pub unsafe extern "system" fn GetThreadGroupAffinity(
+    thread: u64,
+    found: *mut GroupAffinity,
+) -> Bool {
+    if found.is_null() {
+        return crate::fail(crate::error::INVALID_PARAMETER);
+    }
+    match information(thread) {
+        Ok(information) => {
+            let affinity = GroupAffinity {
+                mask: information.affinity,
+                group: 0,
+                reserved: [0; 3],
+            };
+            // SAFETY: lo garantiza quien llama.
+            unsafe { found.write(affinity) };
+            TRUE
+        }
+        Err(status) => check(status),
+    }
 }

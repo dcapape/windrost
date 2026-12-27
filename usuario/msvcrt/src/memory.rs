@@ -181,3 +181,62 @@ pub unsafe extern "C" fn _memccpy(
     }
     ptr::null_mut()
 }
+
+// Las versiones que no avisan a nadie cuando falta memoria: aquí ninguna avisa.
+
+#[unsafe(no_mangle)]
+pub extern "C" fn _malloc_base(size: usize) -> *mut u8 {
+    malloc(size)
+}
+
+#[unsafe(no_mangle)]
+pub extern "C" fn _calloc_base(count: usize, size: usize) -> *mut u8 {
+    calloc(count, size)
+}
+
+#[unsafe(no_mangle)]
+pub unsafe extern "C" fn _realloc_base(block: *mut u8, size: usize) -> *mut u8 {
+    unsafe { realloc(block, size) }
+}
+
+#[unsafe(no_mangle)]
+pub unsafe extern "C" fn _free_base(block: *mut u8) {
+    unsafe { free(block) }
+}
+
+#[unsafe(no_mangle)]
+pub extern "C" fn _get_heap_handle() -> u64 {
+    process_heap()
+}
+
+/// `_HEAPOK`.
+#[unsafe(no_mangle)]
+pub extern "C" fn _heapchk() -> i32 {
+    -2
+}
+
+#[unsafe(no_mangle)]
+pub extern "C" fn _heapmin() -> i32 {
+    0
+}
+
+#[unsafe(no_mangle)]
+pub extern "C" fn _set_new_handler(_handler: u64) -> u64 {
+    0
+}
+
+/// En unidades de dos bytes.
+#[unsafe(no_mangle)]
+pub unsafe extern "C" fn wmemcpy_s(to: *mut u8, room: usize, from: *const u8, count: usize) -> i32 {
+    unsafe { memcpy_s(to, room.saturating_mul(2), from, count.saturating_mul(2)) }
+}
+
+#[unsafe(no_mangle)]
+pub unsafe extern "C" fn wmemmove_s(
+    to: *mut u8,
+    room: usize,
+    from: *const u8,
+    count: usize,
+) -> i32 {
+    unsafe { memmove_s(to, room.saturating_mul(2), from, count.saturating_mul(2)) }
+}

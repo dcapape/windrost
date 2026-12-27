@@ -136,7 +136,9 @@ pub fn shape(cursor: u64) -> u32 {
 fn decode(data: &[u8], hot: (i32, i32), is_icon: bool) -> Option<Icon> {
     // Los grandes suelen ir en PNG.
     if data.starts_with(&png::SIGNATURE) {
-        let (width, height, pixels) = png::decode(data)?;
+        /// El lado más largo que se admite.
+        const LARGEST: usize = 1024;
+        let (width, height, pixels) = png::decode(data, LARGEST)?;
         return Some(Icon {
             width: width as i32,
             height: height as i32,
@@ -575,6 +577,18 @@ pub struct IconInfo {
     hot_y: u32,
     mask: u64,
     color: u64,
+}
+
+impl IconInfo {
+    pub fn cursor((hot_x, hot_y): (u32, u32), mask: u64, color: u64) -> Self {
+        Self {
+            is_icon: FALSE,
+            hot_x,
+            hot_y,
+            mask,
+            color,
+        }
+    }
 }
 
 pub fn size_of_bitmap(bitmap: u64) -> Option<(i32, i32)> {

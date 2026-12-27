@@ -5,9 +5,11 @@ use crate::native::*;
 use crate::window::{self, IsChild, root, with};
 use crate::{Bool, FALSE, TRUE};
 
-/// Mensaje propio: que el hilo dueño coloque la ventana. Está fuera de los de
-/// Windows y de los que reparte `RegisterWindowMessage`.
+/// Mensajes propios: que el hilo dueño coloque la ventana, o la muestre como diga `wparam`.
+/// Están fuera de los de Windows y de los que reparte `RegisterWindowMessage`. No llevan
+/// punteros, para que valgan también entre procesos. `LOW_KEY` y `LOW_MOUSE` van entre los dos.
 pub const PLACE: u32 = 0x0001_0001;
+pub const SHOW: u32 = 0x0001_0004;
 
 /// Avisa de dónde está ahora la zona de dibujo.
 pub fn moved(window: u64) {
@@ -71,6 +73,12 @@ fn activated(window: u64, before: u64, foreground: u64, by_mouse: bool) {
     let minimized = info(window).is_some_and(|info| info.style & style::MINIMIZED != 0);
     let how = if by_mouse { 2 } else { 1 };
     send(window, wm::ACTIVATE, how | (minimized as u64) << 16, before);
+    // El teclado no se queda en otra ventana, aunque el programa no pase el aviso a
+    // `DefWindowProcW`, que es quien lo trae.
+    let now = state();
+    if now.active == window && (now.focus == 0 || root(now.focus) != window) {
+        SetFocus(window);
+    }
 }
 
 fn inactive(window: u64, next: u64) {

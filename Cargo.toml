@@ -47,17 +47,24 @@ edition = "2024"
 # Con el permiso adicional de EXCEPCION.md.
 license = "GPL-3.0-or-later"
 
-# Bibliotecas externas: `fontdue` dibuja las letras, `ttf-parser` es de `dwrite.dll`, `puressh` trae `scp.exe`, `ash` es de
+# Bibliotecas externas: `fontdue` dibuja las letras, `ttf-parser` es de `dwrite.dll` y `gdi32.dll`, `libm` es de `gdi32.dll`, `puressh` trae `scp.exe`, `ash` es de
 # `vulkan.exe`, `unicode-normalization` es de `kernel32.dll`, `tokio` es de `tuberias_tokio.exe`, `md-5`, `sha1` y `sha2` son también de `kernel32.dll`,
 # `miniz_oxide`, de `user32.dll`, y las demás son de `gestor.exe` y `crypt32.dll`. La versión es exacta: se cambia con `cargo xtask componentes actualizar`, que pasa las pruebas antes de aceptarla.
 [workspace.dependencies]
+aes = { version = "=0.9.4", default-features = false }
 ash = { version = "=0.38.0", default-features = false, features = ["std"] }
 compcol = { version = "=0.8.3", default-features = false, features = ["bcj", "bcj2", "lzma2"] }
 fontdue = { version = "=0.9.5", default-features = false }
 getrandom = { version = "=0.4.4", default-features = false }
+ghash = { version = "=0.6.0", default-features = false }
+hmac = { version = "=0.13.0", default-features = false }
+libm = { version = "=0.2.16", default-features = false }
 md-5 = { version = "=0.11.0", default-features = false }
 miniz_oxide = { version = "=0.9.1", default-features = false, features = ["with-alloc"] }
+p256 = { version = "=0.14.0", default-features = false, features = ["ecdsa"] }
+p384 = { version = "=0.14.0", default-features = false, features = ["ecdsa"] }
 puressh = { version = "=0.2.10", default-features = false, features = ["client", "compress"] }
+rsa = { version = "=0.10.0", default-features = false }
 rustls = { version = "=0.23.49", default-features = false }
 rustls-rustcrypto = { version = "=0.1.0-pre.0", default-features = false, features = ["alloc"] }
 rustls-webpki = { version = "=0.103.17", default-features = false, features = ["alloc"] }

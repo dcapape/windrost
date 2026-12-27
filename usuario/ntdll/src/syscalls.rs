@@ -30,7 +30,7 @@ system_calls! {
         buffer: *mut u8, length: u32, offset: *const i64, key: *const u32) = READ_FILE;
     #[unsafe(no_mangle)] NtUserWindowControl(operation: u32, window: u64, a: u64, b: u64, c: u64, d: u64)
         = WINDOW_CONTROL;
-    #[unsafe(no_mangle)] NtClose(handle: u64) = CLOSE;
+    close(handle: u64) = CLOSE;
     #[unsafe(no_mangle)] NtAllocateVirtualMemory(process: u64, base: *mut u64, zero_bits: u64, size: *mut u64,
         kind: u32, protection: u32) = ALLOCATE_VIRTUAL_MEMORY;
     #[unsafe(no_mangle)] NtFreeVirtualMemory(process: u64, base: *mut u64, size: *mut u64, kind: u32)
@@ -91,6 +91,8 @@ system_calls! {
     #[unsafe(no_mangle)] NtCancelTimer(timer: u64, signaled: *mut u8) = CANCEL_TIMER;
     #[unsafe(no_mangle)] NtReadVirtualMemory(process: u64, address: u64, buffer: *mut u8, length: u64,
         read: *mut u64) = READ_VIRTUAL_MEMORY;
+    #[unsafe(no_mangle)] NtWriteVirtualMemory(process: u64, address: u64, buffer: *const u8, length: u64,
+        written: *mut u64) = WRITE_VIRTUAL_MEMORY;
     #[unsafe(no_mangle)] NtFlushBuffersFile(file: u64, io_status: *mut IoStatus) = FLUSH_BUFFERS_FILE;
     #[unsafe(no_mangle)] NtCreateEvent(event: *mut u64, access: u32, attributes: *const ObjectAttributes, kind: u32,
         signaled: u8) = CREATE_EVENT;
@@ -121,6 +123,9 @@ system_calls! {
         io: *mut IoStatus, share: u32, disposition: u32, options: u32, kind: u32, mode: u32,
         completion: u32, instances: u32, incoming: u32, outgoing: u32, timeout: *const i64)
         = CREATE_NAMED_PIPE;
+    #[unsafe(no_mangle)] NtNotifyChangeDirectoryFile(file: u64, event: u64, routine: u64, context: u64,
+        io: *mut IoStatus, buffer: *mut u8, length: u32, filter: u32, with_folders: u8)
+        = NOTIFY_CHANGE_DIRECTORY_FILE;
     #[unsafe(no_mangle)] NtCancelIoFileEx(file: u64, operation: *const IoStatus, io: *mut IoStatus) = CANCEL_IO;
     #[unsafe(no_mangle)] NtDeviceIoControlFile(file: u64, event: u64, routine: u64, context: u64, io: *mut IoStatus,
         code: u32, input: *const u8, input_size: u32, output: *mut u8, output_size: u32) = DEVICE_IO_CONTROL;
@@ -241,4 +246,14 @@ pub unsafe extern "system" fn NtOpenFile(
             0,
         )
     }
+}
+
+/// Las claves del registro no son del núcleo, pero se cierran igual.
+#[unsafe(no_mangle)]
+pub unsafe extern "system" fn NtClose(handle: u64) -> Status {
+    if crate::bridge::is_key(handle) {
+        return crate::bridge::close_key(handle);
+    }
+    // SAFETY: si el identificador no es válido, el núcleo lo rechaza.
+    unsafe { close(handle) }
 }

@@ -12,6 +12,7 @@ use crate::sys::RtlUnwindEx;
 use comun::nt::{Context, Dispatcher, ExceptionRecord};
 use core::ffi::CStr;
 use core::mem::{MaybeUninit, transmute};
+use core::sync::atomic::{AtomicU64, Ordering};
 use core::{ptr, slice};
 
 /// Código de las excepciones de C++: «msc» con un bit de error.
@@ -492,7 +493,9 @@ unsafe fn unwind_frame(record: &ExceptionRecord, frame: u64, place: &Place) {
             let thrown = flying(record);
             finish_catch(frame, thrown);
             place.unwind(state);
-            thread_data().catches.push(Catching {
+            let data = thread_data();
+            data.flying = (data.flying - thrown.is_some() as i32).max(0);
+            data.catches.push(Catching {
                 frame,
                 state: place.next(state).to,
                 thrown,
@@ -525,14 +528,49 @@ pub unsafe extern "system" fn _CxxThrowException(object: u64, info: *const Throw
     } else {
         unsafe { RtlPcToFileHeader(info as u64, &mut thrown.image) };
     }
+    raise(&thrown)
+}
+
+/// Lanza algo descrito con unas tablas que no son de ninguna imagen.
+pub unsafe fn throw_from(image: u64, object: u64, info: *const ThrowInfo) -> ! {
+    raise(&Thrown {
+        object,
+        info: info as u64,
+        image,
+    })
+}
+
+fn raise(thrown: &Thrown) -> ! {
+    thread_data().flying += 1;
     let parameters = [VERSION, thrown.object, thrown.info, thrown.image];
+    // SAFETY: los parámetros son los que espera el manejador.
     unsafe { RaiseException(CXX, ExceptionRecord::NONCONTINUABLE, 4, parameters.as_ptr()) };
     terminate()
 }
 
+/// Lo que quiere hacer el programa antes de terminar por una excepción sin atender.
+static TERMINATE: AtomicU64 = AtomicU64::new(0);
+
 #[unsafe(no_mangle)]
 pub extern "C" fn terminate() -> ! {
+    // Solo una vez, por si vuelve o por si él mismo acaba aquí.
+    let handler = TERMINATE.swap(0, Ordering::AcqRel);
+    if handler != 0 {
+        // SAFETY: lo puso el programa con esta forma.
+        let handler: extern "C" fn() = unsafe { transmute(handler) };
+        handler();
+    }
     crate::process::abort()
+}
+
+#[unsafe(no_mangle)]
+pub extern "C" fn set_terminate(handler: u64) -> u64 {
+    TERMINATE.swap(handler, Ordering::AcqRel)
+}
+
+#[unsafe(no_mangle)]
+pub extern "C" fn _get_terminate() -> u64 {
+    TERMINATE.load(Ordering::Acquire)
 }
 
 #[unsafe(no_mangle)]
@@ -556,6 +594,30 @@ pub extern "C" fn __current_exception_context() -> *mut u64 {
 pub struct ExceptionText {
     text: *mut u8,
     owned: bool,
+}
+
+impl ExceptionText {
+    pub fn fixed(text: &'static CStr) -> Self {
+        Self::borrowed(text.as_ptr().cast())
+    }
+
+    pub fn borrowed(text: *const u8) -> Self {
+        Self {
+            text: text.cast_mut(),
+            owned: false,
+        }
+    }
+
+    pub fn owned(text: *const u8) -> Self {
+        Self {
+            text: text.cast_mut(),
+            owned: true,
+        }
+    }
+
+    pub fn text(&self) -> *const u8 {
+        self.text
+    }
 }
 
 #[unsafe(no_mangle)]
@@ -586,5 +648,31 @@ pub unsafe extern "C" fn __std_exception_destroy(target: *mut ExceptionText) {
             text: ptr::null_mut(),
             owned: false,
         });
+    }
+}
+
+/// La parte de un objeto que hay en `place`, la descripción que lleva un puntero a miembro.
+#[unsafe(no_mangle)]
+pub unsafe extern "C" fn __AdjustPointer(object: u64, place: *const [i32; 3]) -> u64 {
+    // SAFETY: lo garantiza quien llama.
+    unsafe {
+        let [offset, table, entry] = *place;
+        let base = Base {
+            offset,
+            table,
+            entry,
+        };
+        base.of(object)
+    }
+}
+
+/// Destruye lo lanzado, si es de C++ y sabe destruirse.
+#[unsafe(no_mangle)]
+pub unsafe extern "C" fn __DestructExceptionObject(record: *const ExceptionRecord, _throws: u8) {
+    // SAFETY: lo garantiza quien llama.
+    unsafe {
+        if let Some(thrown) = record.as_ref().and_then(Thrown::of) {
+            thrown.destroy();
+        }
     }
 }

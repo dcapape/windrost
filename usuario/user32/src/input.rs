@@ -123,8 +123,11 @@ pub fn locate(message: Message, keep: bool) -> Option<Message> {
         }
         if !keep {
             let parameter = pack(zone, message.message as i32);
-            if is_button_down(message.message) && !activate_by_click(message.window, parameter) {
-                return None;
+            if is_button_down(message.message) {
+                if !activate_by_click(message.window, parameter) {
+                    return None;
+                }
+                crate::mdi::clicked(message.window);
             }
             send(message.window, wm::SET_CURSOR, message.window, parameter);
             frame::hover(message.window, zone, x, y);
@@ -470,6 +473,7 @@ pub unsafe extern "system" fn GetCursorPos(point: *mut Point) -> Bool {
 
 #[unsafe(no_mangle)]
 pub extern "system" fn SetCursorPos(x: i32, y: i32) -> Bool {
+    crate::raw::placed(x, y);
     let asked = [x as u32 as u64, y as u32 as u64, 0, 0];
     request(operation::MOVE_CURSOR, 0, asked).is_ok() as Bool
 }
@@ -578,15 +582,13 @@ pub extern "system" fn UnregisterHotKey(_: u64, _: i32) -> Bool {
     FALSE
 }
 
-#[unsafe(no_mangle)]
-pub extern "system" fn RegisterRawInputDevices(_: u64, _: u32, _: u32) -> Bool {
-    set_error(error::INVALID_PARAMETER);
-    FALSE
-}
-
 /// Veces que se ha pedido ver el puntero menos las que se ha pedido esconderlo.
 static SHOWN: AtomicU32 = AtomicU32::new(0);
 static CURRENT: AtomicU64 = AtomicU64::new(crate::icon::cursor(cursor::ARROW));
+
+pub fn is_cursor_shown() -> bool {
+    SHOWN.load(Relaxed) as i32 >= 0
+}
 
 fn show_shape() {
     let shape = match (SHOWN.load(Relaxed) as i32) < 0 {

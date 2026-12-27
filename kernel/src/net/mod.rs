@@ -37,6 +37,8 @@ const FIRST_PORT: u16 = 49152;
 /// Mensajes UDP sin leer que se guardan por socket.
 const QUEUE: usize = 64;
 const LARGEST_DATAGRAM: usize = 1472;
+/// El tipo de la petición de eco.
+const ECHO: u8 = 8;
 
 /// Cambia con cada novedad. Su dirección es también la clave de espera.
 static ACTIVITY: AtomicU64 = AtomicU64::new(0);
@@ -51,6 +53,8 @@ enum Kind {
     Udp {
         peer: Option<SocketAddrV4>,
         queue: VecDeque<(SocketAddrV4, Vec<u8>)>,
+        /// No es UDP: son ecos, y el puerto es su identificador.
+        echo: bool,
     },
 }
 
@@ -174,15 +178,66 @@ impl Stack {
     }
 
     fn receive_icmp(&mut self, packet: &Packet) {
-        const ECHO: u8 = 8;
-        let valid = packet.data.len() >= 8 && packet::checksum(&[packet.data]) == 0;
-        if valid && packet.data[0] == ECHO {
+        const ANSWER: u8 = 0;
+        const UNREACHABLE: u8 = 3;
+        const TOO_FAR: u8 = 11;
+        let data = packet.data;
+        if data.len() < 8 || packet::checksum(&[data]) != 0 {
+            return;
+        }
+        let kind = data[0];
+        if kind == ANSWER {
+            self.deliver_echo(packet, data);
+        }
+        if matches!(kind, UNREACHABLE | TOO_FAR) {
+            // Detrás viene el principio del paquete que no ha llegado.
+            let lost = &data[8..];
+            let header = lost.first().map_or(0, |byte| (byte & 0xF) as usize * 4);
+            if header >= 20 && lost.len() >= header + 8 && lost[9] == ICMP && lost[header] == ECHO {
+                self.deliver_echo(packet, &lost[header..header + 8]);
+            }
+        }
+        if kind == ECHO {
             let mut answer = packet.data.to_vec();
             answer[..4].fill(0);
             let sum = packet::checksum(&[&answer]);
             answer[2..4].copy_from_slice(&sum.to_be_bytes());
             self.link.send(packet.from, ICMP, &[&answer]);
         }
+    }
+
+    /// Da a su socket la respuesta a un eco. `echo` empieza por su cabecera.
+    fn deliver_echo(&mut self, packet: &Packet, echo: &[u8]) {
+        let from = SocketAddrV4::new(packet.from, packet::u16_at(echo, 6));
+        let head = [packet.data[0], packet.data[1], packet.hops, 0];
+        self.queue_echo(packet::u16_at(echo, 4), from, &head, &echo[8..]);
+    }
+
+    fn queue_echo(&mut self, id: u16, from: SocketAddrV4, head: &[u8; 4], data: &[u8]) {
+        for entry in self.sockets.values_mut().filter(|entry| entry.port == id) {
+            if let Kind::Udp { queue, echo, .. } = &mut entry.kind
+                && *echo
+                && queue.len() < QUEUE
+            {
+                queue.push_back((from, [head, data].concat()));
+            }
+        }
+    }
+
+    /// `data` empieza por su cabecera (`network::ECHO`).
+    fn send_echo(&mut self, id: u16, to: SocketAddrV4, data: &[u8]) {
+        const HERE: [u8; 4] = [0, 0, 128, 0];
+        let (head, data) = data.split_at(network::ECHO_HEADER);
+        if to.ip().is_loopback() || *to.ip() == self.link.config.address {
+            return self.queue_echo(id, to, &HERE, data);
+        }
+        let mut header = [ECHO, 0, 0, 0, 0, 0, 0, 0];
+        header[4..6].copy_from_slice(&id.to_be_bytes());
+        header[6..].copy_from_slice(&to.port().to_be_bytes());
+        let sum = packet::checksum(&[&header, data]);
+        header[2..4].copy_from_slice(&sum.to_be_bytes());
+        let hops = head[0].max(1);
+        self.link.send_near(*to.ip(), ICMP, hops, &[&header, data]);
     }
 
     fn receive_udp(&mut self, packet: &Packet) {
@@ -210,7 +265,8 @@ impl Stack {
             if entry.port != to {
                 continue;
             }
-            if let Kind::Udp { peer, queue } = &mut entry.kind
+            if let Kind::Udp { peer, queue, echo } = &mut entry.kind
+                && !*echo
                 && peer.is_none_or(|peer| peer == from)
                 && queue.len() < QUEUE
             {
@@ -324,6 +380,7 @@ pub fn connections() -> Vec<ConnectionInformation> {
         let (kind, state, peer) = match &entry.kind {
             Kind::Idle => return None,
             Kind::Udp { .. } if entry.port == 0 => return None,
+            Kind::Udp { echo: true, .. } => return None,
             Kind::Udp { .. } => (network::UDP, 0, None),
             Kind::Waiting(peer) => (network::TCP, CALLING, Some(*peer)),
             Kind::Tcp(tcp) => (network::TCP, tcp.state_number()?, Some(tcp.peer())),
@@ -353,9 +410,10 @@ impl Socket {
     pub fn open(kind: u32, owner: u64) -> Result<Self> {
         let kind = match kind {
             network::TCP => Kind::Idle,
-            network::UDP => Kind::Udp {
+            network::UDP | network::ECHO => Kind::Udp {
                 peer: None,
                 queue: VecDeque::new(),
+                echo: kind == network::ECHO,
             },
             _ => return Err(Status::INVALID_PARAMETER),
         };
@@ -432,14 +490,20 @@ impl Socket {
     ) -> Result<usize> {
         wait(thread, until, |stack| {
             let ready = stack.link.config.is_ready();
-            if matches!(stack.entry(self.0).0.kind, Kind::Udp { .. }) {
-                if data.len() > LARGEST_DATAGRAM {
+            if let Kind::Udp { echo, .. } = stack.entry(self.0).0.kind {
+                let head = if echo { network::ECHO_HEADER } else { 0 };
+                if !(head..=LARGEST_DATAGRAM + head).contains(&data.len()) {
                     return Err(Status::INVALID_BUFFER_SIZE);
                 }
                 if !ready {
                     return Ok(None);
                 }
-                stack.assign_port(self.0)?;
+                let port = stack.assign_port(self.0)?;
+                if echo {
+                    let to = to.ok_or(Status::CONNECTION_INVALID)?;
+                    stack.send_echo(port, to, data);
+                    return Ok(Some(data.len()));
+                }
             }
             let (entry, link) = stack.entry(self.0);
             match &mut entry.kind {
@@ -518,7 +582,7 @@ impl Socket {
         let (peer, state, error) = match &entry.kind {
             Kind::Idle => (None, 0, None),
             Kind::Waiting(to) => (Some(*to), 0, None),
-            Kind::Udp { peer, queue } => {
+            Kind::Udp { peer, queue, .. } => {
                 let readable = if queue.is_empty() {
                     0
                 } else {

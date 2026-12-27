@@ -289,9 +289,10 @@ impl Bands {
         let gaps = gap * (bands.len() as i32 - 1);
         let mut free = width - edge - gaps - widths.iter().sum::<i32>();
         if free > 0 {
-            // Lo que sobra es para la última que pueda crecer.
+            // Lo que sobra es para la última que pueda crecer. Si no puede ninguna, para la
+            // última, que siempre llega hasta el final.
             let grows = bands.iter().rposition(|band| band.style & band::FIXED == 0);
-            if let Some(at) = grows {
+            if let Some(at) = grows.or(bands.len().checked_sub(1)) {
                 widths[at] += free;
             }
         }

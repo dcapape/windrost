@@ -531,6 +531,17 @@ family!(u8, true, vsscanf_s sscanf_s vfscanf_s fscanf_s vscanf_s scanf_s);
 family!(u16, false, vswscanf swscanf vfwscanf fwscanf vwscanf wscanf);
 family!(u16, true, vswscanf_s swscanf_s vfwscanf_s fwscanf_s vwscanf_s wscanf_s);
 
+/// Con un local, que siempre es el mismo.
+#[unsafe(no_mangle)]
+pub unsafe extern "C" fn _sscanf_l(
+    text: *const u8,
+    pattern: *const u8,
+    _locale: u64,
+    args: ...
+) -> i32 {
+    unsafe { vsscanf(text, pattern, pointer(args)) }
+}
+
 macro_rules! common {
     ($unit:ty, $from_text:ident $from_file:ident) => {
         #[unsafe(no_mangle)]

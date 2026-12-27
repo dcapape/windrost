@@ -1,0 +1,396 @@
+//! Una petición HTTP (RFC 9112) y su respuesta.
+
+use super::channel::{Channel, host_header};
+use super::handles::{Thing, event};
+use super::{Result, cookies, error};
+use alloc::string::{String, ToString};
+use alloc::vec::Vec;
+use core::sync::atomic::Ordering::Relaxed;
+
+const MAX_REDIRECTS: u32 = 10;
+const MAX_HEADERS: usize = 256 * 1024;
+
+/// Opciones de una petición (`INTERNET_FLAG_*`).
+pub mod flag {
+    pub const SECURE: u32 = 0x0080_0000;
+    pub const NO_REDIRECT: u32 = 0x0020_0000;
+    pub const NO_COOKIES: u32 = 0x0008_0000;
+    pub const RELOAD: u32 = 0x8000_0000;
+    pub const PRAGMA_NO_CACHE: u32 = 0x0000_0100;
+    /// Se escriben igual que los fallos de certificado que perdonan.
+    pub const IGNORE_CERTIFICATE: u32 = 0x3000;
+}
+
+/// Lo que falta por leer del cuerpo.
+enum Body {
+    /// Se sabe cuánto.
+    Counted(u64),
+    /// A trozos, y lo que queda del que se está leyendo.
+    Chunks(u64),
+    /// Hasta que el servidor corte.
+    ToEnd,
+    Finished,
+}
+
+pub struct Exchange {
+    pub secure: bool,
+    pub host: String,
+    pub port: u16,
+    pub verb: String,
+    pub path: String,
+    /// Las del programa.
+    pub headers: Vec<(String, String)>,
+    pub user: Option<(String, String)>,
+    channel: Option<Channel>,
+    /// La respuesta: su primera línea y las demás.
+    pub status: u16,
+    pub status_line: String,
+    pub answer: Vec<(String, String)>,
+    /// Lo recibido y sin leer.
+    raw: Vec<u8>,
+    body: Body,
+    /// Ya sin las marcas de los trozos.
+    ready: Vec<u8>,
+}
+
+pub fn split_headers(text: &str) -> Vec<(String, String)> {
+    let lines = text.split(['\r', '\n']).filter(|line| !line.is_empty());
+    let pairs = lines.filter_map(|line| line.split_once(':'));
+    pairs
+        .map(|(name, value)| (name.trim().into(), value.trim().into()))
+        .collect()
+}
+
+pub fn find<'a>(headers: &'a [(String, String)], name: &str) -> Option<&'a str> {
+    let same = |(key, _): &&(String, String)| key.eq_ignore_ascii_case(name);
+    headers.iter().find(same).map(|(_, value)| value.as_str())
+}
+
+/// Las tres letras de cada cuatro (RFC 4648), para el usuario y su contraseña.
+fn base64(data: &[u8]) -> String {
+    const LETTERS: &[u8; 64] = b"ABCDEFGHIJKLMNOPQRSTUVWXYZabcdefghijklmnopqrstuvwxyz0123456789+/";
+    let mut text = String::new();
+    for group in data.chunks(3) {
+        let byte = |at: usize| group.get(at).copied().unwrap_or(0) as u32;
+        let bits = byte(0) << 16 | byte(1) << 8 | byte(2);
+        for at in 0..4 {
+            text.push(match at <= group.len() {
+                true => LETTERS[(bits >> (18 - at * 6)) as usize & 63] as char,
+                false => '=',
+            });
+        }
+    }
+    text
+}
+
+impl Exchange {
+    pub fn new(secure: bool, host: String, port: u16, verb: String, path: String) -> Self {
+        Self {
+            secure,
+            host,
+            port,
+            verb,
+            path,
+            headers: Vec::new(),
+            user: None,
+            channel: None,
+            status: 0,
+            status_line: String::new(),
+            answer: Vec::new(),
+            raw: Vec::new(),
+            body: Body::Finished,
+            ready: Vec::new(),
+        }
+    }
+
+    pub fn url(&self) -> String {
+        let scheme = if self.secure { "https" } else { "http" };
+        let host = host_header(&self.host, self.port, self.secure);
+        alloc::format!("{scheme}://{host}{}", self.path)
+    }
+
+    /// Lo que se manda, sin el cuerpo.
+    pub fn request_text(&self, thing: &Thing, flags: u32, size: Option<u64>) -> String {
+        let mut text = alloc::format!("{} {} HTTP/1.1\r\n", self.verb, self.path);
+        let mut add = |name: &str, value: &str| {
+            text.push_str(&alloc::format!("{name}: {value}\r\n"));
+        };
+        for (name, value) in &self.headers {
+            add(name, value);
+        }
+        let missing = |name: &str| find(&self.headers, name).is_none();
+        if missing("Host") {
+            add("Host", &host_header(&self.host, self.port, self.secure));
+        }
+        if missing("User-Agent") && !thing.agent.is_empty() {
+            add("User-Agent", &thing.agent);
+        }
+        if missing("Accept") {
+            add("Accept", "*/*");
+        }
+        if let Some(size) = size
+            && missing("Content-Length")
+            && missing("Transfer-Encoding")
+        {
+            add("Content-Length", &size.to_string());
+        }
+        if flags & flag::NO_COOKIES == 0
+            && missing("Cookie")
+            && let Some(cookies) = cookies::matching(&self.host, &self.path, self.secure, false)
+        {
+            add("Cookie", &cookies);
+        }
+        if let Some((user, password)) = &self.user
+            && missing("Authorization")
+        {
+            let both = base64(alloc::format!("{user}:{password}").as_bytes());
+            add("Authorization", &alloc::format!("Basic {both}"));
+        }
+        if flags & (flag::RELOAD | flag::PRAGMA_NO_CACHE) != 0 && missing("Cache-Control") {
+            add("Cache-Control", "no-cache");
+        }
+        if missing("Connection") {
+            add("Connection", "close");
+        }
+        text.push_str("\r\n");
+        text
+    }
+
+    /// Conecta y manda la petición, con lo que haya ya del cuerpo.
+    pub fn start(
+        &mut self,
+        handle: u64,
+        thing: &Thing,
+        flags: u32,
+        data: &[u8],
+        total: u64,
+    ) -> Result {
+        let ignored = thing.ignored.load(Relaxed) | flags & flag::IGNORE_CERTIFICATE;
+        let timeouts = [0, 1, 2].map(|at| thing.timeouts[at].load(Relaxed));
+        let mut channel = Channel::open(&self.host, self.port, self.secure, ignored, timeouts)?;
+        let sends_body = total > 0 || !matches!(self.verb.as_str(), "GET" | "HEAD" | "DELETE");
+        let head = self.request_text(thing, flags, sends_body.then_some(total));
+        thing.notify(handle, event::SENDING_REQUEST, &[]);
+        channel.send(&[head.as_bytes(), data].concat())?;
+        let sent = (head.len() + data.len()) as u32;
+        thing.notify(handle, event::REQUEST_SENT, &sent.to_le_bytes());
+        self.channel = Some(channel);
+        self.raw.clear();
+        self.ready.clear();
+        self.answer.clear();
+        Ok(())
+    }
+
+    /// Más cuerpo de la petición.
+    pub fn write(&mut self, data: &[u8]) -> Result {
+        let channel = self.channel.as_mut();
+        channel.ok_or(error::INCORRECT_HANDLE_STATE)?.send(data)
+    }
+
+    fn fill(&mut self) -> Result<bool> {
+        match &mut self.channel {
+            Some(channel) => channel.receive(&mut self.raw),
+            None => Ok(false),
+        }
+    }
+
+    /// Espera a la respuesta y lee sus cabeceras.
+    pub fn finish(&mut self, handle: u64, thing: &Thing, flags: u32) -> Result {
+        thing.notify(handle, event::RECEIVING_RESPONSE, &[]);
+        loop {
+            let end = loop {
+                if thing.is_closed() {
+                    return Err(error::OPERATION_CANCELLED);
+                }
+                if let Some(at) = self.raw.windows(4).position(|bytes| bytes == b"\r\n\r\n") {
+                    break at;
+                }
+                if self.raw.len() > MAX_HEADERS {
+                    return Err(error::INVALID_RESPONSE);
+                }
+                if !self.fill()? {
+                    return Err(match self.raw.is_empty() {
+                        true => error::CONNECTION_ABORTED,
+                        false => error::INVALID_RESPONSE,
+                    });
+                }
+            };
+            let text = String::from_utf8_lossy(&self.raw[..end]).into_owned();
+            self.raw.drain(..end + 4);
+            let (line, rest) = text.split_once("\r\n").unwrap_or((&text, ""));
+            let status = line.split(' ').nth(1).and_then(|code| code.parse().ok());
+            self.status = match status {
+                Some(status) if line.starts_with("HTTP/") => status,
+                _ => return Err(error::INVALID_RESPONSE),
+            };
+            (self.status_line, self.answer) = (line.into(), split_headers(rest));
+            // Los «sigue mandando» no son la respuesta.
+            if self.status >= 200 || self.status == 101 {
+                break;
+            }
+        }
+        let received = text_size(&self.answer) + self.status_line.len() as u32;
+        thing.notify(handle, event::RESPONSE_RECEIVED, &received.to_le_bytes());
+        let is_chunked = find(&self.answer, "Transfer-Encoding")
+            .is_some_and(|how| how.to_ascii_lowercase().contains("chunked"));
+        let length = find(&self.answer, "Content-Length").and_then(|text| text.parse().ok());
+        self.body = match () {
+            _ if self.verb == "HEAD" || matches!(self.status, 204 | 304) => Body::Finished,
+            _ if is_chunked => Body::Chunks(0),
+            _ => length.map_or(Body::ToEnd, Body::Counted),
+        };
+        if flags & flag::NO_COOKIES == 0 {
+            let given = self.answer.iter();
+            for (_, value) in given.filter(|(name, _)| name.eq_ignore_ascii_case("Set-Cookie")) {
+                cookies::store(&self.host, &self.path, value);
+            }
+        }
+        Ok(())
+    }
+
+    /// Manda la petición entera y espera la respuesta, siguiendo las redirecciones.
+    pub fn send(&mut self, handle: u64, thing: &Thing, flags: u32, data: &[u8]) -> Result {
+        let mut data = data;
+        for _ in 0..=MAX_REDIRECTS {
+            self.start(handle, thing, flags, data, data.len() as u64)?;
+            self.finish(handle, thing, flags)?;
+            let is_redirect = matches!(self.status, 301 | 302 | 303 | 307 | 308);
+            let Some(next) = find(&self.answer, "Location").filter(|_| is_redirect) else {
+                return Ok(());
+            };
+            if flags & flag::NO_REDIRECT != 0 {
+                return Ok(());
+            }
+            let whole = crate::address::combine(
+                &crate::text::wide(&self.url()),
+                &crate::text::wide(next),
+                0x2000_0000,
+            );
+            let Ok(place) = crate::crack::Place::parse(&whole) else {
+                return Ok(());
+            };
+            // De una conexión cifrada no se pasa a otra que no lo esté.
+            if self.secure && !place.secure {
+                return Err(error::REDIRECT_FAILED);
+            }
+            if matches!(self.status, 301..=303) && !matches!(&self.verb[..], "GET" | "HEAD") {
+                self.verb = "GET".into();
+                data = &[];
+                self.headers
+                    .retain(|(name, _)| !name.to_ascii_lowercase().starts_with("content-"));
+            }
+            if !place.host.eq_ignore_ascii_case(&self.host) {
+                // Lo de identificarse era para el otro servidor.
+                self.user = None;
+                self.headers.retain(|(name, _)| {
+                    !["host", "authorization", "cookie"]
+                        .contains(&name.to_ascii_lowercase().as_str())
+                });
+            }
+            (self.secure, self.host) = (place.secure, place.host);
+            (self.port, self.path) = (place.port, place.path);
+            let url = self.url();
+            let bytes: Vec<u8> = match thing.narrow_callback.load(Relaxed) {
+                true => url.bytes().chain([0]).collect(),
+                false => {
+                    let units = url.encode_utf16().chain([0]);
+                    units.flat_map(u16::to_le_bytes).collect()
+                }
+            };
+            thing.notify(handle, event::REDIRECT, &bytes);
+        }
+        Err(error::REDIRECT_FAILED)
+    }
+
+    /// Trae más cuerpo a `ready`. `false` si ya no hay más.
+    fn more(&mut self) -> Result<bool> {
+        loop {
+            match self.body {
+                Body::Finished | Body::Counted(0) => {
+                    self.body = Body::Finished;
+                    self.channel = None;
+                    return Ok(false);
+                }
+                Body::Counted(left) | Body::Chunks(left) if left > 0 => {
+                    if self.raw.is_empty() && !self.fill()? {
+                        // El servidor ha cortado antes de acabar.
+                        return Err(error::CONNECTION_ABORTED);
+                    }
+                    let count = left.min(self.raw.len() as u64);
+                    self.ready.extend(self.raw.drain(..count as usize));
+                    let left = left - count;
+                    self.body = match self.body {
+                        Body::Counted(_) => Body::Counted(left),
+                        // Detrás de cada trozo va un salto de línea.
+                        _ if left == 0 => {
+                            while self.raw.len() < 2 {
+                                if !self.fill()? {
+                                    return Err(error::CONNECTION_ABORTED);
+                                }
+                            }
+                            self.raw.drain(..2);
+                            Body::Chunks(0)
+                        }
+                        _ => Body::Chunks(left),
+                    };
+                    return Ok(true);
+                }
+                Body::ToEnd => {
+                    if self.raw.is_empty() && !self.fill()? {
+                        self.body = Body::Finished;
+                        continue;
+                    }
+                    self.ready.append(&mut self.raw);
+                    return Ok(true);
+                }
+                _ => {
+                    let end = loop {
+                        if let Some(at) = self.raw.windows(2).position(|bytes| bytes == b"\r\n") {
+                            break at;
+                        }
+                        if !self.fill()? {
+                            return Err(error::CONNECTION_ABORTED);
+                        }
+                    };
+                    let line = String::from_utf8_lossy(&self.raw[..end]).into_owned();
+                    self.raw.drain(..end + 2);
+                    let size = line.split(';').next().unwrap_or("").trim();
+                    let size = u64::from_str_radix(size, 16);
+                    self.body = match size.map_err(|_| error::INVALID_RESPONSE)? {
+                        0 => Body::Finished,
+                        size => Body::Chunks(size),
+                    };
+                }
+            }
+        }
+    }
+
+    /// Lo que se puede leer sin esperar, después de haber esperado a que haya algo.
+    pub fn available(&mut self) -> Result<usize> {
+        while self.ready.is_empty() && self.more()? {}
+        Ok(self.ready.len())
+    }
+
+    /// Llena `size` bytes, salvo que se acabe antes.
+    pub fn read(&mut self, size: usize) -> Result<Vec<u8>> {
+        while self.ready.len() < size && self.more()? {}
+        let count = size.min(self.ready.len());
+        Ok(self.ready.drain(..count).collect())
+    }
+
+    /// La respuesta tal como ha llegado, con `end` detrás de cada línea.
+    pub fn answer_text(&self, end: &str) -> String {
+        let mut text = alloc::format!("{}{end}", self.status_line);
+        for (name, value) in &self.answer {
+            text.push_str(&alloc::format!("{name}: {value}{end}"));
+        }
+        text
+    }
+}
+
+fn text_size(headers: &[(String, String)]) -> u32 {
+    let sizes = headers
+        .iter()
+        .map(|(name, value)| name.len() + value.len() + 4);
+    sizes.sum::<usize>() as u32
+}

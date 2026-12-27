@@ -1,11 +1,10 @@
 //! Las funciones de `propsys.dll` para sacar un número o un texto de un `PROPVARIANT`. No hay
 //! propiedades con nombre: los archivos de mi-os no las tienen.
 
-use crate::{S_OK, SysAllocString};
+use crate::array::{SafeArrayAccessData, SafeArrayCreateVector, SafeArrayUnaccessData};
+use crate::variant::{VariantInit, kind, write_array};
+use crate::{E_OUTOFMEMORY, S_OK, SysAllocString, TYPE_MISMATCH};
 
-const E_NOTIMPL: i32 = 0x8000_4001_u32 as i32;
-const E_OUTOFMEMORY: i32 = 0x8007_000E_u32 as i32;
-const TYPE_MISMATCH: i32 = 0x8002_0005_u32 as i32;
 /// `ERROR_ARITHMETIC_OVERFLOW`: no cabe.
 const TOO_BIG: i32 = 0x8007_0216_u32 as i32;
 
@@ -27,6 +26,10 @@ unsafe fn number(value: *const u8) -> Result<i128, i32> {
             19 | 23 => data.cast::<u32>().read() as i128,
             20 => data.cast::<i64>().read() as i128,
             21 => data.cast::<u64>().read() as i128,
+            // Los que llevan decimales, y los escritos.
+            4..=8 | 30 | 31 => {
+                return crate::properties::integer(value).map(i128::from);
+            }
             _ => return Err(TYPE_MISMATCH),
         })
     }
@@ -54,6 +57,32 @@ pub unsafe extern "system" fn PropVariantToUInt64(value: *const u8, target: *mut
     unsafe { convert(value, target) }
 }
 
+macro_rules! numbers {
+    ($($name:ident: $type:ty;)*) => { $(
+        #[unsafe(no_mangle)]
+        pub unsafe extern "system" fn $name(value: *const u8, target: *mut $type) -> i32 {
+            unsafe { convert(value, target) }
+        }
+    )* };
+}
+
+numbers! {
+    PropVariantToInt16: i16;
+    PropVariantToUInt16: u16;
+    PropVariantToInt32: i32;
+    PropVariantToInt64: i64;
+}
+
+/// También se entienden los textos que dicen verdadero o falso.
+#[unsafe(no_mangle)]
+pub unsafe extern "system" fn PropVariantToBoolean(value: *const u8, target: *mut i32) -> i32 {
+    unsafe {
+        let done = crate::properties::boolean(value);
+        *target = done.unwrap_or(false) as i32;
+        done.err().unwrap_or(S_OK)
+    }
+}
+
 /// Solo copia los que ya son textos.
 #[unsafe(no_mangle)]
 pub unsafe extern "system" fn PropVariantToBSTR(value: *const u8, target: *mut *mut u16) -> i32 {
@@ -77,15 +106,27 @@ pub unsafe extern "system" fn PropVariantToBSTR(value: *const u8, target: *mut *
     }
 }
 
-/// Iría en una lista de COM, que aún no están.
+/// Una lista con esos bytes.
 #[unsafe(no_mangle)]
 pub unsafe extern "system" fn InitVariantFromBuffer(
-    _data: *const u8,
-    _size: u32,
-    target: *mut u16,
+    data: *const u8,
+    size: u32,
+    target: *mut u8,
 ) -> i32 {
-    unsafe { *target = 0 };
-    E_NOTIMPL
+    unsafe {
+        VariantInit(target);
+        let array = SafeArrayCreateVector(kind::UI1, 0, size);
+        let mut start = core::ptr::null_mut();
+        if array.is_null() || SafeArrayAccessData(array, &mut start) != S_OK {
+            return E_OUTOFMEMORY;
+        }
+        if size > 0 {
+            start.copy_from_nonoverlapping(data, size as usize);
+        }
+        SafeArrayUnaccessData(array);
+        write_array(target, kind::UI1, array);
+    }
+    S_OK
 }
 
 #[unsafe(no_mangle)]

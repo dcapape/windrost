@@ -1110,3 +1110,28 @@ pub extern "C" fn _setmaxstdio(new: i32) -> i32 {
     MAXIMUM_STREAMS.store(new, core::sync::atomic::Ordering::Relaxed);
     new
 }
+
+/// Lo que hay detrás de todas las formas de abrir. `secure` es si vigila los permisos.
+#[unsafe(no_mangle)]
+pub unsafe extern "C" fn _wsopen_dispatch(
+    path: *const u16,
+    flags: i32,
+    share: i32,
+    mode: i32,
+    file: *mut i32,
+    _secure: i32,
+) -> i32 {
+    unsafe { _wsopen_s(file, path, flags, share, mode) }
+}
+
+#[unsafe(no_mangle)]
+pub unsafe extern "C" fn _sopen_dispatch(
+    path: *const u8,
+    flags: i32,
+    share: i32,
+    mode: i32,
+    file: *mut i32,
+    _secure: i32,
+) -> i32 {
+    unsafe { _sopen_s(file, path, flags, share, mode) }
+}

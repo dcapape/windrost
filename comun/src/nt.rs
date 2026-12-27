@@ -84,6 +84,8 @@ pub mod syscall {
     pub const CREATE_TIMER: u32 = 75;
     pub const SET_TIMER: u32 = 76;
     pub const CANCEL_TIMER: u32 = 77;
+    pub const WRITE_VIRTUAL_MEMORY: u32 = 78;
+    pub const NOTIFY_CHANGE_DIRECTORY_FILE: u32 = 79;
 
     // Ventanas.
     pub const WINDOW_CONTROL: u32 = 70;
@@ -100,6 +102,10 @@ impl Status {
     pub const USER_APC: Self = Self(0xC0);
     pub const TIMEOUT: Self = Self(0x102);
     pub const PENDING: Self = Self(0x103);
+    /// Se ha cerrado la carpeta que se miraba.
+    pub const NOTIFY_CLEANUP: Self = Self(0x10B);
+    /// Ha cambiado algo, pero no se sabe qué: hay que mirar la carpeta entera.
+    pub const NOTIFY_ENUM_DIR: Self = Self(0x10C);
     pub const OBJECT_NAME_EXISTS: Self = Self(0x4000_0000);
     pub const IMAGE_NOT_AT_BASE: Self = Self(0x4000_0003);
     pub const DATATYPE_MISALIGNMENT: Self = Self(0x8000_0002);
@@ -229,6 +235,11 @@ pub mod object {
 pub mod network {
     pub const TCP: u32 = 1;
     pub const UDP: u32 = 2;
+    /// Ecos de ICMP. El puerto del otro extremo es el número del eco, y delante de los
+    /// datos van cuatro bytes: al enviar, por cuántos equipos puede pasar y ceros; al
+    /// recibir, el tipo, el código y por cuántos le quedaban a la respuesta.
+    pub const ECHO: u32 = 3;
+    pub const ECHO_HEADER: usize = 4;
 
     /// Estado de un socket: se puede leer, o enviar, sin esperar.
     pub const READABLE: u32 = 1;
@@ -342,6 +353,24 @@ pub mod memory {
 
     /// Atributo de sección: imagen ejecutable.
     pub const SEC_IMAGE: u32 = 0x0100_0000;
+}
+
+pub mod notify {
+    // Lo que se quiere saber.
+    pub const FILE_NAME: u32 = 1;
+    pub const DIRECTORY_NAME: u32 = 2;
+    pub const ATTRIBUTES: u32 = 4;
+    pub const SIZE: u32 = 8;
+    pub const LAST_WRITE: u32 = 0x10;
+    pub const CREATION: u32 = 0x40;
+    pub const ALL: u32 = 0xFFF;
+
+    // Lo que ha pasado.
+    pub const ADDED: u32 = 1;
+    pub const REMOVED: u32 = 2;
+    pub const MODIFIED: u32 = 3;
+    pub const RENAMED_OLD_NAME: u32 = 4;
+    pub const RENAMED_NEW_NAME: u32 = 5;
 }
 
 pub mod file {

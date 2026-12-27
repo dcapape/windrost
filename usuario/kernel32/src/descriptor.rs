@@ -7,7 +7,7 @@
 
 use crate::memory::{LocalAlloc, LocalFree};
 use crate::security::{ConvertSidToStringSidW, IsValidSid};
-use crate::text::wide;
+use crate::text::{pointer, to_wide, wide};
 use crate::{Bool, FALSE, TRUE, error, fail};
 use alloc::string::String;
 use alloc::vec::Vec;
@@ -393,6 +393,86 @@ pub unsafe extern "system" fn ConvertStringSecurityDescriptorToSecurityDescripto
         },
         Err(code) => fail(code),
     }
+}
+
+#[unsafe(no_mangle)]
+pub unsafe extern "system" fn ConvertStringSecurityDescriptorToSecurityDescriptorA(
+    text: *const u8,
+    revision: u32,
+    target: *mut *mut u8,
+    size: *mut u32,
+) -> Bool {
+    unsafe {
+        let text = to_wide(text);
+        let text = pointer(&text);
+        ConvertStringSecurityDescriptorToSecurityDescriptorW(text, revision, target, size)
+    }
+}
+
+// --- Al revés: de datos a texto ---
+
+/// Con su nombre de dos letras, si tiene.
+pub fn show_sid(sid: &[u8]) -> String {
+    let own = |(_, authority, numbers): &&(&str, u8, &[u32])| {
+        build_sid(*authority as u64, numbers) == sid
+    };
+    if let Some((alias, ..)) = ALIASES.iter().find(own) {
+        return (*alias).into();
+    }
+    let authority = sid[2..8]
+        .iter()
+        .fold(0u64, |all, &byte| all << 8 | byte as u64);
+    let mut text = match u32::try_from(authority) {
+        Ok(authority) => alloc::format!("S-{}-{authority}", sid[0]),
+        Err(_) => alloc::format!("S-{}-0x{authority:X}", sid[0]),
+    };
+    for number in sid[8..].as_chunks::<4>().0 {
+        text += &alloc::format!("-{}", u32::from_le_bytes(*number));
+    }
+    text
+}
+
+/// Las opciones de una lista, que están en el campo de control.
+pub fn show_options(control: u16) -> String {
+    let options = [("P", 0x1000), ("AR", 0x100), ("AI", 0x400)];
+    let options = options.iter().filter(|(_, bit)| control & bit != 0);
+    options.map(|(name, _)| *name).collect()
+}
+
+/// Los nombres que suman justo un valor.
+fn split(value: u32, names: &[(&str, u32)]) -> Option<String> {
+    let used = names.iter().filter(|(_, bit)| value & bit != 0);
+    let all = used.clone().fold(0, |all, (_, bit)| all | bit);
+    (all == value).then(|| used.map(|(name, _)| *name).collect())
+}
+
+/// Una regla, con sus paréntesis.
+pub fn show_rule(rule: &[u8]) -> Result<String> {
+    /// Los que son un solo permiso, los que son varios y los de las etiquetas.
+    const SINGLE: usize = 17;
+    const SEVERAL: usize = 25;
+    const LABEL: u8 = 0x11;
+    let kind = match rule[0] {
+        0 => "A",
+        1 => "D",
+        2 => "AU",
+        LABEL => "ML",
+        _ => return Err(error::NOT_SUPPORTED),
+    };
+    let flags = split(rule[1] as u32, &RULE_FLAGS).ok_or(INVALID_ACL)?;
+    let rights = u32::from_le_bytes([rule[4], rule[5], rule[6], rule[7]]);
+    let name = if rule[0] == LABEL {
+        split(rights, &RIGHTS[SEVERAL..])
+    } else {
+        let mut whole = RIGHTS[SINGLE..SEVERAL].iter();
+        let whole = whole.find(|(_, value)| *value == rights);
+        let single = || split(rights, &RIGHTS[..SINGLE]);
+        whole.map(|(name, _)| (*name).into()).or_else(single)
+    };
+    let name = name.filter(|name| !name.is_empty());
+    let rights = name.unwrap_or_else(|| alloc::format!("0x{rights:x}"));
+    let who = show_sid(&rule[8..]);
+    Ok(alloc::format!("({kind};{flags};{rights};;;{who})"))
 }
 
 // --- ¿Es UTF-16? ---

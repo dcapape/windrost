@@ -9,7 +9,7 @@ use core::ptr;
 const E_POINTER: i32 = 0x8000_4003_u32 as i32;
 
 /// ¿Empieza por un esquema, como `http:`? Una sola letra es una unidad.
-fn has_scheme(text: &[u16]) -> bool {
+pub fn has_scheme(text: &[u16]) -> bool {
     let is_scheme =
         |&c: &u16| u8::try_from(c).is_ok_and(|c| c.is_ascii_alphanumeric() || b"+-.".contains(&c));
     let length = text.iter().take_while(|c| is_scheme(c)).count();
@@ -127,7 +127,7 @@ fn fragment(url: &[u16]) -> Option<usize> {
 }
 
 /// Ruta que indica una dirección `file:`.
-fn to_path(url: &[u16]) -> Option<Vec<u16>> {
+pub fn to_path(url: &[u16]) -> Option<Vec<u16>> {
     if !starts_with(url, "file:") {
         return None;
     }

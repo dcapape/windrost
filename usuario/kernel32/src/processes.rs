@@ -3,6 +3,7 @@
 //! aquí en Windows con el prefijo `K32`.
 
 use crate::native::*;
+use crate::remote::*;
 use crate::sync::CreateEventW;
 use crate::text::copy_text;
 use crate::{Bool, FALSE, INVALID_HANDLE, TRUE, check, error, fail, finish};
@@ -95,6 +96,12 @@ pub struct Process {
     pub information: SystemProcessInformation,
     pub threads: Vec<SystemThreadInformation>,
     name: Vec<u16>,
+}
+
+impl Process {
+    pub fn name(&self) -> &[u16] {
+        &self.name
+    }
 }
 
 pub fn all() -> Result<Vec<Process>> {
@@ -909,7 +916,11 @@ macro_rules! old_names {
     ($($name:ident = $new:ident($($arg:ident: $kind:ty),*) -> $result:ty;)*) => { $(
         #[unsafe(no_mangle)]
         pub unsafe extern "system" fn $name($($arg: $kind),*) -> $result {
-            unsafe { $new($($arg),*) }
+            // Alguna de las de los controladores no toca ningún puntero.
+            #[allow(unused_unsafe)]
+            unsafe {
+                $new($($arg),*)
+            }
         }
     )* };
 }
@@ -934,4 +945,21 @@ old_names! {
         size: u32) -> Bool;
     GetPerformanceInfo = K32GetPerformanceInfo(target: *mut PerformanceInformation, size: u32)
         -> Bool;
+    EnumDeviceDrivers = K32EnumDeviceDrivers(target: *mut u64, size: u32, needed: *mut u32)
+        -> Bool;
+    GetProcessImageFileNameW = K32GetProcessImageFileNameW(process: u64, target: *mut u16,
+        size: u32) -> u32;
+    GetProcessImageFileNameA = K32GetProcessImageFileNameA(process: u64, target: *mut u8,
+        size: u32) -> u32;
+    GetMappedFileNameW = K32GetMappedFileNameW(process: u64, address: u64, target: *mut u16,
+        size: u32) -> u32;
+    QueryWorkingSetEx = K32QueryWorkingSetEx(process: u64, pages: *mut PageInformation,
+        size: u32) -> Bool;
+    QueryWorkingSet = K32QueryWorkingSet(process: u64, target: *mut u64, size: u32) -> Bool;
+    GetDeviceDriverBaseNameW = K32GetDeviceDriverBaseNameW(address: u64, target: *mut u16,
+        size: u32) -> u32;
+    GetDeviceDriverBaseNameA = K32GetDeviceDriverBaseNameA(address: u64, target: *mut u8,
+        size: u32) -> u32;
+    GetDeviceDriverFileNameW = K32GetDeviceDriverFileNameW(address: u64, target: *mut u16,
+        size: u32) -> u32;
 }

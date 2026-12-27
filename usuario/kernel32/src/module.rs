@@ -109,9 +109,53 @@ pub extern "system" fn DisableThreadLibraryCalls(module: u64) -> Bool {
     crate::check(unsafe { LdrDisableThreadCalloutsForDll(module) })
 }
 
+/// Una carpeta más donde buscar las DLL. Con una vacía o sin nada, como al principio.
 #[unsafe(no_mangle)]
-pub extern "system" fn SetDllDirectoryW(_path: *const u16) -> Bool {
-    TRUE
+pub unsafe extern "system" fn SetDllDirectoryW(path: *const u16) -> Bool {
+    // SAFETY: el texto dura lo que la llamada.
+    crate::check(unsafe { LdrSetDllDirectory(&unicode(path)) })
+}
+
+#[unsafe(no_mangle)]
+pub unsafe extern "system" fn GetDllDirectoryW(size: u32, buffer: *mut u16) -> u32 {
+    let mut found = [0; 0x400];
+    let mut string = UnicodeString {
+        length: 0,
+        maximum_length: size_of_val(&found) as u16,
+        buffer: found.as_mut_ptr(),
+    };
+    unsafe {
+        LdrGetDllDirectory(&mut string);
+        copy_text(units(&string), buffer, size)
+    }
+}
+
+#[unsafe(no_mangle)]
+pub unsafe extern "system" fn GetDllDirectoryA(size: u32, buffer: *mut u8) -> u32 {
+    // SAFETY: `collect` da sitio de sobra. Sin carpeta no hay nada que copiar.
+    let found = crate::text::collect(|size, target| unsafe { GetDllDirectoryW(size, target) });
+    unsafe { copy_text(found.unwrap_or_default().as_bytes(), buffer, size) }
+}
+
+/// Devuelve un número con el que se quita, o cero.
+#[unsafe(no_mangle)]
+pub unsafe extern "system" fn AddDllDirectory(path: *const u16) -> u64 {
+    let mut cookie = 0;
+    let is_absolute = matches!(unsafe { wide(path) }, [_, 0x3A, ..] | [0x5C, 0x5C, ..]);
+    if !is_absolute {
+        return fail(error::INVALID_PARAMETER) as u64;
+    }
+    if unsafe { crate::file::GetFileAttributesW(path) } == u32::MAX {
+        return 0;
+    }
+    unsafe { LdrAddDllDirectory(&unicode(path), &mut cookie) };
+    cookie
+}
+
+#[unsafe(no_mangle)]
+pub extern "system" fn RemoveDllDirectory(cookie: u64) -> Bool {
+    // SAFETY: no tiene requisitos.
+    crate::check(unsafe { LdrRemoveDllDirectory(cookie) })
 }
 
 #[unsafe(no_mangle)]

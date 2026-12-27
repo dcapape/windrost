@@ -1,6 +1,8 @@
-//! `SHCreateMemStream`: un `IStream` que guarda los datos en memoria.
+//! Un `IStream` que guarda los datos en memoria: el de `SHCreateMemStream`, y en `combase`
+//! el de `CreateStreamOnHGlobal`. Cada DLL dice en su `storage.rs` dónde los guarda.
 
 use crate::object::{Object, Table, interface, method, query};
+use crate::storage::Storage;
 use crate::{E_NOTIMPL, S_FALSE, S_OK};
 use alloc::sync::Arc;
 use alloc::vec::Vec;
@@ -17,7 +19,7 @@ const STG_E_MEDIUMFULL: i32 = 0x8003_0070_u32 as i32;
 
 struct Stream {
     /// Lo comparten los duplicados.
-    data: Arc<Lock<Vec<u8>>>,
+    data: Arc<Lock<Storage>>,
     /// De cada uno.
     at: Lock<u64>,
 }
@@ -41,15 +43,7 @@ static TABLE: Table<14> = Table([
     duplicate as *const (),
 ]);
 
-comun::numbered! {
-    SHCreateMemStream: SHCreateMemStream = 12;
-}
-
-unsafe extern "system" fn SHCreateMemStream(data: *const u8, size: u32) -> u64 {
-    let data = match data.is_null() {
-        true => Vec::new(),
-        false => unsafe { slice::from_raw_parts(data, size as usize) }.to_vec(),
-    };
+pub fn create(data: Storage) -> u64 {
     Object::create(
         &TABLE,
         Stream {
@@ -59,6 +53,16 @@ unsafe extern "system" fn SHCreateMemStream(data: *const u8, size: u32) -> u64 {
     )
 }
 
+/// Lo que hay detrás de un flujo, si es de estos.
+#[allow(dead_code)] // solo lo usa `combase`
+pub unsafe fn storage<'a>(this: u64) -> Option<&'a Lock<Storage>> {
+    // SAFETY: es un objeto COM, que empieza por la dirección de su tabla.
+    unsafe {
+        let is_own = *(this as *const u64) == &raw const TABLE as u64;
+        is_own.then(|| &*This::at(this).data.data)
+    }
+}
+
 unsafe extern "system" fn stream_query(this: u64, id: *const u8, target: *mut u64) -> i32 {
     unsafe { query(this, id, target, &[SEQUENTIAL, STREAM]) }
 }
@@ -66,6 +70,7 @@ unsafe extern "system" fn stream_query(this: u64, id: *const u8, target: *mut u6
 /// Copia de lo que sigue, hasta `size` bytes.
 fn take(stream: &Stream, size: u64) -> Vec<u8> {
     let (data, mut at) = (stream.data.lock(), stream.at.lock());
+    let data = data.bytes();
     let start = (*at).min(data.len() as u64) as usize;
     let end = start + size.min((data.len() - start) as u64) as usize;
     *at += (end - start) as u64;
@@ -102,10 +107,10 @@ unsafe extern "system" fn write(this: u64, source: *const u8, size: u32, done: *
     if end > u32::MAX as u64 {
         return STG_E_MEDIUMFULL;
     }
-    if end as usize > data.len() {
-        data.resize(end as usize, 0);
+    if end as usize > data.bytes().len() && !data.resize(end as usize) {
+        return STG_E_MEDIUMFULL;
     }
-    data[*at as usize..end as usize].copy_from_slice(source);
+    data.bytes_mut()[*at as usize..end as usize].copy_from_slice(source);
     *at = end;
     if !done.is_null() {
         unsafe { *done = size };
@@ -115,7 +120,7 @@ unsafe extern "system" fn write(this: u64, source: *const u8, size: u32, done: *
 
 unsafe extern "system" fn seek(this: u64, distance: i64, from: u32, new: *mut u64) -> i32 {
     let stream = unsafe { &This::at(this).data };
-    let length = stream.data.lock().len() as u64;
+    let length = stream.data.lock().bytes().len() as u64;
     let mut at = stream.at.lock();
     let start = match from {
         0 => 0,
@@ -138,8 +143,10 @@ unsafe extern "system" fn set_size(this: u64, size: u64) -> i32 {
         return STG_E_MEDIUMFULL;
     }
     let mut data = unsafe { &This::at(this).data }.data.lock();
-    data.resize(size as usize, 0);
-    S_OK
+    match data.resize(size as usize) {
+        true => S_OK,
+        false => STG_E_MEDIUMFULL,
+    }
 }
 
 unsafe extern "system" fn copy_to(
@@ -203,7 +210,7 @@ unsafe extern "system" fn describe(this: u64, target: *mut Statistics, _: u32) -
         return STG_E_INVALIDPOINTER;
     }
     unsafe {
-        let size = This::at(this).data.data.lock().len() as u64;
+        let size = This::at(this).data.data.lock().bytes().len() as u64;
         *target = Statistics {
             name: ptr::null_mut(),
             kind: STREAM_KIND,

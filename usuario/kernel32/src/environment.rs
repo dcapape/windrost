@@ -185,6 +185,11 @@ pub extern "system" fn GetEnvironmentStrings() -> *mut u8 {
 }
 
 #[unsafe(no_mangle)]
+pub extern "system" fn GetEnvironmentStringsA() -> *mut u8 {
+    GetEnvironmentStrings()
+}
+
+#[unsafe(no_mangle)]
 pub unsafe extern "system" fn FreeEnvironmentStringsA(block: *mut u8) -> Bool {
     unsafe { crate::memory::HeapFree(comun::user::process_heap(), 0, block) }
 }
