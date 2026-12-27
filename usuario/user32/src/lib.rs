@@ -38,6 +38,7 @@ mod rect;
 mod scroll;
 mod system;
 mod text;
+mod watch;
 mod window;
 
 type Bool = i32;

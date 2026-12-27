@@ -14,6 +14,7 @@ extern crate alloc;
 
 mod console;
 mod counters;
+mod credentials;
 mod dates;
 mod descriptor;
 mod dump;
@@ -33,6 +34,7 @@ mod overlapped;
 mod pipe;
 mod pool;
 mod port;
+mod power;
 mod process;
 mod processes;
 mod profile;

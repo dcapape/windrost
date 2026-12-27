@@ -1,5 +1,5 @@
-//! Abrir cosas como el explorador (`ShellExecute`). Solo se abren los programas y los
-//! archivos de órdenes: los demás tipos no tienen ninguno asociado.
+//! Abrir cosas como el explorador (`ShellExecute`): programas, archivos de órdenes y
+//! documentos, con el programa que diga el registro o, si son de texto, con el bloc de notas.
 
 use crate::items::{Place, resolve};
 use crate::paths;
@@ -61,6 +61,15 @@ unsafe extern "system" {
     fn ExpandEnvironmentStringsW(text: *const u16, target: *mut u16, size: u32) -> u32;
     fn GetFileAttributesW(path: *const u16) -> u32;
     fn GetLastError() -> u32;
+    fn RegGetValueW(
+        key: u64,
+        path: *const u16,
+        name: *const u16,
+        flags: u32,
+        kind: *mut u32,
+        data: *mut u16,
+        size: *mut u32,
+    ) -> u32;
     fn SearchPathW(
         folders: *const u16,
         name: *const u16,
@@ -161,7 +170,71 @@ fn locate(name: &[u16], folder: &[u16]) -> Result<Vec<u16>> {
     })
 }
 
-/// El programa y la línea de órdenes con los que se abre un archivo.
+/// El texto principal de una clave de `HKEY_CLASSES_ROOT`, si no está vacío.
+fn class_text(key: &[u16]) -> Option<Vec<u16>> {
+    const CLASSES: u64 = 0xFFFF_FFFF_8000_0000;
+    /// También los que llevan variables, que se cambian solas.
+    const TEXTS: u32 = 2;
+    let mut text = alloc::vec![0; 1024];
+    let mut size = size_of_val(&text[..]) as u32;
+    let key = terminated(key);
+    // SAFETY: el texto acaba en nulo y se dice cuánto cabe.
+    let status = unsafe {
+        let data = text.as_mut_ptr();
+        RegGetValueW(
+            CLASSES,
+            key.as_ptr(),
+            null(),
+            TEXTS,
+            null_mut(),
+            data,
+            &mut size,
+        )
+    };
+    let length = text.iter().position(|&c| c == 0)?;
+    text.truncate(length);
+    (status == 0 && length > 0).then_some(text)
+}
+
+/// La línea de órdenes para abrir los archivos con esa extensión, con «%1» donde va la ruta.
+fn associated(extension: &[u16]) -> Option<Vec<u16>> {
+    let command = |class: &[u16]| class_text(&[class, &wide(r"\shell\open\command")].concat());
+    let of_class = class_text(extension).and_then(|class| command(&class));
+    of_class.or_else(|| command(extension)).or_else(|| {
+        let texts = [".txt", ".log", ".ini"];
+        let is_text = texts.iter().any(|kind| same(extension, &wide(kind)));
+        let notepad = is_text.then(|| search(None, &wide("notepad"))).flatten()?;
+        Some([&[QUOTE], &notepad[..], &wide("\" \"%1\"")].concat())
+    })
+}
+
+/// Pone la ruta y los argumentos en su sitio.
+fn filled(line: &[u16], path: &[u16], arguments: &[u16]) -> Vec<u16> {
+    let (mut result, mut rest, mut placed) = (Vec::new(), line.iter(), false);
+    while let Some(&c) = rest.next() {
+        if c != b'%' as u16 {
+            result.push(c);
+            continue;
+        }
+        match rest.next().map(|&c| c as u8) {
+            Some(b'1' | b'l' | b'L' | b'v' | b'V') => {
+                placed = true;
+                result.extend(path);
+            }
+            Some(b'*') => result.extend(arguments),
+            Some(b'%') => result.push(c),
+            // Los demás son de cosas que no hay.
+            _ => {}
+        }
+    }
+    if !placed {
+        result.extend([&wide(" \"")[..], path, &[QUOTE]].concat());
+    }
+    result
+}
+
+/// El programa y la línea de órdenes con los que se abre un archivo. Sin programa, es el
+/// primero de la línea.
 fn command(path: &[u16], arguments: &[u16]) -> Result<(Vec<u16>, Vec<u16>)> {
     if attributes(path) & DIRECTORY != 0 {
         return Err(NO_ASSOCIATION); // no hay explorador
@@ -181,7 +254,8 @@ fn command(path: &[u16], arguments: &[u16]) -> Result<(Vec<u16>, Vec<u16>)> {
         let line = [&wide("cmd.exe /c \"")[..], &line, &[QUOTE]].concat();
         Ok((interpreter, line))
     } else {
-        Err(NO_ASSOCIATION)
+        let line = associated(extension).ok_or(NO_ASSOCIATION)?;
+        Ok((Vec::new(), filled(&line, path, arguments)))
     }
 }
 
@@ -220,7 +294,8 @@ unsafe fn open(information: &Information) -> Result<u64> {
     }
     let path = locate(&name, &folder)?;
     let (program, line) = command(&path, &text(information.arguments))?;
-    let (program, mut line) = (terminated(&program), terminated(&line));
+    let program = (!program.is_empty()).then(|| terminated(&program));
+    let mut line = terminated(&line);
     let folder = (!folder.is_empty()).then(|| terminated(&folder));
     let startup = Startup {
         size: size_of::<Startup>() as u32,
@@ -232,7 +307,8 @@ unsafe fn open(information: &Information) -> Result<u64> {
     // SAFETY: los textos acaban en nulo y todo dura hasta el final de la llamada.
     unsafe {
         let folder = folder.as_ref().map_or(null(), |folder| folder.as_ptr());
-        let (program, line) = (program.as_ptr(), line.as_mut_ptr());
+        let program = program.as_ref().map_or(null(), |program| program.as_ptr());
+        let line = line.as_mut_ptr();
         // Hay una sola consola, y es la que usa: con una propia no se le vería.
         if CreateProcessW(program, line, 0, 0, 0, 0, 0, folder, &startup, &mut created) == 0 {
             return Err(GetLastError());

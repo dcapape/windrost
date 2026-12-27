@@ -1,4 +1,4 @@
-//! El dibujo con la tarjeta gráfica, que mi-os no tiene: `opengl32`, `d2d1` y `dwrite`.
+//! El dibujo con la tarjeta gráfica, que mi-os no tiene: `opengl32` y `d2d1`.
 //!
 //! OpenGL lo pone quien quiera con su `opengl32.dll`, como la de Mesa, que dibuja con la
 //! CPU. Como en Windows, el formato de los píxeles y el cambio de imagen se piden aquí, y
@@ -98,16 +98,6 @@ macro_rules! nothing {
 }
 
 nothing! { wglCreateContext wglGetCurrentContext wglGetCurrentDC wglGetProcAddress }
-
-#[unsafe(no_mangle)]
-pub unsafe extern "system" fn DWriteCreateFactory(
-    _kind: u32,
-    _interface: u64,
-    target: *mut u64,
-) -> i32 {
-    unsafe { *target = 0 };
-    E_NOTIMPL
-}
 
 #[unsafe(no_mangle)]
 pub unsafe extern "system" fn D2D1CreateFactory(

@@ -27,7 +27,7 @@ Todo lo ajeno que usa mi-os. Este archivo lo genera `cargo xtask componentes`: n
 
 ## Bibliotecas elegidas
 
-`fontdue` dibuja las letras: al compilar, las de la consola, y dentro de `gdi32.dll`, las de las ventanas. `puressh` trae `scp.exe`, `ash` solo la usa `vulkan.exe`, y las demás, `gestor.exe` y, para comprobar certificados, `crypt32.dll`.
+`fontdue` dibuja las letras: al compilar, las de la consola, y dentro de `gdi32.dll`, las de las ventanas. `ttf-parser` lee las fuentes en `dwrite.dll`. `puressh` trae `scp.exe`, `ash` solo la usa `vulkan.exe`, y las demás, `gestor.exe` y, para comprobar certificados, `crypt32.dll`.
 
 | Nombre | Versión | Licencia | Para qué |
 |---|---|---|---|
@@ -45,11 +45,12 @@ Todo lo ajeno que usa mi-os. Este archivo lo genera `cargo xtask componentes`: n
 | [sha2](https://github.com/RustCrypto/hashes) | 0.11.3 | MIT OR Apache-2.0 | comprobar el SHA-256 de cada descarga, y los resúmenes SHA-2 de `CryptCreateHash` |
 | [tar-no-std](https://github.com/phip1611/tar-no-std) | 0.6.0 | MIT | leer los tar en el gestor |
 | [tokio](https://github.com/tokio-rs/tokio) | 1.47.1 | MIT | probar las tuberías con nombre desde `tuberias_tokio.exe`, como las usan los programas de Rust |
+| [ttf-parser](https://github.com/harfbuzz/ttf-parser) | 0.25.1 | MIT OR Apache-2.0 | leer las medidas y los contornos de las fuentes en `dwrite.dll` |
 | [webpki-roots](https://github.com/rustls/webpki-roots) | 1.0.12 | CDLA-Permissive-2.0 | autoridades de certificación en las que se confía |
 
 ## Bibliotecas que traen las anteriores
 
-Son 87, con la versión exacta fijada en `Cargo.lock`.
+Son 86, con la versión exacta fijada en `Cargo.lock`.
 
 | Nombre | Versión | Licencia |
 |---|---|---|
@@ -129,7 +130,6 @@ Son 87, con la versión exacta fijada en `Cargo.lock`.
 | [subtle](https://github.com/dalek-cryptography/subtle) | 2.6.1 | BSD-3-Clause |
 | [syn](https://github.com/dtolnay/syn) | 2.0.119 | MIT OR Apache-2.0 |
 | [tokio-macros](https://github.com/tokio-rs/tokio) | 2.5.0 | MIT |
-| [ttf-parser](https://github.com/harfbuzz/ttf-parser) | 0.25.1 | MIT OR Apache-2.0 |
 | [typenum](https://github.com/paholg/typenum) | 1.20.1 | MIT OR Apache-2.0 |
 | [unicode-ident](https://github.com/dtolnay/unicode-ident) | 1.0.27 | (MIT OR Apache-2.0) AND Unicode-3.0 |
 | [universal-hash](https://github.com/RustCrypto/traits) | 0.6.1 | MIT OR Apache-2.0 |

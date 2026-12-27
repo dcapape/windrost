@@ -22,12 +22,15 @@ const CONTROL_SET: Id = 9;
 const CONTROL: Id = 10;
 /// La zona horaria (ver `zone.rs`).
 pub const TIME_ZONE: Id = 11;
+const LAYOUTS: Id = 12;
+/// El teclado que hay (ver `GetKeyboardLayoutNameW`).
+const LAYOUT: Id = 13;
 /// La primera de las que crean los programas.
 const FIRST: Id = 16;
 
 /// Las que existen siempre, que no se guardan ni se pueden borrar. `Software` tiene que
 /// estar: hay programas que la abren sin crearla.
-const FIXED: [(Id, Id, &str); 11] = [
+const FIXED: [(Id, Id, &str); 13] = [
     (MACHINE, 0, ""),
     (USERS, 0, ""),
     // El usuario de `security.rs`.
@@ -40,6 +43,8 @@ const FIXED: [(Id, Id, &str); 11] = [
     (CONTROL_SET, SYSTEM, "CurrentControlSet"),
     (CONTROL, CONTROL_SET, "Control"),
     (TIME_ZONE, CONTROL, "TimeZoneInformation"),
+    (LAYOUTS, CONTROL, "Keyboard Layouts"),
+    (LAYOUT, LAYOUTS, "0000040A"),
 ];
 
 #[derive(Default)]
@@ -126,6 +131,13 @@ impl Tree {
                     ..Key::default()
                 },
             );
+        }
+        if let Some(layout) = tree.keys.get_mut(&LAYOUT) {
+            layout.values.push(Value {
+                name: "Layout Text".encode_utf16().collect(),
+                kind: super::SZ,
+                data: super::to_bytes(&"Spanish\0".encode_utf16().collect::<Vec<_>>()),
+            });
         }
         tree
     }

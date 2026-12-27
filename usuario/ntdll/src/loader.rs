@@ -9,6 +9,7 @@ use crate::{heap, path, peb, thread};
 use alloc::boxed::Box;
 use alloc::string::String;
 use alloc::vec::Vec;
+use comun::libraries::STAND_INS;
 use comun::nt::{
     CURRENT_PROCESS, IoStatus, ObjectAttributes, Peb, RuntimeFunction, Status, UnicodeString, file,
     memory,
@@ -276,6 +277,10 @@ fn real_name(name: &[u16]) -> Option<&'static str> {
     let is = |other: &str| same_name(name, &other.encode_utf16().collect::<Vec<_>>());
     if starts("api-ms-win-core-winrt-") || starts("api-ms-win-core-com-") || is("ole32.dll") {
         Some("combase.dll")
+    } else if starts("api-ms-win-shcore-scaling-") {
+        Some("user32.dll")
+    } else if is("propsys.dll") {
+        Some("oleaut32.dll")
     } else if is("shlwapi.dll") {
         Some("shell32.dll")
     } else if is("sspicli.dll") || is("security.dll") {
@@ -294,6 +299,7 @@ fn real_name(name: &[u16]) -> Option<&'static str> {
             "pdh.dll",
             "powrprof.dll",
             "setupapi.dll",
+            "cfgmgr32.dll",
             "netapi32.dll",
         ]
         .into_iter()
@@ -311,19 +317,7 @@ fn real_name(name: &[u16]) -> Option<&'static str> {
 /// suya, se usa esa.
 fn stand_in(name: &[u16]) -> Option<&'static str> {
     let is = |other: &str| same_name(name, &other.encode_utf16().collect::<Vec<_>>());
-    let known = [
-        ("d2d1.dll", "gdi32.dll"),
-        ("dbghelp.dll", "kernel32.dll"),
-        ("dwrite.dll", "gdi32.dll"),
-        ("opengl32.dll", "gdi32.dll"),
-        ("sensapi.dll", "iphlpapi.dll"),
-        ("uiautomationcore.dll", "user32.dll"),
-        ("wininet.dll", "shell32.dll"),
-        ("wintrust.dll", "crypt32.dll"),
-        ("wlanapi.dll", "iphlpapi.dll"),
-        ("wtsapi32.dll", "kernel32.dll"),
-    ];
-    let found = known.into_iter().find(|(asked, _)| is(asked));
+    let found = STAND_INS.into_iter().find(|(asked, _)| is(asked));
     found.map(|(_, real)| real)
 }
 

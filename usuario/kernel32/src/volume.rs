@@ -465,6 +465,43 @@ pub extern "system" fn CopyFileExW(
     done
 }
 
+/// `COPYFILE2_EXTENDED_PARAMETERS`.
+#[repr(C)]
+pub struct CopyOptions {
+    size: u32,
+    flags: u32,
+    /// Si apunta a algo que no es cero, no se copia.
+    cancel: *const Bool,
+    progress: u64,
+    context: u64,
+}
+
+/// Copia de una vez y devuelve un `HRESULT`. No llama a la función de los avisos.
+#[unsafe(no_mangle)]
+pub unsafe extern "system" fn CopyFile2(
+    from: *const u16,
+    to: *const u16,
+    options: *const CopyOptions,
+) -> i32 {
+    const CANCELLED: u32 = 1223;
+    let (mut flags, mut is_cancelled) = (0, false);
+    // SAFETY: lo garantiza quien llama.
+    unsafe {
+        if let Some(options) = options.as_ref() {
+            flags = options.flags;
+            is_cancelled = options.cancel.as_ref().is_some_and(|&cancel| cancel != 0);
+        }
+    }
+    let error = if is_cancelled {
+        CANCELLED
+    } else if CopyFileW(from, to, (flags & 1) as Bool) == 0 {
+        crate::GetLastError()
+    } else {
+        return 0;
+    };
+    (0x8007_0000 | error) as i32
+}
+
 /// `LPPROGRESS_ROUTINE`.
 type Progress = extern "system" fn(i64, i64, i64, i64, u32, u32, u64, u64, u64) -> u32;
 

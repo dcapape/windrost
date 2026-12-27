@@ -1,0 +1,103 @@
+//! Las clases de objetos que hace `shell32` y su fábrica. Las usa `CoCreateInstance`.
+
+use crate::object::{Table, UNKNOWN, guid, interface};
+use crate::{E_INVALIDARG, S_OK, drag_image, engine, gestures};
+
+const E_NOINTERFACE: i32 = 0x8000_4002_u32 as i32;
+const FACTORY: u128 = interface(1);
+
+/// Da un objeto de la clase: su `QueryInterface`, sin mirar de cuál.
+type Create = unsafe extern "system" fn(u64, *const u8, *mut u64) -> i32;
+
+#[repr(C)]
+struct Factory {
+    table: &'static Table<5>,
+    class: u128,
+    create: Create,
+}
+
+static TABLE: Table<5> = Table([
+    query as *const (),
+    keep as *const (),
+    keep as *const (),
+    create as *const (),
+    done as *const (), // LockServer
+]);
+
+/// Duran siempre.
+static FACTORIES: [Factory; 3] = [
+    Factory {
+        table: &TABLE,
+        // `CLSID_DragDropHelper`.
+        class: 0x4657278A_411B_11D2_839A_00C04FD918D0,
+        create: drag_image::helper_query,
+    },
+    Factory {
+        table: &TABLE,
+        // `CLSID_FileOperation`.
+        class: 0x3AD05575_8857_4850_9277_11B85BDB8E09,
+        create: engine::create,
+    },
+    Factory {
+        table: &TABLE,
+        // `DirectManipulationManager`.
+        class: 0x54E211B6_3650_4F75_8334_FA359598E1C5,
+        create: gestures::manager_query,
+    },
+];
+
+/// `AddRef` y `Release` de lo que dura siempre.
+pub extern "system" fn keep(_: u64) -> u32 {
+    1
+}
+
+/// Una función que no tiene nada que hacer.
+pub extern "system" fn done(_: u64) -> i32 {
+    S_OK
+}
+
+/// Acaba un `QueryInterface`.
+pub unsafe fn give(found: Option<u64>, target: *mut u64) -> i32 {
+    unsafe { *target = found.unwrap_or(0) };
+    if found.is_some() { S_OK } else { E_NOINTERFACE }
+}
+
+unsafe extern "system" fn query(this: u64, id: *const u8, target: *mut u64) -> i32 {
+    if id.is_null() || target.is_null() {
+        return E_INVALIDARG;
+    }
+    unsafe {
+        let is_own = matches!(guid(id), UNKNOWN | FACTORY);
+        give(is_own.then_some(this), target)
+    }
+}
+
+unsafe extern "system" fn create(this: u64, outer: u64, id: *const u8, target: *mut u64) -> i32 {
+    /// No puede ser parte de otro objeto.
+    const NO_AGGREGATION: i32 = 0x8004_0110_u32 as i32;
+    if outer != 0 {
+        return NO_AGGREGATION;
+    }
+    // SAFETY: `this` es una de `FACTORIES`.
+    unsafe { ((*(this as *const Factory)).create)(0, id, target) }
+}
+
+#[unsafe(no_mangle)]
+pub unsafe extern "system" fn DllGetClassObject(
+    class: *const u8,
+    id: *const u8,
+    target: *mut u64,
+) -> i32 {
+    const NOT_AVAILABLE: i32 = 0x8004_0111_u32 as i32;
+    if class.is_null() || target.is_null() {
+        return E_INVALIDARG;
+    }
+    unsafe {
+        *target = 0;
+        let class = guid(class);
+        match FACTORIES.iter().find(|factory| factory.class == class) {
+            Some(factory) => query(&raw const *factory as u64, id, target),
+            None => NOT_AVAILABLE,
+        }
+    }
+}

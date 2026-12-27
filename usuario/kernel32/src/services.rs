@@ -59,7 +59,24 @@ macro_rules! need_a_service {
 
 need_a_service! {
     QueryServiceConfigW QueryServiceConfig2W QueryServiceStatusEx StartServiceW ControlService
-    DeleteService ChangeServiceConfigW ChangeServiceConfig2W
+    DeleteService ChangeServiceConfigW ChangeServiceConfig2W QueryServiceStatus
+    SetServiceObjectSecurity SetServiceStatus
+}
+
+/// Para un programa que se cree un servicio: no lo ha abierto el gestor de servicios.
+#[unsafe(no_mangle)]
+pub extern "system" fn StartServiceCtrlDispatcherW(_services: u64) -> Bool {
+    const NOT_A_SERVICE: u32 = 1063;
+    fail(NOT_A_SERVICE)
+}
+
+#[unsafe(no_mangle)]
+pub extern "system" fn RegisterServiceCtrlHandlerExW(
+    _name: *const u16,
+    _handler: u64,
+    _context: u64,
+) -> u64 {
+    fail(SERVICE_NOT_FOUND) as u64
 }
 
 /// Estas devuelven el error en vez de anotarlo.

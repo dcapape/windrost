@@ -498,17 +498,9 @@ fn review(app: &App, program: &[u8], everything: bool) {
         say!("  No se ha podido comprobar si este sistema puede ejecutarla");
         return;
     };
-    if missing.is_empty() && pe::is_packed(program) {
-        say!("  Está comprimida con UPX: no se sabe si tiene todo lo que pide para arrancar");
-        return;
-    }
-    if missing.is_empty() {
-        say!("  Este sistema tiene todo lo que pide para arrancar");
-        return;
-    }
-    if everything {
-        say!("  A este sistema le falta, de cada DLL:");
-        for library in missing {
+    let (late, missing): (Vec<_>, Vec<_>) = missing.into_iter().partition(|library| library.late);
+    let show = |libraries: Vec<pe::Missing>| {
+        for library in libraries {
             let state = if library.absent { " (entera)" } else { "" };
             say!(
                 "    {}{state}: {}",
@@ -516,6 +508,27 @@ fn review(app: &App, program: &[u8], everything: bool) {
                 library.symbols.join(", ")
             );
         }
+    };
+    let is_complete = missing.is_empty();
+    if is_complete && pe::is_packed(program) {
+        say!("  Está comprimida con UPX: no se sabe si tiene todo lo que pide para arrancar");
+        return;
+    }
+    if is_complete {
+        say!("  Este sistema tiene todo lo que pide para arrancar");
+    }
+    if everything {
+        if !is_complete {
+            say!("  A este sistema le falta, de cada DLL:");
+            show(missing);
+        }
+        if !late.is_empty() {
+            say!("  Y para lo que no usa hasta más tarde, y puede que nunca:");
+            show(late);
+        }
+        return;
+    }
+    if is_complete {
         return;
     }
     let mut names = Vec::new();

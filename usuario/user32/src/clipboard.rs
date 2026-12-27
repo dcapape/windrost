@@ -224,13 +224,42 @@ pub extern "system" fn GetClipboardOwner() -> u64 {
 
 #[unsafe(no_mangle)]
 pub unsafe extern "system" fn RegisterClipboardFormatW(name: *const u16) -> u32 {
-    registered(unsafe { units(name) })
+    register(unsafe { units(name) })
+}
+
+/// Los nombres que ha dado este programa. Los de los demás no se saben: el número sale del
+/// nombre, pero no al revés.
+static NAMES: Lock<Vec<Vec<u16>>> = Lock::new(Vec::new());
+
+fn register(name: &[u16]) -> u32 {
+    let number = registered(name);
+    let mut names = NAMES.lock();
+    if !names.iter().any(|known| registered(known) == number) {
+        names.push(name.to_vec());
+    }
+    number
+}
+
+#[unsafe(no_mangle)]
+pub unsafe extern "system" fn GetClipboardFormatNameW(
+    format: u32,
+    target: *mut u16,
+    size: i32,
+) -> i32 {
+    let names = NAMES.lock();
+    match names.iter().find(|name| registered(name) == format) {
+        Some(name) => unsafe { crate::text::give(name, target, size) },
+        None => {
+            set_error(error::INVALID_PARAMETER);
+            0
+        }
+    }
 }
 
 #[unsafe(no_mangle)]
 pub unsafe extern "system" fn RegisterClipboardFormatA(name: *const u8) -> u32 {
     let name = unsafe { wide(name) };
-    registered(name.strip_suffix(&[0]).unwrap_or(&name))
+    register(name.strip_suffix(&[0]).unwrap_or(&name))
 }
 
 /// La ventana que se entera de los cambios, tras poner otra si se da. Las anteriores

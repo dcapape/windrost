@@ -96,6 +96,17 @@ pub unsafe extern "system" fn WTSFreeMemory(block: *mut u8) {
     unsafe { LocalFree(block) };
 }
 
+/// Avisar a una ventana de que se bloquea la sesión o se cambia a otra: no pasa nunca.
+#[unsafe(no_mangle)]
+pub extern "system" fn WTSRegisterSessionNotification(_window: u64, _flags: u32) -> Bool {
+    TRUE
+}
+
+#[unsafe(no_mangle)]
+pub extern "system" fn WTSUnRegisterSessionNotification(_window: u64) -> Bool {
+    TRUE
+}
+
 #[unsafe(no_mangle)]
 pub extern "system" fn WTSDisconnectSession(_server: u64, _session: u32, _wait: Bool) -> Bool {
     fail(error::NOT_SUPPORTED)

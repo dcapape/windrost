@@ -9,11 +9,16 @@
 
 extern crate alloc;
 
+mod class;
 mod colors;
 mod crack;
 mod desktop;
+mod drag_image;
 mod dropped;
+mod engine;
 mod execute;
+mod explorer;
+mod gestures;
 mod icons;
 mod info;
 mod item;

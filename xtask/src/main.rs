@@ -30,7 +30,7 @@ type Result<T = ()> = std::result::Result<T, Box<dyn Error + Send + Sync>>;
 
 const WINDOWS: &str = "x86_64-pc-windows-gnu";
 /// Paquetes que se compilan, en orden: cada uno usa los anteriores.
-const PACKAGES: [&str; 27] = [
+const PACKAGES: [&str; 28] = [
     "ntdll",
     "kernel32",
     "msvcrt",
@@ -51,6 +51,7 @@ const PACKAGES: [&str; 27] = [
     "imm32",
     "dwmapi",
     "uxtheme",
+    "dwrite",
     "winmm",
     "dxgi",
     "vulkan-1",
@@ -71,7 +72,7 @@ const SYSTEM: &str = r"C:\Windows\System32";
 const TESTS: &str = r"C:\Pruebas";
 const MANAGER: &str = r"C:\Windows\System32\gestor.exe";
 /// Nombre y carpeta de destino.
-const PROGRAMS: [(&str, &str); 69] = [
+const PROGRAMS: [(&str, &str); 73] = [
     ("ntdll.dll", SYSTEM),
     ("kernel32.dll", SYSTEM),
     ("msvcrt.dll", SYSTEM),
@@ -92,6 +93,7 @@ const PROGRAMS: [(&str, &str); 69] = [
     ("imm32.dll", SYSTEM),
     ("dwmapi.dll", SYSTEM),
     ("uxtheme.dll", SYSTEM),
+    ("dwrite.dll", SYSTEM),
     ("winmm.dll", SYSTEM),
     ("minimo.exe", TESTS),
     ("hola-nt.exe", TESTS),
@@ -116,6 +118,9 @@ const PROGRAMS: [(&str, &str); 69] = [
     ("dibujo.exe", TESTS),
     ("ventanas.exe", TESTS),
     ("letras.exe", TESTS),
+    ("directwrite.exe", TESTS),
+    ("moderno.exe", TESTS),
+    ("operaciones.exe", TESTS),
     ("controles.exe", TESTS),
     ("comunes.exe", TESTS),
     ("enriquecido.exe", TESTS),
@@ -270,10 +275,13 @@ fn vm_name() -> String {
 const DISK_MEGABYTES: u32 = 1024;
 /// El de una de las pruebas, con otro tamaño de grupo y que se puede llenar.
 const SMALL_DISK_MEGABYTES: u32 = 64;
-/// Hay apps de más de 100 MB, y se cargan enteras.
-const MEMORY_MEGABYTES: u32 = 512;
+/// Los programas se cargan enteros, y con ellos las DLL de Direct3D: arke, un explorador de
+/// archivos, se cierra con 512.
+const MEMORY_MEGABYTES: u32 = 1024;
 /// En las pruebas, para que quepan varias máquinas a la vez.
 const TEST_MEMORY_MEGABYTES: u32 = 256;
+/// Las que dibujan con las DLL de Mesa, que están dos veces: en la ISO y en el programa.
+const DRAWING_MEMORY_MEGABYTES: u32 = 512;
 /// Máquinas de prueba encendidas a la vez.
 const PARALLEL_VMS: usize = 6;
 const BOOT_TIMEOUT: Duration = Duration::from_secs(30);
@@ -818,7 +826,7 @@ struct Scenario<'a> {
     expected: &'static [&'static str],
 }
 
-const SCENARIOS: [Scenario<'static>; 41] = [
+const SCENARIOS: [Scenario<'static>; 44] = [
     Scenario {
         name: WITH_COREUTILS,
         firmware: Firmware::Bios,
@@ -1162,6 +1170,71 @@ const SCENARIOS: [Scenario<'static>; 41] = [
             "_getch: [107, 0, 59]",
             "aviso de la consola: 0",
             "[código de salida: 0xc000013a]",
+            PROGRAMS_DONE,
+        ],
+    },
+    Scenario {
+        name: "directwrite",
+        firmware: Firmware::Bios,
+        command_line: r"ejecutar=C:\Pruebas\directwrite.exe medir C:\Windows\Fonts;C:\Pruebas\directwrite.exe",
+        disk: true,
+        network: false,
+        keys: &[],
+        // Lo primero, con los números que da Windows con las mismas fuentes.
+        expected: &[
+            "  tramo 0 3 en 0.000 17.000, tamaño 14: [2, 100, 2] 9.030 8.695 9.030 [0, 1, 2]",
+            "directwrite: hecho",
+            "familia Segoe UI",
+            "directwrite: hecho",
+            "[código de salida: 0x0]",
+            PROGRAMS_DONE,
+        ],
+    },
+    Scenario {
+        name: "moderno",
+        firmware: Firmware::Bios,
+        command_line: r"ejecutar=C:\Pruebas\moderno.exe",
+        disk: true,
+        network: false,
+        keys: &[],
+        expected: &[
+            "trabajo suelto: bien",
+            "dos temporizadores que se cierran solos: bien",
+            "temporizador a una hora: bien",
+            "recibe el temporizador: bien",
+            "temporizador repetido: bien",
+            "temporizador parado: bien",
+            "temporizador adelantado: bien",
+            "avisar a los demás procesadores: bien",
+            "objeto a otro hilo: bien",
+            "referencia para todos los hilos: bien",
+            "clase propia: bien",
+            "clase quitada: bien",
+            "no queda ninguna referencia: bien",
+            "formatos: 1 3 [1, 13, 15, 0]",
+            "ayudante de arrastrar: bien",
+            r"tecla 36: 36 1'6' 1'&' 1'6' 1'¬' 0'\0'",
+            r"tecla de: 800000b4 -1'´' -1'¨' -1'´' 1'{' 0'\0'",
+            "pantalla: 1 12 1",
+            "cuenta del hilo: 1 2 0 true",
+            "la de siempre del menú: -1 20 1",
+            "copia: 0 hola",
+            "copia de lo que no está: 80070002",
+            "moderno: hecho",
+            "[código de salida: 0x0]",
+            PROGRAMS_DONE,
+        ],
+    },
+    Scenario {
+        name: "operaciones",
+        firmware: Firmware::Bios,
+        command_line: r"ejecutar=C:\Pruebas\operaciones.exe",
+        disk: true,
+        network: false,
+        keys: &[],
+        expected: &[
+            "operaciones: hecho",
+            "[código de salida: 0x0]",
             PROGRAMS_DONE,
         ],
     },
@@ -1788,8 +1861,7 @@ fn test_scenario(scenario: &Scenario, build: &Build, folder: &Path) -> Result {
         });
     }
     let memory = match draws {
-        // Estas DLL tan grandes están dos veces, en la ISO y en el programa.
-        true => MEMORY_MEGABYTES,
+        true => DRAWING_MEMORY_MEGABYTES,
         false => TEST_MEMORY_MEGABYTES,
     };
     run_temporary(scenario, &build, folder, memory, None, |vm| {

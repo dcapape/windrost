@@ -38,8 +38,28 @@ fn new_item(list: &[u8]) -> u64 {
     Item::create(&ITEM_TABLE, [list, &[0, 0]].concat())
 }
 
+/// La cosa que hay en una ruta completa.
+pub fn from_whole_path(path: &[u16]) -> Result<u64, i32> {
+    from_path(path).map(|list| new_item(&list))
+}
+
+/// La ruta de una cosa, que puede ser un objeto del programa.
+pub unsafe fn path_of(item: u64) -> Result<Vec<u16>, i32> {
+    type Name = unsafe extern "system" fn(u64, u32, *mut *mut u16) -> i32;
+    let mut name = ptr::null_mut();
+    unsafe {
+        let status = method::<Name>(item, 5)(item, form::PATH, &mut name);
+        if status != S_OK {
+            return Err(status);
+        }
+        let path = units(name).to_vec();
+        CoTaskMemFree(name.cast());
+        Ok(path)
+    }
+}
+
 /// Da la interfaz pedida de un objeto recién hecho, que se queda quien llama.
-unsafe fn hand_over(made: u64, id: *const u8, target: *mut u64) -> i32 {
+pub unsafe fn hand_over(made: u64, id: *const u8, target: *mut u64) -> i32 {
     unsafe {
         let status = method::<Query>(made, 0)(made, id, target);
         release(made);
@@ -496,6 +516,28 @@ pub unsafe extern "system" fn SHCreateShellItemArrayFromIDLists(
         *target = Array::create(&ARRAY_TABLE, Several::new(items, 0));
     }
     S_OK
+}
+
+/// Una lista con una sola cosa.
+#[unsafe(no_mangle)]
+pub unsafe extern "system" fn SHCreateShellItemArrayFromShellItem(
+    item: u64,
+    id: *const u8,
+    target: *mut u64,
+) -> i32 {
+    if item == 0 || target.is_null() {
+        return E_INVALIDARG;
+    }
+    unsafe {
+        *target = 0;
+        let mut own = 0;
+        let own_id = own_id();
+        if method::<Query>(item, 0)(item, own_id.as_ptr(), &mut own) != S_OK {
+            return E_NOINTERFACE;
+        }
+        let items = Several::new([own].into(), 0);
+        hand_over(Array::create(&ARRAY_TABLE, items), id, target)
+    }
 }
 
 #[unsafe(no_mangle)]

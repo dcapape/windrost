@@ -17,6 +17,7 @@ mod context;
 mod create;
 mod drag;
 mod lazy;
+mod marshal;
 mod medium;
 mod object;
 
@@ -173,6 +174,59 @@ pub unsafe extern "system" fn RoGetActivationFactory(
 ) -> i32 {
     unsafe { *factory = 0 };
     REGDB_E_CLASSNOTREG
+}
+
+/// Un error con su explicación. No hay dónde guardarla, y contesta que sí.
+#[unsafe(no_mangle)]
+pub extern "system" fn RoOriginateErrorW(_error: i32, _length: u32, _text: *const u16) -> i32 {
+    1
+}
+
+/// Poder interrumpir las llamadas a otros programas, que no se hacen.
+#[unsafe(no_mangle)]
+pub extern "system" fn CoEnableCallCancellation(_reserved: u64) -> i32 {
+    S_OK
+}
+
+#[unsafe(no_mangle)]
+pub extern "system" fn CoDisableCallCancellation(_reserved: u64) -> i32 {
+    S_OK
+}
+
+#[unsafe(no_mangle)]
+pub extern "system" fn CoCancelCall(_thread: u32, _seconds: u32) -> i32 {
+    const CO_E_CANCEL_DISABLED: i32 = 0x8001_0140_u32 as i32;
+    CO_E_CANCEL_DISABLED
+}
+
+/// Un objeto por un nombre escrito, como `Elevation:…`. No se entiende ninguno.
+#[unsafe(no_mangle)]
+pub unsafe extern "system" fn CoGetObject(
+    _name: *const u16,
+    _options: u64,
+    _interface: *const Guid,
+    target: *mut u64,
+) -> i32 {
+    const MK_E_SYNTAX: i32 = 0x8004_01E4_u32 as i32;
+    unsafe { *target = 0 };
+    MK_E_SYNTAX
+}
+
+/// Un archivo con carpetas dentro (`IStorage`).
+#[unsafe(no_mangle)]
+pub unsafe extern "system" fn StgCreateStorageEx(
+    _name: *const u16,
+    _mode: u32,
+    _format: u32,
+    _attributes: u32,
+    _options: u64,
+    _descriptor: u64,
+    _interface: *const Guid,
+    target: *mut u64,
+) -> i32 {
+    const STG_E_UNIMPLEMENTEDFUNCTION: i32 = 0x8003_00FE_u32 as i32;
+    unsafe { *target = 0 };
+    STG_E_UNIMPLEMENTEDFUNCTION
 }
 
 // --- Memoria ---

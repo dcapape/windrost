@@ -5,6 +5,7 @@ use crate::native::*;
 use crate::window::{root, with};
 use crate::{Bool, FALSE, TRUE, class, frame, notice, text};
 use alloc::vec::Vec;
+use comun::keyboard::{LAYOUT, NONE, dead};
 use comun::user::Lock;
 use core::sync::atomic::{AtomicU32, AtomicU64, Ordering::Relaxed};
 
@@ -251,16 +252,19 @@ pub extern "system" fn MapVirtualKeyW(code: u32, kind: u32) -> u32 {
                 _ => key,
             }
         }
-        KEY_TO_CHARACTER => match code {
-            0x08 | 0x09 | 0x0D | 0x1B | 0x20 | 0x30..=0x39 | 0x41..=0x5A => code,
-            0x60..=0x69 => code - 0x60 + b'0' as u32,
-            0x6A => b'*' as u32,
-            0x6B | 0xBB => b'+' as u32,
-            0x6D | 0xBD => b'-' as u32,
-            0x6F => b'/' as u32,
-            0xBC => b',' as u32,
-            0xBE => b'.' as u32,
-            0xC0 => 'Ñ' as u32,
+        KEY_TO_CHARACTER => match (code, layout(code)) {
+            (0x08 | 0x09 | 0x0D | 0x1B, _) => code,
+            (0x60..=0x69, _) => code - 0x60 + b'0' as u32,
+            (0x6A, _) => b'*' as u32,
+            (0x6B, _) => b'+' as u32,
+            (0x6D, _) => b'-' as u32,
+            (0x6E, _) => b'.' as u32,
+            (0x6F, _) => b'/' as u32,
+            // Los acentos que esperan a la letra llevan una marca.
+            (_, Some([plain, ..])) => match waiting(plain) {
+                Some(accent) => 1 << 31 | accent as u32,
+                None => plain.to_ascii_uppercase() as u32,
+            },
             _ => 0,
         },
         _ => 0,
@@ -317,19 +321,46 @@ pub unsafe extern "system" fn GetKeyNameTextW(lparam: i32, target: *mut u16, siz
     unsafe { text::give(&units, target, size) }
 }
 
+/// Lo que da una tecla sola, con mayúsculas y con AltGr.
+fn layout(key: u32) -> Option<[char; 3]> {
+    let found = LAYOUT.iter().find(|(_, other, _)| *other as u32 == key);
+    found.map(|&(_, _, characters)| characters)
+}
+
+/// El acento, si es uno de los que esperan a la letra siguiente.
+fn waiting(character: char) -> Option<char> {
+    const ACCENTS: [char; 5] = ['`', '^', '´', '¨', '~'];
+    ACCENTS.into_iter().find(|&c| dead(c) == character)
+}
+
+/// La tecla de un carácter, y en el byte alto lo que hay que pulsar con ella.
 #[unsafe(no_mangle)]
 pub extern "system" fn VkKeyScanW(unit: u16) -> i16 {
     const SHIFT: i16 = 0x100;
-    match unit {
-        0x61..=0x7A => unit as i16 - 0x20,
-        0x41..=0x5A => unit as i16 | SHIFT,
-        0x08 | 0x09 | 0x0D | 0x1B | 0x20 | 0x30..=0x39 => unit as i16,
-        _ => -1,
+    const CONTROL_AND_ALT: i16 = 0x600;
+    if let 0x08 | 0x09 | 0x0D | 0x1B = unit {
+        return unit as i16;
     }
+    let Some(wanted) = char::from_u32(unit as u32).filter(|&c| c != NONE) else {
+        return -1;
+    };
+    let found = [0, SHIFT, CONTROL_AND_ALT]
+        .into_iter()
+        .enumerate()
+        .find_map(|(column, held)| {
+            let mut keys = LAYOUT.iter();
+            let (_, key, _) = keys.find(|(_, _, characters)| {
+                let character = characters[column];
+                waiting(character).unwrap_or(character) == wanted
+            })?;
+            Some(*key as i16 | held)
+        });
+    found.unwrap_or(-1)
 }
 
-/// Carácter de una tecla sin acentos pendientes. Las normales llegan ya
-/// traducidas con `TranslateMessage`.
+/// Lo que daría una tecla con las que diga `state`, o -1 y el acento si se queda esperando a
+/// la letra. No recuerda acentos de una llamada a otra: lo que se teclea llega ya traducido
+/// con `TranslateMessage`.
 #[unsafe(no_mangle)]
 pub unsafe extern "system" fn ToUnicode(
     key: u32,
@@ -339,21 +370,49 @@ pub unsafe extern "system" fn ToUnicode(
     size: i32,
     _: u32,
 ) -> i32 {
-    let mut unit = MapVirtualKeyW(key, 2);
-    if unit == 0 || size < 1 {
+    const SPACE: u32 = 0x20;
+    const NUMBERS: core::ops::RangeInclusive<u32> = 0x60..=0x69;
+    if target.is_null() || size < 1 {
         return 0;
     }
-    if let Some(state) = unsafe { state.as_ref() } {
-        let upper = (state[0x10] & 0x80 != 0) != (state[0x14] & 1 != 0);
-        if (0x41..=0x5A).contains(&unit) && !upper {
-            unit += 0x20;
+    // SAFETY: lo garantiza quien llama.
+    let state = unsafe { state.as_ref() };
+    let held = |key: usize| state.is_some_and(|state| state[key] & 0x80 != 0);
+    let (shift, control, alt) = (held(0x10), held(0x11), held(0x12));
+    let caps = state.is_some_and(|state| state[0x14] & 1 != 0);
+    let answer = match (control && !alt, layout(key)) {
+        (true, _) => match key {
+            0x41..=0x5A => char::from_u32(key & 0x1F),
+            0x08 => Some('\x7F'),
+            0x0D => Some('\n'),
+            0x1B | 0x20 => char::from_u32(key),
+            // Los del código ASCII que hay detrás de las letras, repartidos por los signos.
+            0xBA => Some('\x1B'),
+            0xBB => Some('\x1D'),
+            0xBF | 0xE2 => Some('\x1C'),
+            _ => None,
+        },
+        (false, Some(characters)) => {
+            let [plain, shifted, _] = characters;
+            let is_letter = plain != shifted && plain.to_uppercase().eq([shifted]);
+            let column = match control {
+                true if key == SPACE => return 0,
+                true => 2,
+                false => (shift != (caps && is_letter)) as usize,
+            };
+            Some(characters[column]).filter(|&c| c != NONE)
         }
-        if state[0x11] & 0x80 != 0 && (0x41..=0x7A).contains(&unit) {
-            unit &= 0x1F;
-        }
-    }
-    unsafe { *target = unit as u16 };
-    1
+        // El teclado numérico con mayúsculas mueve el cursor.
+        (false, None) if control || shift && NUMBERS.contains(&key) => None,
+        (false, None) => char::from_u32(MapVirtualKeyW(key, 2)).filter(|&c| c != NONE),
+    };
+    let Some(character) = answer else {
+        return 0;
+    };
+    let accent = waiting(character);
+    // SAFETY: cabe al menos uno.
+    unsafe { *target = accent.unwrap_or(character) as u16 };
+    if accent.is_some() { -1 } else { 1 }
 }
 
 #[unsafe(no_mangle)]
@@ -373,6 +432,19 @@ pub unsafe extern "system" fn ToUnicodeEx(
 #[unsafe(no_mangle)]
 pub extern "system" fn GetKeyboardLayout(_: u32) -> u64 {
     0x0C0A_0C0A
+}
+
+/// El teclado español, con el nombre que tiene en Windows.
+#[unsafe(no_mangle)]
+pub unsafe extern "system" fn GetKeyboardLayoutNameW(target: *mut u16) -> Bool {
+    let name: [u16; 9] = *b"0000040A\0"
+        .each_ref()
+        .map(|&c| c as u16)
+        .first_chunk()
+        .unwrap();
+    // SAFETY: caben los nueve que dice Windows.
+    unsafe { target.cast::<[u16; 9]>().write_unaligned(name) };
+    TRUE
 }
 
 #[unsafe(no_mangle)]

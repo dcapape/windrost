@@ -132,3 +132,17 @@ pub unsafe extern "system" fn CryptStringToBinaryA(
         Ok(())
     }))
 }
+
+/// Cifrar un dato en la memoria con una clave del sistema. No la hay: el programa tiene que
+/// saber que se queda como está.
+#[unsafe(no_mangle)]
+pub extern "system" fn CryptProtectMemory(_data: *mut u8, _size: u32, _flags: u32) -> i32 {
+    const NOT_SUPPORTED: u32 = 50;
+    #[link(name = "kernel32")]
+    unsafe extern "system" {
+        fn SetLastError(error: u32);
+    }
+    // SAFETY: no tiene requisitos.
+    unsafe { SetLastError(NOT_SUPPORTED) };
+    0
+}

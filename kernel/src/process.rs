@@ -642,9 +642,11 @@ pub fn wait(process: &Process) -> Status {
 const SYSTEM_DLL: &str = r"C:\Windows\System32\ntdll.dll";
 /// El de Windows y `HOME`, que `ssh` y otros programas nacidos en Unix buscan sin mirar
 /// `USERPROFILE`. Sin `DXVK_LOG_LEVEL`, cada programa con Direct3D dejaría un archivo con sus
-/// avisos en la carpeta actual.
+/// avisos en la carpeta actual. Y a los programas hechos con GPUI hay que decirles que pongan la
+/// imagen en la ventana directamente, porque no hay `dcomp.dll`.
 pub const DEFAULT_ENVIRONMENT: &str = "ComSpec=C:\\Windows\\System32\\cmd.exe\0\
     DXVK_LOG_LEVEL=none\0\
+    GPUI_DISABLE_DIRECT_COMPOSITION=1\0\
     HOME=C:\\Users\\usuario\0HOMEDRIVE=C:\0HOMEPATH=\\Users\\usuario\0OS=Windows_NT\0\
     PATH=C:\\Windows\\System32;C:\\Apps\\bin;C:\\Pruebas;C:\\Windows\\Unix\0\
     PATHEXT=.COM;.EXE;.BAT;.CMD\0PROCESSOR_ARCHITECTURE=AMD64\0SystemDrive=C:\0\

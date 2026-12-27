@@ -36,4 +36,5 @@ sha1 | resúmenes SHA-1 de `CryptCreateHash`, en `kernel32.dll`
 sha2 | comprobar el SHA-256 de cada descarga, y los resúmenes SHA-2 de `CryptCreateHash`
 tar-no-std | leer los tar en el gestor
 tokio | probar las tuberías con nombre desde `tuberias_tokio.exe`, como las usan los programas de Rust
+ttf-parser | leer las medidas y los contornos de las fuentes en `dwrite.dll`
 webpki-roots | autoridades de certificación en las que se confía

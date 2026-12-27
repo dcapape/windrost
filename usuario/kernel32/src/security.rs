@@ -202,6 +202,42 @@ pub unsafe extern "system" fn LookupAccountSidW(
     TRUE
 }
 
+/// Al revés: quién es el de ese nombre, con su equipo delante o no.
+#[unsafe(no_mangle)]
+pub unsafe extern "system" fn LookupAccountNameW(
+    _system: *const u16,
+    name: *const u16,
+    sid: *mut u8,
+    size: *mut u32,
+    domain: *mut u16,
+    domain_size: *mut u32,
+    kind: *mut u32,
+) -> Bool {
+    const NONE_MAPPED: u32 = 1332;
+    let name = alloc::string::String::from_utf16_lossy(unsafe { wide(name) });
+    let name = name.rsplit('\\').next().unwrap_or_default();
+    let known = [
+        ("Everyone", "", EVERYONE, 5),
+        ("Administrators", "BUILTIN", ADMINISTRATORS, 4),
+        (crate::other::USER, "MI-OS", USER, 1),
+    ];
+    let found = known.into_iter().find(|k| k.0.eq_ignore_ascii_case(name));
+    let Some((_, group, id, number)) = found else {
+        return fail(NONE_MAPPED);
+    };
+    let group: Vec<u16> = group.encode_utf16().collect();
+    unsafe {
+        let room = if domain.is_null() { 0 } else { *domain_size };
+        *domain_size = copy_text(&group, domain, room);
+        let fits = *domain_size < room;
+        if give(id, sid, size) == 0 || !fits {
+            return fail(error::INSUFFICIENT_BUFFER);
+        }
+        *kind = number;
+    }
+    TRUE
+}
+
 // --- Permisos de los archivos ---
 
 const OWNER: u32 = 1;
@@ -524,6 +560,53 @@ pub unsafe extern "system" fn SetFileSecurityW(
         return FALSE;
     }
     fail(error::NOT_SUPPORTED)
+}
+
+/// Lo mismo, con el código de error como resultado.
+#[unsafe(no_mangle)]
+pub unsafe extern "system" fn SetNamedSecurityInfoW(
+    name: *const u16,
+    _kind: u32,
+    what: u32,
+    _owner: u64,
+    _group: u64,
+    _list: u64,
+    _audit: u64,
+) -> u32 {
+    unsafe { SetFileSecurityW(name, what, 0) };
+    crate::GetLastError()
+}
+
+/// Una lista de permisos nueva a partir de otra. Ninguna se podría guardar después.
+#[unsafe(no_mangle)]
+pub unsafe extern "system" fn SetEntriesInAclW(
+    _count: u32,
+    _entries: u64,
+    _old: u64,
+    target: *mut u64,
+) -> u32 {
+    unsafe { *target = 0 };
+    error::NOT_SUPPORTED
+}
+
+#[unsafe(no_mangle)]
+pub unsafe extern "system" fn GetSecurityDescriptorControl(
+    descriptor: *const u8,
+    control: *mut u16,
+    revision: *mut u32,
+) -> Bool {
+    let descriptor: *const Descriptor = descriptor.cast();
+    unsafe {
+        *control = (&raw const (*descriptor).control).read();
+        *revision = (&raw const (*descriptor).revision).read() as u32;
+    }
+    TRUE
+}
+
+/// Quien está al otro lado de la tubería es siempre el mismo usuario.
+#[unsafe(no_mangle)]
+pub extern "system" fn ImpersonateNamedPipeClient(_pipe: u64) -> Bool {
+    TRUE
 }
 
 // Un programa puede preparar permisos para lo que crea, aunque no se vayan a usar.

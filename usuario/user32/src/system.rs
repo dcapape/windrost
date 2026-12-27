@@ -5,6 +5,7 @@ use crate::native::*;
 use crate::text::{give, give_narrow};
 use crate::window::screen;
 use crate::{Bool, FALSE, TRUE, frame};
+use alloc::vec::Vec;
 use comun::nt::power;
 
 const DPI: u32 = 96;
@@ -128,13 +129,16 @@ pub unsafe extern "system" fn SystemParametersInfoW(
             }
             TRUE
         }
-        0x68 => write(3),            // SPI_GETWHEELSCROLLLINES
-        0x6C => write(3),            // SPI_GETWHEELSCROLLCHARS
-        0x16 => write(1),            // SPI_GETKEYBOARDDELAY
-        0x0A => write(31),           // SPI_GETKEYBOARDSPEED
-        0x26 => write(1),            // SPI_GETDRAGFULLWINDOWS
-        0x4A => write(1),            // SPI_GETFONTSMOOTHING
-        0x42 => FALSE,               // SPI_GETHIGHCONTRAST
+        0x68 => write(3),  // SPI_GETWHEELSCROLLLINES
+        0x6C => write(3),  // SPI_GETWHEELSCROLLCHARS
+        0x16 => write(1),  // SPI_GETKEYBOARDDELAY
+        0x0A => write(31), // SPI_GETKEYBOARDSPEED
+        0x26 => write(1),  // SPI_GETDRAGFULLWINDOWS
+        0x4A => write(1),  // SPI_GETFONTSMOOTHING
+        0x42 => FALSE,     // SPI_GETHIGHCONTRAST
+        // Con grises: las letras de mi-os no usan los tres colores de cada punto.
+        0x200A => write(1),          // SPI_GETFONTSMOOTHINGTYPE
+        0x200C => write(1400),       // SPI_GETFONTSMOOTHINGCONTRAST
         0x1002..=0x2000 => write(0), // efectos: ninguno
         _ => FALSE,
     }
@@ -487,6 +491,19 @@ pub extern "system" fn GetDpiForWindow(_: u64) -> u32 {
     DPI
 }
 
+/// Es de `shcore.dll`, y devuelve un `HRESULT`.
+#[unsafe(no_mangle)]
+pub unsafe extern "system" fn GetDpiForMonitor(
+    _monitor: u64,
+    _kind: i32,
+    across: *mut u32,
+    down: *mut u32,
+) -> i32 {
+    // SAFETY: lo garantiza quien llama.
+    unsafe { (*across, *down) = (DPI, DPI) };
+    0
+}
+
 #[unsafe(no_mangle)]
 pub extern "system" fn MessageBeep(_: u32) -> Bool {
     TRUE
@@ -518,9 +535,45 @@ pub extern "system" fn GetThreadDesktop(_: u32) -> u64 {
 }
 
 #[unsafe(no_mangle)]
-pub extern "system" fn GetUserObjectInformationW(_: u64, _: i32, _: u64, _: u32, _: u64) -> Bool {
-    set_error(error::INVALID_PARAMETER);
-    FALSE
+pub unsafe extern "system" fn GetUserObjectInformationW(
+    object: u64,
+    what: i32,
+    target: *mut u8,
+    size: u32,
+    needed: *mut u32,
+) -> Bool {
+    const FLAGS: i32 = 1;
+    const NAME: i32 = 2;
+    const KIND: i32 = 3;
+    /// Se ve en la pantalla.
+    const VISIBLE: u16 = 1;
+    let is_station = object == GetProcessWindowStation();
+    let text = |text: &str| text.encode_utf16().chain([0]).collect::<Vec<u16>>();
+    let answer = match (what, is_station) {
+        // Se hereda, un hueco y las opciones, de cuatro bytes cada uno.
+        (FLAGS, _) => [0, 0, 0, 0, is_station as u16 * VISIBLE, 0].into(),
+        (NAME, true) => text("WinSta0"),
+        (NAME, false) => text("Default"),
+        (KIND, true) => text("WindowStation"),
+        (KIND, false) => text("Desktop"),
+        _ => {
+            set_error(error::INVALID_PARAMETER);
+            return FALSE;
+        }
+    };
+    let bytes = answer.len() * 2;
+    // SAFETY: lo garantiza quien llama.
+    unsafe {
+        if !needed.is_null() {
+            *needed = bytes as u32;
+        }
+        if target.is_null() || (size as usize) < bytes {
+            set_error(error::INSUFFICIENT_BUFFER);
+            return FALSE;
+        }
+        target.copy_from_nonoverlapping(answer.as_ptr().cast(), bytes);
+    }
+    TRUE
 }
 
 #[unsafe(no_mangle)]

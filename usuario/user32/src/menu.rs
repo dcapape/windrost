@@ -307,6 +307,17 @@ pub extern "system" fn CheckMenuRadioItem(
     TRUE
 }
 
+/// Su número o su posición, o -1 si no hay.
+#[unsafe(no_mangle)]
+pub extern "system" fn GetMenuDefaultItem(menu: u64, by_position: u32, _flags: u32) -> u32 {
+    let items = items(menu);
+    let found = items.iter().position(|item| item.state & mf::DEFAULT != 0);
+    found.map_or(u32::MAX, |at| match by_position {
+        0 => items[at].id as u32,
+        _ => at as u32,
+    })
+}
+
 #[unsafe(no_mangle)]
 pub extern "system" fn SetMenuDefaultItem(menu: u64, item: u32, by_position: u32) -> Bool {
     if let Some(items) = menus().get_mut(&menu) {

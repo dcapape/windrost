@@ -3,6 +3,7 @@
 use crate::system::{self, Symbol};
 use alloc::string::{String, ToString};
 use alloc::vec::Vec;
+use comun::libraries::STAND_INS;
 
 struct Image<'a>(&'a [u8]);
 
@@ -69,32 +70,77 @@ pub struct Missing {
     pub library: String,
     /// Falta entera.
     pub absent: bool,
+    /// No la pide al arrancar, sino cuando va a usarla. Si entonces falta, suele cerrarse.
+    pub late: bool,
     pub symbols: Vec<String>,
 }
+
+/// Cómo es una de las tablas de DLL de un programa.
+struct Imports {
+    /// Dónde dice la cabecera dónde está.
+    entry: usize,
+    /// Lo que ocupa cada DLL, y dónde lleva su nombre y sus dos listas de funciones.
+    size: usize,
+    library: usize,
+    names: usize,
+    addresses: usize,
+}
+
+const DIRECTORIES: usize = 24 + 112;
+
+const AT_START: Imports = Imports {
+    entry: DIRECTORIES + 8,
+    size: 20,
+    library: 12,
+    names: 0,
+    addresses: 16,
+};
+
+const LATE: Imports = Imports {
+    entry: DIRECTORIES + 13 * 8,
+    size: 32,
+    library: 4,
+    names: 16,
+    addresses: 12,
+};
 
 /// DLL y funciones que pide el programa y este sistema no tiene. `folder` es la
 /// carpeta de la app, que puede traer DLL propias.
 pub fn missing(data: &[u8], folder: &str) -> Option<Vec<Missing>> {
-    const IMPORT_ENTRY: usize = 24 + 112 + 8;
-    const BY_NUMBER: u64 = 1 << 63;
     let image = Image(data);
-    let mut missing: Vec<Missing> = Vec::new();
-    let table = image.u32(image.header()? + IMPORT_ENTRY)?;
+    let mut missing = Vec::new();
+    check(&image, folder, &AT_START, &mut missing)?;
+    check(&image, folder, &LATE, &mut missing)?;
+    Some(missing)
+}
+
+fn check(image: &Image, folder: &str, imports: &Imports, missing: &mut Vec<Missing>) -> Option<()> {
+    const BY_NUMBER: u64 = 1 << 63;
+    let late = imports.entry == LATE.entry;
+    let table = image.u32(image.header()? + imports.entry)?;
     if table == 0 {
-        return Some(missing);
+        return Some(());
     }
     let mut at = image.offset(table)?;
-    while image.u32(at + 12)? != 0 {
-        let library = image.text(image.offset(image.u32(at + 12)?)?)?;
-        let names = match image.u32(at)? {
-            0 => image.u32(at + 16)?,
+    while image.u32(at + imports.library)? != 0 {
+        let library = image.text(image.offset(image.u32(at + imports.library)?)?)?;
+        let names = match image.u32(at + imports.names)? {
+            0 => image.u32(at + imports.addresses)?,
             names => names,
         };
-        at += 20;
+        at += imports.size;
         if system::exists(&alloc::format!("{folder}\\{library}")) {
             continue;
         }
-        let module = system::library(library);
+        // Si la DLL no está, puede que otra tenga sus funciones, si la pide al arrancar.
+        let module = system::library(library).or_else(|| {
+            if late {
+                return None;
+            }
+            let mut known = STAND_INS.into_iter();
+            let (_, other) = known.find(|(asked, _)| asked.eq_ignore_ascii_case(library))?;
+            system::library(other)
+        });
         let mut symbols = Vec::new();
         let mut name = image.offset(names)?;
         loop {
@@ -117,9 +163,10 @@ pub fn missing(data: &[u8], folder: &str) -> Option<Vec<Missing>> {
             missing.push(Missing {
                 library: library.to_string(),
                 absent: module.is_none(),
+                late,
                 symbols,
             });
         }
     }
-    Some(missing)
+    Some(())
 }

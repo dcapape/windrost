@@ -103,3 +103,32 @@ pub unsafe extern "system" fn mciSendStringW(
         _ => INVALID_DEVICE_NAME,
     }
 }
+
+// --- Vídeo (`mfplat.dll`) ---
+
+const E_NOTIMPL: i32 = 0x8000_4001_u32 as i32;
+
+/// Media Foundation, que en mi-os no está: como en las ediciones de Windows sin ella.
+#[unsafe(no_mangle)]
+pub extern "system" fn MFStartup(_version: u32, _flags: u32) -> i32 {
+    E_NOTIMPL
+}
+
+#[unsafe(no_mangle)]
+pub extern "system" fn MFShutdown() -> i32 {
+    0
+}
+
+#[unsafe(no_mangle)]
+pub unsafe extern "system" fn MFCreateAttributes(target: *mut u64, _count: u32) -> i32 {
+    // SAFETY: lo garantiza quien llama.
+    unsafe { *target = 0 };
+    E_NOTIMPL
+}
+
+#[unsafe(no_mangle)]
+pub unsafe extern "system" fn MFCreateDXGIDeviceManager(token: *mut u32, target: *mut u64) -> i32 {
+    // SAFETY: lo garantiza quien llama.
+    unsafe { (*token, *target) = (0, 0) };
+    E_NOTIMPL
+}

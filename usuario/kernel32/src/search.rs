@@ -252,3 +252,9 @@ pub unsafe extern "system" fn FindFirstStreamW(
     }
     INVALID_HANDLE
 }
+
+/// Nunca se llega a encontrar el primero.
+#[unsafe(no_mangle)]
+pub extern "system" fn FindNextStreamW(_search: u64, _data: u64) -> Bool {
+    fail(error::INVALID_HANDLE)
+}

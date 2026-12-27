@@ -134,6 +134,7 @@ pub const DEFAULT_GUI_FONT: i32 = 17;
 pub mod error {
     pub const INVALID_HANDLE: u32 = 6;
     pub const INVALID_PARAMETER: u32 = 87;
+    pub const INSUFFICIENT_BUFFER: u32 = 122;
     pub const INVALID_WINDOW: u32 = 1400;
     pub const INVALID_MENU: u32 = 1401;
     pub const CLASS_NOT_FOUND: u32 = 1407;

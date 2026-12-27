@@ -344,6 +344,27 @@ fn list_formats(formats: Vec<Format>, at: usize) -> u64 {
     Object::create(&LIST_TABLE, List { formats, at })
 }
 
+/// La lista de los formatos que da un programa.
+#[unsafe(no_mangle)]
+pub unsafe extern "system" fn CreateFormatEnumerator(
+    count: u32,
+    formats: *const Format,
+    target: *mut u64,
+) -> i32 {
+    if target.is_null() || formats.is_null() && count != 0 {
+        return E_INVALIDARG;
+    }
+    // SAFETY: lo garantiza quien llama.
+    unsafe {
+        let formats = match count {
+            0 => Vec::new(),
+            _ => core::slice::from_raw_parts(formats, count as usize).to_vec(),
+        };
+        *target = list_formats(formats, 0);
+    }
+    S_OK
+}
+
 unsafe extern "system" fn list_query(this: u64, id: *const u8, target: *mut u64) -> i32 {
     unsafe { query(this, id, target, &[FORMAT_LIST]) }
 }

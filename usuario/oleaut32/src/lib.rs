@@ -6,6 +6,8 @@
 // Quien llama responde de los punteros, como en cualquier función de Windows.
 #![allow(clippy::missing_safety_doc)]
 
+mod values;
+
 use comun::user::process_heap;
 use core::ptr;
 
@@ -33,8 +35,11 @@ comun::numbered! {
     VariantInit: VariantInit = 8;
     VariantClear: VariantClear = 9;
     SafeArrayPutElement: SafeArrayPutElement = 26;
+    DispGetIDsOfNames: DispGetIDsOfNames = 29;
+    DispInvoke: DispInvoke = 30;
     SysStringByteLen: SysStringByteLen = 149;
     SysAllocStringByteLen: SysAllocStringByteLen = 150;
+    LoadRegTypeLib: LoadRegTypeLib = 162;
     GetErrorInfo: GetErrorInfo = 200;
     SetErrorInfo: SetErrorInfo = 201;
     SafeArrayCreateVector: SafeArrayCreateVector = 411;
@@ -151,4 +156,61 @@ extern "system" fn SafeArrayCreateVector(_kind: u16, _first: i32, _count: u32) -
 extern "system" fn SafeArrayPutElement(_list: u64, _index: *const i32, _value: u64) -> i32 {
     const E_INVALIDARG: i32 = 0x8007_0057_u32 as i32;
     E_INVALIDARG
+}
+
+// --- Llamar a un objeto por nombres (`IDispatch`) ---
+
+/// Función número `index` del objeto que describe a otro (`ITypeInfo`).
+unsafe fn method<F: Copy>(info: u64, index: usize) -> F {
+    const { assert!(size_of::<F>() == 8) };
+    // SAFETY: lo garantiza quien llama: es un objeto COM y la función es de ese tipo.
+    unsafe {
+        let table = *(info as *const *const u64);
+        core::mem::transmute_copy(&*table.add(index))
+    }
+}
+
+unsafe extern "system" fn DispGetIDsOfNames(
+    info: u64,
+    names: *const *const u16,
+    count: u32,
+    ids: *mut i32,
+) -> i32 {
+    type Names = unsafe extern "system" fn(u64, *const *const u16, u32, *mut i32) -> i32;
+    // SAFETY: lo garantiza quien llama.
+    unsafe { method::<Names>(info, 10)(info, names, count, ids) }
+}
+
+unsafe extern "system" fn DispInvoke(
+    object: u64,
+    info: u64,
+    member: i32,
+    how: u16,
+    arguments: u64,
+    result: u64,
+    exception: u64,
+    wrong: u64,
+) -> i32 {
+    type Invoke = unsafe extern "system" fn(u64, u64, i32, u16, u64, u64, u64, u64) -> i32;
+    // SAFETY: lo garantiza quien llama.
+    unsafe {
+        let invoke = method::<Invoke>(info, 11);
+        invoke(
+            info, object, member, how, arguments, result, exception, wrong,
+        )
+    }
+}
+
+/// No hay ninguna biblioteca de tipos registrada.
+unsafe extern "system" fn LoadRegTypeLib(
+    _id: u64,
+    _major: u16,
+    _minor: u16,
+    _language: u32,
+    target: *mut u64,
+) -> i32 {
+    const NOT_REGISTERED: i32 = 0x8002_801D_u32 as i32;
+    // SAFETY: lo garantiza quien llama.
+    unsafe { *target = 0 };
+    NOT_REGISTERED
 }

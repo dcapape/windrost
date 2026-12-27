@@ -375,6 +375,14 @@ dependencies = [
 ]
 
 [[package]]
+name = "dwrite"
+version = "0.1.0"
+dependencies = [
+ "comun",
+ "ttf-parser",
+]
+
+[[package]]
 name = "dxgi"
 version = "0.1.0"
 dependencies = [

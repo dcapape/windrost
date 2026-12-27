@@ -505,6 +505,19 @@ pub unsafe extern "system" fn CreateDirectoryW(path: *const u16, _security: u64)
     finish(unsafe { open(path, &request) }.map(drop))
 }
 
+/// Lo que se copiaría de la otra carpeta, permisos y flujos, aquí no existe.
+#[unsafe(no_mangle)]
+pub unsafe extern "system" fn CreateDirectoryExW(
+    like: *const u16,
+    path: *const u16,
+    security: u64,
+) -> Bool {
+    if unsafe { GetFileAttributesW(like) } == u32::MAX {
+        return FALSE;
+    }
+    unsafe { CreateDirectoryW(path, security) }
+}
+
 #[unsafe(no_mangle)]
 pub unsafe extern "system" fn CreateDirectoryA(path: *const u8, security: u64) -> Bool {
     unsafe { CreateDirectoryW(pointer(&to_wide(path)), security) }

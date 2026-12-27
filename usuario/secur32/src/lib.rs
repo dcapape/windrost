@@ -97,3 +97,19 @@ pub extern "system" fn InitSecurityInterfaceW() -> *const Functions {
 pub extern "system" fn InitSecurityInterfaceA() -> *const Functions {
     ptr::from_ref(&FUNCTIONS)
 }
+
+/// El nombre del usuario en un dominio. No hay ninguno.
+#[unsafe(no_mangle)]
+pub unsafe extern "system" fn GetUserNameExA(_form: i32, _name: *mut u8, size: *mut u32) -> u8 {
+    const NONE_MAPPED: u32 = 1332;
+    #[link(name = "kernel32")]
+    unsafe extern "system" {
+        fn SetLastError(error: u32);
+    }
+    // SAFETY: lo garantiza quien llama.
+    unsafe {
+        *size = 0;
+        SetLastError(NONE_MAPPED);
+    }
+    0
+}

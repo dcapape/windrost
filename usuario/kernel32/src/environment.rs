@@ -162,6 +162,22 @@ pub unsafe extern "system" fn FreeEnvironmentStringsW(block: *mut u16) -> Bool {
     unsafe { crate::memory::HeapFree(comun::user::process_heap(), 0, block.cast()) }
 }
 
+/// Las variables con que empezaría un programa de ese usuario: como solo hay uno, las de este.
+#[unsafe(no_mangle)]
+pub unsafe extern "system" fn CreateEnvironmentBlock(
+    target: *mut *mut u16,
+    _token: u64,
+    _inherit: Bool,
+) -> Bool {
+    unsafe { *target = GetEnvironmentStringsW() };
+    TRUE
+}
+
+#[unsafe(no_mangle)]
+pub unsafe extern "system" fn DestroyEnvironmentBlock(block: *mut u16) -> Bool {
+    unsafe { FreeEnvironmentStringsW(block) }
+}
+
 #[unsafe(no_mangle)]
 pub extern "system" fn GetEnvironmentStrings() -> *mut u8 {
     let text = String::from_utf16_lossy(&block());

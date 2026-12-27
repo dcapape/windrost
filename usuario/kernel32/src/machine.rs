@@ -124,6 +124,56 @@ pub unsafe extern "system" fn AllocateLocallyUniqueId(id: *mut u64) -> Bool {
     TRUE
 }
 
+// --- `cfgmgr32` ---
+//
+// Lo mismo, con los errores de los aparatos.
+
+const NO_SUCH_DEVICE: u32 = 13;
+
+#[unsafe(no_mangle)]
+pub unsafe extern "system" fn CM_Get_Parent(parent: *mut u32, _device: u32, _flags: u32) -> u32 {
+    unsafe { *parent = 0 };
+    NO_SUCH_DEVICE
+}
+
+#[unsafe(no_mangle)]
+pub extern "system" fn CM_Request_Device_EjectW(
+    _device: u32,
+    _reason: *mut i32,
+    _name: *mut u16,
+    _size: u32,
+    _flags: u32,
+) -> u32 {
+    NO_SUCH_DEVICE
+}
+
+/// Avisos de que se enchufa o se quita algo. Se apuntan, y no llega ninguno.
+#[unsafe(no_mangle)]
+pub unsafe extern "system" fn CM_Register_Notification(
+    _filter: u64,
+    _context: u64,
+    _callback: u64,
+    notification: *mut u64,
+) -> u32 {
+    unsafe { *notification = 1 };
+    0
+}
+
+#[unsafe(no_mangle)]
+pub extern "system" fn CM_Unregister_Notification(_notification: u64) -> u32 {
+    0
+}
+
+/// El error de Windows que corresponde a uno de estos, o el que se diga si no hay.
+#[unsafe(no_mangle)]
+pub extern "system" fn CM_MapCrToWin32Err(result: u32, other: u32) -> u32 {
+    match result {
+        0 => 0,
+        NO_SUCH_DEVICE => error::NOT_FOUND,
+        _ => other,
+    }
+}
+
 // --- `netapi32` ---
 
 /// `USER_INFO_23`; `USER_INFO_0` es solo el nombre.
@@ -209,4 +259,20 @@ pub unsafe extern "system" fn NetUserGetInfo(
 pub unsafe extern "system" fn NetApiBufferFree(block: *mut u8) -> u32 {
     unsafe { LocalFree(block) };
     0
+}
+
+/// Las carpetas compartidas con otros equipos: no hay quien las comparta.
+#[unsafe(no_mangle)]
+pub unsafe extern "system" fn NetShareEnum(
+    _server: *const u16,
+    _level: u32,
+    target: *mut *mut u8,
+    _preferred: u32,
+    read: *mut u32,
+    total: *mut u32,
+    _resume: *mut u32,
+) -> u32 {
+    const SERVER_NOT_STARTED: u32 = 2114;
+    unsafe { (*target, *read, *total) = (ptr::null_mut(), 0, 0) };
+    SERVER_NOT_STARTED
 }

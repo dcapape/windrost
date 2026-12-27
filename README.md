@@ -182,16 +182,15 @@ Los `.exe` de 64 bits cuyas funciones estén en las DLL de mi-os: `ntdll.dll`,
 `kernel32.dll`, `msvcrt.dll`, `combase.dll`, `oleaut32.dll`, `shell32.dll`,
 `secur32.dll`, `crypt32.dll`, `ws2_32.dll`, `iphlpapi.dll`, `user32.dll`, `gdi32.dll`,
 `msimg32.dll`, `comctl32.dll`, `comdlg32.dll`, `msftedit.dll`, `version.dll`, `imm32.dll`,
-`dwmapi.dll`, `uxtheme.dll`, `winmm.dll` y las que estas sustituyen, como `ole32.dll`,
-`shlwapi.dll`, `advapi32.dll`, `ucrtbase.dll` o `VCRUNTIME140.dll`.
-Entre ellos están los programas corrientes de Rust, los de C++ con excepciones y 42 de
-las 44 apps del gestor (ver más abajo). Si falta una función, la pantalla dice cuál es
-cuando el programa intenta usarla.
+`dwmapi.dll`, `uxtheme.dll`, `dwrite.dll`, `winmm.dll` y las que estas sustituyen, como
+`ole32.dll`, `shlwapi.dll`, `advapi32.dll`, `ucrtbase.dll` o `VCRUNTIME140.dll`.
+Entre ellos están los programas corrientes de Rust, los de C++ con excepciones y 44 de
+las 47 apps probadas del gestor (ver más abajo). Si falta una función, la pantalla dice cuál
+es cuando el programa intenta usarla.
 
 Las DLL solo tienen lo que piden las apps, y algunas partes contestan que no hay:
 `combase.dll` solo crea los objetos COM de las DLL de mi-os, `secur32.dll` no tiene
-protocolos de seguridad, y `shell32.dll` no abre documentos ni programas ni conoce tipos
-de archivo.
+protocolos de seguridad, y `shell32.dll` no conoce tipos de archivo.
 Otras contestan como un Windows sin esa parte, para que el programa siga sin ella:
 
 - `imm32.dll`: no hay editor de entrada para escribir en chino, japonés o coreano.
@@ -199,12 +198,22 @@ Otras contestan como un Windows sin esa parte, para que el programa siga sin ell
   título oscuro. Los límites de una ventana sí los da.
 - `uxtheme.dll`: no hay temas ni animaciones, y el programa dibuja al modo clásico.
 - `winmm.dll`: no hay tarjeta de sonido. La hora y los avisos periódicos sí funcionan, con
-  una precisión de 10 milisegundos: si se pide más, contesta que no puede.
+  una precisión de 10 milisegundos: si se pide más, contesta que no puede. También hace de
+  `mfplat.dll`, y dice que no se pueden poner vídeos.
+- `advapi32.dll`: no hay dónde guardar contraseñas (`CredWriteW` falla), ni servicios.
 
-`shell32.dll` copia, mueve, renombra y borra con `SHFileOperationW`, y pregunta antes de
-reemplazar o borrar si el programa no pide lo contrario. **No hay papelera**: lo que un
-programa borra así se pierde aunque pida poder deshacerlo. Tampoco hay zona de avisos, y
-`Shell_NotifyIconW` falla.
+`shell32.dll` copia, mueve, renombra y borra con `SHFileOperationW` e `IFileOperation`, y
+pregunta antes de reemplazar o borrar si el programa no pide lo contrario. **No hay
+papelera**: lo que un programa borra así se pierde aunque pida poder deshacerlo. Tampoco hay
+zona de avisos, y `Shell_NotifyIconW` falla. Las carpetas como objeto (`IShellFolder`), los avisos de cambios
+(`SHChangeNotifyRegister`) y la lista de programas con que abrir algo tampoco están.
+
+`dwrite.dll` mide, coloca y dibuja las letras de los programas modernos (DirectWrite), con las
+mismas medidas que Windows con las mismas fuentes; los bordes cambian un poco. No tiene letras
+de colores, ligaduras, texto de derecha a izquierda, subrayados ni partir líneas por el ancho.
+
+Un objeto COM se puede pasar a otro hilo del mismo programa, que lo llama directamente, pero
+no a otro programa.
 
 `comctl32.dll` tiene la lista (`SysListView32`) con su cabecera, el árbol, las pestañas, las
 barras de herramientas, de estado, de progreso y de bandas, el deslizador, las flechas de
@@ -314,7 +323,7 @@ cargo xtask run target\x86_64-pc-windows-gnu\usuario\opengl.exe
   parado.
 - lavapipe ocupa 55 MB y la OpenGL de Mesa, 58, en el disco y en la memoria mientras mi-os
   está encendido, y otros tantos en cada programa que las use. Con 256 MB de memoria no
-  funcionan; con los 512 de la máquina «mi-os», sí.
+  funcionan; con 512, sí. La máquina «mi-os» tiene 1024.
 - Mesa no publica estas DLL compiladas. Salen de
   [build-mesa](https://github.com/mmozeiko/build-mesa), que las compila en GitHub.
 - El administrador de tareas que viene con mi-os lleva al lado, en `C:\Windows\Taskman`, una
@@ -381,14 +390,14 @@ cargo xtask run
 una, teclear en ella y comprobar lo que escribe. De los editores y demás programas
 interactivos guarda una captura en `target/apps`, que hay que mirar.
 
-De las 46 probadas, a 27 de diciembre de 2026:
+De las 47 probadas, a 27 de diciembre de 2026:
 
 - Hacen su trabajo (36): coreutils, ripgrep, grep, fd, findutils, sd, sed, diffutils, bat,
   eza, lsd, hexyl, dust, ouch, jaq, xan, choose, fend, hyperfine, difftastic, typst,
   nushell, brush, zoxide, starship, turso, xh, procs, viu, dfdu, just, rage, skim, boa,
   wasmi y resvg.
-- Dibujan su pantalla (7): edit, kibi, helix, notepad0, taskman, bottom y yazi, aunque a
-  este le faltan los iconos.
+- Dibujan su pantalla (8): edit, kibi, helix, notepad0, taskman, arke, bottom y yazi, aunque
+  a este le faltan los iconos.
 - En parte (1): zellij enseña su configuración y la lista de sesiones, pero al abrir una
   se queda parado. Necesita consolas virtuales (`CreatePseudoConsole`).
 - No hacen su trabajo (2): miniserve no puede servir archivos, porque la red no admite
@@ -398,6 +407,11 @@ De las 46 probadas, a 27 de diciembre de 2026:
 Lo que hay que saber al usar algunas: skim recibe la lista de otra orden, así que se usa
 desde una consola como brush (`ls | sk`), y en el `justfile` hay que poner
 `set shell := ["brush", "-c"]`, porque just busca por su cuenta `sh` y mi-os no lo trae.
+
+arke es un explorador de archivos con ventana: crea carpetas, copia, pega, cambia nombres,
+borra y abre programas y textos. Necesita una máquina con 1 GB de memoria. No se entera de lo
+que cambian otros programas en la carpeta que enseña (`ReadDirectoryChangesW`): hay que pulsar
+F5. Su menú no tiene lo que añaden otros programas, y al arrancar está negro un segundo.
 
 Para ver qué hay en marcha sirven `procs`, que hace una lista, y `btm` (bottom), que se
 actualiza solo y enseña también el procesador, la memoria, el disco y la red. `procs` se
@@ -478,8 +492,8 @@ Sin las herramientas de C++ de Visual Studio, Rust necesita el entorno GNU:
   abrir, guardar y demás), `msftedit.dll` (texto con formato), `gdi32.dll` y
   `msimg32.dll` (dibujo), `version.dll` (la versión de un archivo), `imm32.dll`,
   `dwmapi.dll` y `uxtheme.dll` (dicen que no hay), `winmm.dll`
-  (avisos periódicos), `vulkan-1.dll` (pasa Vulkan a lavapipe), la `dxgi.dll` del
-  administrador de tareas y `gestor.exe`, con el `lanzador.exe` que usa para
+  (avisos periódicos), `dwrite.dll` (letras), `vulkan-1.dll` (pasa Vulkan a lavapipe), la
+  `dxgi.dll` del administrador de tareas y `gestor.exe`, con el `lanzador.exe` que usa para
   las órdenes. `ordenes/` tiene las de Windows, como `dir`, y `tzutil/` elige la zona
   horaria. `scp/` compila el de `puressh`, y `shutdown/` es también `halt`, `poweroff` y
   `reboot`.
@@ -508,7 +522,7 @@ Sin las herramientas de C++ de Visual Studio, Rust necesita el entorno GNU:
   - La clase de tiempo real se queda en alta, y los modos de ahorro y de segundo plano se
     aceptan sin que hagan nada.
 - Los temporizadores (`SetWaitableTimer`) sirven para esperar, pero no llaman a una función
-  del programa, y su precisión es de 10 ms.
+  del programa, y su precisión es de 10 ms. Los de `CreateThreadpoolTimer` sí la llaman.
 - Los volcados de memoria (`MiniDumpWriteDump`) llevan los hilos, los módulos, la excepción y,
   si se piden, la memoria entera y su mapa. Lo demás que se pida no se añade.
 - La red solo admite IPv4 y conexiones salientes: `listen` y `accept` fallan, y no hay
@@ -524,8 +538,9 @@ Sin las herramientas de C++ de Visual Studio, Rust necesita el entorno GNU:
   no lo admite o falla, pasa a mover los datos con la CPU, que mientras tanto no hace nada
   más.
 - No hay permisos de usuario: ejecutar como administrador es lo mismo que ejecutar.
-- `ShellExecute` abre programas y archivos `.bat` y `.cmd`. No abre carpetas, documentos ni
-  direcciones de Internet, porque no tienen ningún programa asociado.
+- `ShellExecute` abre programas, archivos `.bat` y `.cmd`, y documentos: con el programa que
+  tengan en `HKEY_CLASSES_ROOT` y, si no tienen, los `.txt`, `.log` e `.ini` con el bloc de
+  notas. No abre carpetas ni direcciones de Internet, porque no tienen ninguno.
 - Solo hay una consola: un programa de consola abierto desde una ventana sale en la del fondo.
 - Ventanas:
   - Solo hay dos tipos de letra, cada uno con su negrita: los nombres de ancho fijo dan

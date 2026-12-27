@@ -43,6 +43,19 @@ unsafe extern "system" {
     ) -> usize;
 }
 
+#[link(name = "advapi32")]
+unsafe extern "system" {
+    fn RegDeleteTreeW(key: Handle, path: *const u16) -> u32;
+    fn RegSetKeyValueW(
+        key: Handle,
+        path: *const u16,
+        name: *const u16,
+        kind: u32,
+        data: *const u16,
+        size: u32,
+    ) -> u32;
+}
+
 #[link(name = "kernel32")]
 unsafe extern "system" {
     fn WaitForSingleObject(handle: Handle, time: u32) -> u32;
@@ -86,6 +99,33 @@ fn open(verb: &str, file: &str, arguments: &str, folder: &str) -> Result<u32, u3
     }
 }
 
+/// Hace algo mientras los archivos `.prueba` se abren con un programa.
+fn with_program<T>(action: impl FnOnce() -> T) -> T {
+    const CLASSES: Handle = 0xFFFF_FFFF_8000_0000_u64 as Handle;
+    const TEXT: u32 = 1;
+    let command = r#""C:\Windows\System32\cmd.exe" /c if exist "%1" exit 6"#;
+    let values = [
+        (".prueba", "prueba.1"),
+        (r"prueba.1\shell\open\command", command),
+    ];
+    // SAFETY: los textos acaban en nulo y se dice cuánto ocupan.
+    unsafe {
+        for (key, text) in values {
+            let (key, text) = (wide(key), wide(text));
+            let (data, size) = (text.as_ptr(), text.len() as u32 * 2);
+            assert_eq!(
+                RegSetKeyValueW(CLASSES, key.as_ptr(), null(), TEXT, data, size),
+                0
+            );
+        }
+        let result = action();
+        for key in [".prueba", "prueba.1"] {
+            RegDeleteTreeW(CLASSES, wide(key).as_ptr());
+        }
+        result
+    }
+}
+
 pub fn run() {
     let cmd = r"C:\Windows\System32\cmd.exe";
     let by_path = open("", cmd, "/c exit 7", "");
@@ -108,7 +148,15 @@ pub fn run() {
 
     let missing = open("", "no-existe", "", "");
     check("abrir lo que no existe", missing == Err(FILE_NOT_FOUND));
-    let strange = ["aqui.txt", place, "https://example.com"];
+    fs::write(folder.join("cosa.prueba"), "").unwrap();
+    // Solo en mi-os: en Windows cambiaría su registro.
+    if fs::exists(r"C:\Windows\Unix").unwrap() {
+        let document = with_program(|| open("", "cosa.prueba", "", place));
+        println!("documento: {document:?}");
+        check("abrir un documento con su programa", document == Ok(6));
+    }
+
+    let strange = ["cosa.prueba", place, "https://example.com"];
     let strange = strange.map(|name| open("", name, "", place));
     println!("sin programa: {strange:?}");
     let refused = strange.iter().all(|one| *one == Err(NO_ASSOCIATION));

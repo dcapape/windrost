@@ -605,6 +605,22 @@ pub unsafe extern "system" fn LocaleNameToLCID(name: *const u16, _flags: u32) ->
     }
 }
 
+/// Y al revés: el nombre de un idioma, de los que hay.
+#[unsafe(no_mangle)]
+pub unsafe extern "system" fn LCIDToLocaleName(
+    number: u32,
+    target: *mut u16,
+    size: i32,
+    _flags: u32,
+) -> i32 {
+    /// Inglés, y las formas de decir «el del usuario» y «el del sistema».
+    const KNOWN: [u32; 4] = [0x409, 0, 0x400, 0x800];
+    if !KNOWN.contains(&number) {
+        return fail(error::INVALID_PARAMETER);
+    }
+    unsafe { GetUserDefaultLocaleName(target, size) }
+}
+
 /// Con el idioma por su nombre.
 #[unsafe(no_mangle)]
 pub unsafe extern "system" fn GetLocaleInfoEx(

@@ -8,6 +8,8 @@ pub mod crt;
 pub mod date;
 pub mod font;
 pub mod holes;
+pub mod keyboard;
+pub mod libraries;
 pub mod nt;
 pub mod random;
 pub mod sort;

@@ -97,6 +97,13 @@ pub unsafe extern "system" fn GetUserProfileDirectoryW(
     unsafe { copy_sized(&path.encode_utf16().collect::<Vec<_>>(), buffer, size) }
 }
 
+/// Donde están las carpetas de los usuarios.
+#[unsafe(no_mangle)]
+pub unsafe extern "system" fn GetProfilesDirectoryW(buffer: *mut u16, size: *mut u32) -> Bool {
+    let path: Vec<u16> = r"C:\Users".encode_utf16().collect();
+    unsafe { copy_sized(&path, buffer, size) }
+}
+
 /// Avisos de cambios y otras.
 macro_rules! unsupported {
     ($($name:ident)*) => { $(
@@ -108,7 +115,7 @@ macro_rules! unsupported {
 }
 
 unsupported! {
-    ReadDirectoryChangesW
+    ReadDirectoryChangesW OpenFileById
     SetSystemTime SetLocalTime SetComputerNameExW ReOpenFile GetLogicalProcessorInformationEx
     GetSystemFirmwareTable
     QueryThreadCycleTime
@@ -128,6 +135,7 @@ macro_rules! no_package {
 
 no_package! {
     GetPackageFullName = 15700
+    GetCurrentPackageFullName = 15700
     GetPackagePathByFullName = 1168
     GetApplicationUserModelId = 15703
 }

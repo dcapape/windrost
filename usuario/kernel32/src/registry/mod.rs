@@ -1193,3 +1193,14 @@ pub extern "system" fn RegNotifyChangeKeyValue(
     let event = if asynchronous { event } else { 0 };
     finish(notify::start(key, subtree != FALSE, filter, event))
 }
+
+/// No hay transacciones: un cambio en el registro vale desde que se hace. Devuelven el error.
+#[unsafe(no_mangle)]
+pub extern "system" fn RegCreateKeyTransactedW() -> u32 {
+    error::NOT_SUPPORTED
+}
+
+#[unsafe(no_mangle)]
+pub extern "system" fn RegOpenKeyTransactedW() -> u32 {
+    error::NOT_SUPPORTED
+}

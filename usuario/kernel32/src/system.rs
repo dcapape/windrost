@@ -244,6 +244,12 @@ pub unsafe extern "system" fn GlobalMemoryStatusEx(status: *mut u64) -> Bool {
 }
 
 fn message(code: u32) -> Option<&'static str> {
+    /// Los errores de COM que son uno de estos.
+    const FROM_WINDOWS: u32 = 0x8007_0000;
+    let code = match code & 0xFFFF_0000 {
+        FROM_WINDOWS => code & 0xFFFF,
+        _ => code,
+    };
     Some(match code {
         0 => "La operación se completó correctamente.",
         1 => "Función incorrecta.",
@@ -277,6 +283,8 @@ fn message(code: u32) -> Option<&'static str> {
         267 => "El nombre de la carpeta no es válido.",
         487 => "Intento de acceso a una dirección no válida.",
         998 => "Acceso no válido a una posición de memoria.",
+        1155 => "Ninguna aplicación está asociada a este tipo de archivo.",
+        1223 => "El usuario ha cancelado la operación.",
         1460 => "Se agotó el tiempo de espera de la operación.",
         // Los de los sockets.
         10014 => "La dirección de los datos no es válida.",
