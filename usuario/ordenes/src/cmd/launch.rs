@@ -3,11 +3,12 @@
 use crate::expand::unquoted;
 use crate::parse::{Kind, Redirection};
 use ordenes::words::variable;
+use std::ffi::c_char;
 use std::fs::File;
 use std::io::{self, Read, Write};
 use std::os::windows::io::{AsRawHandle, FromRawHandle, OwnedHandle};
 use std::path::{Path, PathBuf};
-use std::{env, ptr};
+use std::{env, mem, ptr};
 
 type Handle = *mut core::ffi::c_void;
 
@@ -61,7 +62,29 @@ unsafe extern "system" {
     ) -> i32;
     fn WaitForSingleObject(handle: Handle, ms: u32) -> u32;
     fn GetExitCodeProcess(process: Handle, code: *mut u32) -> i32;
+    fn LoadLibraryW(name: *const u16) -> Handle;
+    fn GetProcAddress(module: Handle, name: *const c_char) -> Handle;
 }
+
+/// `SHELLEXECUTEINFOW`.
+#[repr(C)]
+struct Information {
+    size: u32,
+    mask: u32,
+    window: usize,
+    verb: *const u16,
+    file: *const u16,
+    arguments: *const u16,
+    folder: *const u16,
+    show: i32,
+    instance: usize,
+    unused: [usize; 3],
+    hot_key: u32,
+    icon: usize,
+    process: Handle,
+}
+
+const _: () = assert!(size_of::<Information>() == 112);
 
 fn wide(text: &str) -> Vec<u16> {
     text.encode_utf16().chain([0]).collect()
@@ -189,15 +212,19 @@ pub fn read_all(reader: OwnedHandle) -> String {
 }
 
 /// Un programa en marcha.
-pub struct Child(OwnedHandle);
+/// Al abrir un acceso directo a un documento puede no haber ninguno nuevo.
+pub struct Child(Option<OwnedHandle>);
 
 impl Child {
     pub fn wait(self) -> i32 {
+        let Some(process) = self.0 else {
+            return 0;
+        };
         let mut code = 0;
-        // SAFETY: el identificador es válido mientras exista `self`.
+        // SAFETY: el identificador es válido mientras exista `process`.
         unsafe {
-            WaitForSingleObject(self.0.as_raw_handle(), u32::MAX);
-            GetExitCodeProcess(self.0.as_raw_handle(), &mut code);
+            WaitForSingleObject(process.as_raw_handle(), u32::MAX);
+            GetExitCodeProcess(process.as_raw_handle(), &mut code);
         }
         code as i32
     }
@@ -254,7 +281,46 @@ pub fn spawn(program: &Path, line: &str, folder: Option<&str>) -> Result<Child, 
             return Err(explain(&io::Error::last_os_error()));
         }
         drop(OwnedHandle::from_raw_handle(created.thread));
-        Ok(Child(OwnedHandle::from_raw_handle(created.process)))
+        Ok(Child(Some(OwnedHandle::from_raw_handle(created.process))))
+    }
+}
+
+/// Abre un acceso directo, que no es un programa: sabe seguirlo `shell32.dll`, que solo se
+/// carga si hace falta.
+pub fn follow(link: &Path, arguments: &str, folder: Option<&str>) -> Result<Child, String> {
+    type Open = unsafe extern "system" fn(*mut Information) -> i32;
+    const KEEP_PROCESS: u32 = 0x40;
+    const NORMAL: i32 = 1;
+    let _ = io::stdout().flush();
+    let link = wide(&link.display().to_string());
+    let arguments = wide(arguments.trim_start());
+    let folder = folder.map(wide);
+    let folder = folder.as_ref();
+    let mut information = Information {
+        size: size_of::<Information>() as u32,
+        mask: KEEP_PROCESS,
+        window: 0,
+        verb: ptr::null(),
+        file: link.as_ptr(),
+        arguments: arguments.as_ptr(),
+        folder: folder.map_or(ptr::null(), |folder| folder.as_ptr()),
+        show: NORMAL,
+        instance: 0,
+        unused: [0; 3],
+        hot_key: 0,
+        icon: 0,
+        process: ptr::null_mut(),
+    };
+    // SAFETY: la función es la de ese nombre, y los textos acaban en nulo y duran la llamada.
+    unsafe {
+        let shell = LoadLibraryW(wide("shell32.dll").as_ptr());
+        let open = GetProcAddress(shell, c"ShellExecuteExW".as_ptr());
+        if open.is_null() || mem::transmute::<Handle, Open>(open)(&mut information) == 0 {
+            return Err(explain(&io::Error::last_os_error()));
+        }
+        let process = information.process;
+        let process = (!process.is_null()).then(|| OwnedHandle::from_raw_handle(process));
+        Ok(Child(process))
     }
 }
 

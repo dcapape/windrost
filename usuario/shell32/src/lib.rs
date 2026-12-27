@@ -28,6 +28,8 @@ mod item;
 mod items;
 #[path = "../../combase/src/lazy.rs"]
 mod lazy;
+mod link;
+mod link_file;
 mod logical;
 #[allow(dead_code)] // tiene también lo que solo usa `combase`
 #[path = "../../combase/src/object.rs"]

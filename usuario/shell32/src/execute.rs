@@ -4,8 +4,8 @@
 use crate::associations::notepad;
 use crate::explorer::choose_program;
 use crate::items::{Place, resolve};
-use crate::paths;
 use crate::text::*;
+use crate::{link, paths};
 use alloc::vec::Vec;
 use core::ptr::{null, null_mut};
 
@@ -135,7 +135,7 @@ fn attributes(path: &[u16]) -> u32 {
     unsafe { GetFileAttributesW(terminated(path).as_ptr()) }
 }
 
-fn expanded(text: &[u16]) -> Vec<u16> {
+pub fn expanded(text: &[u16]) -> Vec<u16> {
     let text = terminated(text);
     // SAFETY: el texto acaba en nulo y se dice cuánto cabe.
     unsafe {
@@ -363,7 +363,7 @@ unsafe fn open(information: &Information) -> Result<u64> {
             _ => expanded(text),
         }
     };
-    let (mut name, folder) = (text(information.file), text(information.folder));
+    let (mut name, mut folder) = (text(information.file), text(information.folder));
     if information.mask & BY_LIST != 0
         && let Some(place) = unsafe { resolve(information.list.cast()) }
     {
@@ -389,16 +389,38 @@ unsafe fn open(information: &Information) -> Result<u64> {
     if chooses {
         return choose(&name);
     }
-    let path = locate(&name, &folder)?;
+    let mut path = locate(&name, &folder)?;
+    let mut arguments = text(information.arguments);
+    let mut show = information.show;
+    if link::is_link(&path) {
+        const NORMAL: i32 = 1;
+        let link = link::load(&path).map_err(|status| status as u32 & 0xFFFF)?;
+        path = expanded(&link.path);
+        if path.is_empty() || attributes(&path) == INVALID_ATTRIBUTES {
+            return Err(FILE_NOT_FOUND);
+        }
+        let own = expanded(&link.arguments);
+        arguments = match (own.is_empty(), arguments.is_empty()) {
+            (false, false) => [&own[..], &[b' ' as u16], &arguments].concat(),
+            (true, _) => arguments,
+            (_, true) => own,
+        };
+        if !link.folder.is_empty() {
+            folder = expanded(&link.folder);
+        }
+        if show == NORMAL {
+            show = link.show;
+        }
+    }
     let is_file = attributes(&path) & DIRECTORY == 0;
-    let (program, line) = match command(&path, &text(information.arguments)) {
+    let (program, line) = match command(&path, &arguments) {
         Err(NO_ASSOCIATION) if is_file && information.mask & SILENT == 0 => {
             // Quien lo pide ya ha terminado: que el usuario no elija ninguno no es un fallo.
             return choose(&path).or(Ok(0));
         }
         command => command?,
     };
-    launch(&program, &line, &folder, information.show)
+    launch(&program, &line, &folder, show)
 }
 
 /// Si no se sabe con qué abrir un archivo, se pregunta. Los demás fallos solo se devuelven:

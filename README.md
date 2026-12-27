@@ -210,6 +210,10 @@ papelera**: lo que un programa borra así se pierde aunque pida poder deshacerlo
 zona de avisos, y `Shell_NotifyIconW` falla. Las carpetas como objeto (`IShellFolder`), los avisos de cambios
 (`SHChangeNotifyRegister`) y la lista de programas con que abrir algo tampoco están.
 
+Los accesos directos (`.lnk`) se crean y se leen con `IShellLinkW`, y se abren con
+`ShellExecute`, desde la consola o desde arke. Los de Windows valen en mi-os si llevan la ruta,
+que es lo normal, y los de mi-os, en Windows. Si el destino se ha movido, no se busca.
+
 `dwrite.dll` mide, coloca y dibuja las letras de los programas modernos (DirectWrite), con las
 mismas medidas que Windows con las mismas fuentes; los bordes cambian un poco. No tiene letras
 de colores, ligaduras, texto de derecha a izquierda, subrayados ni partir líneas por el ancho.
@@ -319,7 +323,9 @@ diálogos de recursos y controles (botones, textos, barras de desplazamiento, `L
 Las letras de las ventanas son Selawik, con las medidas de Segoe UI, y las de ancho fijo
 y la consola, Cousine, con las de Courier New. Están en `C:\Windows\Fonts` y las dibuja
 la biblioteca `fontdue`; las de la consola se dibujan al compilar. `letras.exe` las
-muestra a varios tamaños.
+muestra a varios tamaños. Los signos que no tienen, como ★, ✓ o ⚙, salen de Noto Sans Symbols
+y Noto Sans Symbols 2, que solo se cargan cuando aparece alguno. En la consola se encogen para
+caber en una celda. No hay emojis de colores, y de los de un color solo están algunos.
 
 ## Direct3D, Vulkan y OpenGL
 
@@ -450,10 +456,9 @@ F5. Su menú no tiene lo que añaden otros programas, y al arrancar está negro 
 con ventana (`rustyard`) y con órdenes (`rustyard install hexyl`). Viene con mi-os, en
 `C:\Windows\Rustyard`; si instalas otra versión con `gestor instalar rustyard`, se usa la tuya.
 Los programas los baja de GitHub y los pone en `AppData\Local\rustyard\bin`, que está en el
-`PATH`; con `rustyard install-with winget` los pide a `winget`. Los símbolos como la estrella
-salen como un cuadrito, porque ninguna fuente de mi-os los tiene. Su botón para instalarse en
-el menú Inicio da un error, porque mi-os no crea accesos directos (`IShellLink`): hay que
-pulsar «Not now». No se ha probado a que se actualice él solo.
+`PATH`; con `rustyard install-with winget` los pide a `winget`. Su botón «Install» lo copia a
+`AppData\Local` y deja un acceso directo en la carpeta del menú Inicio, aunque mi-os no tiene
+menú Inicio que lo enseñe. No se ha probado a que se actualice él solo.
 
 Para ver qué hay en marcha sirven `procs`, que hace una lista, y `btm` (bottom), que se
 actualiza solo y enseña también el procesador, la memoria, el disco y la red. `procs` se
@@ -623,7 +628,7 @@ Sin las herramientas de C++ de Visual Studio, Rust necesita el entorno GNU:
 - Ventanas:
   - Solo hay dos tipos de letra, cada uno con su negrita: los nombres de ancho fijo dan
     Cousine y los demás, Selawik. En las listas de letras salen los dos y los de Windows
-    que miden lo mismo, `Courier New` y `Segoe UI`. La cursiva es la letra normal
+    que miden lo mismo, `Courier New` y `Segoe UI`. Los signos salen de otras dos. La cursiva es la letra normal
     inclinada, no hay texto girado, y un programa no puede añadir las suyas.
   - La primera letra de ancho fijo de cada programa tarda entre 0,1 y 0,2 segundos.
   - `Edit` no sabe de escritura de derecha a izquierda ni de letras que se unen, solo

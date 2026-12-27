@@ -1174,6 +1174,7 @@ const SCENARIOS: [Scenario<'static>; 47] = [
         network: true,
         keys: &[],
         expected: &[
+            "abrir acceso: 1 \"uno dos\"",
             "enlaces: bien",
             "cadena del portapapeles: bien",
             "ratón fingido y última ventana activa: bien",

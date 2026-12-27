@@ -24,12 +24,17 @@ const LIMINE_FILES: [&str; 3] = [
     "limine-uefi-cd.bin",
 ];
 /// Las fuentes, con los archivos que se usan de cada una y su licencia.
-const FONTS: [(&str, &[&str]); 2] = [
+const FONTS: [(&str, &[&str]); 4] = [
     ("selawik", &["selawk.ttf", "selawkb.ttf", "LICENSE.txt"]),
     (
         "cousine",
         &["Cousine-Regular.ttf", "Cousine-Bold.ttf", "OFL.txt"],
     ),
+    (
+        "notosanssymbols2",
+        &["NotoSansSymbols2-Regular.ttf", "OFL.txt"],
+    ),
+    ("notosanssymbols", &["NotoSansSymbols[wght].ttf", "OFL.txt"]),
 ];
 /// Las órdenes de Unix, que vienen con mi-os.
 const COREUTILS: &str = "https://github.com/uutils/coreutils";
@@ -617,7 +622,7 @@ fn latest_release(repository: &str) -> Result<String> {
         .into())
 }
 
-/// Última versión de una herramienta o una fuente. La de Cousine, que Google
+/// Última versión de una herramienta o una fuente. La de las de Google, que las
 /// publica sin número, es el principio del último cambio de su carpeta.
 fn latest(name: &str) -> Result<String> {
     match name {
@@ -630,13 +635,13 @@ fn latest(name: &str) -> Result<String> {
         "rustyard" => Ok(latest_release(RUSTYARD)?.trim_start_matches('v').into()),
         "mesa" | "lavapipe" => latest_release(MESA),
         "dxvk" => Ok(latest_release(DXVK)?.trim_start_matches('v').into()),
-        "cousine" => {
+        "cousine" | "notosanssymbols" | "notosanssymbols2" => {
             // Esta lista no gasta las consultas por hora de la API de GitHub.
-            let changes = fetch(&format!("{GOOGLE_FONTS}/commits/main/ofl/cousine.atom"))?;
+            let changes = fetch(&format!("{GOOGLE_FONTS}/commits/main/ofl/{name}.atom"))?;
             let change = changes.split_once("Commit/").map(|(_, rest)| rest);
             let change = change.and_then(|rest| rest.get(..12));
             Ok(change
-                .ok_or("GitHub no dice el último cambio de Cousine")?
+                .ok_or_else(|| format!("GitHub no dice el último cambio de {name}"))?
                 .into())
         }
         _ => Err(format!("no se sabe buscar versiones de {name}").into()),
@@ -1049,10 +1054,11 @@ fn download(name: &str, version: &str) -> Result<PathBuf> {
                 fs::rename(folder.join(&inner).join(name), folder.join(name))?;
             }
         }
-        "cousine" => {
+        "cousine" | "notosanssymbols" | "notosanssymbols2" => {
             for (_, files) in FONTS.iter().filter(|font| font.0 == name) {
                 for file in *files {
-                    let url = format!("{RAW}/google/fonts/{version}/ofl/cousine/{file}");
+                    let file_name = file.replace('[', "%5B").replace(']', "%5D");
+                    let url = format!("{RAW}/google/fonts/{version}/ofl/{name}/{file_name}");
                     save(&url, &folder.join(file))?;
                 }
             }

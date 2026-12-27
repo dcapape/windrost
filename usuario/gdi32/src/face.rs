@@ -22,13 +22,17 @@ pub const UNITS: i32 = 2048;
 /// Los de ancho fijo van detrás, y cada negrita detrás de su normal.
 const FIXED: usize = 2;
 const BOLD: usize = 1;
-const COUNT: usize = 4;
+const COUNT: usize = 6;
+/// Los signos (★, ✓, ⚙…), que solo se usan para lo que no tienen las demás.
+const SYMBOLS: [usize; 2] = [4, 5];
 
 static FACES: [Face; COUNT] = [
     Face::selawik("selawk.ttf", 1103, 2478),
     Face::selawik("selawkb.ttf", 1208, 2573),
     Face::cousine("Cousine-Regular.ttf"),
     Face::cousine("Cousine-Bold.ttf"),
+    Face::symbols("NotoSansSymbols2-Regular.ttf"),
+    Face::symbols("NotoSansSymbols[wght].ttf"),
 ];
 
 impl Face {
@@ -50,6 +54,11 @@ impl Face {
             average: 1229,
             widest: 1229,
         }
+    }
+
+    /// Van en líneas de otra letra, así que sus medidas no se usan.
+    const fn symbols(file: &'static str) -> Self {
+        Self::selawik(file, 0, 0)
     }
 }
 
@@ -97,7 +106,7 @@ impl Shape {
     }
 }
 
-/// Una de las cuatro fuentes, a un tamaño.
+/// Una de las cuatro fuentes con letras, a un tamaño.
 #[derive(Clone, Copy)]
 pub struct Sized {
     face: usize,
@@ -151,18 +160,14 @@ impl Sized {
         if matches!(c, '\u{2500}'..='\u{259F}') {
             return None;
         }
-        self.find_exact(c).or_else(|| self.find_exact(similar(c)?))
+        self.find_exact(c)
+            .or_else(|| self.find_exact(similar(c)?))
+            .or_else(|| find_symbol(c))
     }
 
     /// En la fuente o, si no la tiene, en la de ancho fijo.
     fn find_exact(&self, c: char) -> Option<(&'static fontdue::Font, u16)> {
-        [self.face, self.face | FIXED].into_iter().find_map(|face| {
-            let font = load(face)?;
-            match font.lookup_glyph_index(c) {
-                0 => None,
-                index => Some((font, index)),
-            }
-        })
+        find_in([self.face, self.face | FIXED], c)
     }
 
     pub fn advance(&self, c: char) -> i32 {
@@ -211,7 +216,26 @@ impl Sized {
     }
 }
 
-/// Signos que no están en ninguna de las letras y que los programas usan en sus botones.
+fn find_in(faces: [usize; 2], c: char) -> Option<(&'static fontdue::Font, u16)> {
+    faces.into_iter().find_map(|face| {
+        let font = load(face)?;
+        match font.lookup_glyph_index(c) {
+            0 => None,
+            index => Some((font, index)),
+        }
+    })
+}
+
+/// Solo se buscan los que son signos: cargar sus archivos ocupa memoria, y no tienen letras
+/// de otros alfabetos.
+fn find_symbol(c: char) -> Option<(&'static fontdue::Font, u16)> {
+    match c {
+        '\u{2000}'..='\u{2BFF}' | '\u{1F000}'..='\u{1FBFF}' => find_in(SYMBOLS, c),
+        _ => None,
+    }
+}
+
+/// Signos que se dibujan con otro de las letras de siempre, que ya están cargadas.
 fn similar(c: char) -> Option<char> {
     /// De los anchos, que se usan con las letras chinas, a los de siempre.
     const WIDE: u32 = 0xFEE0;

@@ -3,6 +3,7 @@
 //! lo que en un Windows de verdad cambiaría cosas del usuario, como el portapapeles o el
 //! ratón, o lo que mi-os hace a su manera. Con `firma` y un archivo, comprueba el suyo.
 
+mod accesos;
 mod direcciones;
 mod firmas;
 mod propias;
@@ -56,6 +57,8 @@ fn main() {
     firmas::run(&folder);
     println!("--- direcciones");
     direcciones::run();
+    println!("--- accesos directos");
+    accesos::run(&folder);
     std::fs::remove_dir_all(&folder).unwrap();
     if !compared {
         println!("--- propias");

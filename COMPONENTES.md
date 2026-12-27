@@ -26,6 +26,8 @@ Todo lo ajeno que usa mi-os. Este archivo lo genera `cargo xtask componentes`: n
 |---|---|---|---|
 | [selawik](https://github.com/microsoft/Selawik) | 1.01 | OFL-1.1 | letra de las ventanas, con las medidas de Segoe UI |
 | [cousine](https://github.com/google/fonts/tree/main/ofl/cousine) | e7c22d9f3e21 | OFL-1.1 | letra de la consola y la de ancho fijo, con las medidas de Courier New |
+| [notosanssymbols2](https://github.com/google/fonts/tree/main/ofl/notosanssymbols2) | 8b0a1d0f5983 | OFL-1.1 | signos que no tienen las otras letras, como ★ y ✓ |
+| [notosanssymbols](https://github.com/google/fonts/tree/main/ofl/notosanssymbols) | 8b0a1d0f5983 | OFL-1.1 | más signos, como ⚙ y ↗ |
 
 ## Bibliotecas elegidas
 

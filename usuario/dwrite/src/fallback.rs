@@ -32,9 +32,14 @@ static TABLE: Table<4> = Table([
 pub fn system() -> u64 {
     let mapping = Mapping {
         ranges: alloc::vec![[0, char::MAX as u32]],
-        families: ["Segoe UI", "Courier New"]
-            .map(ToString::to_string)
-            .to_vec(),
+        families: [
+            "Segoe UI",
+            "Courier New",
+            "Segoe UI Symbol",
+            "Noto Sans Symbols",
+        ]
+        .map(ToString::to_string)
+        .to_vec(),
         collection: Reference(0),
     };
     Fallback::create(&TABLE, alloc::vec![mapping])

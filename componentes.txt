@@ -21,6 +21,8 @@ rustyard | 0.54.0 | https://github.com/rustyardorg/rustyard | MIT | tienda de pr
 # nombre | versión | origen | licencia | para qué
 selawik | 1.01 | https://github.com/microsoft/Selawik | OFL-1.1 | letra de las ventanas, con las medidas de Segoe UI
 cousine | e7c22d9f3e21 | https://github.com/google/fonts/tree/main/ofl/cousine | OFL-1.1 | letra de la consola y la de ancho fijo, con las medidas de Courier New
+notosanssymbols2 | 8b0a1d0f5983 | https://github.com/google/fonts/tree/main/ofl/notosanssymbols2 | OFL-1.1 | signos que no tienen las otras letras, como ★ y ✓
+notosanssymbols | 8b0a1d0f5983 | https://github.com/google/fonts/tree/main/ofl/notosanssymbols | OFL-1.1 | más signos, como ⚙ y ↗
 
 [Bibliotecas]
 # nombre | para qué

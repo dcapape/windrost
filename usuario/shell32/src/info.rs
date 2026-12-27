@@ -3,7 +3,7 @@
 use crate::icons::{self, Picture};
 use crate::items::{Place, resolve};
 use crate::text::*;
-use crate::{E_FAIL, E_INVALIDARG, S_OK, paths};
+use crate::{E_FAIL, E_INVALIDARG, S_OK, execute, link, paths};
 use alloc::vec::Vec;
 
 #[path = "../../gestor/src/shortcut.rs"]
@@ -147,6 +147,9 @@ fn kind_name(path: &[u16], attributes: u32) -> Vec<u16> {
     if is_program(path) {
         return wide("Aplicación");
     }
+    if link::is_link(path) {
+        return wide("Acceso directo");
+    }
     let extension = extension(path);
     if extension.is_empty() {
         return wide("Archivo");
@@ -203,9 +206,9 @@ pub fn launched(path: &[u16]) -> Option<Vec<u16>> {
 }
 
 /// Icono que trae un programa, o cero. Un lanzador enseña el del suyo.
-fn own_icon(path: &[u16], small: bool) -> u64 {
-    match icons::own(path, small) {
-        0 => launched(path).map_or(0, |program| icons::own(&program, small)),
+fn own_icon(path: &[u16], index: i32, small: bool) -> u64 {
+    match icons::own(path, index, small) {
+        0 => launched(path).map_or(0, |program| icons::own(&program, 0, small)),
         icon => icon,
     }
 }
@@ -311,6 +314,18 @@ pub unsafe extern "system" fn SHGetFileInfoW(
         return 0;
     }
     let target = unsafe { &mut *target };
+    let (mut shown, mut index) = (path.clone(), 0);
+    if flags & (ICON | PRETEND) == ICON
+        && link::is_link(&path)
+        && let Ok(link) = link::load(&path)
+    {
+        // El de un acceso directo es el que diga o, si no, el de lo que abre.
+        shown = execute::expanded(&link.path);
+        if !link.icon.is_empty() {
+            shown = execute::expanded(&link.icon);
+            index = link.icon_index;
+        }
+    }
     if flags & NAME != 0 {
         let name = name.map_or_else(|| shown_name(&path), wide);
         copy_into(&mut target.name, &name);
@@ -338,11 +353,20 @@ pub unsafe extern "system" fn SHGetFileInfoW(
         let small = flags & SMALL != 0;
         // El propio, si el programa trae alguno y existe.
         target.icon = match flags & PRETEND {
-            0 if name.is_none() && has_own_icon(&path) => own_icon(&path, small),
+            0 if name.is_none() && (has_own_icon(&shown) || index != 0) => {
+                own_icon(&shown, index, small)
+            }
             _ => 0,
         };
         if target.icon == 0 {
-            target.icon = icons::create(picture(&path, found), small);
+            let found = match shown == path {
+                true => found,
+                false => match place_attributes(&shown) {
+                    INVALID_ATTRIBUTES => NORMAL,
+                    found => found,
+                },
+            };
+            target.icon = icons::create(picture(&shown, found), small);
         }
         if target.icon == 0 {
             return 0;
