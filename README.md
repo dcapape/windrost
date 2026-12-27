@@ -11,6 +11,7 @@ cargo xtask run --efi                    # lo mismo con firmware UEFI
 cargo xtask run C:\ruta\programa.exe a b  # copia ese programa a C:\Pruebas y lo ejecuta
 cargo xtask test                         # todas las pruebas, en máquinas temporales
 cargo xtask test comparar bios-disco     # solo algunas
+cargo xtask test --cpu 2 bios-esfuerzo   # con ese número de procesadores
 cargo xtask medir                        # mide el disco, el cálculo y la apertura de programas
 cargo xtask build                        # solo genera target/mi-os.iso
 cargo xtask gestor instalar ripgrep      # arranca mi-os y ejecuta en ella el gestor
@@ -25,6 +26,11 @@ brush`; mientras tanto, la pantalla lo recuerda.
 Para apagar desde dentro está `shutdown /s`, y `shutdown /r` reinicia (ver más abajo).
 En una copia de trabajo de git (`git worktree`) la máquina se llama `mi-os-<carpeta>`,
 para no tocar la de la copia principal.
+
+La máquina tiene cuatro procesadores, y mi-os reparte los hilos entre ellos. `--cpu`
+cambia cuántos, detrás de `run`, `test`, `medir` o `apps`: `cargo xtask run --cpu 1`. En
+las pruebas, las máquinas con UEFI llevan uno solo, para probar siempre las dos cosas. Las
+de `esfuerzo` ponen a trabajar a la vez muchos hilos y programas.
 
 El disco `C:` es `vm/disco.vhd` (FAT32, 1 GiB) y se conserva entre arranques. El
 núcleo le da formato si está en blanco y mantiene al día los archivos del sistema.
@@ -317,7 +323,13 @@ Sin las herramientas de C++ de Visual Studio, Rust necesita el entorno GNU:
 
 ## Limitaciones actuales
 
-- Una sola CPU.
+- Varias CPU:
+  - Hasta 64, y todas en un solo grupo.
+  - El planificador guarda los hilos en una sola tabla, con un cerrojo para todas las CPU.
+    Con unas pocas y decenas de hilos no se nota; con muchas más, sería un freno.
+  - Las interrupciones de los dispositivos las atiende siempre la primera.
+  - `GetLogicalProcessorInformationEx` no está: responde que no se admite. La otra,
+    `GetLogicalProcessorInformation`, sí.
 - El planificador no hereda prioridades al esperar un `Mutex`.
 - La red solo admite IPv4 y conexiones salientes: `listen` y `accept` fallan. La
   tarjeta se consulta cien veces por segundo, sin interrupciones.

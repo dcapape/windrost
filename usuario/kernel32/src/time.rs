@@ -1,8 +1,7 @@
 use crate::native::*;
-use crate::processes::ask_system;
+use crate::processes::{processor_times, total_times};
 use crate::{Bool, TRUE, check, error, fail, finish};
 use comun::date::{Date, UNITS_PER_DAY, UNITS_PER_SECOND};
-use comun::nt::{ProcessorPerformanceInformation, system};
 
 const UNITS_PER_MS: i64 = 10_000;
 
@@ -160,8 +159,8 @@ pub unsafe extern "system" fn GetSystemTimes(
     kernel: *mut i64,
     user: *mut i64,
 ) -> Bool {
-    let times: ProcessorPerformanceInformation = match ask_system(system::PROCESSOR_PERFORMANCE) {
-        Ok(times) => times,
+    let times = match processor_times() {
+        Ok(times) => total_times(&times),
         Err(error) => return finish(Err(error)),
     };
     for (target, value) in [

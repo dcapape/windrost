@@ -119,9 +119,21 @@ pub unsafe extern "system" fn IsWow64Process(_process: u64, result: *mut Bool) -
     TRUE
 }
 
+/// Lo mismo que en Windows: el núcleo lo deja en el límite de un segmento, que se puede
+/// leer sin llamarlo. Puede cambiar en cualquier momento.
 #[unsafe(no_mangle)]
 pub extern "system" fn GetCurrentProcessorNumber() -> u32 {
-    0
+    let number: u32;
+    // SAFETY: solo lee el tamaño del segmento, que siempre existe.
+    unsafe {
+        core::arch::asm!(
+            "lsl {:e}, {:e}",
+            out(reg) number,
+            in(reg) comun::nt::PROCESSOR_SEGMENT,
+            options(nomem, nostack),
+        );
+    }
+    number
 }
 
 #[unsafe(no_mangle)]

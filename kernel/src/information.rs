@@ -1,6 +1,7 @@
 //! Lo que se puede preguntar de los procesos y del sistema, con las estructuras de
 //! `NtQuerySystemInformation` y `NtQueryInformationProcess`.
 
+use crate::arch::processor;
 use crate::memory::PAGE_SIZE;
 use crate::memory::frames;
 use crate::memory::user::{GRANULARITY, HIGHEST, Usage, bytes_of};
@@ -34,8 +35,11 @@ pub fn system(class: u32, at: u64) -> Result<Vec<u8>, Status> {
             .to_vec()
         }
         system::PROCESSES => processes(at),
-        // Hay un solo procesador.
-        system::PROCESSOR_PERFORMANCE => bytes_of(&scheduler::processor_usage()).to_vec(),
+        // Uno detrás de otro.
+        system::PROCESSOR_PERFORMANCE => {
+            let all = scheduler::processor_usage();
+            all.iter().flat_map(bytes_of).copied().collect()
+        }
         _ => return Err(Status::INVALID_INFO_CLASS),
     })
 }
@@ -51,8 +55,8 @@ fn basic() -> SystemBasicInformation {
         granularity: GRANULARITY as u32,
         minimum_address: GRANULARITY,
         maximum_address: HIGHEST - 1,
-        affinity: 1,
-        processors: 1,
+        affinity: processor::all(),
+        processors: processor::count() as u64,
         ..SystemBasicInformation::default()
     }
 }
@@ -68,7 +72,10 @@ fn performance() -> SystemPerformanceInformation {
         io.write_bytes += one.write_bytes;
     }
     SystemPerformanceInformation {
-        idle_time: scheduler::processor_usage().idle_time,
+        idle_time: scheduler::processor_usage()
+            .iter()
+            .map(|p| p.idle_time)
+            .sum(),
         read_bytes: io.read_bytes,
         write_bytes: io.write_bytes,
         other_bytes: 0,
@@ -225,7 +232,7 @@ pub fn process(process: &Process, class: u32, at: u64) -> Result<Vec<u8>, Status
             bytes_of(&ProcessBasicInformation {
                 exit_status: status.0 as u64,
                 peb: process.peb,
-                affinity: 1,
+                affinity: process.affinity() & processor::all(),
                 base_priority: PRIORITY,
                 process_id: process.id,
                 parent_id: process.parent(),

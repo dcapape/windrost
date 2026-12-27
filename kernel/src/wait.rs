@@ -227,9 +227,13 @@ pub fn wait(
     loop {
         {
             let _guard = DISPATCHER.lock();
-            if ready() {
-                let first = objects.iter().position(|o| o.is_signaled(thread));
-                let index = if all { 0 } else { first.unwrap_or(0) };
+            // Se mira una sola vez: a lo que no protege este cerrojo, como las teclas, se le
+            // puede adelantar otro procesador.
+            let index = match all {
+                true => ready().then_some(0),
+                false => objects.iter().position(|o| o.is_signaled(thread)),
+            };
+            if let Some(index) = index {
                 let taken = if all {
                     objects
                 } else {

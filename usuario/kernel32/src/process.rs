@@ -1,11 +1,15 @@
 use crate::environment;
 use crate::native::*;
+use crate::processes::ask_process;
+use crate::system::processor_mask;
 use crate::text::{copy_text, pointer, to_wide, units, wide};
 use crate::thread::teb;
 use crate::{Bool, FALSE, TRUE, check, error, fail, finish};
 use alloc::string::String;
 use alloc::vec::Vec;
-use comun::nt::{CURRENT_PROCESS, NewProcess, ProcessBasicInformation, Status, UnicodeString};
+use comun::nt::{
+    self, CURRENT_PROCESS, NewProcess, ProcessBasicInformation, Status, UnicodeString,
+};
 use core::ptr;
 use core::sync::atomic::{AtomicPtr, AtomicU32, Ordering};
 
@@ -75,15 +79,24 @@ pub extern "system" fn SetPriorityClass(_process: u64, _class: u32) -> Bool {
     TRUE
 }
 
-/// Solo hay un procesador.
 #[unsafe(no_mangle)]
 pub unsafe extern "system" fn GetProcessAffinityMask(
-    _process: u64,
+    process: u64,
     process_mask: *mut u64,
     system_mask: *mut u64,
 ) -> Bool {
-    unsafe { (*process_mask, *system_mask) = (1, 1) };
-    TRUE
+    let found = ask_process::<ProcessBasicInformation>(process, nt::process::BASIC);
+    finish(found.map(|found| {
+        // SAFETY: lo garantiza quien llama.
+        unsafe { (*process_mask, *system_mask) = (found.affinity, processor_mask()) }
+    }))
+}
+
+#[unsafe(no_mangle)]
+pub extern "system" fn SetProcessAffinityMask(process: u64, mask: u64) -> Bool {
+    let (class, size) = (nt::process::AFFINITY, size_of::<u64>() as u32);
+    // SAFETY: el puntero es válido durante la llamada.
+    check(unsafe { NtSetInformationProcess(process, class, (&raw const mask).cast(), size) })
 }
 
 #[unsafe(no_mangle)]

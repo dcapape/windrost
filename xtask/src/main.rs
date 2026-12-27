@@ -14,6 +14,7 @@ use std::io::{BufRead, BufReader};
 use std::os::windows::process::CommandExt;
 use std::path::{Path, PathBuf};
 use std::process::{Child, Command, ExitCode, Stdio};
+use std::sync::OnceLock;
 use std::sync::atomic::{AtomicUsize, Ordering};
 use std::thread;
 use std::time::{Duration, Instant};
@@ -55,7 +56,7 @@ const SYSTEM: &str = r"C:\Windows\System32";
 const TESTS: &str = r"C:\Pruebas";
 const MANAGER: &str = r"C:\Windows\System32\gestor.exe";
 /// Nombre y carpeta de destino.
-const PROGRAMS: [(&str, &str); 48] = [
+const PROGRAMS: [(&str, &str); 49] = [
     ("ntdll.dll", SYSTEM),
     ("kernel32.dll", SYSTEM),
     ("msvcrt.dll", SYSTEM),
@@ -89,6 +90,7 @@ const PROGRAMS: [(&str, &str); 48] = [
     ("scp.exe", SYSTEM),
     ("shutdown.exe", SYSTEM),
     ("procesos.exe", TESTS),
+    ("esfuerzo.exe", TESTS),
     ("monitor.exe", TESTS),
     ("teclado.exe", TESTS),
     ("dibujo.exe", TESTS),
@@ -162,6 +164,9 @@ const HOST_FROM_VM: &str = "10.0.2.2";
 const VULKAN: &str = "vulkan";
 const VULKAN_COMPARED: [&str; 1] = ["vulkan.exe comparar"];
 
+/// Muchos hilos y procesos a la vez, con varios procesadores y con uno.
+const STRESS: [&str; 2] = ["bios-esfuerzo", "efi-esfuerzo"];
+
 /// Pruebas en las que mi-os se reinicia y después se apaga solo.
 const SHUTDOWN: [&str; 3] = ["bios-apagar", "efi-apagar", "bios-registro"];
 const SHUTDOWN_EXPECTED: &[&str] = &[
@@ -210,11 +215,36 @@ Uso: cargo xtask <orden>
                 inventario de lo ajeno: listarlo, ver novedades y actualizarlo
   apps [nombre] prueba dentro de mi-os las apps que instala el gestor
   test [nombre] ejecuta las pruebas en máquinas virtuales temporales
-  medir [veces] mide lo rápido que va mi-os en una máquina temporal";
+  medir [veces] mide lo rápido que va mi-os en una máquina temporal
+
+Tras «run», «apps», «test» o «medir», «--cpu <número>» cambia los procesadores de la
+máquina. Si no, son 4, salvo en las pruebas con UEFI, que llevan uno";
+
+/// Los que se piden con `--cpu`.
+static PROCESSORS: OnceLock<u32> = OnceLock::new();
+
+/// Procesadores de una máquina de prueba. Las de UEFI llevan uno, y así cada vez que se
+/// pasan todas se prueban las dos cosas.
+fn processors(firmware: Firmware) -> u32 {
+    let usual = || match firmware {
+        // Sin pasar de los que tenga este equipo.
+        Firmware::Bios => thread::available_parallelism().map_or(1, |n| n.get().min(4) as u32),
+        Firmware::Efi => 1,
+    };
+    PROCESSORS.get().copied().unwrap_or_else(usual)
+}
 
 fn main() -> ExitCode {
     let args: Vec<String> = std::env::args().skip(1).collect();
-    let args: Vec<&str> = args.iter().map(String::as_str).collect();
+    let mut args: Vec<&str> = args.iter().map(String::as_str).collect();
+    if let ["run" | "apps" | "test" | "medir", "--cpu", number, ..] = args[..] {
+        let Some(number) = number.parse().ok().filter(|n| (1..=64).contains(n)) else {
+            eprintln!("«--cpu» necesita un número del 1 al 64");
+            return ExitCode::FAILURE;
+        };
+        PROCESSORS.get_or_init(|| number);
+        args.drain(1..3);
+    }
     let result = match args[..] {
         ["build"] => build().map(|iso| println!("{}", iso.display())),
         ["run", "--efi", ref program @ ..] => run(Firmware::Efi, program),
@@ -469,6 +499,7 @@ fn start(firmware: Firmware, build: impl FnOnce() -> Result<PathBuf>) -> Result 
         folder: &folder,
         serial_log: &serial_log,
         megabytes: MEMORY_MEGABYTES,
+        processors: processors(Firmware::Bios),
     };
 
     if !vm.exists()? {
@@ -546,7 +577,7 @@ struct Scenario<'a> {
     expected: &'static [&'static str],
 }
 
-const SCENARIOS: [Scenario<'static>; 27] = [
+const SCENARIOS: [Scenario<'static>; 29] = [
     Scenario {
         name: "normal",
         firmware: Firmware::Bios,
@@ -952,6 +983,24 @@ const SCENARIOS: [Scenario<'static>; 27] = [
         expected: &["Disco: con DMA", "[ok] pruebas completadas"],
     },
     Scenario {
+        name: STRESS[0],
+        firmware: Firmware::Bios,
+        command_line: "prueba=esfuerzo",
+        disk: true,
+        network: false,
+        keys: &[],
+        expected: &["[ok] pruebas completadas"],
+    },
+    Scenario {
+        name: STRESS[1],
+        firmware: Firmware::Efi,
+        command_line: "prueba=esfuerzo",
+        disk: true,
+        network: false,
+        keys: &[],
+        expected: &["[ok] pruebas completadas"],
+    },
+    Scenario {
         name: "sin-dma",
         firmware: Firmware::Bios,
         command_line: "prueba=disco-sin-dma",
@@ -1243,6 +1292,7 @@ fn run_temporary(
         folder,
         serial_log: &serial_log,
         megabytes,
+        processors: processors(scenario.firmware),
     };
 
     // Restos de una prueba interrumpida.
@@ -1277,8 +1327,14 @@ fn run_temporary(
         if scenario.name == COMPARE {
             vm.reach_localhost()?;
         }
-        vm.start("headless")?;
-        let output = watch(&vm);
+        let started = vm.start("headless");
+        let output = started.and_then(|()| watch(&vm));
+        if output.is_err() {
+            // Por si es cosa de VirtualBox. Con la máquina se borrarían.
+            for (log, copy) in vm.logs().iter().zip(["vbox.log", "encendido.log"]) {
+                let _ = fs::copy(log, file(copy));
+            }
+        }
         let mut shot = Ok(());
         if vm.is_on()? {
             shot = vm.screenshot(&png);
@@ -1376,6 +1432,8 @@ fn wait_output(vm: &Vm, scenario: &Scenario) -> Result {
     } else if scenario.name == benchmark::NAME {
         // Aquí lo lento no es un fallo.
         5 * BOOT_TIMEOUT
+    } else if STRESS.contains(&scenario.name) {
+        4 * BOOT_TIMEOUT
     } else if SHUTDOWN.contains(&scenario.name) {
         // Arranca tres veces.
         3 * BOOT_TIMEOUT
@@ -1388,7 +1446,7 @@ fn wait_output(vm: &Vm, scenario: &Scenario) -> Result {
     loop {
         // Antes de leer: si se acaba de apagar, ya está todo escrito. Mientras se cierra,
         // VirtualBox puede rechazar la consulta.
-        let crashed = vm.has_crashed().unwrap_or(false);
+        let crashed = vm.crash().unwrap_or(None);
         let bytes = fs::read(vm.serial_log).unwrap_or_default();
         let output = String::from_utf8_lossy(&bytes);
         if let Some((_, typed)) = keys.next_if(|(after, _)| output.contains(after)) {
@@ -1403,15 +1461,13 @@ fn wait_output(vm: &Vm, scenario: &Scenario) -> Result {
         if failed_at.is_none() && (output.contains("PÁNICO") || output.contains("EXCEPCIÓN")) {
             failed_at = Some(Instant::now());
         }
-        if crashed
+        if crashed.is_some()
             || failed_at.is_some_and(|at| at.elapsed() > Duration::from_secs(1))
             || start.elapsed() > timeout
         {
-            let cause = if crashed {
-                "la CPU virtual se ha detenido; "
-            } else {
-                ""
-            };
+            let cause = crashed.map_or(String::new(), |state| {
+                format!("la máquina virtual se ha detenido («{state}»); ")
+            });
             return Err(format!("{cause}no aparece «{missing}». Puerto serie:\n{output}").into());
         }
         thread::sleep(Duration::from_millis(200));

@@ -1,6 +1,6 @@
 //! Consola de texto sobre el framebuffer, con copia por el puerto serie.
 
-use crate::arch::cpu;
+use crate::arch::{cpu, processor};
 use crate::limine::Framebuffer;
 use crate::serial;
 use crate::sync::Mutex;
@@ -14,7 +14,7 @@ use comun::nt::console::{
 };
 use comun::window::Rect;
 use core::fmt::{self, Write};
-use core::sync::atomic::{AtomicBool, Ordering};
+use core::sync::atomic::{AtomicU32, Ordering};
 
 const CELL_W: usize = letters::WIDTH;
 const CELL_H: usize = letters::HEIGHT;
@@ -868,22 +868,32 @@ pub fn finish_line(line: &[u16]) {
     write("\n");
 }
 
-static PANICKING: AtomicBool = AtomicBool::new(false);
+/// Procesador que está dando el último mensaje, más uno. Cero si todo va bien.
+static PANICKING: AtomicU32 = AtomicU32::new(0);
 
 pub fn panicking() -> bool {
-    PANICKING.load(Ordering::Relaxed)
+    PANICKING.load(Ordering::Relaxed) != 0
 }
 
-/// Deja la consola lista para el último mensaje: para todo lo demás y le quita
-/// el cerrojo a quien lo tuviera. Si ya se estaba en ello, detiene la CPU.
+/// ¿Es este procesador el que está dando el último mensaje?
+pub fn panicking_here() -> bool {
+    PANICKING.load(Ordering::Relaxed) == processor::index() as u32 + 1
+}
+
+/// Deja la consola lista para el último mensaje: para todo lo demás, incluidos los otros
+/// procesadores, y le quita el cerrojo a quien lo tuviera. Si ya se estaba en ello,
+/// detiene la CPU.
 ///
 /// # Safety
 /// Ningún otro hilo puede volver a ejecutarse.
 pub unsafe fn enter_panic() {
     cpu::disable_interrupts();
-    if PANICKING.swap(true, Ordering::Relaxed) {
-        cpu::halt();
+    let this = processor::index() as u32 + 1;
+    let first = PANICKING.compare_exchange(0, this, Ordering::AcqRel, Ordering::Relaxed);
+    if first.is_err() {
+        processor::halt();
     }
+    processor::halt_others();
     unsafe { CONSOLE.force_unlock() };
     // El escritorio ya no funciona: el mensaje va directo a la pantalla.
     let mut console = CONSOLE.lock();

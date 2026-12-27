@@ -26,6 +26,7 @@ pub struct Vm<'a> {
     pub serial_log: &'a Path,
     /// Memoria.
     pub megabytes: u32,
+    pub processors: u32,
 }
 
 fn manage(args: &[&str]) -> Result<String> {
@@ -200,7 +201,12 @@ fn mouse_events(action: &str) -> Option<Vec<[i32; 4]>> {
     };
     let click = |button: i32| vec![[0, 0, 0, button], [0, 0, 0, 0]];
     Some(match name {
-        "ir" => [travel((-FAR, -FAR), 0), travel(numbers()?, 0)].concat(),
+        "ir" => {
+            // En la esquina, un momento sin moverse: VirtualBox suma lo que aún no ha
+            // entregado, y lo que sobra de la llegada se comería parte de la salida.
+            let rest = vec![[0; 4]; 20];
+            [travel((-FAR, -FAR), 0), rest, travel(numbers()?, 0)].concat()
+        }
         "clic" => click(LEFT),
         "doble" => [click(LEFT), click(LEFT)].concat(),
         "derecho" => click(RIGHT),
@@ -237,10 +243,17 @@ impl Vm<'_> {
         Ok(!matches!(state.as_str(), "poweroff" | "aborted" | "saved"))
     }
 
-    /// La CPU virtual se ha detenido por un error, como un triple fallo.
-    pub fn has_crashed(&self) -> Result<bool> {
-        let state = self.info("VMState")?.unwrap_or_default();
-        Ok(!matches!(state.as_str(), "running" | "starting"))
+    /// En qué estado está si se ha detenido por un error, como un triple fallo. Muy de vez
+    /// en cuando VirtualBox contesta a medias, sin el estado: entonces no se sabe.
+    pub fn crash(&self) -> Result<Option<String>> {
+        let state = self.info("VMState")?;
+        Ok(state.filter(|state| !matches!(state.as_str(), "running" | "starting")))
+    }
+
+    /// Lo que va apuntando VirtualBox, y lo que apunta al encender. Se borra con la máquina.
+    pub fn logs(&self) -> [PathBuf; 2] {
+        let folder = self.folder.join(self.name).join("Logs");
+        ["VBox.log", "VBoxHardening.log"].map(|name| folder.join(name))
     }
 
     /// Un proceso (la ventana, por ejemplo) puede seguir usando la máquina un
@@ -267,8 +280,6 @@ impl Vm<'_> {
             self.name,
             "--vram",
             "16",
-            "--cpus",
-            "1",
             "--graphicscontroller",
             "vboxvga",
             "--ioapic",
@@ -306,6 +317,8 @@ impl Vm<'_> {
             self.name,
             "--memory",
             &self.megabytes.to_string(),
+            "--cpus",
+            &self.processors.to_string(),
             "--firmware",
             firmware.name(),
             "--rtc-use-utc",

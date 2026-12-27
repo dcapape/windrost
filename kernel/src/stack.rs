@@ -2,7 +2,7 @@
 //! desbordarse, la CPU da un fallo en lugar de pisar memoria ajena.
 
 use crate::memory::paging::{NO_EXECUTE, WRITE};
-use crate::memory::{OutOfMemory, PAGE_SIZE, STACKS_BASE, frames, paging};
+use crate::memory::{OutOfMemory, PAGE_SIZE, STACKS_BASE, paging};
 use crate::sync::SpinLock;
 use alloc::vec::Vec;
 
@@ -57,14 +57,8 @@ impl KernelStack {
 
 impl Drop for KernelStack {
     fn drop(&mut self) {
-        for page in self.pages() {
-            // SAFETY: el hilo ha terminado; nadie usa ya su pila.
-            unsafe {
-                if let Some(frame) = paging::unmap(paging::current_root(), page) {
-                    frames::free(frame);
-                }
-            }
-        }
+        // SAFETY: el hilo ha terminado; nadie usa ya su pila.
+        unsafe { paging::release(paging::current_root(), self.top() - SIZE..self.top()) };
         SLOTS.lock().free.push(self.slot);
     }
 }

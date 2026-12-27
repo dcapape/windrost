@@ -22,8 +22,8 @@ const SPIN: u64 = 20_000_000;
 pub fn run() {
     report("arranque", time::uptime() as u64 / 10_000, "ms");
     calculation();
-    switches();
-    let rate = free_rate();
+    scheduler::on_first_processor(switches);
+    let rate = scheduler::on_first_processor(free_rate);
     disk(rate);
     // Lo mismo sin DMA, en la misma máquina y a la misma hora: es como mejor se comparan.
     fs::remount_without_dma().expect("no hay nada abierto");
@@ -103,12 +103,15 @@ fn free_rate() -> u64 {
     per_second(background.count.load(Ordering::Relaxed) - before, elapsed)
 }
 
-/// Hace algo con el disco y dice a qué velocidad y cuánta CPU ha dejado libre.
+/// Hace algo con el disco y dice a qué velocidad y cuánta CPU ha dejado libre. Con varias,
+/// cuánta de la única en la que corre.
 fn with_background(name: &str, amount: u64, rate: u64, action: impl FnOnce()) {
-    let background = Background::start();
-    let before = background.count.load(Ordering::Relaxed);
-    let elapsed = timed(action);
-    let counted = background.count.load(Ordering::Relaxed) - before;
+    let (elapsed, counted) = scheduler::on_first_processor(|| {
+        let background = Background::start();
+        let before = background.count.load(Ordering::Relaxed);
+        let elapsed = timed(action);
+        (elapsed, background.count.load(Ordering::Relaxed) - before)
+    });
     report(name, per_second(amount, elapsed) / MIB, "MiB/s");
     let free = per_second(counted, elapsed) * 100 / rate;
     report(&alloc::format!("CPU libre, {name}"), free, "%");

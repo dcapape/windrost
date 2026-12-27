@@ -25,6 +25,7 @@ mod process;
 mod scheduler;
 mod serial;
 mod stack;
+mod stress;
 mod sync;
 mod syscall;
 mod terminal;
@@ -33,7 +34,7 @@ mod time;
 mod wait;
 mod window;
 
-use arch::{apic, cpu, gdt, interrupts, pic};
+use arch::{apic, cpu, interrupts, pic, processor};
 use comun::nt::{Status, file};
 use core::panic::PanicInfo;
 use memory::{PAGE_SIZE, frames};
@@ -42,6 +43,8 @@ use memory::{PAGE_SIZE, frames};
 /// activa, las interrupciones desactivadas y una pila de al menos 64 KiB.
 #[unsafe(no_mangle)]
 extern "C" fn kmain() -> ! {
+    // SAFETY: es lo primero que se hace.
+    unsafe { processor::init() };
     serial::init();
     assert!(
         limine::base_revision_supported(),
@@ -58,7 +61,6 @@ extern "C" fn kmain() -> ! {
 
     // SAFETY: se ejecuta una sola vez, en este orden y sin interrupciones.
     unsafe {
-        gdt::init();
         interrupts::init();
         memory::init();
         arch::syscall::init();
@@ -79,6 +81,10 @@ extern "C" fn kmain() -> ! {
     unsafe { cpu::enable_interrupts() };
 
     time::init();
+    match processor::start_others() {
+        1 => println!("Procesadores: 1"),
+        count => println!("Procesadores: {count}, todos en marcha"),
+    }
     desktop::init().expect("sin memoria para el escritorio");
     input::init().expect("sin memoria para la entrada");
     match fs::init() {
@@ -190,9 +196,8 @@ fn run_program(line: &str) {
 fn panic(info: &PanicInfo) -> ! {
     // SAFETY: de aquí no se vuelve.
     unsafe { console::enter_panic() };
-    println!(
-        "\n*** PÁNICO DEL NÚCLEO ***\nHilo: {}\n{info}",
-        scheduler::current_name()
-    );
+    // SAFETY: `enter_panic` ha desactivado las interrupciones.
+    let name = unsafe { scheduler::current_name() };
+    println!("\n*** PÁNICO DEL NÚCLEO ***\nHilo: {name}\n{info}");
     cpu::halt()
 }

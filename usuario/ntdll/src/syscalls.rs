@@ -71,6 +71,10 @@ system_calls! {
         written: *mut u32) = QUERY_INFORMATION_THREAD;
     #[unsafe(no_mangle)] NtQueryInformationProcess(process: u64, class: u32, buffer: *mut u8, length: u32,
         written: *mut u32) = QUERY_INFORMATION_PROCESS;
+    #[unsafe(no_mangle)] NtSetInformationThread(thread: u64, class: u32, buffer: *const u8, length: u32)
+        = SET_INFORMATION_THREAD;
+    #[unsafe(no_mangle)] NtSetInformationProcess(process: u64, class: u32, buffer: *const u8, length: u32)
+        = SET_INFORMATION_PROCESS;
     #[unsafe(no_mangle)] NtQuerySystemInformation(class: u32, buffer: *mut u8, length: u32, written: *mut u32)
         = QUERY_SYSTEM_INFORMATION;
     #[unsafe(no_mangle)] NtOpenProcess(process: *mut u64, access: u32, attributes: *const ObjectAttributes,

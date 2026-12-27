@@ -10,8 +10,9 @@ use alloc::string::String;
 use alloc::vec::Vec;
 use comun::nt::{
     ClientId, IoCounters, MemoryBasicInformation, ObjectAttributes, Peb, ProcessBasicInformation,
-    ProcessTimes, Status, SystemPerformanceInformation, SystemProcessInformation,
-    SystemThreadInformation, UnicodeString, VmCounters, object, process, system,
+    ProcessTimes, ProcessorPerformanceInformation, Status, SystemPerformanceInformation,
+    SystemProcessInformation, SystemThreadInformation, UnicodeString, VmCounters, object, process,
+    system,
 };
 use comun::user::Lock;
 use core::{ptr, slice};
@@ -53,6 +54,34 @@ pub fn ask_process<T: Copy + Default>(process: u64, class: u32) -> Result<T> {
     // SAFETY: igual que arriba.
     unsafe { NtQueryInformationProcess(process, class, buffer, size, ptr::null_mut()) }.ok()?;
     Ok(answer)
+}
+
+/// En qué ha gastado su tiempo cada procesador.
+pub fn processor_times() -> Result<Vec<ProcessorPerformanceInformation>> {
+    let mut size = 0;
+    let answer = ask(|buffer, room, needed| {
+        // SAFETY: `ask` da un búfer de ese tamaño.
+        let class = system::PROCESSOR_PERFORMANCE;
+        let status = unsafe { NtQuerySystemInformation(class, buffer, room, needed) };
+        // SAFETY: igual.
+        size = unsafe { *needed } as usize;
+        status
+    })?;
+    let count = size / size_of::<ProcessorPerformanceInformation>();
+    // SAFETY: el núcleo ha escrito esas estructuras, que solo tienen enteros.
+    Ok(unsafe { slice::from_raw_parts(answer.as_ptr().cast(), count) }.to_vec())
+}
+
+/// El de todos juntos.
+pub fn total_times(all: &[ProcessorPerformanceInformation]) -> ProcessorPerformanceInformation {
+    let mut total = all[0];
+    for one in &all[1..] {
+        total.idle_time += one.idle_time;
+        total.kernel_time += one.kernel_time;
+        total.user_time += one.user_time;
+        total.interrupts += one.interrupts;
+    }
+    total
 }
 
 fn units(string: &UnicodeString) -> Vec<u16> {

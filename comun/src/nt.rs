@@ -75,6 +75,9 @@ pub mod syscall {
     pub const FINISH_SOCKET: u32 = 66;
     pub const QUERY_SOCKET: u32 = 67;
 
+    pub const SET_INFORMATION_THREAD: u32 = 68;
+    pub const SET_INFORMATION_PROCESS: u32 = 69;
+
     // Ventanas.
     pub const WINDOW_CONTROL: u32 = 70;
 }
@@ -556,11 +559,18 @@ pub mod process {
     pub const MEMORY: u32 = 3;
     pub const TIMES: u32 = 4;
     pub const HANDLE_COUNT: u32 = 20;
+    /// Solo para `NtSetInformationProcess`.
+    pub const AFFINITY: u32 = 21;
     pub const SESSION: u32 = 24;
     pub const WOW64: u32 = 26;
     /// La ruta con la que se abrió, como `C:\\...`.
     pub const WIN32_IMAGE_NAME: u32 = 43;
     pub const COMMAND_LINE: u32 = 60;
+}
+
+/// Clases de `NtSetInformationThread`.
+pub mod thread {
+    pub const AFFINITY: u32 = 4;
 }
 
 /// Solo hay una sesión, la de quien usa el equipo.
@@ -859,6 +869,9 @@ impl Teb {
     pub const NO_FIBER: u64 = 0x1E00;
 }
 
+/// Selector del segmento cuyo límite es el número del procesador.
+pub const PROCESSOR_SEGMENT: u32 = 0x53;
+
 /// Bloque de entorno del proceso.
 #[repr(C)]
 #[derive(Clone, Copy)]
@@ -875,6 +888,8 @@ pub struct Peb {
 impl Peb {
     /// Subsistema del programa: 2 con ventanas, 3 de consola.
     pub const SUBSYSTEM: u64 = 0x128;
+    /// Cuántos procesadores hay.
+    pub const PROCESSORS: u64 = 0xB8;
 }
 
 /// Petición de `CREATE_USER_PROCESS`, propia de mi-os.

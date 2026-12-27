@@ -7,15 +7,16 @@
 //! entiende y, si se atasca, no puede escribir en memoria que ya sea de otro.
 
 use super::ata::{MAX_SECTORS, SECTOR, TIMEOUT_TICKS, acknowledge, failed};
-use crate::arch::cpu;
 use crate::arch::pci::{self, Device};
 use crate::arch::port::{inb, outb, outl};
+use crate::arch::{cpu, processor};
 use crate::memory::{PAGE_SIZE, frames, phys_to_virt};
 use crate::scheduler::{self, WaitFor};
+use crate::sync::SpinLock;
 use crate::time;
 use alloc::vec::Vec;
 use core::hint::spin_loop;
-use core::sync::atomic::{AtomicU16, AtomicU32, Ordering};
+use core::sync::atomic::{AtomicU16, AtomicU32, AtomicUsize, Ordering};
 
 const PAGE: usize = PAGE_SIZE as usize;
 const PAGES: usize = MAX_SECTORS * SECTOR / PAGE;
@@ -48,6 +49,11 @@ static PORTS: AtomicU16 = AtomicU16::new(0);
 /// está esperando.
 static ANSWER: AtomicU32 = AtomicU32::new(0);
 const ANSWERED: u32 = 1 << 16;
+/// Lo toma quien lee la respuesta: si dos procesadores la leyeran a la vez, el segundo
+/// podría darla por buena para la petición siguiente.
+static ANSWERING: SpinLock<()> = SpinLock::new(());
+/// Procesador desde el que se ha hecho la petición.
+static ASKED_FROM: AtomicUsize = AtomicUsize::new(0);
 
 pub struct Dma {
     ports: u16,
@@ -82,9 +88,13 @@ fn direction(to_disk: bool) -> u8 {
     if to_disk { 0 } else { TO_MEMORY }
 }
 
-/// Si el disco está con una orden y puede acabarla en cualquier momento.
+/// Si el disco puede acabar una orden en cualquier momento y este procesador va a tener
+/// algo que hacer: atender la interrupción o seguir con el hilo que espera.
 pub fn is_busy() -> bool {
-    PORTS.load(Ordering::Relaxed) != 0 && ANSWER.load(Ordering::Relaxed) == 0
+    let index = processor::index();
+    PORTS.load(Ordering::Relaxed) != 0
+        && ANSWER.load(Ordering::Relaxed) == 0
+        && (index == 0 || index == ASKED_FROM.load(Ordering::Relaxed))
 }
 
 impl Dma {
@@ -141,6 +151,7 @@ impl Dma {
         unsafe {
             outb(self.ports + STATUS, CAPABLE | ERROR | INTERRUPT);
         }
+        ASKED_FROM.store(processor::index(), Ordering::Relaxed);
         ANSWER.store(0, Ordering::Release);
     }
 
@@ -241,6 +252,7 @@ pub fn interrupt() {
     if ports == 0 {
         return;
     }
+    let answering = ANSWERING.lock();
     // SAFETY: son los puertos del controlador. Al leer el estado del disco deja de
     // pedir atención, y el aviso del controlador se borra escribiéndolo.
     let (controller, disk) = unsafe {
@@ -254,5 +266,6 @@ pub fn interrupt() {
     };
     let answer = ANSWERED | (controller as u32) << 8 | disk as u32;
     ANSWER.store(answer, Ordering::Release);
+    drop(answering);
     scheduler::wake(&raw const ANSWER as usize);
 }

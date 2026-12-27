@@ -1,5 +1,6 @@
 //! Procesos de usuario y sus hilos.
 
+use crate::arch::processor;
 use crate::fs;
 use crate::memory::user::AddressSpace;
 use crate::object::HandleTable;
@@ -40,11 +41,46 @@ pub struct Process {
     ignores_control_c: AtomicBool,
     on_console: AtomicBool,
     parent: u64,
-    finished: AtomicBool,
-    exit_status: AtomicU32,
+    /// Procesadores en los que pueden correr sus hilos.
+    affinity: AtomicU64,
+    ending: Ending,
+    /// Uno de sus hilos espera a que acaben los demás: no debe quedar ninguno nuevo.
+    closing: AtomicBool,
     /// Hilos que aún no han terminado.
     live: AtomicU32,
     ended: AtomicBool,
+}
+
+/// Si algo debe terminar, y con qué código. Van juntos: así nadie ve lo primero sin lo
+/// segundo, y vale el primer código que llegue.
+struct Ending(AtomicU64);
+
+impl Ending {
+    const DECIDED: u64 = 1 << 32;
+
+    const fn new() -> Self {
+        Self(AtomicU64::new(0))
+    }
+
+    /// Devuelve si lo ha decidido esta llamada.
+    fn decide(&self, status: Status) -> bool {
+        let value = Self::DECIDED | status.0 as u64;
+        self.0
+            .compare_exchange(0, value, Ordering::AcqRel, Ordering::Relaxed)
+            .is_ok()
+    }
+
+    fn is_decided(&self) -> bool {
+        self.0.load(Ordering::Acquire) != 0
+    }
+
+    /// Código de salida, o `STILL_ACTIVE` si no se ha decidido.
+    fn status(&self) -> Status {
+        match self.0.load(Ordering::Acquire) {
+            0 => STILL_ACTIVE,
+            value => Status(value as u32),
+        }
+    }
 }
 
 /// Tiempo de CPU gastado, que apunta el planificador al cambiar de hilo.
@@ -149,9 +185,8 @@ pub struct UserThread {
     apcs: SpinLock<VecDeque<Apc>>,
     apc_count: AtomicU32,
     suspended: AtomicBool,
-    doomed: AtomicBool,
+    ending: Ending,
     exited: AtomicBool,
-    exit_status: AtomicU32,
 }
 
 /// Los identificadores de procesos y de hilos salen de la misma serie. El primero
@@ -180,8 +215,9 @@ impl Process {
             ignores_control_c: AtomicBool::new(false),
             on_console: AtomicBool::new(true),
             parent: 0,
-            finished: AtomicBool::new(false),
-            exit_status: AtomicU32::new(STILL_ACTIVE.0),
+            affinity: AtomicU64::new(u64::MAX),
+            ending: Ending::new(),
+            closing: AtomicBool::new(false),
             live: AtomicU32::new(0),
             ended: AtomicBool::new(false),
         }
@@ -214,15 +250,22 @@ impl Process {
             apcs: SpinLock::new(VecDeque::new()),
             apc_count: AtomicU32::new(0),
             suspended: AtomicBool::new(suspended),
-            doomed: AtomicBool::new(false),
+            ending: Ending::new(),
             exited: AtomicBool::new(false),
-            exit_status: AtomicU32::new(STILL_ACTIVE.0),
         });
         self.live.fetch_add(1, Ordering::Relaxed);
         scheduler::spawn_user(thread.clone(), entry, suspended).map_err(|_| {
             self.live.fetch_sub(1, Ordering::Relaxed);
             Status::NO_MEMORY
         })?;
+        // Quien termina el proceso, o sus otros hilos, primero lo apunta y después avisa a
+        // los que hay en la tabla. Este ya está en ella: o lo ha visto, o se ve aquí.
+        if self.closing.load(Ordering::Acquire) {
+            thread.doom(Status::SUCCESS);
+        }
+        if thread.is_doomed() {
+            scheduler::interrupt_if(self, |other| other.id == id);
+        }
         Ok(thread)
     }
 
@@ -261,16 +304,16 @@ impl Process {
     /// Marca el proceso como terminado, cierra lo que tuviera abierto y avisa a
     /// sus hilos, que acaban en cuanto salen del núcleo.
     pub fn finish(&self, status: Status) {
-        if self.finished.swap(true, Ordering::Relaxed) {
+        if !self.ending.decide(status) {
             return;
         }
-        self.exit_status.store(status.0, Ordering::Relaxed);
         self.handles.lock().close_all();
         scheduler::interrupt(self);
     }
 
     /// Termina todos los hilos menos uno, y espera a que lo hagan.
     pub fn finish_others(&self, survivor: &UserThread, status: Status) {
+        self.closing.store(true, Ordering::Release);
         scheduler::interrupt_if(self, |thread| {
             let other = thread.id != survivor.id;
             if other {
@@ -278,9 +321,13 @@ impl Process {
             }
             other
         });
-        let waiting = || self.live.load(Ordering::Relaxed) > 1 && !survivor.is_doomed();
+        let waiting = || self.live.load(Ordering::Acquire) > 1 && !survivor.is_doomed();
         while waiting() {
             scheduler::block_while(self.live_key(), waiting);
+        }
+        // Si otro hilo ha hecho lo mismo a la vez, sigue esperando él.
+        if !survivor.is_doomed() {
+            self.closing.store(false, Ordering::Release);
         }
     }
 
@@ -289,7 +336,18 @@ impl Process {
     }
 
     pub fn is_finished(&self) -> bool {
-        self.finished.load(Ordering::Relaxed)
+        self.ending.is_decided()
+    }
+
+    /// Procesadores en los que pueden correr sus hilos: un bit por cada uno.
+    pub fn affinity(&self) -> u64 {
+        self.affinity.load(Ordering::Relaxed)
+    }
+
+    /// Cambia los de todos sus hilos y los que tendrán los nuevos.
+    pub fn set_affinity(&self, affinity: u64) {
+        self.affinity.store(affinity, Ordering::Relaxed);
+        scheduler::set_affinity(self, |_| true, affinity);
     }
 
     pub fn parent(&self) -> u64 {
@@ -310,7 +368,7 @@ impl Process {
 
     /// ¿Han terminado ya todos sus hilos?
     pub fn has_ended(&self) -> bool {
-        self.ended.load(Ordering::Relaxed)
+        self.ended.load(Ordering::Acquire)
     }
 
     pub fn exit_key(&self) -> usize {
@@ -319,21 +377,19 @@ impl Process {
 
     /// Código de salida, o `STILL_ACTIVE` si sigue en marcha.
     pub fn exit_status(&self) -> Status {
-        Status(self.exit_status.load(Ordering::Relaxed))
+        self.ending.status()
     }
 }
 
 impl UserThread {
     /// ¿Debe terminar en cuanto salga del núcleo?
     pub fn is_doomed(&self) -> bool {
-        self.doomed.load(Ordering::Relaxed) || self.process.is_finished()
+        self.ending.is_decided() || self.process.is_finished()
     }
 
     /// Le ordena terminar. Quien llama debe despertarlo si no es el actual.
     pub fn doom(&self, status: Status) {
-        if !self.doomed.swap(true, Ordering::Relaxed) {
-            self.exit_status.store(status.0, Ordering::Relaxed);
-        }
+        self.ending.decide(status);
     }
 
     /// Deja una llamada para cuando el hilo pueda atenderla.
@@ -362,7 +418,7 @@ impl UserThread {
     }
 
     pub fn has_exited(&self) -> bool {
-        self.exited.load(Ordering::Relaxed)
+        self.exited.load(Ordering::Acquire)
     }
 
     pub fn exit_key(&self) -> usize {
@@ -385,7 +441,7 @@ impl UserThread {
     }
 
     pub fn exit_status(&self) -> Status {
-        Status(self.exit_status.load(Ordering::Relaxed))
+        self.ending.status()
     }
 }
 
@@ -453,16 +509,16 @@ pub fn exit_thread() -> ! {
                 let _ = space.release(region);
             }
         }
-        let last = process.live.fetch_sub(1, Ordering::Relaxed) == 1;
+        let last = process.live.fetch_sub(1, Ordering::AcqRel) == 1;
         if last {
             // Un proceso sin hilos termina con el código del último.
             process.finish(thread.exit_status());
             process.usage.finish();
-            process.ended.store(true, Ordering::Relaxed);
+            process.ended.store(true, Ordering::Release);
         }
         scheduler::wake(process.live_key());
         thread.usage.finish();
-        thread.exited.store(true, Ordering::Relaxed);
+        thread.exited.store(true, Ordering::Release);
         scheduler::wake(thread.exit_key());
         if last {
             scheduler::wake(process.exit_key());
@@ -651,6 +707,7 @@ pub fn create(new: Creation) -> Result<(Arc<Process>, Arc<UserThread>), Status> 
         },
     )?;
     space.write_value(peb + Peb::SUBSYSTEM, &subsystem)?;
+    space.write_value(peb + Peb::PROCESSORS, &(processor::count() as u32))?;
 
     let name = new.path.rsplit('\\').next().unwrap_or(new.path);
     let mut process = Process::new(name, space);
@@ -667,6 +724,7 @@ pub fn create(new: Creation) -> Result<(Arc<Process>, Arc<UserThread>), Status> 
     let new_group = new.flags & NewProcess::NEW_GROUP != 0;
     if let Some(parent) = new.parent {
         process.parent = parent.id;
+        process.affinity = AtomicU64::new(parent.affinity());
         if !new_group {
             process.group = parent.group;
         }
