@@ -394,7 +394,7 @@ fn explain(error: &Error) {
     }
 }
 
-/// Busca un programa o un archivo por lotes.
+/// Busca un programa, un archivo por lotes o un acceso directo.
 fn locate(name: &str) -> Result<PathBuf, CannotOpen> {
     let path = launch::find(name).ok_or_else(|| {
         let text = format!(
@@ -404,7 +404,7 @@ fn locate(name: &str) -> Result<PathBuf, CannotOpen> {
         );
         CannotOpen { text, level: 9009 }
     })?;
-    if is_batch(&path) || has_extension(&path, &["exe", "com"]) {
+    if is_batch(&path) || has_extension(&path, &["exe", "com", "lnk"]) {
         return Ok(path);
     }
     let text = format!("{}: no es un programa.", path.display());
@@ -422,12 +422,16 @@ fn is_batch(path: &Path) -> bool {
 }
 
 fn spawn(path: &Path, name: &str, rest: &str, folder: Option<&str>) -> Result<Child, CannotOpen> {
+    let error = |text| CannotOpen { text, level: 1 };
+    if has_extension(path, &["lnk"]) {
+        return launch::follow(path, rest, folder).map_err(error);
+    }
     // Windows pone siempre un espacio detrás del nombre, aunque ya haya otro.
     let line = match rest.is_empty() {
         true => name.to_owned(),
         false => format!("{name} {rest}"),
     };
-    launch::spawn(path, &line, folder).map_err(|text| CannotOpen { text, level: 1 })
+    launch::spawn(path, &line, folder).map_err(error)
 }
 
 /// Un número como los de C, o nada.

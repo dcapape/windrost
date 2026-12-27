@@ -12,7 +12,7 @@ use core::sync::atomic::{AtomicU32, Ordering::Relaxed};
 const FACTORY: u128 = interface(1);
 
 /// Cada clase y la DLL que la hace, que es la misma que en Windows menos en los gestos.
-const CLASSES: [(u128, &CStr); 6] = [
+const CLASSES: [(u128, &CStr); 7] = [
     // La imagen de lo que se arrastra.
     (0x4657278A_411B_11D2_839A_00C04FD918D0, c"shell32.dll"),
     // Copiar, mover y borrar archivos.
@@ -21,6 +21,8 @@ const CLASSES: [(u128, &CStr); 6] = [
     (0x54E211B6_3650_4F75_8334_FA359598E1C5, c"shell32.dll"),
     // El cuadro de «Abrir con».
     (0xE44E9428_BDBC_4987_A099_40DC8FD255E7, c"shell32.dll"),
+    // Los accesos directos.
+    (interface(0x2_1401), c"shell32.dll"),
     // Los cuadros de abrir y de guardar.
     (0xDC1C5A9C_E88A_4DDE_A5A1_60F82A20AEF7, c"comdlg32.dll"),
     (0xC0B4E2F3_BA21_4773_8DBA_335EC946EB8B, c"comdlg32.dll"),

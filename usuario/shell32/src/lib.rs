@@ -35,6 +35,7 @@ mod keys;
 #[path = "../../combase/src/lazy.rs"]
 mod lazy;
 mod link;
+mod link_file;
 mod logical;
 mod narrow;
 mod numbers;

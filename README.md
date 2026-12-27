@@ -217,6 +217,10 @@ lo que un programa borra así se pierde aunque pida poder deshacerlo. Tampoco ha
 avisos, y `Shell_NotifyIconW` falla. Las carpetas como objeto (`IShellFolder`), los avisos de
 cambios (`SHChangeNotifyRegister`) y la lista de programas con que abrir algo tampoco están.
 
+Los accesos directos (`.lnk`) se crean y se leen con `IShellLinkW`, y se abren con
+`ShellExecute`, desde la consola, el escritorio o arke. Los de Windows valen en mi-os, y los de
+mi-os, en Windows.
+
 `dwrite.dll` mide, coloca y dibuja las letras de los programas modernos (DirectWrite), con las
 mismas medidas que Windows con las mismas fuentes; los bordes cambian un poco. No tiene letras
 de colores, ligaduras, texto de derecha a izquierda, subrayados ni partir líneas por el ancho.
@@ -385,7 +389,9 @@ diálogos de recursos y controles (botones, textos, barras de desplazamiento, `L
 Las letras de las ventanas son Selawik, con las medidas de Segoe UI, y las de ancho fijo
 y la consola, Cousine, con las de Courier New. Están en `C:\Windows\Fonts` y las dibuja
 la biblioteca `fontdue`; las de la consola se dibujan al compilar. `letras.exe` las
-muestra a varios tamaños.
+muestra a varios tamaños. Los signos que no tienen, como ★, ✓ o ⚙, salen de Noto Sans Symbols
+y Noto Sans Symbols 2, que solo se cargan cuando aparece alguno. En la consola se encogen para
+caber en una celda. No hay emojis de colores, y de los de un color solo están algunos.
 
 Los programas modernos sacan sus iconos de otra letra, «Segoe Fluent Icons» (o «Segoe MDL2
 Assets»), que no es libre. En su lugar viene `iconos.ttf`, con los de
@@ -525,10 +531,9 @@ F5. Su menú no tiene lo que añaden otros programas, y al arrancar está negro 
 con ventana (`rustyard`) y con órdenes (`rustyard install hexyl`). Viene con mi-os, en
 `C:\Windows\Rustyard`; si instalas otra versión con `gestor instalar rustyard`, se usa la tuya.
 Los programas los baja de GitHub y los pone en `AppData\Local\rustyard\bin`, que está en el
-`PATH`; con `rustyard install-with winget` los pide a `winget`. Los símbolos como la estrella
-salen como un cuadrito, porque ninguna fuente de mi-os los tiene. Su botón para instalarse en
-el menú Inicio da un error, porque mi-os no crea accesos directos (`IShellLink`): hay que
-pulsar «Not now». No se ha probado a que se actualice él solo.
+`PATH`; con `rustyard install-with winget` los pide a `winget`. Su botón «Install» lo copia a
+`AppData\Local` y deja un acceso directo en el menú Inicio. No se ha probado a que se actualice
+él solo.
 
 Para ver qué hay en marcha sirven `procs`, que hace una lista, y `btm` (bottom), que se
 actualiza solo y enseña también el procesador, la memoria, el disco y la red. `procs` se
@@ -698,15 +703,15 @@ Sin las herramientas de C++ de Visual Studio, Rust necesita el entorno GNU:
   todos los programas que lo tengan abierto. No hay archivo de paginación: si se acaba, los
   programas que pidan más fallan. Se puede cambiar o borrar un ejecutable en marcha; antes,
   mi-os lo copia entero a la memoria.
-- Los accesos directos (`.lnk`) se abren, pero no hay `IShellLink`: los programas no pueden
-  crearlos ni leerlos.
+- Si se mueve el destino de un acceso directo (`.lnk`), no se busca.
 - Las consolas no tienen menú propio ni letra de otro tamaño, y no hay consolas virtuales
   (`CreatePseudoConsole`).
 - Ventanas:
-  - Aparte de la de iconos, solo hay dos tipos de letra, cada uno con su negrita: los
-    nombres de ancho fijo dan Cousine y los demás, Selawik. En las listas de letras salen
-    los dos y los de Windows que miden lo mismo, `Courier New` y `Segoe UI`. La cursiva es
-    la letra normal inclinada, no hay texto girado, y un programa no puede añadir las suyas.
+  - Aparte de la de iconos y las de signos, solo hay dos tipos de letra, cada uno con su
+    negrita: los nombres de ancho fijo dan Cousine y los demás, Selawik. En las listas de
+    letras salen los dos y los de Windows que miden lo mismo, `Courier New` y `Segoe UI`. La
+    cursiva es la letra normal inclinada, no hay texto girado, y un programa no puede añadir
+    las suyas.
   - La primera letra de ancho fijo de cada programa tarda entre 0,1 y 0,2 segundos.
   - `Edit` no sabe de escritura de derecha a izquierda ni de letras que se unen, solo
     deshace lo último y no da su memoria (`EM_GETHANDLE`). Las listas no se llenan con

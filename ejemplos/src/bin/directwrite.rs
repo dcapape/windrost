@@ -452,8 +452,8 @@ unsafe fn system(factory: Object) {
             let name = text_of(make!(font, 8));
             println!("  {name} {weight} {style} {}", call!(font, 10, => u32));
         }
-        // «☃» no está en ninguna, y «ﬂ» solo en una.
-        lay_out(factory, ptr::null_mut(), "Segoe UI", 14.0, "x☃y┌z");
+        // «中» no está en ninguna; «☃» y «⚙», cada uno en una de las de signos.
+        lay_out(factory, ptr::null_mut(), "Segoe UI", 14.0, "x中y┌z☃⚙");
         lay_out(factory, ptr::null_mut(), "No hay tal letra", 14.0, "hola");
         // El dibujo de una letra tapa entero su palo.
         let face = face(collection, "Segoe UI", 400, 0);

@@ -413,13 +413,16 @@ unsafe fn open(information: &Information) -> Result<u64> {
     }
     let mut path = locate(&name, &folder)?;
     let (mut arguments, mut show) = (text(information.arguments), information.show);
-    if let Some(link) = link::open(&path) {
-        path = locate(&link.target, &link.folder)?;
-        let space = !link.arguments.is_empty() && !arguments.is_empty();
+    if link::is_link(&path) {
+        let link = link::load(&path).map_err(|status| status as u32 & 0xFFFF)?;
+        let start = expanded(&link.folder);
+        path = locate(&link::target(&link, &path), &start)?;
+        let own = expanded(&link.arguments);
+        let space = !own.is_empty() && !arguments.is_empty();
         let space = if space { &[b' ' as u16][..] } else { &[] };
-        arguments = [&link.arguments[..], space, &arguments[..]].concat();
-        if folder.is_empty() && attributes(&link.folder) & DIRECTORY != 0 {
-            folder = link.folder;
+        arguments = [&own[..], space, &arguments[..]].concat();
+        if folder.is_empty() && attributes(&start) & DIRECTORY != 0 {
+            folder = start;
         }
         if show == SHOW_NORMAL {
             show = link.show;

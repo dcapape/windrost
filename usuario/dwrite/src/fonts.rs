@@ -8,7 +8,7 @@ use core::ptr;
 use core::sync::atomic::{AtomicU32, Ordering::Relaxed};
 use ttf_parser::{Face, GlyphId, PlatformId, gpos, name_id};
 
-/// Un archivo de letras en memoria. No se sueltan nunca: los del sistema son cuatro, y un
+/// Un archivo de letras en memoria. No se sueltan nunca: los del sistema son seis, y un
 /// programa añade los suyos una vez.
 pub struct File {
     pub data: &'static [u8],
@@ -218,14 +218,19 @@ pub fn matching(
 
 /// Las de `C:\Windows\Fonts`, que se leen la primera vez que hacen falta.
 pub fn system() -> &'static [&'static Font] {
-    /// Cada letra tiene dos nombres: el de siempre en Windows, que es el que piden los
+    /// Cada letra, menos la última, tiene dos nombres: el de siempre en Windows, que es el que piden los
     /// programas, y el del archivo con el que se dibuja.
-    const FAMILIES: [([&str; 2], [&str; 2]); 2] = [
-        (["Segoe UI", "Selawik"], ["selawk.ttf", "selawkb.ttf"]),
+    const FAMILIES: [(&[&str], &[&str]); 4] = [
+        (&["Segoe UI", "Selawik"], &["selawk.ttf", "selawkb.ttf"]),
         (
-            ["Courier New", "Cousine"],
-            ["Cousine-Regular.ttf", "Cousine-Bold.ttf"],
+            &["Courier New", "Cousine"],
+            &["Cousine-Regular.ttf", "Cousine-Bold.ttf"],
         ),
+        (
+            &["Segoe UI Symbol", "Noto Sans Symbols 2"],
+            &["NotoSansSymbols2-Regular.ttf"],
+        ),
+        (&["Noto Sans Symbols"], &["NotoSansSymbols[wght].ttf"]),
     ];
     static LOADED: Lock<Option<&'static [&'static Font]>> = Lock::new(None);
     let mut loaded = LOADED.lock();
@@ -234,7 +239,12 @@ pub fn system() -> &'static [&'static Font] {
     }
     let mut fonts = Vec::new();
     for (names, files) in FAMILIES {
-        let files: Vec<_> = files.into_iter().filter_map(open).map(File::new).collect();
+        let files: Vec<_> = files
+            .iter()
+            .copied()
+            .filter_map(open)
+            .map(File::new)
+            .collect();
         for name in names {
             for file in &files {
                 fonts.extend(Font::both(file, 0, Some(name)));

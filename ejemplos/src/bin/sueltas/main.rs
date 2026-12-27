@@ -5,6 +5,7 @@
 //! `firma` y un archivo, comprueba el suyo. Con `ventana`, solo abre una, para la prueba que
 //! la maneja desde fuera.
 
+mod accesos;
 mod direcciones;
 mod firmas;
 mod propias;
@@ -69,6 +70,8 @@ fn main() {
     direcciones::run();
     println!("--- visor de PDF");
     visor::run(&folder);
+    println!("--- accesos directos");
+    accesos::run(&folder);
     std::fs::remove_dir_all(&folder).unwrap();
     if !compared {
         println!("--- propias");
