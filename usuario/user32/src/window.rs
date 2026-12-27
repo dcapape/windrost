@@ -84,6 +84,15 @@ pub fn screen() -> Rect {
     Rect::new(0, 0, state.width as i32, state.height as i32)
 }
 
+/// Lo que dejan libre las barras.
+pub fn work_area() -> Rect {
+    let mut area = Rect::default();
+    match request(operation::WORK_AREA, 0, [address(&mut area), 0, 0, 0]) {
+        Ok(()) => area,
+        Err(_) => screen(),
+    }
+}
+
 pub fn root(window: u64) -> u64 {
     let mut window = window;
     while let Some(info) = info(window)
@@ -422,6 +431,31 @@ fn destroy_tree(window: u64) {
     discard(window);
 }
 
+/// A cuál pasa el teclado cuando la activa se cierra o se oculta: a su dueña o a la siguiente
+/// ventana normal, sea del programa que sea. Las auxiliares, como una barra de tareas, solo si
+/// son del mismo hilo y no queda otra.
+fn next_active(window: u64, owner: u64) -> Option<u64> {
+    let usable = |other: u64| {
+        let info = info(other).filter(|_| other != window)?;
+        let unfit = info.style & (style::DISABLED | style::MINIMIZED) != 0;
+        (info.visible != 0 && !unfit && info.ex_style & style::EX_NO_ACTIVATE == 0).then_some(info)
+    };
+    if owner != 0 && usable(owner).is_some() {
+        return Some(owner);
+    }
+    let in_front = state().foreground == window;
+    let is_own = |thread| thread == thread_id();
+    let normal = |&other: &u64| {
+        usable(other).is_some_and(|info| {
+            info.ex_style & style::EX_TOOL == 0 && (in_front || is_own(info.thread))
+        })
+    };
+    let own = |&other: &u64| usable(other).is_some_and(|info| is_own(info.thread));
+    let all = children(0);
+    let found = all.iter().copied().find(normal);
+    found.or_else(|| all.iter().copied().find(own))
+}
+
 #[unsafe(no_mangle)]
 pub extern "system" fn DestroyWindow(window: u64) -> Bool {
     match with(window, |window| (window.thread, window.dying)) {
@@ -449,21 +483,15 @@ pub extern "system" fn DestroyWindow(window: u64) -> Bool {
             send(description.parent, wm::PARENT_NOTIFY, wparam, window);
         }
     } else if state().active == window {
-        // El teclado vuelve a la dueña, o a otra del mismo hilo.
-        let usable = |other: u64| {
-            info(other).is_some_and(|info| {
-                other != window
-                    && info.thread == thread_id()
-                    && info.visible != 0
-                    && info.style & style::DISABLED == 0
-            })
-        };
-        let next = Some(description.owner).filter(|&owner| owner != 0 && usable(owner));
-        let next = next.or_else(|| children(0).into_iter().find(|&other| usable(other)));
-        if let Some(next) = next {
-            notice::activate(next, false);
-        } else {
-            notice::deactivated(window, 0);
+        match next_active(window, description.owner) {
+            Some(next) => {
+                if info(next).is_some_and(|next| next.thread != thread_id()) {
+                    // El aviso del núcleo llegaría cuando ya no existe.
+                    notice::deactivated(window, next);
+                }
+                notice::activate(next, false);
+            }
+            None => notice::deactivated(window, 0),
         }
     }
     if description.style & style::VISIBLE != 0 {
@@ -703,13 +731,7 @@ pub extern "system" fn SetWindowPos(
         }
     }
     if hiding && before.parent == 0 && state().foreground == window {
-        // El teclado pasa a la siguiente.
-        let next = children(0).into_iter().find(|&other| {
-            other != window
-                && info(other)
-                    .is_some_and(|info| info.visible != 0 && info.style & style::DISABLED == 0)
-        });
-        match next {
+        match next_active(window, before.owner) {
             Some(next) => notice::activate(next, false),
             None => notice::deactivated(window, 0),
         }
@@ -812,22 +834,25 @@ pub fn limits(window: u64) -> MinMax {
         _ => frame::THICK,
     };
     let screen = screen();
-    let size = |border: i32| Point {
-        x: screen.right + 2 * border,
-        y: screen.bottom + 2 * border,
+    let size = |area: &Rect, border: i32| Point {
+        x: area.width() + 2 * border,
+        y: area.height() + 2 * border,
     };
+    // Las que no tienen título, como un juego, tapan también las barras.
+    let is_plain = style & ws::CAPTION == ws::CAPTION || style & (style::CHILD | ws::POPUP) == 0;
+    let work = if is_plain { work_area() } else { screen };
     let mut limits = MinMax {
         reserved: Point::default(),
-        maximized_size: size(border),
+        maximized_size: size(&work, border),
         maximized_position: Point {
-            x: -border,
-            y: -border,
+            x: work.left - border,
+            y: work.top - border,
         },
         minimum: match style & ws::CAPTION == ws::CAPTION {
             true => Point { x: 136, y: 39 },
             false => Point::default(),
         },
-        maximum: size(10),
+        maximum: size(&screen, 10),
     };
     send(window, wm::GET_MIN_MAX_INFO, 0, address(&mut limits));
     limits
@@ -880,11 +905,8 @@ pub extern "system" fn ShowWindow(window: u64, command: i32) -> Bool {
                 change_state(style::MINIMIZED);
                 let flags = swp::SHOW | swp::STATE_CHANGED | keep_place | keep_active;
                 set(Placement::BOTTOM, Rect::default(), flags);
-                let next = children(0).into_iter().find(|&other| {
-                    other != window && info(other).is_some_and(|info| info.visible != 0)
-                });
                 if state().foreground == window {
-                    match next {
+                    match next_active(window, 0) {
                         Some(next) => notice::activate(next, false),
                         None => {
                             let _ = request(operation::SET_FOREGROUND, 0, [0; 4]);
@@ -1872,6 +1894,21 @@ pub unsafe extern "system" fn UpdateLayeredWindow(
         [opacity as u64, 0, layer as u64, 0],
     )
     .is_ok() as Bool
+}
+
+/// Ninguna se esconde de las capturas de pantalla.
+#[unsafe(no_mangle)]
+pub unsafe extern "system" fn GetWindowDisplayAffinity(window: u64, affinity: *mut u32) -> Bool {
+    if info(window).is_none() {
+        set_error(error::INVALID_WINDOW);
+        return FALSE;
+    }
+    if affinity.is_null() {
+        set_error(error::INVALID_PARAMETER);
+        return FALSE;
+    }
+    unsafe { *affinity = 0 };
+    TRUE
 }
 
 /// `WINDOWCOMPOSITIONATTRIBDATA`.

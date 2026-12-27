@@ -37,6 +37,8 @@ pub struct Seen {
 pub struct Link {
     /// A dónde lleva, quizá con variables como `%SystemRoot%`.
     pub path: Vec<u16>,
+    /// Las demás rutas que trae, por si esa no existe. Solo se leen.
+    pub others: Vec<Vec<u16>>,
     pub description: Vec<u16>,
     /// La ruta desde la carpeta del acceso directo. Solo se lee.
     pub relative: Vec<u16>,
@@ -52,6 +54,7 @@ impl Link {
     pub const fn new() -> Self {
         Self {
             path: Vec::new(),
+            others: Vec::new(),
             description: Vec::new(),
             relative: Vec::new(),
             folder: Vec::new(),
@@ -138,11 +141,14 @@ impl Link {
         };
         let mut rest = &file[HEADER..];
         if flags & HAS_LIST != 0 {
-            rest = rest.get(2 + short(rest, 0)? as usize..)?;
+            let size = short(rest, 0)? as usize;
+            let (list, after) = rest[2..].split_at_checked(size)?;
+            link.others.extend(path_of_list(list));
+            rest = after;
         }
         if flags & HAS_PLACE != 0 {
             let (place, after) = rest.split_at_checked(long(rest, 0)? as usize)?;
-            link.path = local_path(place).unwrap_or_default();
+            link.others.extend(local_path(place));
             rest = after;
         }
         let texts = [
@@ -182,8 +188,68 @@ impl Link {
             }
             rest = after;
         }
+        // La ruta del disco va delante de la de la lista.
+        link.others.reverse();
+        if link.path.is_empty() && !link.others.is_empty() {
+            link.path = link.others.remove(0);
+        }
         Some(link)
     }
+}
+
+/// La ruta de una lista de identificadores del explorador, según la unidad y cada nombre. Su
+/// formato no está documentado: es lo que se ve en los que escribe.
+fn path_of_list(mut list: &[u8]) -> Option<Vec<u16>> {
+    const KIND: u8 = 0x70;
+    const DRIVE: u8 = 0x20;
+    const ENTRY: u8 = 0x30;
+    const BACKSLASH: u16 = 0x5C;
+    let mut path: Vec<u16> = Vec::new();
+    while let Some(size @ 3..) = short(list, 0) {
+        let (item, after) = list.split_at_checked(size as usize)?;
+        list = after;
+        match item[2] & KIND {
+            DRIVE => path = until_null(&item[3..]),
+            ENTRY if !path.is_empty() => {
+                if path.last() != Some(&BACKSLASH) {
+                    path.push(BACKSLASH);
+                }
+                path.extend(name_of_entry(item)?);
+            }
+            // «Este equipo» y otras carpetas que no son del disco.
+            _ => {}
+        }
+    }
+    (!path.is_empty()).then_some(path)
+}
+
+/// El nombre de un archivo o una carpeta. El entero va en un bloque del final, según su
+/// versión; el de delante es el corto.
+fn name_of_entry(item: &[u8]) -> Option<Vec<u16>> {
+    const IS_WIDE_NAME: u8 = 4;
+    const NAME: usize = 14;
+    const MARK: u32 = 0xBEEF_0004;
+    let wide_at = |data: &[u8], at: usize| {
+        let name = units(data.get(at..)?).take_while(|&unit| unit != 0);
+        Some(name.collect::<Vec<_>>()).filter(|name| !name.is_empty())
+    };
+    if item[2] & IS_WIDE_NAME != 0 {
+        return wide_at(item, NAME);
+    }
+    let name = until_null(item.get(NAME..)?);
+    let block = item.get((NAME + name.len() + 1).next_multiple_of(2)..);
+    let whole = block.filter(|block| long(block, 4) == Some(MARK));
+    let whole = whole.and_then(|block| {
+        let at = match short(block, 2)? {
+            ..3 => return None,
+            3..7 => 20,
+            7 => 38,
+            8 => 42,
+            _ => 46,
+        };
+        wide_at(block, at)
+    });
+    whole.or(Some(name))
 }
 
 /// `LinkInfo`: la ruta en un disco de este equipo.

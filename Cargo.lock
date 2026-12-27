@@ -213,6 +213,13 @@ name = "comun"
 version = "0.1.0"
 
 [[package]]
+name = "consola"
+version = "0.1.0"
+dependencies = [
+ "comun",
+]
+
+[[package]]
 name = "const-oid"
 version = "0.10.3"
 source = "registry+https://github.com/rust-lang/crates.io-index"
@@ -521,6 +528,7 @@ dependencies = [
  "miniz_oxide",
  "rustls",
  "rustls-rustcrypto",
+ "sha1",
  "sha2",
  "tar-no-std",
  "webpki-roots",

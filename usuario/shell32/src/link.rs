@@ -78,6 +78,21 @@ pub fn load(path: &[u16]) -> Result<Link, i32> {
     Link::read(&data).ok_or(E_FAIL)
 }
 
+/// Lo que abre un acceso directo que está en `file`: de las rutas que trae, la primera que
+/// exista o, si no hay ninguna, la suya.
+pub fn target(link: &Link, file: &[u16]) -> Vec<u16> {
+    let own = execute::expanded(&link.path);
+    if paths::exists(&own) {
+        return own;
+    }
+    let near = (!link.relative.is_empty()).then(|| {
+        let folder = &file[..paths::name_start(file)];
+        paths::canonical(&[folder, &link.relative].concat())
+    });
+    let mut others = link.others.iter().cloned().chain(near);
+    others.find(|path| paths::exists(path)).unwrap_or(own)
+}
+
 fn save(link: &Link, path: &[u16]) -> Result<(), i32> {
     const WRITE: u32 = 0x4000_0000;
     const CREATE_ALWAYS: u32 = 2;

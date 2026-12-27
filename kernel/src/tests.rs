@@ -492,6 +492,20 @@ fn user_mode() {
         assert_eq!(run_code(bad_number, 0), Status::INVALID_SYSTEM_SERVICE);
         scheduler::sleep_ms(20);
     };
+    // La lista de procesos crece si varios esperan a la vez a que se los recoja, y ya no
+    // encoge. Que sea antes de medir.
+    let exit = code!(
+        "mov edx, ecx",
+        "mov r10, -1",
+        "xor eax, eax",
+        "syscall",
+        "ud2"
+    );
+    let many: Vec<_> = (0..16).map(|_| start_code(exit, 0)).collect();
+    for process in &many {
+        crate::process::wait(process);
+    }
+    drop(many);
     churn();
     let before = (available_frames(), heap::stats().0);
     churn();

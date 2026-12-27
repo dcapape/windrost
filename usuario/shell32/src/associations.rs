@@ -274,7 +274,7 @@ fn start(program: &[u16], file: &[u16]) -> i32 {
     ]
     .concat();
     let folder = &file[..paths::name_start(file)];
-    match launch(program, &line, folder, SHOW) {
+    match launch(program, &line, folder, SHOW, true) {
         Ok(process) => {
             crate::execute::close(process);
             S_OK

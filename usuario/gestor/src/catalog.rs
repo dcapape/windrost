@@ -23,6 +23,16 @@ pub struct App {
 }
 
 impl App {
+    /// Si no publica versiones y lo que se baja es un archivo de su código.
+    pub fn is_source(&self) -> bool {
+        self.asset.contains('/')
+    }
+
+    /// Si es una letra, que se convierte al instalarla (ver `icons.rs`).
+    pub fn is_font(&self) -> bool {
+        self.program.is_ok_and(|program| program.ends_with(".ttf"))
+    }
+
     /// Los nombres con los que se buscan sus DLL: la principal y las que están a su lado.
     pub fn libraries(&self) -> impl Iterator<Item = &'static str> {
         self.library.unwrap_or_default().split_whitespace()
@@ -86,6 +96,12 @@ pub fn choose<'a>(app: &App, names: impl Iterator<Item = &'a str>) -> Option<usi
         "linux",
         "symbols",
     ];
+    if app.is_source() {
+        let wanted = app.asset.rsplit('/').next();
+        return names
+            .enumerate()
+            .find_map(|(at, name)| (Some(name) == wanted).then_some(at));
+    }
     let hint = app.asset.to_ascii_lowercase();
     let mut candidates: Vec<(u32, usize, usize)> = names
         .enumerate()

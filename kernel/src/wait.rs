@@ -1,6 +1,7 @@
 //! Objetos por los que un hilo puede esperar y la espera en sí, como en NT:
 //! sucesos, exclusiones mutuas, semáforos, temporizadores y el final de hilos y procesos.
 
+use crate::console::Shared;
 use crate::process::UserThread;
 use crate::scheduler::{self, WaitFor};
 use crate::sync::SpinLock;
@@ -53,7 +54,7 @@ pub enum Waitable {
     Timer(Arc<Timer>),
     Thread(Arc<UserThread>),
     Process(Arc<crate::process::Process>),
-    ConsoleInput,
+    ConsoleInput(Shared),
     Messages(Arc<crate::window::Signal>),
     Port(Arc<crate::port::Port>),
     /// Los archivos: toda operación acaba antes de volver.
@@ -235,7 +236,7 @@ impl Waitable {
             Self::Timer(timer) => key_of(&**timer),
             Self::Thread(thread) => thread.exit_key(),
             Self::Process(process) => process.exit_key(),
-            Self::ConsoleInput => crate::terminal::wait_key(),
+            Self::ConsoleInput(console) => console.input.wait_key(),
             Self::Messages(signal) => signal.key(),
             Self::Port(port) => port.key(),
             Self::Always => 0,
@@ -253,7 +254,7 @@ impl Waitable {
             Self::Timer(timer) => timer.is_signaled(),
             Self::Thread(thread) => thread.has_exited(),
             Self::Process(process) => process.has_ended(),
-            Self::ConsoleInput => crate::terminal::has_input(),
+            Self::ConsoleInput(console) => console.input.has_input(),
             Self::Messages(signal) => signal.is_ready(),
             Self::Port(port) => port.is_ready(),
             Self::Always => true,

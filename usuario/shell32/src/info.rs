@@ -320,7 +320,7 @@ pub unsafe extern "system" fn SHGetFileInfoW(
         && let Ok(link) = link::load(&path)
     {
         // El de un acceso directo es el que diga o, si no, el de lo que abre.
-        shown = execute::expanded(&link.path);
+        shown = link::target(&link, &path);
         if !link.icon.is_empty() {
             shown = execute::expanded(&link.icon);
             index = link.icon_index;

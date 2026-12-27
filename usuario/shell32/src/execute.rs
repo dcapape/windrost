@@ -295,9 +295,17 @@ fn command(path: &[u16], arguments: &[u16]) -> Result<(Vec<u16>, Vec<u16>)> {
 }
 
 /// Abre un programa y devuelve el proceso, que hay que cerrar. Sin decir cuál es, es el
-/// primero de la línea.
-pub fn launch(program: &[u16], line: &[u16], folder: &[u16], show: i32) -> Result<u64> {
+/// primero de la línea. Si es de consola, puede tener la suya.
+pub fn launch(
+    program: &[u16],
+    line: &[u16],
+    folder: &[u16],
+    show: i32,
+    own_console: bool,
+) -> Result<u64> {
     const USE_SHOW: u32 = 1;
+    const NEW_CONSOLE: u32 = 0x10;
+    let flags = if own_console { NEW_CONSOLE } else { 0 };
     let program = (!program.is_empty()).then(|| terminated(program));
     let mut line = terminated(line);
     let folder = (!folder.is_empty()).then(|| terminated(folder));
@@ -313,8 +321,19 @@ pub fn launch(program: &[u16], line: &[u16], folder: &[u16], show: i32) -> Resul
         let folder = folder.as_ref().map_or(null(), |folder| folder.as_ptr());
         let program = program.as_ref().map_or(null(), |program| program.as_ptr());
         let line = line.as_mut_ptr();
-        // Hay una sola consola, y es la que usa: con una propia no se le vería.
-        if CreateProcessW(program, line, 0, 0, 0, 0, 0, folder, &startup, &mut created) == 0 {
+        if CreateProcessW(
+            program,
+            line,
+            0,
+            0,
+            0,
+            flags,
+            0,
+            folder,
+            &startup,
+            &mut created,
+        ) == 0
+        {
             return Err(GetLastError());
         }
         CloseHandle(created.thread);
@@ -349,6 +368,9 @@ unsafe fn open(information: &Information) -> Result<u64> {
     const BY_LIST: u32 = 4;
     const EXPAND: u32 = 0x200;
     const SILENT: u32 = 0x400;
+    /// Los programas de consola van en una nueva, salvo que se pida lo contrario.
+    const SAME_CONSOLE: u32 = 0x8000;
+    const SHOW_NORMAL: i32 = 1;
     let verb = unsafe { units(information.verb) };
     let chooses = same(&wide("openas"), verb);
     // Sin permisos de usuario, ejecutar como administrador es lo mismo.
@@ -390,25 +412,19 @@ unsafe fn open(information: &Information) -> Result<u64> {
         return choose(&name);
     }
     let mut path = locate(&name, &folder)?;
-    let mut arguments = text(information.arguments);
-    let mut show = information.show;
+    let (mut arguments, mut show) = (text(information.arguments), information.show);
     if link::is_link(&path) {
-        const NORMAL: i32 = 1;
         let link = link::load(&path).map_err(|status| status as u32 & 0xFFFF)?;
-        path = expanded(&link.path);
-        if path.is_empty() || attributes(&path) == INVALID_ATTRIBUTES {
-            return Err(FILE_NOT_FOUND);
-        }
+        let start = expanded(&link.folder);
+        path = locate(&link::target(&link, &path), &start)?;
         let own = expanded(&link.arguments);
-        arguments = match (own.is_empty(), arguments.is_empty()) {
-            (false, false) => [&own[..], &[b' ' as u16], &arguments].concat(),
-            (true, _) => arguments,
-            (_, true) => own,
-        };
-        if !link.folder.is_empty() {
-            folder = expanded(&link.folder);
+        let space = !own.is_empty() && !arguments.is_empty();
+        let space = if space { &[b' ' as u16][..] } else { &[] };
+        arguments = [&own[..], space, &arguments[..]].concat();
+        if folder.is_empty() && attributes(&start) & DIRECTORY != 0 {
+            folder = start;
         }
-        if show == NORMAL {
+        if show == SHOW_NORMAL {
             show = link.show;
         }
     }
@@ -420,7 +436,8 @@ unsafe fn open(information: &Information) -> Result<u64> {
         }
         command => command?,
     };
-    launch(&program, &line, &folder, show)
+    let own_console = information.mask & SAME_CONSOLE == 0;
+    launch(&program, &line, &folder, show, own_console)
 }
 
 /// Si no se sabe con qué abrir un archivo, se pregunta. Los demás fallos solo se devuelven:

@@ -20,9 +20,9 @@ cargo xtask componentes                  # inventario de lo ajeno (ver más abaj
 
 `run` crea la máquina virtual la primera vez. Si ya está encendida, la apaga
 antes de arrancar la versión nueva. La salida también queda en `vm/serie.log`.
-Si no se le da un programa, mi-os abre `brush` al encender, y lo vuelve a abrir al salir
-de él. Para eso hay que instalarlo antes, con `cargo xtask gestor instalar brush`; mientras
-tanto, la pantalla lo recuerda.
+Si no se le da un programa, mi-os abre al encender el escritorio (ver más abajo), y lo vuelve
+a abrir si se cierra. Si falla nada más abrirse, abre `brush` en la pantalla entera; para eso
+hay que instalarlo antes, con `cargo xtask gestor instalar brush`.
 Para apagar desde dentro está `shutdown /s`, y `shutdown /r` reinicia (ver más abajo).
 En una copia de trabajo de git (`git worktree`) la máquina se llama `mi-os-<carpeta>`,
 para no tocar la de la copia principal.
@@ -211,8 +211,8 @@ zona de avisos, y `Shell_NotifyIconW` falla. Las carpetas como objeto (`IShellFo
 (`SHChangeNotifyRegister`) y la lista de programas con que abrir algo tampoco están.
 
 Los accesos directos (`.lnk`) se crean y se leen con `IShellLinkW`, y se abren con
-`ShellExecute`, desde la consola o desde arke. Los de Windows valen en mi-os si llevan la ruta,
-que es lo normal, y los de mi-os, en Windows. Si el destino se ha movido, no se busca.
+`ShellExecute`, desde la consola, el escritorio o arke. Los de Windows valen en mi-os, y los de
+mi-os, en Windows.
 
 `dwrite.dll` mide, coloca y dibuja las letras de los programas modernos (DirectWrite), con las
 mismas medidas que Windows con las mismas fuentes; los bordes cambian un poco. No tiene letras
@@ -303,9 +303,38 @@ No hay permisos por clave, enlaces entre claves, `HKEY_CURRENT_CONFIG` ni datos 
 rendimiento. La vista de 32 bits de `HKLM\Software` está aparte, en `WOW6432Node`, pero
 `Classes` es la misma entera en las dos.
 
+## Escritorio
+
+Es [RustShell](https://github.com/Alttrest/RustShell), hecho en Rust: una barra de tareas, un
+menú Inicio con buscador, iconos en el escritorio y Alt+Tab con las ventanas a la vista. Está
+en `C:\Windows\RustShell`, con su licencia. No se usa el programa que publica su autor: se
+compila aquí con los cambios de `xtask/parches/rustshell.patch`, que lo pasan al español, le
+hacen usar los programas de mi-os y le quitan lo que preguntaba a Internet sin pedirlo.
+
+- La **tecla Windows** abre el menú Inicio. En él salen los accesos directos y los programas
+  con ventanas que se instalen con el gestor.
+- «Terminal» abre `brush` si está instalado, y si no, `cmd`.
+- El explorador de archivos es arke, que no viene con mi-os: `gestor instalar arke`.
+- El tiempo solo se consulta, en `wttr.in`, si se elige una ciudad.
+- Los ajustes de Windows (pantalla, red, sonido…) no existen, y al pedirlos lo dice.
+- No hay vistas en miniatura de las ventanas al pasar por la barra.
+
+Para arrancar sin escritorio, da un programa: `cargo xtask run` con la ruta de uno.
+
+### Consolas
+
+Cada programa de consola que se abre desde una ventana sale en la suya, `consola.exe`, que hace
+de `conhost.exe`. La de la pantalla entera, la principal, queda al fondo.
+
+- La rueda enseña lo que ya ha pasado, hasta 3000 líneas, y al escribir se vuelve al final.
+- Se marca texto arrastrando. El botón derecho lo copia o, si no hay nada marcado, pega.
+  También valen Ctrl+Mayús+C y Ctrl+Mayús+V.
+- Al cambiar el tamaño de la ventana cambia el de la consola, y el programa se entera.
+- Al cerrarla, sus programas reciben `CTRL_CLOSE_EVENT` y tienen un segundo para acabar.
+
 ## Ventanas
 
-La consola queda al fondo y las ventanas se abren encima. Para ver una de prueba:
+Las ventanas se abren encima del escritorio. Para ver una de prueba:
 
 ```powershell
 cargo xtask build
@@ -326,6 +355,12 @@ la biblioteca `fontdue`; las de la consola se dibujan al compilar. `letras.exe` 
 muestra a varios tamaños. Los signos que no tienen, como ★, ✓ o ⚙, salen de Noto Sans Symbols
 y Noto Sans Symbols 2, que solo se cargan cuando aparece alguno. En la consola se encogen para
 caber en una celda. No hay emojis de colores, y de los de un color solo están algunos.
+
+Los programas modernos sacan sus iconos de otra letra, «Segoe Fluent Icons» (o «Segoe MDL2
+Assets»), que no es libre. En su lugar viene `iconos.ttf`, con los de
+[Fluent UI System Icons](https://github.com/microsoft/fluentui-system-icons), también de
+Microsoft y con licencia MIT. Solo lleva los de `usuario/gestor/iconos.txt`, que dice qué dibujo
+va en cada código de Windows: para añadir uno basta con una línea.
 
 ## Direct3D, Vulkan y OpenGL
 
@@ -412,6 +447,9 @@ cargo xtask run
 - También instala bibliotecas, como `dxvk`, `lavapipe` y `mesa`. Se ponen en `C:\Apps\bin`, y las
   encuentra cualquier programa: las DLL se buscan en su carpeta, en la del sistema y, al
   final, en el `PATH`.
+- También instala la letra de iconos, `gestor instalar iconos`. Ya viene con mi-os; sirve para
+  tener una más nueva, que es la que usan los programas que se abran después. Como no publica
+  versiones, la suya es el último cambio de ese archivo, y se comprueba con el SHA-1 de Git.
 - Solo instala lo que está en `usuario/gestor/catalogo.txt`. Para añadir una app basta
   con una línea.
 - Solo habla por HTTPS con servidores de GitHub, y comprueba el certificado y el
@@ -531,7 +569,7 @@ exactas: nada cambia sin pedirlo. Para usar una biblioteca nueva hay que fijarla
 ```powershell
 winget install Rustlang.Rustup
 winget install Oracle.VirtualBox
-cargo xtask componentes preparar     # baja Limine, el arrancador, las fuentes, coreutils, notepad0, taskman, Pinget, Rustyard, Mesa, lavapipe y DXVK
+cargo xtask componentes preparar     # baja Limine, el arrancador, las fuentes, coreutils, notepad0, taskman, Pinget, Rustyard, los iconos, Mesa, lavapipe y DXVK, y compila el escritorio
 ```
 
 Sin las herramientas de C++ de Visual Studio, Rust necesita el entorno GNU:
@@ -566,9 +604,9 @@ Sin las herramientas de C++ de Visual Studio, Rust necesita el entorno GNU:
   `dwmapi.dll` y `uxtheme.dll` (dicen que no hay), `winmm.dll`
   (avisos periódicos), `dwrite.dll` (letras), `vulkan-1.dll` (pasa Vulkan a lavapipe), la
   `dxgi.dll` del administrador de tareas y `gestor.exe`, con el `lanzador.exe` que usa para
-  las órdenes. `ordenes/` tiene las de Windows, como `dir`, y `reg.exe`;
-  `regedit/`, el editor del registro, y `tzutil/` elige la zona
-  horaria. `scp/` compila el de `puressh`, y `shutdown/` es también `halt`, `poweroff` y
+  las órdenes. `ordenes/` tiene las de Windows, como `dir`, y `reg.exe`; `regedit/`, el
+  editor del registro, y `tzutil/` elige la zona horaria. `consola/` es la ventana de cada
+  consola. `scp/` compila el de `puressh`, y `shutdown/` es también `halt`, `poweroff` y
   `reboot`.
   - `kernel32/src/registry/`: el registro, del que el núcleo no sabe nada.
 - `programas/` y `ejemplos/`: programas de prueba; los segundos, enlazados como
@@ -579,7 +617,8 @@ Sin las herramientas de C++ de Visual Studio, Rust necesita el entorno GNU:
 - `usuario/gestor/pruebas.txt` y `pruebas/`: cómo se usa cada app en `cargo xtask apps`, y
   los archivos con los que trabaja.
 - `cortes/`: simula cortes de corriente sobre un disco en memoria.
-- `xtask/`: genera la ISO de arranque y maneja VirtualBox.
+- `xtask/`: genera la ISO de arranque y maneja VirtualBox. En `parches/`, los cambios al
+  escritorio.
 - `limine.conf`: configuración del arrancador.
 
 ## Limitaciones actuales
@@ -624,12 +663,15 @@ Sin las herramientas de C++ de Visual Studio, Rust necesita el entorno GNU:
   todos los programas que lo tengan abierto. No hay archivo de paginación: si se acaba, los
   programas que pidan más fallan. Se puede cambiar o borrar un ejecutable en marcha; antes,
   mi-os lo copia entero a la memoria.
-- Solo hay una consola: un programa de consola abierto desde una ventana sale en la del fondo.
+- Si se mueve el destino de un acceso directo (`.lnk`), no se busca.
+- Las consolas no tienen menú propio ni letra de otro tamaño, y no hay consolas virtuales
+  (`CreatePseudoConsole`).
 - Ventanas:
-  - Solo hay dos tipos de letra, cada uno con su negrita: los nombres de ancho fijo dan
-    Cousine y los demás, Selawik. En las listas de letras salen los dos y los de Windows
-    que miden lo mismo, `Courier New` y `Segoe UI`. Los signos salen de otras dos. La cursiva es la letra normal
-    inclinada, no hay texto girado, y un programa no puede añadir las suyas.
+  - Aparte de la de iconos y las de signos, solo hay dos tipos de letra, cada uno con su
+    negrita: los nombres de ancho fijo dan Cousine y los demás, Selawik. En las listas de
+    letras salen los dos y los de Windows que miden lo mismo, `Courier New` y `Segoe UI`. La
+    cursiva es la letra normal inclinada, no hay texto girado, y un programa no puede añadir
+    las suyas.
   - La primera letra de ancho fijo de cada programa tarda entre 0,1 y 0,2 segundos.
   - `Edit` no sabe de escritura de derecha a izquierda ni de letras que se unen, solo
     deshace lo último y no da su memoria (`EM_GETHANDLE`). Las listas no se llenan con
@@ -647,8 +689,10 @@ Sin las herramientas de C++ de Visual Studio, Rust necesita el entorno GNU:
   - Si un programa se cuelga, su ventana no se puede mover.
   - Los iconos de los archivos son dibujos propios, salvo los de los `.exe` que llevan el
     suyo y los lanzadores del gestor, que enseñan el del programa que abren.
-  - No hay ventanas con forma ni atajos globales. Los ganchos (`SetWindowsHookEx`) solo
-    ven los mensajes, el teclado y el ratón de un hilo del propio programa.
+  - No hay ventanas con forma ni atajos globales. De los ganchos (`SetWindowsHookEx`) para
+    todos los programas solo están los del teclado y el ratón (`WH_KEYBOARD_LL` y
+    `WH_MOUSE_LL`); los demás ven solo lo de un hilo del propio programa.
+  - `dwrite.dll` no conoce la letra de iconos: solo `gdi32.dll`.
 - Se siguen usando las tablas de páginas de Limine y no se recupera su memoria.
 
 ## Hitos

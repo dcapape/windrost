@@ -290,6 +290,8 @@ pub fn spawn(program: &Path, line: &str, folder: Option<&str>) -> Result<Child, 
 pub fn follow(link: &Path, arguments: &str, folder: Option<&str>) -> Result<Child, String> {
     type Open = unsafe extern "system" fn(*mut Information) -> i32;
     const KEEP_PROCESS: u32 = 0x40;
+    /// Si es de consola, que use esta, como los demás programas.
+    const SAME_CONSOLE: u32 = 0x8000;
     const NORMAL: i32 = 1;
     let _ = io::stdout().flush();
     let link = wide(&link.display().to_string());
@@ -298,7 +300,7 @@ pub fn follow(link: &Path, arguments: &str, folder: Option<&str>) -> Result<Chil
     let folder = folder.as_ref();
     let mut information = Information {
         size: size_of::<Information>() as u32,
-        mask: KEEP_PROCESS,
+        mask: KEEP_PROCESS | SAME_CONSOLE,
         window: 0,
         verb: ptr::null(),
         file: link.as_ptr(),

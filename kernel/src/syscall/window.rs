@@ -132,9 +132,18 @@ impl Call<'_> {
                 let old = window::clipboard_viewer((b as u32 != 0).then_some(window))?;
                 self.write(a, old as u64)?;
             }
-            MOUSE => input::pretend_mouse(a as u32, (b as i32, c as i32), d as i32),
+            MOUSE => input::pretend_mouse(thread.id, a as u32, (b as i32, c as i32), d as i32),
             IS_HUNG => self.write(a, window::is_hung(window)? as u32)?,
-            KEY => input::pretend_key(a as u8, b as u16, c as u32),
+            KEY => input::pretend_key(thread.id, a as u8, b as u16, c as u32),
+            WORK_AREA => {
+                let new = if b as u32 != 0 {
+                    Some(self.read(a)?)
+                } else {
+                    None
+                };
+                self.write(a, window::work_area(thread, new))?;
+            }
+            LOW_HOOK => window::set_low_hook(thread, a as u32, b as u32 != 0)?,
             QUEUE_STATUS => self.write(a, window::queue_status(thread))?,
             _ => return Err(Status::INVALID_PARAMETER),
         }

@@ -96,6 +96,21 @@ impl Client {
         Ok(version.replace("%2B", "+"))
     }
 
+    /// El último cambio de un archivo del código de un proyecto, también sin gastar consultas.
+    pub fn latest_change(&self, repository: &str, path: &str) -> Result<String> {
+        const LENGTH: usize = 12;
+        let url = alloc::format!("https://github.com/{repository}/commits/HEAD/{path}.atom");
+        let response = self.follow(&url, "application/atom+xml", 1 << 20, None)?;
+        let text = String::from_utf8(response.body).unwrap_or_default();
+        let change = text.split_once("Commit/").map(|(_, rest)| rest);
+        let change = change.and_then(|rest| rest.get(..LENGTH));
+        let is_hash = |change: &&str| change.bytes().all(|c| c.is_ascii_hexdigit());
+        let change = change.filter(is_hash);
+        Ok(change
+            .ok_or("no se puede saber cuál es su último cambio")?
+            .to_string())
+    }
+
     /// Baja un archivo de ese tamaño exacto, mostrando el progreso.
     pub fn download(&self, url: &str, size: usize) -> Result<Vec<u8>> {
         let response = self.follow(url, "application/octet-stream", size, Some(size))?;

@@ -6,6 +6,9 @@ mod apps;
 mod benchmark;
 mod components;
 mod folder;
+// La misma conversión que hace el gestor.
+#[path = "../../usuario/gestor/src/icons.rs"]
+mod icons;
 mod iso;
 #[path = "../../usuario/gestor/src/shortcut.rs"]
 #[allow(dead_code)]
@@ -30,7 +33,7 @@ type Result<T = ()> = std::result::Result<T, Box<dyn Error + Send + Sync>>;
 
 const WINDOWS: &str = "x86_64-pc-windows-gnu";
 /// Paquetes que se compilan, en orden: cada uno usa los anteriores.
-const PACKAGES: [&str; 28] = [
+const PACKAGES: [&str; 29] = [
     "ntdll",
     "kernel32",
     "msvcrt",
@@ -59,6 +62,7 @@ const PACKAGES: [&str; 28] = [
     "gestor",
     "shutdown",
     "tzutil",
+    "consola",
 ];
 /// Programas corrientes de Rust, enlazados como en cualquier Windows. Alguno necesita
 /// `dlltool`, por las DLL de las que Rust no trae la biblioteca de importación.
@@ -75,7 +79,8 @@ const SYSTEM: &str = r"C:\Windows\System32";
 const TESTS: &str = r"C:\Pruebas";
 const MANAGER: &str = r"C:\Windows\System32\gestor.exe";
 /// Nombre y carpeta de destino.
-const PROGRAMS: [(&str, &str); 75] = [
+const PROGRAMS: [(&str, &str); 76] = [
+    ("consola.exe", SYSTEM),
     ("ntdll.dll", SYSTEM),
     ("kernel32.dll", SYSTEM),
     ("msvcrt.dll", SYSTEM),
@@ -175,6 +180,8 @@ const WITH_COREUTILS: &str = "coreutils";
 const SHELL: &str = r"C:\Apps\brush\brush.exe";
 /// Prueba en la que un programa propio ocupa el lugar de brush.
 const STARTUP: &str = "arranque";
+/// Prueba en la que se enciende con el escritorio.
+const DESKTOP: &str = "escritorio";
 /// Línea del núcleo que indica que los programas han terminado.
 const PROGRAMS_DONE: &str = "[ok] programas completados";
 /// Pruebas en las que se corta la corriente mientras se escribe: en el disco, donde además
@@ -517,8 +524,27 @@ fn build_programs() -> Result<Vec<Installed>> {
         .chain(vulkan)
         .chain(orders)
         .chain(fonts)
+        .chain(icon_font()?.map(Ok))
         .chain([zones]);
     files.collect()
+}
+
+/// La letra de iconos, con los códigos que tienen en Windows, y su licencia.
+fn icon_font() -> Result<[Installed; 2]> {
+    let [font, license] = components::icons();
+    let (data, missing) =
+        icons::convert(&read(&font)?).ok_or("la letra de iconos no se entiende")?;
+    if !missing.is_empty() {
+        return Err(format!("no están estos iconos: {}", missing.join(", ")).into());
+    }
+    let file = |name: &str, data| Installed {
+        destination: format!("C:\\Windows\\Fonts\\{name}"),
+        data,
+    };
+    Ok([
+        file("iconos.ttf", data),
+        file("iconos-LICENSE.txt", read(&license)?),
+    ])
 }
 
 fn programs_dir() -> PathBuf {
@@ -538,6 +564,7 @@ fn build_complete() -> Result<Build> {
     let mut build = build_all()?;
     build.files.extend(coreutils()?);
     build.files.extend(separate()?);
+    build.files.extend(desktop()?);
     build.files.extend(graphics(DIRECT3D)?);
     build.files.extend(graphics(OPENGL)?);
     Ok(build)
@@ -603,6 +630,20 @@ fn separate() -> Result<Vec<Installed>> {
     let all = notepad.into_iter().chain(tasks).chain([no_adapters]);
     let rustyard = bundled("Rustyard", "rustyard", components::rustyard()?)?;
     Ok(all.chain(pinget).chain(rustyard).collect())
+}
+
+/// El escritorio, que el núcleo abre al encender si está.
+fn desktop() -> Result<Vec<Installed>> {
+    let ([program, license], origin) = components::desktop()?;
+    let file = |name: &str, data| Installed {
+        destination: format!("C:\\Windows\\RustShell\\{name}"),
+        data,
+    };
+    Ok(vec![
+        file("rust-shell.exe", read(&program)?),
+        file("LICENSE.txt", read(&license)?),
+        file("ORIGEN.txt", origin.into_bytes()),
+    ])
 }
 
 /// Un programa ajeno en su carpeta, con su licencia, y un lanzador donde lo encuentran
@@ -837,7 +878,7 @@ struct Scenario<'a> {
     expected: &'static [&'static str],
 }
 
-const SCENARIOS: [Scenario<'static>; 47] = [
+const SCENARIOS: [Scenario<'static>; 48] = [
     Scenario {
         name: REGISTRY,
         firmware: Firmware::Bios,
@@ -1101,6 +1142,26 @@ const SCENARIOS: [Scenario<'static>; 47] = [
         ],
     },
     Scenario {
+        name: DESKTOP,
+        firmware: Firmware::Bios,
+        command_line: "",
+        disk: true,
+        network: false,
+        keys: &[
+            (
+                r"> C:\Windows\RustShell\rust-shell.exe",
+                "<esperar 8000><foto escritorio-recien><win><esperar 1500><foto escritorio-menu>terminal<esperar 1000><foto escritorio-inicio><intro>",
+            ),
+            (r"C:\>", "echo hola desde su ventana<intro>"),
+            // Al cerrar el menú, el teclado vuelve a la ventana de antes.
+            (
+                "\nhola desde su ventana",
+                "<foto escritorio-consola><win><esperar 1500><esc><esperar 1500>echo de vuelta<intro>",
+            ),
+        ],
+        expected: &["\nhola desde su ventana", "\nde vuelta"],
+    },
+    Scenario {
         name: STARTUP,
         firmware: Firmware::Bios,
         command_line: "",
@@ -1179,7 +1240,7 @@ const SCENARIOS: [Scenario<'static>; 47] = [
             "cadena del portapapeles: bien",
             "ratón fingido y última ventana activa: bien",
             "dibujos de los menús: bien",
-            r#"letras: 104 ["Courier New", "Cousine", "Segoe UI", "Selawik"]"#,
+            r#"letras: 106 ["Courier New", "Cousine", "Segoe Fluent Icons", "Segoe MDL2 Assets", "Segoe UI", "Selawik"]"#,
             r#"[("Segoe UI", "Normal", 400, 4), ("Segoe UI", "Cursiva", 400, 4), ("Segoe UI", "Negrita", 700, 4)"#,
             "hay red: 1 1",
             "[código de salida: 0x0]",
@@ -1932,6 +1993,10 @@ fn test_scenario(scenario: &Scenario, build: &Build, folder: &Path) -> Result {
     }
     // En la otra, para ver sus iconos.
     if [WITH_COREUTILS, WATCHING].contains(&scenario.name) {
+        build.files.extend(separate()?);
+    }
+    if scenario.name == DESKTOP {
+        build.files.extend(desktop()?);
         build.files.extend(separate()?);
     }
     let draws = [DIRECT3D, VULKAN, OPENGL].contains(&scenario.name);
