@@ -1507,6 +1507,7 @@ const SCENARIOS: [Scenario<'static>; 44] = [
             r#"(0, "del usuario") ([".abc", ".xyz"], 259)"#,
             r#"0 (0, "de todos")"#,
             "fijas: 5 5",
+            "vistas: bien",
             "archivos usados: 2",
             "tamaño contenido: true",
             "sin huecos: true",

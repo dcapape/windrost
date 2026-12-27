@@ -285,7 +285,8 @@ para lo demás hay una orden propia:
   revés no se puede: un mi-os anterior no entiende este registro, y empezaría otro vacío.
 
 No hay permisos por clave, enlaces entre claves, `HKEY_CURRENT_CONFIG` ni datos de
-rendimiento, y la vista de 32 bits es la misma que la de 64.
+rendimiento. La vista de 32 bits de `HKLM\Software` está aparte, en `WOW6432Node`, pero
+`Classes` es la misma entera en las dos.
 
 ## Ventanas
 
