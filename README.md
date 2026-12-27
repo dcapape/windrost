@@ -493,6 +493,13 @@ salen como un cuadrito, porque ninguna fuente de mi-os los tiene. Su botón para
 el menú Inicio da un error, porque mi-os no crea accesos directos (`IShellLink`): hay que
 pulsar «Not now». No se ha probado a que se actualice él solo.
 
+En su bienvenida, el halo naranja del logo se va llenando de recuadros y cortes. Es un fallo de
+la biblioteca con la que dibuja, iced 0.14, y no de mi-os: Rustyard pide Direct3D 12 y, como no
+está, iced dibuja con el procesador (`tiny-skia`). Al repintar solo un trozo de la ventana, iced
+vuelve a mezclar la sombra entera sobre la que ya había, y donde el trozo solo toca la sombra,
+la borra. Lo primero lo han arreglado en su código, pero aún no en una versión publicada, y lo
+segundo está [propuesto](https://github.com/iced-rs/iced/pull/3359).
+
 Para ver qué hay en marcha sirven `procs`, que hace una lista, y `btm` (bottom), que se
 actualiza solo y enseña también el procesador, la memoria, el disco y la red. `procs` se
 oculta a sí mismo y a quien lo abre, así que sin nada más en marcha no enseña ninguno.
