@@ -13,6 +13,7 @@ mod colors;
 mod crack;
 mod desktop;
 mod dropped;
+mod execute;
 mod icons;
 mod info;
 mod item;
@@ -405,30 +406,6 @@ pub unsafe extern "system" fn CommandLineToArgvW(
         *count = arguments.len() as i32;
         block
     }
-}
-
-// --- Lo que no se puede hacer ---
-
-/// No hay programas asociados a los tipos de archivo.
-#[unsafe(no_mangle)]
-pub extern "system" fn ShellExecuteW(
-    _window: u64,
-    _verb: u64,
-    _file: u64,
-    _arguments: u64,
-    _folder: u64,
-    _show: i32,
-) -> u64 {
-    const NO_ASSOCIATION: u64 = 31;
-    NO_ASSOCIATION
-}
-
-#[unsafe(no_mangle)]
-pub extern "system" fn ShellExecuteExW(_information: u64) -> i32 {
-    const NO_ASSOCIATION: u32 = 1155;
-    // SAFETY: no tiene requisitos.
-    unsafe { SetLastError(NO_ASSOCIATION) };
-    0
 }
 
 // --- `shlwapi`: rutas y textos ---

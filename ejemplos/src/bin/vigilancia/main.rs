@@ -6,6 +6,7 @@
 //! hubiera abierto.
 
 mod dump;
+mod launch;
 mod system;
 mod threads;
 mod timers;
@@ -71,6 +72,7 @@ fn main() {
             system::run(server.and_then(|server| server.parse().ok()));
             dump::run();
             windows::run();
+            launch::run();
             if FAILED.load(Relaxed) {
                 std::process::exit(1);
             }

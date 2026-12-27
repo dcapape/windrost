@@ -483,7 +483,10 @@ Sin las herramientas de C++ de Visual Studio, Rust necesita el entorno GNU:
 - El disco atiende una sola petición cada vez. Usa DMA e interrupciones; si el controlador
   no lo admite o falla, pasa a mover los datos con la CPU, que mientras tanto no hace nada
   más.
-- No hay permisos de usuario.
+- No hay permisos de usuario: ejecutar como administrador es lo mismo que ejecutar.
+- `ShellExecute` abre programas y archivos `.bat` y `.cmd`. No abre carpetas, documentos ni
+  direcciones de Internet, porque no tienen ningún programa asociado.
+- Solo hay una consola: un programa de consola abierto desde una ventana sale en la del fondo.
 - Ventanas:
   - Solo hay dos tipos de letra, cada uno con su negrita: los nombres de ancho fijo dan
     Cousine y los demás, Selawik. En las listas de letras salen los dos y los de Windows
