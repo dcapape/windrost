@@ -128,9 +128,24 @@ Dentro de brush hay que tener en cuenta que:
 - `type` es una orden suya, que dice qué es otra orden. Para ver un archivo, `cat`.
 - `dir` es la de Windows, no la de coreutils.
 
-No está `cmd.exe`: los programas que lo usan para lanzar órdenes (`cmd /c dir`) aún no
-pueden, ni se ejecutan los `.bat`. Tampoco hay `ipconfig`, `ping`, `findstr` ni `xcopy`.
-`sort`, `mkdir` o `more` son las de Unix, y `find` se instala con `findutils`.
+Tampoco hay `ipconfig`, `ping`, `findstr` ni `xcopy`. `sort`, `mkdir` o `more` son las de
+Unix, y `find` se instala con `findutils`.
+
+## `cmd.exe`
+
+Muchos programas de Windows lanzan órdenes con `cmd /c …`, y mi-os trae el suyo, hecho desde
+cero. Entiende `&`, `&&`, `||`, `|`, las redirecciones, los paréntesis, `if`, `for` (también
+`/d`, `/r`, `/l` y `/f`), `set /a`, `set /p`, `%VARIABLE:~2,3%`, `%~nxi` y, con `/v:on`,
+`!VARIABLE!`. Con `cmd` a secas o `cmd /k` se puede escribir en él, aunque la línea de
+órdenes de mi-os sigue siendo brush.
+
+Una prueba le da más de setecientas líneas a este y al de Windows y exige el mismo
+resultado. Lo que falta:
+
+- No ejecuta archivos `.bat` ni `.cmd`: lo dice y termina con un error.
+- No tiene `assoc`, `ftype` ni `mklink`, ni las ayudas con `/?`.
+- `date` y `time` enseñan la fecha y la hora, pero no las cambian.
+- `copy uno+dos tres` no añade al final el carácter 26, como hace Windows sin `/b`.
 
 ## Órdenes de Unix
 

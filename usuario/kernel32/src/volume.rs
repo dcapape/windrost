@@ -81,6 +81,9 @@ pub unsafe extern "system" fn GetFileInformationByHandle(
     finish(describe(handle).map(|information| unsafe { *target = information }))
 }
 
+/// El espacio se reparte en trozos de este tamaño.
+const CLUSTER: i64 = 4096;
+
 // Clases de las dos funciones siguientes, distintas de las del núcleo.
 const BASIC: u32 = 0;
 const STANDARD: u32 = 1;
@@ -220,7 +223,19 @@ pub unsafe extern "system" fn SetFileInformationByHandle(
             }
             DISPOSITION => set(handle, file::DISPOSITION_INFORMATION, *buffer),
             DISPOSITION_EXTENDED => set(handle, file::DISPOSITION_INFORMATION, *buffer & 1),
-            ALLOCATION => Ok(()),
+            // Reservar de más no se nota, pero de menos recorta el archivo. Los programas en
+            // Rust lo vacían así al sobrescribirlo.
+            ALLOCATION => {
+                let size = buffer.cast::<i64>().read_unaligned();
+                let size = size.saturating_add(CLUSTER - 1) / CLUSTER * CLUSTER;
+                // `nul` y los demás dispositivos no tienen tamaño.
+                match query::<FileStandardInformation>(handle, file::STANDARD_INFORMATION) {
+                    Ok(now) if size < now.end_of_file => {
+                        set(handle, file::END_OF_FILE_INFORMATION, size)
+                    }
+                    _ => Ok(()),
+                }
+            }
             END_OF_FILE => {
                 let size = buffer.cast::<i64>().read_unaligned();
                 set(handle, file::END_OF_FILE_INFORMATION, size)

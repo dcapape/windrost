@@ -92,13 +92,21 @@ pub fn children(folder: &str) -> std::io::Result<Vec<fs::DirEntry>> {
     Ok(entries)
 }
 
+/// `nul` está en todas las carpetas aunque no salga en ninguna.
+pub fn is_null(path: &Path) -> bool {
+    name(path).eq_ignore_ascii_case("nul")
+}
+
 /// Los archivos a los que se refiere una ruta, con comodines o sin ellos. Los ocultos hay
 /// que nombrarlos.
 pub fn expand(path: &str) -> Vec<PathBuf> {
     let (folder, pattern) = split(path);
     if !has_wildcards(pattern) {
         let path = PathBuf::from(path);
-        return if path.exists() { vec![path] } else { vec![] };
+        return match path.exists() || is_null(&path) {
+            true => vec![path],
+            false => vec![],
+        };
     }
     let entries = children(folder).unwrap_or_default().into_iter();
     entries

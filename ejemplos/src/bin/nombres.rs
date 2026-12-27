@@ -15,7 +15,7 @@ const INSIDE_CMD: [&str; 14] = [
 
 fn call(line: &str, folder: &Path) -> Output {
     let (name, arguments) = line.split_once(' ').unwrap_or((line, ""));
-    let is_windows = Path::new(r"C:\Windows\System32\cmd.exe").exists();
+    let is_windows = !Path::new(r"C:\Windows\System32\ordenes.exe").exists();
     let mut command = match is_windows && INSIDE_CMD.contains(&name) {
         true => {
             let mut command = Command::new("cmd");

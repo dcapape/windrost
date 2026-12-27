@@ -56,14 +56,14 @@ const PACKAGES: [&str; 22] = [
 const EXAMPLES: &str = "ejemplos";
 /// También es corriente, y necesita lo mismo.
 const SCP: &str = "scp";
-/// Corriente también: las órdenes de Windows, como `dir` o `tasklist`.
+/// Corriente también: las órdenes de Windows, como `dir` o `tasklist`, y `cmd.exe`.
 const ORDERS: &str = "ordenes";
 const SYSTEM: &str = r"C:\Windows\System32";
 /// Los programas de prueba, y el que se le da a `run`.
 const TESTS: &str = r"C:\Pruebas";
 const MANAGER: &str = r"C:\Windows\System32\gestor.exe";
 /// Nombre y carpeta de destino.
-const PROGRAMS: [(&str, &str); 56] = [
+const PROGRAMS: [(&str, &str); 58] = [
     ("ntdll.dll", SYSTEM),
     ("kernel32.dll", SYSTEM),
     ("msvcrt.dll", SYSTEM),
@@ -97,6 +97,7 @@ const PROGRAMS: [(&str, &str); 56] = [
     ("scp.exe", SYSTEM),
     ("shutdown.exe", SYSTEM),
     ("ordenes.exe", SYSTEM),
+    ("cmd.exe", SYSTEM),
     ("procesos.exe", TESTS),
     ("monitor.exe", TESTS),
     ("teclado.exe", TESTS),
@@ -114,6 +115,7 @@ const PROGRAMS: [(&str, &str); 56] = [
     ("registro.exe", TESTS),
     ("permisos.exe", TESTS),
     ("nombres.exe", TESTS),
+    ("interprete.exe", TESTS),
     ("sueltas.exe", TESTS),
     ("tzutil.exe", SYSTEM),
     ("zona.exe", TESTS),
@@ -151,7 +153,7 @@ const CUTS: u64 = 5;
 /// En lugar de una línea de órdenes: ejecuta `COMPARED`.
 const COMPARE: &str = "comparar";
 /// Programas que deben dar el mismo resultado en Windows y en mi-os.
-const COMPARED: [&str; 34] = [
+const COMPARED: [&str; 35] = [
     "hola-nt.exe",
     "hola.exe",
     "pruebas.exe uno  \"dos tres\"",
@@ -181,6 +183,7 @@ const COMPARED: [&str; 34] = [
     "registro.exe",
     "permisos.exe",
     "nombres.exe",
+    "interprete.exe",
     "sueltas.exe comparar",
     "zona.exe",
     "tuberias.exe",

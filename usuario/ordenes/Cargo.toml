@@ -8,3 +8,7 @@ license.workspace = true
 name = "ordenes"
 path = "src/main.rs"
 test = false
+
+[[bin]]
+name = "cmd"
+path = "src/cmd/main.rs"

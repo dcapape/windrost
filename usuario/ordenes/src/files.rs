@@ -68,6 +68,17 @@ fn same(one: &Path, other: &Path) -> bool {
     }
 }
 
+/// Copia un archivo. De `nul` sale uno vacío, y en él no queda nada.
+fn duplicate(from: &Path, to: &Path) -> io::Result<()> {
+    if words::is_null(to) {
+        return Ok(());
+    }
+    match words::is_null(from) {
+        true => File::create(to).map(drop),
+        false => fs::copy(from, to).map(drop),
+    }
+}
+
 pub fn copy(arguments: &[String]) -> Result {
     let known = ["y", "-y", "a", "b", "v", "d", "n", "z", "l"];
     let words = Words::parse(arguments, |option| known.contains(&option))?;
@@ -105,7 +116,7 @@ pub fn copy(arguments: &[String]) -> Result {
                         if !replace.allows(&to) {
                             break;
                         }
-                        fs::copy(&file, &to)?;
+                        duplicate(&file, &to)?;
                     }
                     let output = File::options().append(true).open(&to)?;
                     joined_target = Some((to, output));
@@ -124,7 +135,8 @@ pub fn copy(arguments: &[String]) -> Result {
                     );
                 }
                 if replace.allows(&to) {
-                    fs::copy(&file, &to).map_err(|error| format!("{}: {error}", file.display()))?;
+                    duplicate(&file, &to)
+                        .map_err(|error| format!("{}: {error}", file.display()))?;
                     copied += 1;
                     written = Some(to);
                 }

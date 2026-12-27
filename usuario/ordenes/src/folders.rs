@@ -48,7 +48,7 @@ pub fn grouped(number: u64) -> String {
 }
 
 /// Fecha y hora locales.
-fn date(time: u64) -> String {
+pub fn date(time: u64) -> String {
     let mut local = 0;
     let mut parts = [0; 8];
     // SAFETY: los punteros son válidos durante las llamadas.
@@ -76,7 +76,7 @@ fn free_space(folder: &str) -> u64 {
 }
 
 /// Las dos primeras líneas de `dir`: cómo se llama el disco y su número.
-fn show_volume(folder: &str) {
+pub fn show_volume(folder: &str) {
     // Los de red (`\\\\equipo`) no tienen letra.
     let Some((drive, _)) = folder.split_once(':') else {
         return;

@@ -1,0 +1,563 @@
+//! `cmd.exe`: el intérprete de órdenes que llaman muchos programas de Windows, casi siempre
+//! con `cmd /c orden`. Hace lo mismo que el de Windows 10, que se compara línea a línea en
+//! `ejemplos/src/bin/interprete.rs`. Todavía no ejecuta archivos `.bat` ni `.cmd`.
+//!
+//! Una línea pasa por estos cambios, en este orden:
+//!
+//! 1. `%VARIABLE%` se cambia por su valor (`expand.rs`).
+//! 2. Se separa en órdenes y se quitan los `^` (`parse.rs`).
+//! 3. Al hacer cada orden, se cambian las letras de los `for` y, con `/v:on`, `!VARIABLE!`.
+
+mod arithmetic;
+mod expand;
+mod inside;
+mod launch;
+mod loops;
+mod parse;
+
+use expand::{Values, letters};
+use launch::{Child, Redirected};
+use parse::{Error, Node, Redirection, Test, is_separator};
+use std::io::{self, IsTerminal, Write};
+use std::path::PathBuf;
+use std::{env, slice};
+
+#[link(name = "kernel32")]
+unsafe extern "system" {
+    fn GetCommandLineW() -> *const u16;
+    fn SetConsoleCtrlHandler(handler: extern "system" fn(u32) -> i32, add: i32) -> i32;
+}
+
+/// Escribe un aviso donde los errores.
+fn complain(text: &str) {
+    let _ = write!(io::stderr(), "{text}\r\n");
+}
+
+/// Escribe sin saltar de línea.
+fn put(text: &str) {
+    ordenes::print(format_args!("{text}"));
+}
+
+pub struct Shell {
+    values: Values,
+    /// Si enseña las órdenes de los `for` antes de hacerlas.
+    echo: bool,
+    /// Si vale `!VARIABLE!`.
+    delayed: bool,
+    /// Las letras de los `for` en marcha.
+    letters: Vec<(char, String)>,
+    /// Las carpetas de `pushd`.
+    folders: Vec<PathBuf>,
+}
+
+impl Shell {
+    /// Cambia lo que se cambia al hacer una orden.
+    fn change(&self, text: &str) -> String {
+        let text = letters(text, &self.letters);
+        match self.delayed {
+            true => self.values.delayed(&text),
+            false => text,
+        }
+    }
+
+    /// Hace una línea y devuelve su código.
+    fn line(&mut self, text: &str) -> Result<i32, Error> {
+        let node = parse::parse(&self.values.percent(text))?;
+        Ok(self.run(&node))
+    }
+
+    /// Lo mismo, y si no se entiende lo dice.
+    fn whole_line(&mut self, text: &str) -> i32 {
+        self.line(text).unwrap_or_else(|error| {
+            self.values.error_level = 1;
+            match error {
+                Error::Unfinished => {}
+                Error::Unexpected(text) if text.is_empty() => {
+                    complain("La sintaxis del comando no es correcta.");
+                }
+                Error::Unexpected(text) => complain(&format!("No se esperaba {text} ahora.")),
+            }
+            1
+        })
+    }
+
+    /// Apunta el código de una orden donde lo ven `if errorlevel` y `%ERRORLEVEL%`.
+    fn set(&mut self, code: i32) -> i32 {
+        self.values.error_level = code;
+        code
+    }
+
+    fn redirect(&self, list: &[Redirection]) -> Option<Redirected> {
+        let list: Vec<_> = list
+            .iter()
+            .map(|redirection| Redirection {
+                target: self.change(&redirection.target),
+                ..*redirection
+            })
+            .collect();
+        launch::redirect(&list)
+            .inspect_err(|error| complain(error))
+            .ok()
+    }
+
+    fn run(&mut self, node: &Node) -> i32 {
+        match node {
+            Node::Nothing | Node::Remark(_) => 0,
+            Node::Quiet(inside) => self.run(inside),
+            Node::Simple(text, redirections) => match self.redirect(redirections) {
+                Some(_redirected) => self.simple(&self.change(text)),
+                None => 1,
+            },
+            Node::Block(inside, redirections) => match self.redirect(redirections) {
+                Some(_redirected) => self.run(inside),
+                None => 1,
+            },
+            Node::Both(first, second) => {
+                self.run(first);
+                self.run(second)
+            }
+            Node::And(first, second) => match self.run(first) {
+                0 => self.run(second),
+                code => code,
+            },
+            Node::Or(first, second) => match self.run(first) {
+                0 => 0,
+                code => {
+                    self.set(code);
+                    self.run(second)
+                }
+            },
+            Node::Pipe(..) => self.pipeline(node),
+            Node::If {
+                fold,
+                negated,
+                test,
+                then,
+                otherwise,
+            } => {
+                if self.test(test, *fold) != *negated {
+                    return self.run(then);
+                }
+                otherwise.as_ref().map_or(0, |node| self.run(node))
+            }
+            Node::For {
+                kind,
+                options,
+                variable,
+                set,
+                body,
+            } => self.repeat(*kind, options, *variable, set, body),
+        }
+    }
+
+    /// Hace el cuerpo de un `for` con los valores que tocan.
+    fn turn(&mut self, values: impl IntoIterator<Item = (char, String)>, body: &Node) -> i32 {
+        let before = self.letters.len();
+        self.letters.extend(values);
+        if self.echo && !matches!(body, Node::Quiet(_)) {
+            let letters = &self.letters;
+            let text = parse::write(body, true, &mut |text| expand::letters(text, letters));
+            put(&format!("\r\n{}{text}\r\n", inside::prompt()));
+        }
+        let code = self.run(body);
+        self.letters.truncate(before);
+        code
+    }
+
+    fn test(&self, test: &Test, fold: bool) -> bool {
+        let number = |text: &String| self.change(text).trim().parse::<i32>().unwrap_or(0);
+        match test {
+            Test::Exist(path) => {
+                !ordenes::words::expand(&self.change(path).replace('"', "")).is_empty()
+            }
+            Test::Defined(name) => env::var_os(self.change(name)).is_some(),
+            Test::ErrorLevel(text) => self.values.error_level >= number(text),
+            Test::Version(text) => 2 >= number(text),
+            Test::Compare(left, operator, right) => {
+                let (left, right) = (self.change(left), self.change(right));
+                let (left, right) = match fold {
+                    true => (left.to_lowercase(), right.to_lowercase()),
+                    false => (left, right),
+                };
+                if operator == "==" {
+                    return left == right;
+                }
+                let order = match (integer(&left), integer(&right)) {
+                    (Some(left), Some(right)) => left.cmp(&right),
+                    // Como en los diccionarios: las mayúsculas, detrás de su minúscula.
+                    _ => {
+                        let key = |text: &str| text.to_lowercase();
+                        key(&left).cmp(&key(&right)).then(right.cmp(&left))
+                    }
+                };
+                match operator.as_str() {
+                    "EQU" => order.is_eq(),
+                    "NEQ" => order.is_ne(),
+                    "LSS" => order.is_lt(),
+                    "LEQ" => order.is_le(),
+                    "GTR" => order.is_gt(),
+                    _ => order.is_ge(),
+                }
+            }
+        }
+    }
+
+    /// Una orden sin nada más: una de las de aquí o un programa.
+    fn simple(&mut self, text: &str) -> i32 {
+        let text = text.trim_start_matches(is_separator);
+        if text.is_empty() {
+            return 0;
+        }
+        if let Some((name, rest)) = inside::split(text) {
+            return self.inside(name, rest);
+        }
+        let word = text.trim_end();
+        if word.len() == 2 && word.ends_with(':') {
+            let code = inside::change_drive(word);
+            return self.set(code);
+        }
+        match self.open(text, None) {
+            Ok(child) => {
+                let code = child.wait();
+                self.set(code)
+            }
+            Err(error) => {
+                complain(&error.text);
+                self.values.error_level = error.level;
+                1
+            }
+        }
+    }
+
+    /// Abre un programa por lo que se ha escrito para llamarlo.
+    fn open(&self, text: &str, folder: Option<&str>) -> Result<Child, CannotOpen> {
+        let (name, rest) = split_name(text);
+        let Some(path) = launch::find(name) else {
+            let text = format!(
+                "\"{}\" no se reconoce como un comando interno o externo,\r\n\
+                 programa o archivo por lotes ejecutable.",
+                name.replace('"', "")
+            );
+            return Err(CannotOpen { text, level: 9009 });
+        };
+        let error = |text| CannotOpen { text, level: 1 };
+        let extension = path.extension().unwrap_or_default().to_ascii_lowercase();
+        match extension.to_str() {
+            Some("exe" | "com") => {}
+            Some("bat" | "cmd") => {
+                let text = format!(
+                    "{}: mi-os todavía no ejecuta archivos .bat ni .cmd.",
+                    path.display()
+                );
+                return Err(error(text));
+            }
+            _ => {
+                let text = format!("{}: no es un programa.", path.display());
+                return Err(error(text));
+            }
+        }
+        // Windows pone siempre un espacio detrás del nombre, aunque ya haya otro.
+        let line = match rest.is_empty() {
+            true => name.to_owned(),
+            false => format!("{name} {rest}"),
+        };
+        launch::spawn(&path, &line, folder).map_err(error)
+    }
+
+    /// Todo lo que va unido por `|`, a la vez. Cuenta el código del último.
+    fn pipeline(&mut self, node: &Node) -> i32 {
+        let mut sides = Vec::new();
+        let mut rest = node;
+        while let Node::Pipe(left, right) = rest {
+            sides.push(&**left);
+            rest = right;
+        }
+        sides.push(rest);
+        let last = sides.len() - 1;
+        let mut children = Vec::new();
+        let mut input = None;
+        for (index, side) in sides.into_iter().enumerate() {
+            let mut redirected = Redirected::default();
+            if let Some(reader) = input.take() {
+                redirected.set(0, reader);
+            }
+            if index < last {
+                match launch::pipe() {
+                    Ok((reader, writer)) => {
+                        redirected.set(1, writer);
+                        input = Some(reader);
+                    }
+                    Err(error) => {
+                        complain(&error.to_string());
+                        return self.set(1);
+                    }
+                }
+            }
+            match self.side(side) {
+                Some(child) => children.push(child),
+                // Si falta uno, no se abren los demás.
+                None => {
+                    drop(input);
+                    drop(redirected);
+                    children.into_iter().for_each(|child| _ = child.wait());
+                    return self.set(255);
+                }
+            }
+        }
+        let mut code = 0;
+        for child in children {
+            code = child.wait();
+        }
+        self.set(code)
+    }
+
+    /// Abre un lado de una canalización. Lo que no es un programa lo hace otro `cmd`.
+    fn side(&self, node: &Node) -> Option<Child> {
+        let opened = |child: Result<Child, CannotOpen>| {
+            child.inspect_err(|error| complain(&error.text)).ok()
+        };
+        let text = match node {
+            Node::Simple(text, redirections) => {
+                let command = self.change(text);
+                let command = command.trim_start_matches(is_separator);
+                if inside::split(command).is_none() && !command.is_empty() {
+                    let _redirected = self.redirect(redirections)?;
+                    return opened(self.open(command, None));
+                }
+                let change = &mut |text: &str| self.change(text);
+                let text = parse::write_redirections(redirections, change);
+                let command = match text.as_str() {
+                    "" => command,
+                    _ => command.strip_suffix(' ').unwrap_or(command),
+                };
+                command.to_owned() + &text
+            }
+            _ => parse::write(node, false, &mut |text| letters(text, &self.letters)),
+        };
+        opened(self.another("/s /d /c", &text))
+    }
+
+    /// Abre otro `cmd` como este.
+    fn another(&self, options: &str, text: &str) -> Result<Child, CannotOpen> {
+        let error = |text| CannotOpen { text, level: 1 };
+        let own = env::current_exe().map_err(|problem| error(problem.to_string()))?;
+        let line = match text {
+            "" => format!("\"{}\"", own.display()),
+            _ => format!("\"{}\" {options}\"{text}\"", own.display()),
+        };
+        launch::spawn(&own, &line, None).map_err(error)
+    }
+
+    /// Pregunta y hace órdenes hasta que no haya más o una sea `exit`.
+    fn talk(&mut self) -> i32 {
+        let echoes = !io::stdin().is_terminal();
+        let mut was_blank = false;
+        loop {
+            let space = if was_blank { "" } else { "\r\n" };
+            put(&format!("{space}{}", inside::prompt()));
+            let mut text = String::new();
+            loop {
+                let Some(line) = ordenes::read_line() else {
+                    return self.values.error_level;
+                };
+                if echoes && self.echo {
+                    put(&format!("{line}\r\n"));
+                }
+                text += &line;
+                let expanded = self.values.percent(&text);
+                if parse::parse(&expanded) != Err(Error::Unfinished) {
+                    break;
+                }
+                text.push('\n');
+                put("¿Más? ");
+            }
+            was_blank = text.trim().is_empty();
+            if !was_blank {
+                self.whole_line(&text);
+            }
+        }
+    }
+}
+
+/// Por qué no se ha podido abrir un programa, y qué se apunta en `ERRORLEVEL`.
+struct CannotOpen {
+    text: String,
+    level: i32,
+}
+
+/// Un número como los de C, o nada.
+fn integer(text: &str) -> Option<i64> {
+    let (sign, digits) = match text.strip_prefix('-') {
+        Some(digits) => (-1, digits),
+        None => (1, text),
+    };
+    let value = match digits.strip_prefix("0x").or(digits.strip_prefix("0X")) {
+        Some(digits) => i64::from_str_radix(digits, 16),
+        None if digits.len() > 1 && digits.starts_with('0') => i64::from_str_radix(digits, 8),
+        None => digits.parse(),
+    };
+    value
+        .ok()
+        .filter(|_| !digits.starts_with('+'))
+        .map(|value| sign * value)
+}
+
+/// Separa el nombre de un programa de lo que lleva detrás.
+fn split_name(text: &str) -> (&str, &str) {
+    let mut quoted = false;
+    let end = text.find(|c| {
+        quoted ^= c == '"';
+        !quoted && (c == '/' || is_separator(c))
+    });
+    text.split_at(end.unwrap_or(text.len()))
+}
+
+/// Las comillas que rodean lo que va tras `/c` se quitan, salvo que sean las de un programa
+/// con espacios en el nombre.
+fn strip_quotes(text: &str, always: bool) -> String {
+    let text = text.trim_start();
+    let Some(inside) = text.strip_prefix('"') else {
+        return text.to_owned();
+    };
+    let Some((before, after)) = inside.rsplit_once('"') else {
+        return inside.to_owned();
+    };
+    let is_program = !always
+        && !before.contains('"')
+        && !before.contains(['&', '<', '>', '(', ')', '@', '^', '|'])
+        && before.contains(char::is_whitespace)
+        && launch::find(before).is_some();
+    match is_program {
+        true => text.to_owned(),
+        false => format!("{before}{after}"),
+    }
+}
+
+/// Lo que se ha pedido al abrirlo.
+#[derive(Default)]
+struct Options {
+    /// Lo que va tras `/c` o `/k`.
+    order: Option<String>,
+    /// Seguir después, con `/k`.
+    stays: bool,
+    quiet: bool,
+    strips: bool,
+    delayed: bool,
+}
+
+impl Options {
+    /// `line` es la línea de órdenes entera, sin tocar.
+    fn parse(line: &str) -> Self {
+        let mut options = Self::default();
+        let mut quoted = false;
+        let end = line.find(|c: char| {
+            quoted ^= c == '"';
+            !quoted && (c.is_whitespace() || c == '/')
+        });
+        let mut rest = &line[end.unwrap_or(line.len())..];
+        while let Some(place) = rest.find('/') {
+            rest = &rest[place + 1..];
+            let mut left = rest.chars();
+            let Some(option) = left.next() else {
+                break;
+            };
+            let value = left.as_str();
+            match option.to_ascii_lowercase() {
+                letter @ ('c' | 'k' | 'r') => {
+                    options.stays = letter == 'k';
+                    options.order = Some(strip_quotes(value, options.strips));
+                    break;
+                }
+                'q' => options.quiet = true,
+                's' => options.strips = true,
+                'v' => options.delayed = !value.to_ascii_lowercase().starts_with(":off"),
+                _ => {}
+            }
+        }
+        options
+    }
+}
+
+fn command_line() -> String {
+    // SAFETY: es un texto acabado en nulo que dura lo que el proceso.
+    unsafe {
+        let line = GetCommandLineW();
+        let length = (0..).take_while(|&i| *line.add(i) != 0).count();
+        String::from_utf16_lossy(slice::from_raw_parts(line, length))
+    }
+}
+
+/// Las interrupciones del teclado son para el programa que está en marcha.
+extern "system" fn ignore(_event: u32) -> i32 {
+    1
+}
+
+fn main() {
+    let line = command_line();
+    let options = Options::parse(&line);
+    // Las que pone `cmd` si nadie las ha puesto. SAFETY: solo hay un hilo.
+    unsafe {
+        for (name, value) in [("PROMPT", "$P$G"), ("PATHEXT", ".COM;.EXE;.BAT;.CMD")] {
+            if env::var_os(name).is_none() {
+                env::set_var(name, value);
+            }
+        }
+        if env::var_os("COMSPEC").is_none()
+            && let Ok(own) = env::current_exe()
+        {
+            env::set_var("COMSPEC", own);
+        }
+    }
+    let mut shell = Shell {
+        values: Values {
+            error_level: 0,
+            line,
+        },
+        echo: !options.quiet,
+        delayed: options.delayed,
+        letters: Vec::new(),
+        folders: Vec::new(),
+    };
+    let stays = options.stays || options.order.is_none();
+    if stays {
+        // SAFETY: la función está siempre disponible.
+        unsafe { SetConsoleCtrlHandler(ignore, 1) };
+    }
+    if options.order.is_none() {
+        ordenes::report(ordenes::run("ver", &[]));
+    }
+    let mut code = options.order.map_or(0, |order| shell.whole_line(&order));
+    if stays {
+        code = shell.talk();
+    }
+    let _ = io::stdout().flush();
+    std::process::exit(code);
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn quotes_after_c() {
+        assert_eq!(strip_quotes(" echo \"a b\"", false), "echo \"a b\"");
+        assert_eq!(
+            strip_quotes("\"echo a & echo b\"", false),
+            "echo a & echo b"
+        );
+        assert_eq!(strip_quotes("\"\"a b\" \"c\"\"", true), "\"a b\" \"c\"");
+        assert_eq!(strip_quotes("\"a\" b", false), "a b");
+    }
+
+    #[test]
+    fn options_can_go_together() {
+        let options = Options::parse(r#""C:\a b\cmd.exe" /d/s /V:ON /c "echo /q""#);
+        assert!(options.strips && options.delayed && !options.quiet && !options.stays);
+        assert_eq!(options.order.as_deref(), Some("echo /q"));
+    }
+
+    #[test]
+    fn unquoted_only_removes_the_outside() {
+        assert_eq!(expand::unquoted("\"a \"b\" c\""), "a \"b\" c");
+    }
+}
