@@ -173,6 +173,9 @@ unsafe extern "system" {
     fn GetMenuItemID(menu: Handle, at: i32) -> u32;
     fn GetSubMenu(menu: Handle, at: i32) -> Handle;
     fn GetMenuStringW(menu: Handle, item: u32, t: *mut u16, capacity: i32, flags: u32) -> i32;
+    fn GetMenuItemInfoW(menu: Handle, item: u32, by_position: i32, info: *mut ItemInfo) -> i32;
+    fn ModifyMenuW(menu: Handle, item: u32, flags: u32, id: u64, text: *const u16) -> i32;
+    fn SetMenuItemInfoW(menu: Handle, item: u32, by_position: i32, info: *const ItemInfo) -> i32;
     fn SetMenu(window: Handle, menu: Handle) -> i32;
     fn TrackPopupMenu(m: Handle, f: u32, x: i32, y: i32, r: i32, w: Handle, a: u64) -> i32;
     fn CreateAcceleratorTableW(table: *const Accelerator, count: i32) -> Handle;
@@ -424,6 +427,8 @@ fn main() {
             children();
             threads();
             menus();
+            repeated_items();
+            changed_items();
         } else {
             interactive();
         }
@@ -802,6 +807,248 @@ unsafe fn menus() {
         LOGGING.store(false, Relaxed);
         println!("{}", DestroyAcceleratorTable(table));
         DestroyWindow(window);
+    }
+}
+
+/// `MENUITEMINFOW`.
+#[repr(C)]
+#[derive(Default)]
+struct ItemInfo {
+    size: u32,
+    mask: u32,
+    kind: u32,
+    state: u32,
+    id: u32,
+    submenu: Handle,
+    checked: Handle,
+    unchecked: Handle,
+    data: u64,
+    text: u64,
+    count: u32,
+    bitmap: Handle,
+}
+
+/// Un elemento de un menú: su número, su texto y lo que cuelga de él. Sin texto es una raya.
+struct Entry(u32, &'static str, &'static [Entry]);
+
+unsafe fn build(entries: &[Entry]) -> Handle {
+    const POPUP: u32 = 0x10;
+    const SEPARATOR: u32 = 0x800;
+    unsafe {
+        let menu = CreatePopupMenu();
+        for (at, Entry(id, text, inner)) in entries.iter().enumerate() {
+            let (flags, value) = match (text.is_empty(), inner.is_empty()) {
+                (true, _) => (SEPARATOR, *id as u64),
+                (_, true) => (0, *id as u64),
+                _ => (POPUP, build(inner)),
+            };
+            AppendMenuW(menu, flags, value, wide(text).as_ptr());
+            if *id != 0 && !inner.is_empty() {
+                const ID: u32 = 2;
+                let info = ItemInfo {
+                    size: size_of::<ItemInfo>() as u32,
+                    mask: ID,
+                    id: *id,
+                    ..ItemInfo::default()
+                };
+                SetMenuItemInfoW(menu, at as u32, 1, &info);
+            }
+        }
+        menu
+    }
+}
+
+/// El menú entero en una línea, con `*` en los marcados.
+unsafe fn describe(menu: Handle) -> String {
+    const BY_POSITION: u32 = 0x400;
+    const CHECKED: u32 = 8;
+    let mut parts = Vec::new();
+    unsafe {
+        for at in 0..GetMenuItemCount(menu) {
+            let mut text = [0; 32];
+            let count = GetMenuStringW(menu, at as u32, text.as_mut_ptr(), 32, BY_POSITION);
+            let mut part = String::from_utf16_lossy(&text[..count as usize]);
+            if part.is_empty() {
+                part.push('-');
+            }
+            if GetMenuState(menu, at as u32, BY_POSITION) & CHECKED != 0 {
+                part.push('*');
+            }
+            let inner = GetSubMenu(menu, at);
+            if inner != 0 {
+                part = format!("{part}({})", describe(inner));
+            }
+            parts.push(part);
+        }
+    }
+    parts.join(" ")
+}
+
+/// Con el mismo número en varios elementos, a cuál se refiere cada función.
+unsafe fn repeated_items() {
+    const LEAF: &[Entry] = &[];
+    const CASES: [(&str, &[Entry]); 12] = [
+        (
+            "dentro y después",
+            &[
+                Entry(0, "A", &[Entry(30, "dentro", LEAF)]),
+                Entry(30, "arriba", LEAF),
+            ],
+        ),
+        (
+            "antes y dentro",
+            &[
+                Entry(30, "arriba", LEAF),
+                Entry(0, "A", &[Entry(30, "dentro", LEAF)]),
+            ],
+        ),
+        (
+            "el de un submenú y dentro",
+            &[Entry(30, "A", &[Entry(30, "dentro", LEAF)])],
+        ),
+        (
+            "solo el de un submenú",
+            &[Entry(30, "A", &[Entry(1, "dentro", LEAF)])],
+        ),
+        (
+            "el de un submenú y después",
+            &[
+                Entry(30, "A", &[Entry(1, "dentro", LEAF)]),
+                Entry(30, "arriba", LEAF),
+            ],
+        ),
+        (
+            "el de un submenú y en otro",
+            &[
+                Entry(30, "A", &[Entry(1, "dentro", LEAF)]),
+                Entry(0, "B", &[Entry(30, "otro", LEAF)]),
+            ],
+        ),
+        (
+            "el de dos submenús",
+            &[
+                Entry(30, "A", &[Entry(1, "dentro", LEAF)]),
+                Entry(30, "B", &[Entry(2, "otro", LEAF)]),
+            ],
+        ),
+        (
+            "raya y después",
+            &[Entry(30, "", LEAF), Entry(30, "arriba", LEAF)],
+        ),
+        ("solo raya", &[Entry(1, "uno", LEAF), Entry(30, "", LEAF)]),
+        (
+            "más hondo",
+            &[
+                Entry(
+                    0,
+                    "A",
+                    &[
+                        Entry(30, "B", &[Entry(30, "hondo", LEAF)]),
+                        Entry(30, "medio", LEAF),
+                    ],
+                ),
+                Entry(30, "arriba", LEAF),
+            ],
+        ),
+        (
+            "el de un submenú hondo y después",
+            &[
+                Entry(0, "A", &[Entry(30, "B", &[Entry(1, "dentro", LEAF)])]),
+                Entry(30, "arriba", LEAF),
+            ],
+        ),
+        (
+            "el de un submenú y el de uno hondo",
+            &[
+                Entry(0, "A", &[Entry(30, "B", &[Entry(1, "dentro", LEAF)])]),
+                Entry(30, "C", &[Entry(2, "otro", LEAF)]),
+                Entry(0, "D", &[Entry(30, "E", &[Entry(3, "más", LEAF)])]),
+            ],
+        ),
+    ];
+    println!("números repetidos");
+    unsafe {
+        for (name, entries) in CASES {
+            println!(" {name}");
+            let menu = build(entries);
+            let mut text = [0; 32];
+            let count = GetMenuStringW(menu, 30, text.as_mut_ptr(), 32, 0);
+            println!("  {:?}", String::from_utf16_lossy(&text[..count as usize]));
+            println!("  marcar {} {}", CheckMenuItem(menu, 30, 8), describe(menu));
+            let done = InsertMenuW(menu, 30, 0, 40, wide("nuevo").as_ptr());
+            println!("  poner {done} {}", describe(menu));
+            println!("  quitar {} {}", RemoveMenu(menu, 30, 0), describe(menu));
+            println!("  cerrar {}", DestroyMenu(menu));
+        }
+    }
+}
+
+/// Qué queda de un elemento al cambiarlo con `ModifyMenu`.
+unsafe fn changed_items() {
+    const BY_POSITION: u32 = 0x400;
+    const POPUP: u32 = 0x10;
+    const SEPARATOR: u32 = 0x800;
+    const LEAF: &[Entry] = &[];
+    const MENU: &[Entry] = &[
+        Entry(0, "A", &[Entry(1, "dentro", LEAF)]),
+        Entry(2, "B", LEAF),
+    ];
+    println!("elementos cambiados");
+    unsafe {
+        let state = |menu, name| {
+            println!(
+                "  {name}: {} | {:#x} {} | {:#x} {}",
+                describe(menu),
+                GetMenuState(menu, 0, BY_POSITION),
+                GetMenuItemID(menu, 0) as i32,
+                GetMenuState(menu, 1, BY_POSITION),
+                GetMenuItemID(menu, 1) as i32,
+            );
+        };
+        for (name, item, flags, id, text) in [
+            ("el texto de un submenú", 0, 0, 0, "nuevo"),
+            ("el texto y el número de un submenú", 0, 0, 7, "nuevo"),
+            ("un submenú marcado", 0, 8, 7, "nuevo"),
+            ("un submenú por una raya", 0, SEPARATOR, 0, ""),
+            ("el texto de un elemento", 1, 0, 9, "nuevo"),
+            ("un elemento apagado", 1, 1, 2, "nuevo"),
+            ("un elemento por una raya", 1, SEPARATOR, 0, ""),
+            ("un elemento a la derecha", 1, 0x4000, 9, "nuevo"),
+        ] {
+            let menu = build(MENU);
+            let inner = GetSubMenu(menu, 0);
+            CheckMenuItem(menu, 0, BY_POSITION | 8);
+            CheckMenuItem(menu, 1, BY_POSITION | 8);
+            println!(" {name}");
+            let done = ModifyMenuW(menu, item, BY_POSITION | flags, id, wide(text).as_ptr());
+            state(menu, format!("hecho {done}"));
+            println!("  sigue {}", GetMenuItemCount(inner));
+            DestroyMenu(menu);
+            println!("  y después {}", GetMenuItemCount(inner));
+        }
+        println!(" otro submenú");
+        let (menu, other) = (build(MENU), build(&[Entry(5, "otro", LEAF)]));
+        let inner = GetSubMenu(menu, 0);
+        let done = ModifyMenuW(menu, 0, BY_POSITION | POPUP, other, wide("nuevo").as_ptr());
+        state(menu, format!("hecho {done}"));
+        println!("  el de antes {}", GetMenuItemCount(inner));
+        let third = build(&[Entry(6, "tercero", LEAF)]);
+        let done = ModifyMenuW(menu, 1, BY_POSITION | POPUP, third, wide("más").as_ptr());
+        state(menu, format!("hecho {done}"));
+        println!(" el dato del programa");
+        const DATA: u32 = 0x20;
+        let mut info = ItemInfo {
+            size: size_of::<ItemInfo>() as u32,
+            mask: DATA,
+            data: 55,
+            ..ItemInfo::default()
+        };
+        SetMenuItemInfoW(menu, 1, 1, &info);
+        ModifyMenuW(menu, 1, BY_POSITION, 8, wide("con dato").as_ptr());
+        info.data = 0;
+        GetMenuItemInfoW(menu, 1, 1, &mut info);
+        println!("  {} {}", info.data, describe(menu));
+        DestroyMenu(menu);
     }
 }
 
