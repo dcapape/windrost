@@ -9,6 +9,7 @@ pub mod folders;
 mod processes;
 pub mod regfile;
 pub mod registry;
+pub mod winget;
 pub mod words;
 
 use std::fmt;
@@ -183,7 +184,6 @@ pub fn run(order: &str, arguments: &[String]) -> Result<u8> {
             say!("mi-os {own} [Versión {major}.{minor}.{build}]");
         }
         "where" => files::find(arguments)?,
-        "winget" => return open(order, &[("pinget", "pinget")], arguments),
         _ => return Err(format!("«{order}» no es una orden de ordenes.exe").into()),
     }
     Ok(0)

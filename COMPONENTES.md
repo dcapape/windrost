@@ -19,6 +19,7 @@ Todo lo ajeno que usa mi-os. Este archivo lo genera `cargo xtask componentes`: n
 | [taskman](https://github.com/aufkrawall/taskman) | 0.1.47 | MIT | el administrador de tareas que viene con mi-os, un programa aparte que se abre con `taskmgr` |
 | [pinget](https://github.com/Devolutions/pinget) | 0.16.0 | MIT | instala programas del catálogo de Windows; viene con mi-os, un programa aparte que se abre con `winget` |
 | [rustshell](https://github.com/Alttrest/RustShell) | c6deeeed4de3 | MIT | el escritorio, con su barra de tareas y su menú Inicio, que viene con mi-os y se abre al encender; se compila con los cambios de `xtask/parches/rustshell.patch` |
+| [rustyard](https://github.com/rustyardorg/rustyard) | 0.54.0 | MIT | tienda de programas hechos en Rust, con ventana y con órdenes; viene con mi-os, un programa aparte |
 
 ## Fuentes
 
@@ -186,6 +187,7 @@ No van dentro de mi-os. `gestor instalar` baja la última versión del repositor
 | [typst](https://github.com/typst/typst) | Apache-2.0 | generar PDF |
 | [procs](https://github.com/dalance/procs) | MIT | lista de procesos |
 | [pinget](https://github.com/Devolutions/pinget) | MIT | instalar programas del catálogo de winget |
+| [rustyard](https://github.com/rustyardorg/rustyard) | MIT | tienda de apps hechas en Rust, con ventana y con órdenes |
 | [edit](https://github.com/microsoft/edit) | MIT | editor de texto de Microsoft |
 | [kibi](https://github.com/ilai-deutel/kibi) | MIT OR Apache-2.0 | editor mínimo |
 | [nushell](https://github.com/nushell/nushell) | MIT | intérprete de comandos |

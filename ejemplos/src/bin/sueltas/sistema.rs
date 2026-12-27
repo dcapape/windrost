@@ -43,6 +43,14 @@ unsafe extern "system" {
         target: *mut u16,
         size: i32,
     ) -> i32;
+    fn ReplaceFileW(
+        replaced: *const u16,
+        replacement: *const u16,
+        backup: *const u16,
+        flags: u32,
+        exclude: u64,
+        reserved: u64,
+    ) -> i32;
     fn IsWow64Process2(process: Handle, translated: *mut u16, native: *mut u16) -> i32;
     fn GetCurrentPackageFullName(length: *mut u32, name: *mut u16) -> i32;
     fn GetStringTypeExA(
@@ -565,11 +573,70 @@ fn context() {
     }
 }
 
+/// Un archivo en el sitio de otro.
+fn replaced(folder: &Path) {
+    use std::fs;
+    use std::os::windows::fs::MetadataExt;
+    let folder = folder.join("reemplazar");
+    fs::create_dir(&folder).unwrap();
+    fs::create_dir(folder.join("carpeta")).unwrap();
+    let path = |name: &str| wide(folder.join(name).to_str().unwrap());
+    let run = |old: &str, new: &str, backup: Option<&str>| {
+        clear_error();
+        let (old, new, backup) = (path(old), path(new), backup.map(path));
+        let backup = backup.as_ref().map_or(null(), |backup| backup.as_ptr());
+        let done = unsafe { ReplaceFileW(old.as_ptr(), new.as_ptr(), backup, 0, 0, 0) };
+        let code = if done == 0 { error() } else { 0 };
+        let mut files: Vec<String> = fs::read_dir(&folder)
+            .unwrap()
+            .map(|entry| entry.unwrap())
+            .filter(|entry| entry.path().is_file())
+            .map(|entry| {
+                let name = entry.file_name().into_string().unwrap();
+                format!("{name}={}", fs::read_to_string(entry.path()).unwrap())
+            })
+            .collect();
+        files.sort();
+        println!("reemplazar: {done} {code} {files:?}");
+    };
+    let write = |name: &str, text: &str| fs::write(folder.join(name), text).unwrap();
+    write("a", "viejo");
+    let created = fs::metadata(folder.join("a")).unwrap().creation_time();
+    std::thread::sleep(std::time::Duration::from_millis(50));
+    write("b", "nuevo");
+    run("a", "b", None);
+    write("b", "otro");
+    write("copia", "la de antes");
+    run("a", "b", Some("copia"));
+    let kept = |name| fs::metadata(folder.join(name)).unwrap().creation_time() == created;
+    println!("  creación: {} {}", kept("a"), kept("copia"));
+    write("b", "resto");
+    run("no-esta", "b", None);
+    run("a", "no-esta", None);
+    run("a", "a", None);
+    run("a", "b", Some("b"));
+    run("a", "b", Some("carpeta"));
+    run("a", "b", Some(r"no-esta\copia"));
+    run("carpeta", "b", None);
+    run("a", "carpeta", None);
+    let read_only = |yes| {
+        let mut permissions = fs::metadata(folder.join("a")).unwrap().permissions();
+        permissions.set_readonly(yes);
+        fs::set_permissions(folder.join("a"), permissions).unwrap();
+    };
+    read_only(true);
+    run("a", "b", None);
+    run("b", "a", None);
+    read_only(false);
+    fs::remove_dir_all(&folder).unwrap();
+}
+
 pub fn run(folder: &Path) {
     texts();
     normalized();
     national();
     profile(folder);
+    replaced(folder);
     pool();
     restart();
     context();
