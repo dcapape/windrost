@@ -500,8 +500,11 @@ pub fn draw_text(context: u64, text: &[u16], area: &Rect, options: u32) -> Point
             let (none, spacing) = (core::ptr::null(), core::ptr::null());
             let (units, count) = (shown.as_ptr(), shown.len() as u32);
             ExtTextOutW(context, x, y, 0, none, units, count, spacing);
-            if let Some(at) = underlined
-                && options & (ONE_LINE | HIDE_PREFIX) == ONE_LINE
+            // Los renglones son trozos del texto: se mira en cuál cae la letra.
+            let start = (line.as_ptr() as usize - clean.as_ptr() as usize) / size_of::<u16>();
+            if let Some(at) = underlined.and_then(|at| at.checked_sub(start))
+                && options & HIDE_PREFIX == 0
+                && at < line.len()
                 && at < shown.len()
             {
                 let start = x + measure(context, &shown[..at]).x;

@@ -17,6 +17,7 @@ mod blit;
 mod context;
 mod draw;
 mod face;
+mod fonts;
 mod objects;
 mod printing;
 mod region;

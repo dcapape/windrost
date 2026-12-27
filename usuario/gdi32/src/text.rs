@@ -29,6 +29,10 @@ pub struct AnyLogFont<T> {
 pub type LogFont = AnyLogFont<u16>;
 
 impl<T: Copy + Default> AnyLogFont<T> {
+    pub fn script(&self) -> u8 {
+        self.charset
+    }
+
     fn with_face<U>(&self, face: [U; 32]) -> AnyLogFont<U> {
         AnyLogFont {
             height: self.height,
@@ -45,6 +49,45 @@ impl<T: Copy + Default> AnyLogFont<T> {
             quality: self.quality,
             pitch: self.pitch,
             face,
+        }
+    }
+}
+
+impl AnyLogFont<u8> {
+    /// Con su nulo, si lo tiene.
+    pub fn name(&self) -> &[u8] {
+        &self.face
+    }
+}
+
+impl<T> Metrics<T> {
+    pub fn average(&self) -> i32 {
+        self.average_width
+    }
+}
+
+impl LogFont {
+    pub fn name(&self) -> &[u16] {
+        let end = self.face.iter().position(|&unit| unit == 0);
+        &self.face[..end.unwrap_or(self.face.len())]
+    }
+
+    /// Una de las que hay, para contarla.
+    pub fn listed(height: i32, name: &str, weight: i32, italic: bool, charset: u8) -> Self {
+        Self {
+            weight,
+            italic: if italic { 255 } else { 0 },
+            charset,
+            ..Self::stock(height, name)
+        }
+    }
+
+    pub fn measured<T>(self, metrics: &Metrics<T>) -> Self {
+        Self {
+            height: metrics.height,
+            width: metrics.average_width,
+            pitch: metrics.pitch & 0xF0 | if metrics.pitch & 1 != 0 { 2 } else { 1 },
+            ..self
         }
     }
 }
@@ -526,7 +569,7 @@ pub struct Metrics<T> {
     charset: u8,
 }
 
-fn metrics<T>(font: &Font, [first, last, default, word_break]: [T; 4]) -> Metrics<T> {
+pub fn metrics<T>(font: &Font, [first, last, default, word_break]: [T; 4]) -> Metrics<T> {
     // En Windows, ese bit a uno significa que no todas miden lo mismo.
     const VARIABLE: u8 = 1;
     let letters = font.letters;
@@ -703,111 +746,4 @@ pub unsafe extern "system" fn GetTextExtentExPointA(
         }
         GetTextExtentPoint32W(context, units.as_ptr(), units.len() as i32, size)
     }
-}
-
-/// `ENUMLOGFONTEXW`.
-#[repr(C)]
-pub struct Listed {
-    font: LogFont,
-    full_name: [u16; 64],
-    style: [u16; 32],
-    script: [u16; 32],
-}
-
-/// `NEWTEXTMETRICEXW`.
-#[repr(C)]
-pub struct ListedMetrics {
-    metrics: Metrics<u16>,
-    flags: u32,
-    units: u32,
-    cell_height: u32,
-    average_width: u32,
-    signature: [u32; 6],
-}
-
-const _: () = assert!(size_of::<Listed>() == 348 && size_of::<ListedMetrics>() == 100);
-
-type Lister = unsafe extern "system" fn(*const Listed, *const ListedMetrics, u32, i64) -> i32;
-
-/// Las familias que hay: las dos de verdad y las de Windows cuyas medidas tienen. Con
-/// cualquier otro nombre se dibuja también con una de ellas, pero no se dice que esté.
-const FAMILIES: [&str; 4] = ["Courier New", "Cousine", "Segoe UI", "Selawik"];
-
-fn named<const N: usize>(text: &str) -> [u16; N] {
-    let mut name = [0; N];
-    name.iter_mut()
-        .zip(text.encode_utf16())
-        .for_each(|(target, unit)| *target = unit);
-    name
-}
-
-/// Cuenta a `lister` las letras de una familia, o una de cada familia si no se pide
-/// ninguna. Devuelve lo último que haya dicho, que si es cero la detiene.
-#[unsafe(no_mangle)]
-pub unsafe extern "system" fn EnumFontFamiliesExW(
-    context: u64,
-    wanted: *const LogFont,
-    lister: Lister,
-    parameter: i64,
-    _flags: u32,
-) -> i32 {
-    const DEFAULT_CHARSET: u8 = 1;
-    const TRUE_TYPE: u32 = 4;
-    const REGULAR: u32 = 0x40;
-    const BOLD: u32 = 0x20;
-    /// El tamaño con el que se miden.
-    const SIZE: i32 = -32;
-    if table().context(context).is_none() {
-        return fail(INVALID_HANDLE);
-    }
-    let wanted = unsafe { wanted.read_unaligned() };
-    let name = wanted.face.iter().take_while(|&&unit| unit != 0);
-    let name = char::decode_utf16(name.copied()).map(|c| c.unwrap_or(char::REPLACEMENT_CHARACTER));
-    let name: alloc::string::String = name.collect();
-    let mut result = 1;
-    if !matches!(wanted.charset, 0 | DEFAULT_CHARSET) {
-        return result;
-    }
-    for family in FAMILIES {
-        if !name.is_empty() && !name.eq_ignore_ascii_case(family) {
-            continue;
-        }
-        let styles = [(400, "Regular", REGULAR), (700, "Bold", BOLD)];
-        let count = if name.is_empty() { 1 } else { styles.len() };
-        for &(weight, style, flags) in &styles[..count] {
-            let mut log = LogFont::stock(SIZE, family);
-            log.weight = weight;
-            let font = Font::new(log);
-            let metrics = metrics(&font, [' ' as u16, 0xFFFC, 0x1F, ' ' as u16]);
-            log.height = metrics.height;
-            log.width = metrics.average_width;
-            log.pitch = if font.letters.is_fixed() { 0x31 } else { 0x22 };
-            (log.out_precision, log.clip_precision, log.quality) = (3, 2, 1);
-            let full_name = match weight {
-                700 => alloc::format!("{family} {style}"),
-                _ => family.into(),
-            };
-            let listed = Listed {
-                font: log,
-                full_name: named(&full_name),
-                style: named(style),
-                script: named("Western"),
-            };
-            let face = font.letters.face();
-            let metrics = ListedMetrics {
-                metrics,
-                flags,
-                units: UNITS as u32,
-                cell_height: (face.ascent + face.descent) as u32,
-                average_width: face.average as u32,
-                signature: [0, 0, 0, 0, 1, 0],
-            };
-            // SAFETY: la función es del programa. No se tiene ningún cerrojo.
-            result = unsafe { lister(&listed, &metrics, TRUE_TYPE, parameter) };
-            if result == 0 {
-                return 0;
-            }
-        }
-    }
-    result
 }

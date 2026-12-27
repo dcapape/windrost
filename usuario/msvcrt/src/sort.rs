@@ -1,31 +1,6 @@
-use alloc::vec::Vec;
+use comun::sort::merge_sort;
 use core::cmp::Ordering;
 use core::ptr;
-
-/// Ordena los índices por mezcla, que conserva el orden de los iguales y no falla
-/// aunque la comparación no sea coherente.
-fn merge_sort(count: usize, compare: &mut dyn FnMut(usize, usize) -> i32) -> Vec<usize> {
-    let mut order: Vec<usize> = (0..count).collect();
-    let mut target = order.clone();
-    let mut width = 1;
-    while width < count {
-        for start in (0..count).step_by(width * 2) {
-            let middle = (start + width).min(count);
-            let end = (start + width * 2).min(count);
-            let (mut left, mut right) = (start, middle);
-            for slot in &mut target[start..end] {
-                let take_left =
-                    left < middle && (right >= end || compare(order[left], order[right]) <= 0);
-                let from = if take_left { &mut left } else { &mut right };
-                *slot = order[*from];
-                *from += 1;
-            }
-        }
-        core::mem::swap(&mut order, &mut target);
-        width *= 2;
-    }
-    order
-}
 
 unsafe fn sort(
     base: *mut u8,
@@ -39,7 +14,9 @@ unsafe fn sort(
     // SAFETY: los índices no pasan de `count`.
     unsafe {
         let at = |index: usize| base.add(index * size).cast_const();
-        let order = merge_sort(count, &mut |a, b| compare(at(a), at(b)));
+        let mut order = alloc::vec![0; count];
+        let spare = &mut alloc::vec![0; count];
+        merge_sort(&mut order, spare, &mut |a, b| compare(at(a), at(b)));
         let copy = core::slice::from_raw_parts(base, count * size).to_vec();
         for (index, from) in order.into_iter().enumerate() {
             let source = copy.as_ptr().add(from * size);

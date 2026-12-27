@@ -10,7 +10,7 @@ use crate::message::{
     TranslateMessage, post, send,
 };
 use crate::native::*;
-use crate::notice::{SetFocus, activate, has_focus};
+use crate::notice::{self, SetFocus, activate, has_focus};
 use crate::paint::{GetDC, ReleaseDC, UpdateWindow};
 use crate::text::{is_number, lower, wide};
 use crate::window::{
@@ -1016,7 +1016,15 @@ unsafe fn create(
 
 /// Impide usar la dueña mientras tanto.
 pub fn block(dialog: u64, owner: u64) {
+    // Quien tuviera el ratón deja lo que estaba haciendo: si no, el diálogo no lo recibiría.
+    let holder = notice::GetCapture();
+    if holder != 0 {
+        send(holder, wm::CANCEL_MODE, 0, 0);
+        notice::ReleaseCapture();
+    }
     let owner = window::root(owner);
+    // Al quedar sin uso pierde el teclado: si es otro diálogo, luego vuelve donde estaba.
+    save_focus(owner);
     if owner != 0 && EnableWindow(owner, FALSE) == 0 {
         with_dialog(dialog, |dialog| dialog.blocked = owner);
     }

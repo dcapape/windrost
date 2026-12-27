@@ -29,13 +29,14 @@ type Result<T = ()> = std::result::Result<T, Box<dyn Error + Send + Sync>>;
 
 const WINDOWS: &str = "x86_64-pc-windows-gnu";
 /// Paquetes que se compilan, en orden: cada uno usa los anteriores.
-const PACKAGES: [&str; 22] = [
+const PACKAGES: [&str; 24] = [
     "ntdll",
     "kernel32",
     "msvcrt",
     "gdi32",
     "msimg32",
     "user32",
+    "comctl32",
     "ws2_32",
     "combase",
     "oleaut32",
@@ -43,6 +44,7 @@ const PACKAGES: [&str; 22] = [
     "crypt32",
     "secur32",
     "shell32",
+    "comdlg32",
     "version",
     "imm32",
     "dwmapi",
@@ -65,7 +67,7 @@ const SYSTEM: &str = r"C:\Windows\System32";
 const TESTS: &str = r"C:\Pruebas";
 const MANAGER: &str = r"C:\Windows\System32\gestor.exe";
 /// Nombre y carpeta de destino.
-const PROGRAMS: [(&str, &str); 59] = [
+const PROGRAMS: [(&str, &str); 63] = [
     ("ntdll.dll", SYSTEM),
     ("kernel32.dll", SYSTEM),
     ("msvcrt.dll", SYSTEM),
@@ -73,6 +75,8 @@ const PROGRAMS: [(&str, &str); 59] = [
     ("gdi32.dll", SYSTEM),
     ("msimg32.dll", SYSTEM),
     ("user32.dll", SYSTEM),
+    ("comctl32.dll", SYSTEM),
+    ("comdlg32.dll", SYSTEM),
     ("combase.dll", SYSTEM),
     ("oleaut32.dll", SYSTEM),
     ("iphlpapi.dll", SYSTEM),
@@ -108,6 +112,8 @@ const PROGRAMS: [(&str, &str); 59] = [
     ("ventanas.exe", TESTS),
     ("letras.exe", TESTS),
     ("controles.exe", TESTS),
+    ("comunes.exe", TESTS),
+    ("cuadros.exe", TESTS),
     ("puertos.exe", TESTS),
     ("sockets.exe", TESTS),
     ("certificados.exe", TESTS),
@@ -156,7 +162,7 @@ const CUTS: u64 = 5;
 /// En lugar de una línea de órdenes: ejecuta `COMPARED`.
 const COMPARE: &str = "comparar";
 /// Programas que deben dar el mismo resultado en Windows y en mi-os.
-const COMPARED: [&str; 35] = [
+const COMPARED: [&str; 37] = [
     "hola-nt.exe",
     "hola.exe",
     "pruebas.exe uno  \"dos tres\"",
@@ -177,6 +183,8 @@ const COMPARED: [&str; 35] = [
     "dibujo.exe",
     "ventanas.exe comparar",
     "controles.exe comparar",
+    "comunes.exe comparar",
+    "cuadros.exe comparar",
     "letras.exe medir",
     "puertos.exe",
     "sockets.exe <servidor>",
@@ -193,6 +201,19 @@ const COMPARED: [&str; 35] = [
     "tuberias_asincronas.exe",
     "tuberias_tokio.exe",
 ];
+/// Con esto Windows usa los controles comunes de la versión 6, que son los que tiene mi-os.
+/// Sin un manifiesto usa los antiguos.
+const MODERN_CONTROLS: &str = r#"<?xml version="1.0" encoding="UTF-8" standalone="yes"?>
+<assembly xmlns="urn:schemas-microsoft-com:asm.v1" manifestVersion="1.0">
+  <dependency>
+    <dependentAssembly>
+      <assemblyIdentity type="win32" name="Microsoft.Windows.Common-Controls"
+        version="6.0.0.0" processorArchitecture="amd64"
+        publicKeyToken="6595b64144ccf1df" language="*"/>
+    </dependentAssembly>
+  </dependency>
+</assembly>
+"#;
 /// En `COMPARED`, la dirección de un `LocalServer`, que no es la misma en los dos.
 const SERVER: &str = "<servidor>";
 /// Con la que VirtualBox lleva a este Windows.
@@ -681,7 +702,7 @@ struct Scenario<'a> {
     expected: &'static [&'static str],
 }
 
-const SCENARIOS: [Scenario<'static>; 32] = [
+const SCENARIOS: [Scenario<'static>; 36] = [
     Scenario {
         name: WITH_COREUTILS,
         firmware: Firmware::Bios,
@@ -697,6 +718,106 @@ const SCENARIOS: [Scenario<'static>; 32] = [
             r"C:\Windows\Unix\sort.exe",
             "[ya viene en el sistema]",
             "[código de salida: 0x0]",
+            PROGRAMS_DONE,
+        ],
+    },
+    Scenario {
+        name: "comunes",
+        firmware: Firmware::Bios,
+        command_line: r"ejecutar=C:\Pruebas\comunes.exe",
+        disk: true,
+        network: false,
+        keys: &[
+            ("ventana lista", "<foto comunes><ir 340,187><clic>"),
+            (
+                "elegido «canción.mp3», en total 1",
+                "<mayús+abajo><mayús+abajo>",
+            ),
+            (
+                "elegido «banco.xlsx», en total 3",
+                "<foto comunes-varios><ir 340,143><clic>",
+            ),
+            (
+                "ordenar por la columna 0",
+                "<foto comunes-orden><ir 404,143><arrastrar 60,0><ir 360,118><clic>",
+            ),
+            ("pestaña 1", "<foto comunes-pestaña><ir 310,118><clic>"),
+            (
+                "pestaña 0",
+                "<foto comunes-columna><ir 102,135><clic><ir 152,135><clic>",
+            ),
+            ("rama «Cocina»", "<abajo>"),
+            ("rama «Mesa»", "<foto comunes-arbol><ir 170,155><clic>"),
+            ("cambiando un nombre", "Banco<intro>"),
+            ("nuevo nombre «Banco»", "<foto comunes-nombre><alt+f4>"),
+        ],
+        expected: &["adiós", PROGRAMS_DONE],
+    },
+    Scenario {
+        name: "comunes-barras",
+        firmware: Firmware::Bios,
+        command_line: r"ejecutar=C:\Pruebas\comunes.exe",
+        disk: true,
+        network: false,
+        keys: &[
+            ("ventana lista", "<ir 153,447><arrastrar 50,0>"),
+            ("deslizador: 7", "<ir 696,442><clic><clic><ir 102,84>"),
+            ("aviso emergente «Iconos»", "<foto comunes-aviso><clic>"),
+            ("orden 101", "<foto comunes-iconos><ir 221,84><clic>"),
+            (
+                "flecha de un botón",
+                "<ir 148,84><clic><ir 704,484><arrastrar 200,120>",
+            ),
+            ("orden 103", "<foto comunes-lista><ir 322,230><doble>"),
+            ("abrir 5", "<alt+f4>"),
+        ],
+        expected: &["adiós", PROGRAMS_DONE],
+    },
+    Scenario {
+        name: "cuadros",
+        firmware: Firmware::Bios,
+        command_line: r"ejecutar=C:\Pruebas\cuadros.exe guardar;C:\Pruebas\cuadros.exe abrir",
+        disk: true,
+        network: false,
+        keys: &[
+            (
+                "cuadro de guardar",
+                "<ir 230,225><clic>Mis cosas<intro><foto cuadros-carpeta><intro><ir 420,557><clic>notas<intro>",
+            ),
+            (
+                "cuadro de abrir",
+                "<ir 250,399><clic><ir 420,276><doble><ir 420,295><clic><mayús+abajo><mayús+abajo><foto cuadros-varios><ir 700,592><clic>",
+            ),
+        ],
+        expected: &[
+            r"1 0x0: «C:\Users\usuario\Documents\Mis cosas\notas.txt», filtro 3",
+            r"1 0x0: «C:\Pruebas|",
+            PROGRAMS_DONE,
+        ],
+    },
+    Scenario {
+        name: "cuadros-otros",
+        firmware: Firmware::Bios,
+        command_line: r"ejecutar=C:\Pruebas\cuadros.exe color;C:\Pruebas\cuadros.exe letra;C:\Pruebas\cuadros.exe buscar;C:\Pruebas\cuadros.exe reemplazar",
+        disk: true,
+        network: false,
+        keys: &[
+            (
+                "cuadro de color",
+                "<ir 640,300><clic><ir 625,541><clic><foto cuadros-color><ir 322,541><clic>",
+            ),
+            ("cuadro de letra", "<foto cuadros-letra><intro>"),
+            ("cuadro de buscar", "casa<foto cuadros-buscar><intro><esc>"),
+            (
+                "cuadro de reemplazar",
+                "casa<tab>nido<foto cuadros-reemplazar><intro><esc>",
+            ),
+        ],
+        expected: &[
+            "1 «Segoe UI»",
+            "«casa» «»",
+            "«casa» «nido»",
+            "cuadro cerrado",
             PROGRAMS_DONE,
         ],
     },
@@ -791,7 +912,7 @@ const SCENARIOS: [Scenario<'static>; 32] = [
             "ratón fingido y última ventana activa: bien",
             "dibujos de los menús: bien",
             r#"letras: 104 ["Courier New", "Cousine", "Segoe UI", "Selawik"]"#,
-            r#"[("Segoe UI", "Regular", 400, 4), ("Segoe UI", "Bold", 700, 4)]"#,
+            r#"[("Segoe UI", "Normal", 400, 4), ("Segoe UI", "Cursiva", 400, 4), ("Segoe UI", "Negrita", 700, 4)"#,
             "hay red: 1 1",
             "[código de salida: 0x0]",
             PROGRAMS_DONE,
@@ -1531,6 +1652,7 @@ fn windows_programs(folder: &Path) -> Result<PathBuf> {
     for (name, _) in PROGRAMS.iter().filter(|(_, place)| *place == TESTS) {
         fs::copy(programs_dir().join(name), folder.join(name))?;
     }
+    fs::write(folder.join("comunes.exe.manifest"), MODERN_CONTROLS)?;
     Ok(folder)
 }
 
@@ -1597,7 +1719,7 @@ fn compare_with_windows(
 
 fn wait_output(vm: &Vm, scenario: &Scenario) -> Result {
     let expected = scenario.expected;
-    let timeout = if scenario.command_line == COMPARE {
+    let timeout = if scenario.name == COMPARE {
         // Son muchos programas seguidos, y a la vez que otras máquinas.
         2 * NETWORK_TIMEOUT
     } else if scenario.network {
@@ -1609,6 +1731,9 @@ fn wait_output(vm: &Vm, scenario: &Scenario) -> Result {
         4 * BOOT_TIMEOUT
     } else if SHUTDOWN.contains(&scenario.name) {
         // Arranca tres veces.
+        3 * BOOT_TIMEOUT
+    } else if !scenario.keys.is_empty() {
+        // Se va tecleando y haciendo fotos, y con otras máquinas encendidas va despacio.
         3 * BOOT_TIMEOUT
     } else {
         BOOT_TIMEOUT

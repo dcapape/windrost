@@ -1,0 +1,244 @@
+//! Lo que hay en una carpeta, y cómo se enseña.
+
+use super::names::{extension, extension_start, join};
+use crate::dialog::{ended, lower, units, until_end};
+use crate::native::*;
+use alloc::string::String;
+use alloc::vec::Vec;
+use core::cmp::Ordering;
+
+const DIRECTORY: u32 = 0x10;
+
+pub struct Entry {
+    pub name: Vec<u16>,
+    pub is_folder: bool,
+    pub size: u64,
+    pub time: u64,
+    /// Su sitio en `Kinds`.
+    pub kind: usize,
+}
+
+/// Una clase de archivo: su icono y cómo se llama.
+struct Kind {
+    key: Vec<u16>,
+    image: i32,
+    name: Vec<u16>,
+}
+
+/// Las clases que han salido, para no preguntar por cada archivo.
+pub struct Kinds {
+    known: Vec<Kind>,
+    pub images: u64,
+}
+
+impl Kinds {
+    pub fn new() -> Self {
+        const SIDE: i32 = 16;
+        const COLORS: u32 = 0x20;
+        const MASK: u32 = 1;
+        Self {
+            known: Vec::new(),
+            // SAFETY: no lleva punteros.
+            images: unsafe { ImageList_Create(SIDE, SIDE, COLORS | MASK, 8, 8) },
+        }
+    }
+
+    pub fn image(&self, kind: usize) -> i32 {
+        self.known[kind].image
+    }
+
+    pub fn name(&self, kind: usize) -> &[u16] {
+        &self.known[kind].name
+    }
+
+    /// La clase de algo del disco. De un archivo basta la extensión.
+    pub fn of(&mut self, path: &[u16], is_folder: bool) -> usize {
+        const SMALL_ICON: u32 = 0x100 | 1;
+        const TYPE: u32 = 0x400;
+        const PRETEND: u32 = 0x10;
+        const NORMAL: u32 = 0x80;
+        let is_drive = path.len() <= 3;
+        let key = match (is_drive, is_folder) {
+            (true, _) => units("\\"),
+            (_, true) => units("/"),
+            _ => lower(extension(path)),
+        };
+        if let Some(at) = self.known.iter().position(|kind| kind.key == key) {
+            return at;
+        }
+        let path = ended(path);
+        let mut info = FileInfo {
+            icon: 0,
+            index: 0,
+            attributes: 0,
+            name: [0; 260],
+            kind: [0; 80],
+        };
+        let attributes = if is_folder { DIRECTORY } else { NORMAL };
+        let (size, flags) = (size_of::<FileInfo>() as u32, SMALL_ICON | TYPE | PRETEND);
+        // SAFETY: el texto acaba en nulo, y el icono es de quien lo pide.
+        let image = unsafe {
+            SHGetFileInfoW(path.as_ptr(), attributes, &mut info, size, flags);
+            let image = ImageList_ReplaceIcon(self.images, -1, info.icon);
+            DestroyIcon(info.icon);
+            image
+        };
+        self.known.push(Kind {
+            key,
+            image,
+            name: until_end(&info.kind).to_vec(),
+        });
+        self.known.len() - 1
+    }
+}
+
+impl Drop for Kinds {
+    fn drop(&mut self) {
+        // SAFETY: la lista es de aquí.
+        unsafe { ImageList_Destroy(self.images) };
+    }
+}
+
+pub fn matches(name: &[u16], patterns: &[u16]) -> bool {
+    let (name, patterns) = (ended(name), ended(patterns));
+    // SAFETY: los textos acaban en nulo.
+    unsafe { PathMatchSpecW(name.as_ptr(), patterns.as_ptr()) != 0 }
+}
+
+/// Las unidades que hay, como `C:\`.
+pub fn drives() -> Vec<Vec<u16>> {
+    // SAFETY: solo lee un número.
+    let present = unsafe { GetLogicalDrives() };
+    let letters = (0..26u16).filter(|at| present >> at & 1 != 0);
+    letters
+        .map(|at| [b'A' as u16 + at, 0x3A, 0x5C].to_vec())
+        .collect()
+}
+
+/// Lo que se enseña de una carpeta, o nada si no se puede leer. La vacía es el equipo, con
+/// sus unidades.
+pub fn list(
+    folder: &[u16],
+    patterns: &[u16],
+    shows_hidden: bool,
+    kinds: &mut Kinds,
+) -> Option<Vec<Entry>> {
+    const HIDDEN: u32 = 2;
+    if folder.is_empty() {
+        let entry = |name: Vec<u16>| Entry {
+            kind: kinds.of(&name, true),
+            name,
+            is_folder: true,
+            size: 0,
+            time: 0,
+        };
+        return Some(drives().into_iter().map(entry).collect());
+    }
+    let search = ended(&join(folder, &units("*")));
+    let mut entries = Vec::new();
+    // SAFETY: es un hueco para los datos, y el texto acaba en nulo.
+    unsafe {
+        let mut found: Found = core::mem::zeroed();
+        let search = FindFirstFileW(search.as_ptr(), &mut found);
+        if search == u64::MAX {
+            // Una unidad vacía no tiene ni `.`.
+            return super::names::is_folder(folder).then_some(entries);
+        }
+        loop {
+            let name = until_end(&found.name);
+            let is_folder = found.attributes & DIRECTORY != 0;
+            let is_special = name == [0x2E] || name == [0x2E, 0x2E];
+            let is_shown = shows_hidden || found.attributes & HIDDEN == 0;
+            if !is_special && is_shown && (is_folder || matches(name, patterns)) {
+                let [low, high] = found.times[2];
+                entries.push(Entry {
+                    kind: kinds.of(&join(folder, name), is_folder),
+                    name: name.to_vec(),
+                    is_folder,
+                    size: (found.size_high as u64) << 32 | found.size_low as u64,
+                    time: (high as u64) << 32 | low as u64,
+                });
+            }
+            if FindNextFileW(search, &mut found) == 0 {
+                break;
+            }
+        }
+        FindClose(search);
+    }
+    Some(entries)
+}
+
+pub mod column {
+    pub const NAME: i32 = 0;
+    pub const TIME: i32 = 1;
+    pub const KIND: i32 = 2;
+    pub const SIZE: i32 = 3;
+}
+
+/// Las carpetas van siempre delante.
+pub fn sort(entries: &mut [Entry], kinds: &Kinds, column: i32, descending: bool) {
+    let by_name = |a: &[u16], b: &[u16]| {
+        let (a, b) = (ended(a), ended(b));
+        // SAFETY: los textos acaban en nulo.
+        unsafe { StrCmpLogicalW(a.as_ptr(), b.as_ptr()) }.cmp(&0)
+    };
+    entries.sort_by(|a, b| {
+        let order = match column {
+            column::TIME => a.time.cmp(&b.time),
+            column::SIZE => a.size.cmp(&b.size),
+            column::KIND => by_name(kinds.name(a.kind), kinds.name(b.kind)),
+            _ => Ordering::Equal,
+        };
+        let order = order.then_with(|| by_name(&a.name, &b.name));
+        let order = if descending { order.reverse() } else { order };
+        b.is_folder.cmp(&a.is_folder).then(order)
+    });
+}
+
+impl Entry {
+    /// Lo que se lee en una columna.
+    pub fn text(&self, kinds: &Kinds, column: i32) -> Vec<u16> {
+        match column {
+            column::NAME => self.name.clone(),
+            column::TIME if self.time != 0 => date(self.time),
+            column::KIND => kinds.name(self.kind).to_vec(),
+            column::SIZE if !self.is_folder => size(self.size),
+            _ => Vec::new(),
+        }
+    }
+
+    /// Hasta dónde llega el nombre sin la extensión, que es lo que se marca al cambiarlo.
+    pub fn stem(&self) -> usize {
+        match extension_start(&self.name) {
+            Some(at) if at > 1 && !self.is_folder => at - 1,
+            _ => self.name.len(),
+        }
+    }
+}
+
+fn date(time: u64) -> Vec<u16> {
+    let (mut local, mut parts) = (0, [0; 8]);
+    // SAFETY: los punteros son válidos.
+    unsafe {
+        FileTimeToLocalFileTime(&time, &mut local);
+        FileTimeToSystemTime(&local, &mut parts);
+    }
+    let [year, month, _, day, hour, minute, ..] = parts;
+    units(&alloc::format!(
+        "{day:02}/{month:02}/{year} {hour}:{minute:02}"
+    ))
+}
+
+/// En KB, hacia arriba y con puntos cada tres cifras.
+fn size(bytes: u64) -> Vec<u16> {
+    let digits = alloc::format!("{}", bytes.div_ceil(1024));
+    let mut text = String::new();
+    for (at, digit) in digits.chars().enumerate() {
+        if at > 0 && (digits.len() - at).is_multiple_of(3) {
+            text.push('.');
+        }
+        text.push(digit);
+    }
+    text.push_str(" KB");
+    units(&text)
+}

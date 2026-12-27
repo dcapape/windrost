@@ -1669,6 +1669,15 @@ unsafe fn property_name(name: u64) -> Vec<u16> {
     }
 }
 
+/// Si `EnableThemeDialogTexture` ha dicho que un diálogo va dentro de una pestaña: tiene
+/// el mismo fondo blanco. Lo apunta `uxtheme.dll` con esta propiedad.
+pub fn is_page(window: u64) -> bool {
+    let name = "mi-os: en una pestaña".encode_utf16();
+    let is_it =
+        |(other, value): &(Vec<u16>, u64)| *value != 0 && other.iter().copied().eq(name.clone());
+    with(window, |window| window.properties.iter().any(is_it)) == Some(true)
+}
+
 #[unsafe(no_mangle)]
 pub unsafe extern "system" fn SetPropW(window: u64, name: u64, value: u64) -> Bool {
     let name = unsafe { property_name(name) };

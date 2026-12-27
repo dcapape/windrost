@@ -247,6 +247,7 @@ pub mod wm {
     pub const EXIT_MENU_LOOP: u32 = 0x0212;
     pub const SIZING: u32 = 0x0214;
     pub const CAPTURE_CHANGED: u32 = 0x0215;
+    pub const CANCEL_MODE: u32 = 0x001F;
     pub const MOVING: u32 = 0x0216;
     pub const ENTER_SIZE_MOVE: u32 = 0x0231;
     pub const EXIT_SIZE_MOVE: u32 = 0x0232;

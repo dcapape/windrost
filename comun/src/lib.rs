@@ -10,6 +10,7 @@ pub mod font;
 pub mod holes;
 pub mod nt;
 pub mod random;
+pub mod sort;
 #[cfg(windows)]
 pub mod user;
 pub mod window;

@@ -7,6 +7,8 @@ members = [
     "kernel",
     "programas",
     "usuario/combase",
+    "usuario/comctl32",
+    "usuario/comdlg32",
     "usuario/crypt32",
     "usuario/dwmapi",
     "usuario/gdi32",

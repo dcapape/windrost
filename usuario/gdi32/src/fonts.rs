@@ -1,0 +1,235 @@
+//! Qué letras hay, para los programas que las ofrecen.
+
+use crate::text::{AnyLogFont, Font, LogFont, Metrics, metrics};
+use alloc::vec::Vec;
+
+/// Los dos nombres de cada una: el de siempre en Windows, que es el que piden los programas,
+/// y el del archivo con el que se dibuja.
+const FAMILIES: [&str; 4] = ["Courier New", "Cousine", "Segoe UI", "Selawik"];
+const STYLES: [(&str, i32, bool); 4] = [
+    ("Normal", 400, false),
+    ("Cursiva", 400, true),
+    ("Negrita", 700, false),
+    ("Negrita cursiva", 700, true),
+];
+/// Alfabetos: occidental, griego, turco, báltico, cirílico y centroeuropeo.
+const SCRIPTS: [(u8, &str); 6] = [
+    (0, "Occidental"),
+    (161, "Griego"),
+    (162, "Turco"),
+    (186, "Báltico"),
+    (204, "Cirílico"),
+    (238, "Centroeuropeo"),
+];
+const ANY_SCRIPT: u8 = 1;
+const TRUE_TYPE: u32 = 4;
+const HEIGHT: i32 = 32;
+
+/// `ENUMLOGFONTEXW` y `ENUMLOGFONTEXA`.
+#[repr(C)]
+struct Described<T> {
+    font: AnyLogFont<T>,
+    full: [T; 64],
+    style: [T; 32],
+    script: [T; 32],
+}
+
+/// `NEWTEXTMETRICEXW` y `NEWTEXTMETRICEXA`.
+#[repr(C)]
+struct Measured<T> {
+    metrics: Metrics<T>,
+    flags: u32,
+    em: u32,
+    cell: u32,
+    average: u32,
+    /// Qué letras tiene (`FONTSIGNATURE`).
+    signature: [u32; 6],
+}
+
+type Told = unsafe extern "system" fn(u64, u64, u32, u64) -> i32;
+
+/// Un tipo de carácter de los textos.
+trait Unit: Copy + Default {
+    /// Los límites de `metrics`.
+    const LIMITS: [Self; 4];
+    fn all(text: &str) -> Vec<Self>;
+    fn font(log: &LogFont) -> AnyLogFont<Self>;
+}
+
+impl Unit for u16 {
+    const LIMITS: [Self; 4] = [' ' as u16, 0xFFFC, 0x1F, ' ' as u16];
+    fn all(text: &str) -> Vec<Self> {
+        text.encode_utf16().collect()
+    }
+    fn font(log: &LogFont) -> AnyLogFont<Self> {
+        *log
+    }
+}
+
+impl Unit for u8 {
+    const LIMITS: [Self; 4] = [b' ', 255, 0x1F, b' '];
+    fn all(text: &str) -> Vec<Self> {
+        text.as_bytes().to_vec()
+    }
+    fn font(log: &LogFont) -> AnyLogFont<Self> {
+        log.narrow()
+    }
+}
+
+fn filled<T: Unit, const N: usize>(text: &str) -> [T; N] {
+    let mut target = [T::default(); N];
+    let units = T::all(text);
+    for (target, unit) in target.iter_mut().take(N - 1).zip(units) {
+        *target = unit;
+    }
+    target
+}
+
+fn same(first: &str, second: &[u16]) -> bool {
+    let lower = |unit: u16| match u8::try_from(unit) {
+        Ok(byte) => byte.to_ascii_lowercase() as u16,
+        Err(_) => unit,
+    };
+    first
+        .encode_utf16()
+        .map(lower)
+        .eq(second.iter().copied().map(lower))
+}
+
+/// Con nombre, cuenta los estilos de esa letra; sin él, uno de cada una.
+unsafe fn tell<T: Unit>(name: &[u16], script: u8, by_script: bool, told: u64, data: u64) -> i32 {
+    // SAFETY: es la función que da el programa.
+    let told: Told = unsafe { core::mem::transmute(told) };
+    let mut result = 1;
+    let named = FAMILIES
+        .iter()
+        .filter(|family| name.is_empty() || same(family, name));
+    for family in named {
+        let styles = if name.is_empty() { 1 } else { STYLES.len() };
+        for &(style, weight, italic) in &STYLES[..styles] {
+            let wanted = |(at, (number, _)): (usize, &(u8, &str))| match script {
+                ANY_SCRIPT => at == 0 || by_script,
+                _ => *number == script,
+            };
+            let scripts = SCRIPTS.iter().enumerate();
+            for (_, &(number, script)) in scripts.filter(|&(at, entry)| wanted((at, entry))) {
+                let log = LogFont::listed(HEIGHT, family, weight, italic, number);
+                let font = Font::new(log);
+                let metrics = metrics(&font, T::LIMITS);
+                let log =
+                    LogFont::listed(HEIGHT, family, weight, italic, number).measured(&metrics);
+                let full = match style {
+                    "Normal" => alloc::string::String::from(*family),
+                    _ => alloc::format!("{family} {style}"),
+                };
+                let described = Described::<T> {
+                    font: T::font(&log),
+                    full: filled(&full),
+                    style: filled(style),
+                    script: filled(script),
+                };
+                let flags = match (weight, italic) {
+                    (400, false) => 0x40,
+                    (_, italic) => ((weight == 700) as u32 * 0x20) | italic as u32,
+                };
+                let measured = Measured::<T> {
+                    average: metrics.average() as u32,
+                    metrics,
+                    flags,
+                    em: crate::face::UNITS as u32,
+                    cell: crate::face::UNITS as u32,
+                    signature: [0xE000_2AFF, 0xC000_7843, 9, 0, 0x2000_019F, 0],
+                };
+                // SAFETY: las dos estructuras viven hasta que vuelve.
+                result = unsafe {
+                    told(
+                        &raw const described as u64,
+                        &raw const measured as u64,
+                        TRUE_TYPE,
+                        data,
+                    )
+                };
+                if result == 0 {
+                    return 0;
+                }
+            }
+        }
+    }
+    result
+}
+
+unsafe fn units<'a>(text: *const u16) -> &'a [u16] {
+    if text.is_null() {
+        return &[];
+    }
+    unsafe {
+        let length = (0..).take_while(|&at| *text.add(at) != 0).count();
+        core::slice::from_raw_parts(text, length)
+    }
+}
+
+unsafe fn narrow(text: *const u8) -> Vec<u16> {
+    if text.is_null() {
+        return Vec::new();
+    }
+    unsafe { crate::wide(text, core::ffi::CStr::from_ptr(text.cast()).count_bytes()) }
+}
+
+#[unsafe(no_mangle)]
+pub unsafe extern "system" fn EnumFontFamiliesExW(
+    _context: u64,
+    wanted: *const LogFont,
+    told: u64,
+    data: u64,
+    _flags: u32,
+) -> i32 {
+    unsafe {
+        let wanted = wanted.read_unaligned();
+        tell::<u16>(wanted.name(), wanted.script(), true, told, data)
+    }
+}
+
+#[unsafe(no_mangle)]
+pub unsafe extern "system" fn EnumFontFamiliesExA(
+    _context: u64,
+    wanted: *const AnyLogFont<u8>,
+    told: u64,
+    data: u64,
+    _flags: u32,
+) -> i32 {
+    unsafe {
+        let wanted = wanted.read_unaligned();
+        let name = narrow(wanted.name().as_ptr());
+        tell::<u8>(&name, wanted.script(), true, told, data)
+    }
+}
+
+/// Las dos de antes, que dan cada letra una sola vez.
+macro_rules! families {
+    ($($wide:ident $narrow:ident)*) => { $(
+        #[unsafe(no_mangle)]
+        pub unsafe extern "system" fn $wide(
+            _context: u64,
+            name: *const u16,
+            told: u64,
+            data: u64,
+        ) -> i32 {
+            unsafe { tell::<u16>(units(name), ANY_SCRIPT, false, told, data) }
+        }
+
+        #[unsafe(no_mangle)]
+        pub unsafe extern "system" fn $narrow(
+            _context: u64,
+            name: *const u8,
+            told: u64,
+            data: u64,
+        ) -> i32 {
+            unsafe { tell::<u8>(&narrow(name), ANY_SCRIPT, false, told, data) }
+        }
+    )* };
+}
+
+families! {
+    EnumFontFamiliesW EnumFontFamiliesA
+    EnumFontsW EnumFontsA
+}

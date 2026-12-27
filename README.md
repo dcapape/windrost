@@ -167,9 +167,9 @@ carpeta es la última del `PATH`, así que si instalas otra versión con
 Los `.exe` de 64 bits cuyas funciones estén en las DLL de mi-os: `ntdll.dll`,
 `kernel32.dll`, `msvcrt.dll`, `combase.dll`, `oleaut32.dll`, `shell32.dll`,
 `secur32.dll`, `crypt32.dll`, `ws2_32.dll`, `iphlpapi.dll`, `user32.dll`, `gdi32.dll`,
-`msimg32.dll`, `version.dll`, `imm32.dll`, `dwmapi.dll`, `uxtheme.dll`, `winmm.dll` y las
-que estas sustituyen, como `ole32.dll`, `shlwapi.dll`, `advapi32.dll`, `ucrtbase.dll` o
-`VCRUNTIME140.dll`.
+`msimg32.dll`, `comctl32.dll`, `comdlg32.dll`, `version.dll`, `imm32.dll`, `dwmapi.dll`,
+`uxtheme.dll`, `winmm.dll` y las que estas sustituyen, como `ole32.dll`, `shlwapi.dll`,
+`advapi32.dll`, `ucrtbase.dll` o `VCRUNTIME140.dll`.
 Entre ellos están los programas corrientes de Rust, los de C++ con excepciones y 42 de
 las 44 apps del gestor (ver más abajo). Si falta una función, la pantalla dice cuál es
 cuando el programa intenta usarla.
@@ -190,6 +190,16 @@ Otras contestan como un Windows sin esa parte, para que el programa siga sin ell
 reemplazar o borrar si el programa no pide lo contrario. **No hay papelera**: lo que un
 programa borra así se pierde aunque pida poder deshacerlo. Tampoco hay zona de avisos, y
 `Shell_NotifyIconW` falla.
+
+`comctl32.dll` tiene la lista (`SysListView32`) con su cabecera, el árbol, las pestañas, las
+barras de herramientas, de estado, de progreso y de bandas, el deslizador, las flechas de
+subir y bajar, los avisos emergentes, los enlaces, las listas de imágenes y las subclases.
+Son los de la versión 6 aunque el programa no lleve manifiesto, con el aspecto plano de
+Windows 10.
+
+`comdlg32.dll` tiene los cuadros de abrir y guardar, color, letra, buscar y reemplazar. En
+los de abrir y guardar, los programas pueden añadir sus controles. Los de imprimir contestan
+que no hay impresoras.
 
 `ole32.dll` tiene el portapapeles y arrastrar y soltar, pero solo se arrastra entre
 ventanas de un mismo hilo; las de otros programas no aceptan nada.
@@ -399,7 +409,8 @@ Sin las herramientas de C++ de Visual Studio, Rust necesita el entorno GNU:
   `kernel32.dll`, `msvcrt.dll`, `combase.dll` y `oleaut32.dll` (COM), `shell32.dll`
   (carpetas, rutas y operaciones con archivos), `secur32.dll`, `crypt32.dll`
   (certificados y firmas), `ws2_32.dll` (sockets y DNS), `iphlpapi.dll` (tarjetas de red),
-  `user32.dll` (ventanas), `gdi32.dll` y `msimg32.dll` (dibujo), `version.dll` (la versión
+  `user32.dll` (ventanas), `comctl32.dll` (controles comunes), `comdlg32.dll` (cuadros de
+  abrir, guardar y demás), `gdi32.dll` y `msimg32.dll` (dibujo), `version.dll` (la versión
   de un archivo), `imm32.dll`, `dwmapi.dll` y `uxtheme.dll` (dicen que no hay), `winmm.dll`
   (avisos periódicos) y `gestor.exe`, con el `lanzador.exe` que usa para
   las órdenes. `ordenes/` tiene las de Windows, como `dir`, y `tzutil/` elige la zona
@@ -447,13 +458,19 @@ Sin las herramientas de C++ de Visual Studio, Rust necesita el entorno GNU:
   - `Edit` no sabe de escritura de derecha a izquierda ni de letras que se unen, solo
     deshace lo último y no da su memoria (`EM_GETHANDLE`). Las listas no se llenan con
     los archivos de una carpeta (`DlgDirList`).
-  - No están los controles de `comctl32.dll` ni los diálogos de `comdlg32.dll`.
+  - De `comctl32.dll` faltan el calendario, las fechas, las direcciones IP, las animaciones,
+    las teclas rápidas, el desplegable con iconos (`ComboBoxEx32`), el paginador, las hojas
+    de propiedades y `TaskDialog`. La lista no tiene grupos, las pestañas no van en vertical
+    y la barra de herramientas no se personaliza.
+  - De `comdlg32.dll` falta la forma nueva de abrir y guardar, por COM (`IFileDialog`). Los
+    cuadros de color, letra y buscar no admiten las plantillas del programa.
   - Los punteros propios de un programa se ven como la flecha, y los iconos en PNG no
     se ven.
   - Lo pendiente de dibujar se guarda como un solo rectángulo.
   - Si un programa se cuelga, su ventana no se puede mover.
   - Los iconos de los archivos son dibujos propios: no se usa el que lleve cada `.exe`.
-  - No hay ventanas con forma, ganchos (`SetWindowsHookEx`) ni atajos globales.
+  - No hay ventanas con forma ni atajos globales. Los ganchos (`SetWindowsHookEx`) solo
+    ven los mensajes, el teclado y el ratón de un hilo del propio programa.
 - Se siguen usando las tablas de páginas de Limine y no se recupera su memoria.
 
 ## Hitos
