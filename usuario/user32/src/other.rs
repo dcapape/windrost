@@ -465,12 +465,6 @@ pub extern "system" fn SetWindowContextHelpId(window: u64, _id: u32) -> Bool {
     window::IsWindow(window)
 }
 
-/// Son siempre rectángulos.
-#[unsafe(no_mangle)]
-pub extern "system" fn GetWindowRgnBox(_window: u64, _area: *mut Rect) -> i32 {
-    0
-}
-
 /// Las ventanas no se pegan a los lados.
 #[unsafe(no_mangle)]
 pub extern "system" fn IsWindowArranged(_window: u64) -> Bool {

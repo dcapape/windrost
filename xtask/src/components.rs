@@ -48,11 +48,11 @@ const TASKS_FILES: [&str; 2] = ["taskman.exe", "LICENSE"];
 /// Y el que instala programas del catálogo de Windows.
 const PINGET: &str = "https://github.com/Devolutions/pinget";
 const PINGET_FILES: [&str; 2] = ["pinget.exe", "LICENSE"];
-/// Y el escritorio. Se compila aquí, con unos cambios para mi-os que van al lado.
-const DESKTOP: &str = "https://github.com/Alttrest/RustShell";
+/// Y el escritorio, de la copia con los cambios para mi-os. Se compila aquí.
+const DESKTOP: &str = "https://github.com/dcapape/RustShell";
+const DESKTOP_BRANCH: &str = "mi-os";
 const DESKTOP_NAME: &str = "rustshell";
-const DESKTOP_PATCH: &str = "rustshell.patch";
-const DESKTOP_FILES: [&str; 3] = ["rust-shell.exe", "LICENSE", DESKTOP_PATCH];
+const DESKTOP_FILES: [&str; 2] = ["rust-shell.exe", "LICENSE"];
 /// Y la letra de la que salen los iconos, que no publica versiones.
 const ICONS: &str = "https://github.com/microsoft/fluentui-system-icons";
 const ICONS_NAME: &str = "iconos";
@@ -446,28 +446,15 @@ pub fn icons() -> [PathBuf; 2] {
 pub fn desktop() -> Result<([PathBuf; 2], String)> {
     let version = tool(DESKTOP_NAME)?.version;
     let folder = font_folder(DESKTOP_NAME);
-    let is_current = font_is(&folder, DESKTOP_NAME, &version) && has_patch(&folder)?;
-    if !is_current {
+    if !font_is(&folder, DESKTOP_NAME, &version) {
         let order = "cargo xtask componentes preparar";
         return Err(format!("el escritorio no está al día: ejecuta «{order}»").into());
     }
     let origin = format!(
         "RustShell, con cambios para mi-os, y con la licencia MIT (LICENSE.txt).\r\n\
-         Su código fuente: {DESKTOP}/tree/{version}\r\n\
-         Los cambios están en xtask/parches/{DESKTOP_PATCH}, en el código de mi-os.\r\n"
+         Su código fuente: {DESKTOP}/tree/{version}\r\n"
     );
-    let [program, license, _] = DESKTOP_FILES.map(|file| folder.join(file));
-    Ok(([program, license], origin))
-}
-
-fn desktop_patch() -> PathBuf {
-    root().join("xtask/parches").join(DESKTOP_PATCH)
-}
-
-/// Si el escritorio se compiló con los cambios de ahora.
-fn has_patch(folder: &Path) -> Result<bool> {
-    let used = fs::read(folder.join(DESKTOP_PATCH)).unwrap_or_default();
-    Ok(used == read(&desktop_patch())?)
+    Ok((DESKTOP_FILES.map(|file| folder.join(file)), origin))
 }
 
 /// Baja el código del escritorio, le aplica los cambios y lo compila en `folder`.
@@ -475,7 +462,7 @@ fn build_desktop(folder: &Path, version: &str) -> Result {
     let archive = folder.join("codigo.zip");
     save(&format!("{DESKTOP}/archive/{version}.zip"), &archive)?;
     let source = folder.join("codigo");
-    // Sin lo que dejara otra vez a medias, sobre lo que no se podrían aplicar.
+    // Sin lo que dejara otra vez a medias.
     if source.exists() {
         fs::remove_dir_all(&source)?;
     }
@@ -483,17 +470,6 @@ fn build_desktop(folder: &Path, version: &str) -> Result {
     extract(&archive, &source)?;
     let inner = fs::read_dir(&source)?.next();
     let inner = inner.ok_or("el código del escritorio está vacío")??.path();
-    let run = |command: &mut Command, what: &str| -> Result {
-        if !command.current_dir(&inner).status()?.success() {
-            return Err(format!("no se puede {what} el escritorio").into());
-        }
-        Ok(())
-    };
-    let mut apply = Command::new("git");
-    // Esa carpeta no es de este repositorio, aunque esté dentro.
-    apply.env("GIT_CEILING_DIRECTORIES", &source);
-    apply.args(["apply", "--whitespace=nowarn"]);
-    run(apply.arg(desktop_patch()), "cambiar")?;
     let target = folder.join("compilado");
     let dlltool = format!("-Cdlltool={}", std::env::current_exe()?.display());
     let mut cargo = Command::new(env!("CARGO"));
@@ -507,11 +483,12 @@ fn build_desktop(folder: &Path, version: &str) -> Result {
             "CARGO_ENCODED_RUSTFLAGS",
             format!("{dlltool}\x1F-Awarnings"),
         );
-    run(&mut cargo, "compilar")?;
+    if !cargo.current_dir(&inner).status()?.success() {
+        return Err("no se puede compilar el escritorio".into());
+    }
     let program = target.join(WINDOWS).join("release").join(DESKTOP_FILES[0]);
     fs::copy(program, folder.join(DESKTOP_FILES[0]))?;
     fs::copy(inner.join(DESKTOP_FILES[1]), folder.join(DESKTOP_FILES[1]))?;
-    fs::copy(desktop_patch(), folder.join(DESKTOP_PATCH))?;
     Ok(())
 }
 
@@ -738,7 +715,7 @@ fn latest(name: &str) -> Result<String> {
         "cousine" | "notosanssymbols" | "notosanssymbols2" => {
             latest_change(GOOGLE_FONTS, &format!("main/ofl/{name}"))
         }
-        DESKTOP_NAME => latest_change(DESKTOP, "main"),
+        DESKTOP_NAME => latest_change(DESKTOP, DESKTOP_BRANCH),
         ICONS_NAME => latest_change(ICONS, &format!("main/fonts/{}", ICONS_FILES[0])),
         _ => Err(format!("no se sabe buscar versiones de {name}").into()),
     }
@@ -963,7 +940,6 @@ fn prepare() -> Result {
         let folder = root().join("third_party").join(name);
         let ready = match name {
             "limine" => folder.join(LIMINE_FILES[0]).exists() && limine_is(&folder, &version)?,
-            DESKTOP_NAME => font_is(&folder, name, &version) && has_patch(&folder)?,
             _ => font_is(&folder, name, &version),
         };
         if ready {

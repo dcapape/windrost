@@ -99,6 +99,8 @@ struct Window {
     console: Option<Shared>,
     layer: Layer,
     margin: i32,
+    /// Si tiene forma, lo que se ve de ella, respecto a la esquina de la ventana.
+    region: Option<Vec<Rect>>,
     /// Respecto a la zona de dibujo.
     update: Rect,
     erase: bool,
@@ -407,6 +409,17 @@ impl Desktop {
         self.siblings(parent).insert(at, handle);
     }
 
+    /// Si un punto de la pantalla cae en la ventana, sin lo que recorta su forma.
+    fn is_over(&self, window: &Window, x: i32, y: i32) -> bool {
+        let frame = self.frame(window);
+        let region = window.region.as_ref();
+        frame.contains(x, y)
+            && region.is_none_or(|region| {
+                let (x, y) = (x - frame.left, y - frame.top);
+                region.iter().any(|part| part.contains(x, y))
+            })
+    }
+
     /// La ventana más interior que hay en un punto de la pantalla.
     fn at(&self, x: i32, y: i32) -> u32 {
         if self.console_on_top {
@@ -422,7 +435,7 @@ impl Desktop {
                 if window.style & style::VISIBLE != 0
                     && window.style & style::MINIMIZED == 0
                     && window.ex_style & style::EX_TRANSPARENT == 0
-                    && self.frame(window).contains(x, y)
+                    && self.is_over(window, x, y)
                     && (window.style & style::DISABLED == 0 || found == 0)
                 {
                     found = handle;
@@ -460,6 +473,19 @@ impl Desktop {
             return;
         }
         let frame = window.frame.offset(x, y);
+        let Some(region) = &window.region else {
+            return self.draw_part(canvas, window, frame, area);
+        };
+        for part in region {
+            let part = part.offset(frame.left, frame.top).intersect(area);
+            if !part.is_empty() {
+                self.draw_part(canvas, window, frame, &part);
+            }
+        }
+    }
+
+    /// Dibuja lo que cae en `area` de una ventana y de sus hijas.
+    fn draw_part(&self, canvas: &mut Canvas, window: &Window, frame: Rect, area: &Rect) {
         let (width, height) = window.size;
         let shown = frame
             .intersect(area)
@@ -698,6 +724,13 @@ impl Desktop {
         if let Some(side) = side {
             self.set_key(side, down);
         }
+        // Windows lo cuenta como Control izquierdo y Alt derecho, al pulsar y al soltar.
+        let is_alt_gr = record.key == key::MENU && right;
+        if is_alt_gr {
+            for key in [key::CONTROL as usize, key::LEFT_CONTROL] {
+                self.set_key(key, down);
+            }
+        }
         let alt = record.state & (LEFT_ALT | RIGHT_ALT) != 0;
         let control = record.state & (LEFT_CONTROL | RIGHT_CONTROL) != 0;
         if record.key == key::MENU && !down {
@@ -723,9 +756,7 @@ impl Desktop {
         let queue = self.queue_of(self.foreground)?;
         let focus = queue.focus;
         let target = if focus != 0 { focus } else { self.foreground };
-        let is_alt_gr = record.key == key::MENU && right && record.state & LEFT_CONTROL != 0;
         if is_alt_gr {
-            // Windows lo cuenta como Control izquierdo y Alt derecho.
             self.push_key(
                 target,
                 key::CONTROL,
@@ -1506,6 +1537,7 @@ pub fn create(thread: &UserThread, new: Creation) -> Result<u32> {
             key: 0,
         },
         margin: 0,
+        region: None,
         update: Rect::default(),
         erase: true,
         repaint: false,
@@ -2047,6 +2079,14 @@ pub fn set_layer(thread: &UserThread, handle: u32, alpha: u32, key: u32, flags: 
         alpha: if has_alpha { alpha.min(255) } else { 255 },
         key: key & 0xFF_FFFF,
     };
+    desktop.redraw(handle);
+    Ok(())
+}
+
+/// Recorta la ventana. Sin forma, se ve entera.
+pub fn set_region(thread: &UserThread, handle: u32, region: Option<Vec<Rect>>) -> Result {
+    let mut desktop = DESKTOP.lock();
+    desktop.owned(thread, handle)?.region = region;
     desktop.redraw(handle);
     Ok(())
 }

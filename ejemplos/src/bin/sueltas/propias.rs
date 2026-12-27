@@ -26,6 +26,12 @@ struct Message {
     private: u32,
 }
 
+#[repr(C)]
+struct Point {
+    x: i32,
+    y: i32,
+}
+
 type Timer = unsafe extern "system" fn(Handle, u32, u64, u32);
 type Procedure = unsafe extern "system" fn(Handle, u32, u64, u64) -> i64;
 
@@ -47,12 +53,18 @@ unsafe extern "system" {
     fn SetWindowPos(w: Handle, after: Handle, x: i32, y: i32, w: i32, h: i32, f: u32) -> i32;
     fn IsIconic(window: Handle) -> i32;
     fn GetWindowRect(window: Handle, area: *mut Rect) -> i32;
+    fn WindowFromPoint(point: Point) -> Handle;
+    fn SetWindowRgn(window: Handle, region: Handle, redraw: i32) -> i32;
+    fn GetWindowRgnBox(window: Handle, area: *mut Rect) -> i32;
     fn GetLastActivePopup(window: Handle) -> Handle;
     fn GetClientRect(window: Handle, area: *mut Rect) -> i32;
     fn ClientToScreen(window: Handle, point: *mut [i32; 2]) -> i32;
     fn GetCursorPos(point: *mut [i32; 2]) -> i32;
     fn GetSystemMetrics(index: i32) -> i32;
     fn mouse_event(flags: u32, x: i32, y: i32, data: i32, extra: usize);
+    fn keybd_event(key: u8, scan: u8, flags: u32, extra: usize);
+    fn GetAsyncKeyState(key: i32) -> i16;
+    fn GetKeyState(key: i32) -> i16;
     fn SetClipboardViewer(window: Handle) -> Handle;
     fn ChangeClipboardChain(window: Handle, next: Handle) -> i32;
     fn OpenClipboard(window: Handle) -> i32;
@@ -79,6 +91,15 @@ unsafe extern "system" {
 #[link(name = "gdi32", kind = "raw-dylib")]
 unsafe extern "system" {
     fn GetPixel(context: Handle, x: i32, y: i32) -> u32;
+    fn CreateRectRgn(left: i32, top: i32, right: i32, bottom: i32) -> Handle;
+    fn CreateRoundRectRgn(
+        left: i32,
+        top: i32,
+        right: i32,
+        bottom: i32,
+        width: i32,
+        height: i32,
+    ) -> Handle;
     fn SetPixel(context: Handle, x: i32, y: i32, color: u32) -> u32;
 }
 
@@ -273,6 +294,50 @@ fn mouse() {
         DestroyWindow(window);
     }
     println!("ratón fingido y última ventana activa: bien");
+}
+
+/// Una ventana con forma: solo recibe el ratón por donde se ve.
+fn shape() {
+    const NO_BORDER: u32 = 0x8000_0000;
+    const SIMPLE: i32 = 2;
+    const COMPLEX: i32 = 3;
+    let window = window(NO_BORDER, 0, 0);
+    unsafe {
+        SetWindowPos(window, 0, 100, 100, 200, 100, 0x10);
+        ShowWindow(window, 5);
+        SetForegroundWindow(window);
+        let at = |x: i32, y: i32| WindowFromPoint(Point { x, y }) == window;
+        assert_eq!([at(100, 100), at(200, 150), at(299, 199)], [true; 3]);
+
+        let mut area = Rect::default();
+        assert_eq!(GetWindowRgnBox(window, &mut area), 0);
+        assert_ne!(
+            SetWindowRgn(window, CreateRoundRectRgn(0, 0, 201, 101, 40, 40), 1),
+            0
+        );
+        assert_eq!(
+            [at(100, 100), at(200, 150), at(299, 199)],
+            [false, true, false]
+        );
+        assert_eq!(GetWindowRgnBox(window, &mut area), COMPLEX);
+        assert_eq!(
+            (area.left, area.top, area.right, area.bottom),
+            (0, 0, 200, 100)
+        );
+
+        // Por el hueco no se ve ni la ventana ni lo que tenga dentro.
+        assert_ne!(SetWindowRgn(window, CreateRectRgn(50, 0, 60, 100), 1), 0);
+        assert_eq!(
+            [at(149, 150), at(150, 150), at(160, 150)],
+            [false, true, false]
+        );
+        assert_eq!(GetWindowRgnBox(window, &mut area), SIMPLE);
+
+        assert_ne!(SetWindowRgn(window, 0, 1), 0);
+        assert!(at(100, 100));
+        DestroyWindow(window);
+    }
+    println!("ventana con forma: bien");
 }
 
 /// El programa que lleva la ventana que manejará `another`.
@@ -537,6 +602,20 @@ fn keyboard() {
         let quiet = CreateWindowExW(NO_ACTIVATE, class, name, POPUP, 0, 0, 9, 9, 0, 0, 0, 0);
         ShowWindow(quiet, SHOW);
         assert_eq!((GetActiveWindow(), GetFocus()), (second, second));
+
+        // AltGr es también Control, hasta que se suelta.
+        const EXTENDED: u32 = 1;
+        const UP: u32 = 2;
+        for (flags, is_held) in [(EXTENDED, true), (EXTENDED | UP, false)] {
+            keybd_event(0xA5, 0x38, flags, 0);
+            assert_eq!(
+                [0x11, 0xA2, 0xA5].map(|key| GetAsyncKeyState(key) < 0),
+                [is_held; 3]
+            );
+            sleep(Duration::from_millis(50));
+            dispatch();
+            assert_eq!([0x11, 0x12].map(|key| GetKeyState(key) < 0), [is_held; 2]);
+        }
         for window in [quiet, second, first] {
             DestroyWindow(window);
         }
@@ -645,6 +724,7 @@ pub fn run(folder: &Path) {
     clipboard();
     mouse();
     another();
+    shape();
     menu();
     registry();
     keyboard();

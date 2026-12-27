@@ -317,6 +317,8 @@ pub mod operation {
     /// Este hilo quiere ver, antes que nadie, el teclado o el ratón de todos.
     /// `(LOW_KEY o LOW_MOUSE, sí o no)`
     pub const LOW_HOOK: u32 = 44;
+    /// Lo único que se ve de la ventana, respecto a su esquina. `(*Rect, cuántos, recortarla)`
+    pub const SET_REGION: u32 = 45;
 
     /// De `GET_MESSAGE`.
     pub const WAIT: u32 = 1;

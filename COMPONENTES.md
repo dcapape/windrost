@@ -18,7 +18,7 @@ Todo lo ajeno que usa mi-os. Este archivo lo genera `cargo xtask componentes`: n
 | [notepad0](https://github.com/claudehenchoz/notepad0) | 0.2.0 | GPL-3.0-or-later | el bloc de notas que viene con mi-os, un programa aparte que se abre con `notepad` |
 | [taskman](https://github.com/aufkrawall/taskman) | 0.1.47 | MIT | el administrador de tareas que viene con mi-os, un programa aparte que se abre con `taskmgr` |
 | [pinget](https://github.com/Devolutions/pinget) | 0.16.0 | MIT | instala programas del catálogo de Windows; viene con mi-os, un programa aparte que se abre con `winget` |
-| [rustshell](https://github.com/Alttrest/RustShell) | c6deeeed4de3 | MIT | el escritorio, con su barra de tareas y su menú Inicio, que viene con mi-os y se abre al encender; se compila con los cambios de `xtask/parches/rustshell.patch` |
+| [rustshell](https://github.com/dcapape/RustShell) | 385a3130eab7 | MIT | el escritorio, con su barra de tareas y su menú Inicio, que viene con mi-os y se abre al encender; es una copia con cambios de https://github.com/Alttrest/RustShell, en la rama `mi-os` |
 | [rustyard](https://github.com/rustyardorg/rustyard) | 0.54.0 | MIT | tienda de programas hechos en Rust, con ventana y con órdenes; viene con mi-os, un programa aparte |
 
 ## Fuentes

@@ -1245,8 +1245,19 @@ const SCENARIOS: [Scenario; 51] = [
                 "\nhola desde su ventana",
                 "<foto escritorio-consola><win><esperar 1500><esc><esperar 1500>echo de vuelta<intro>",
             ),
+            // El menú del escritorio, y lo que se resalta al pasar.
+            (
+                "\nde vuelta",
+                "exit<intro><esperar 1500><ir 900,100><derecho><esperar 1500><ir 735,369><clic><ir 800,190><esperar 500><foto escritorio-derecho><clic><esperar 2500><ir 60,60><esperar 500><foto escritorio-encima><ir 672,744><esperar 500><foto escritorio-barra><win><esperar 1500><ir 400,280><esperar 500><foto escritorio-anclado><esc><esperar 1000><ir 300,100><derecho><esperar 1500><ir 460,535><clic><esperar 1500><foto escritorio-tiempo><esc><esperar 1000><ir 300,100><derecho><esperar 1500><ir 460,290><clic><esperar 1500><foto escritorio-opciones><esc><esperar 1000><win><esperar 1500>terminal<esperar 1000><intro>",
+            ),
+            // Sus ajustes, en la carpeta del usuario.
+            (r"C:\>", r"dir /b %LOCALAPPDATA%\RustShell<intro>"),
         ],
-        expected: &["\nhola desde su ventana", "\nde vuelta"],
+        expected: &[
+            "\nhola desde su ventana",
+            "\nde vuelta",
+            "\ndesktop-effects.json",
+        ],
     },
     Scenario {
         name: STARTUP,
@@ -1327,6 +1338,7 @@ const SCENARIOS: [Scenario; 51] = [
             "cadena del portapapeles: bien",
             "ratón fingido y última ventana activa: bien",
             "ventana de otro programa: bien",
+            "ventana con forma: bien",
             "dibujos de los menús: bien",
             "atajos del registro: bien",
             "teclado en la ventana activa: bien",

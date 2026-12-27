@@ -11,6 +11,8 @@ use comun::window::{NewWindow, Placement, Present, Rect};
 /// Ningún texto ni lista del programa puede ser mayor.
 const MAXIMUM: usize = 1 << 16;
 const MAXIMUM_CLIPBOARD: usize = 16 << 20;
+/// Rectángulos de una ventana con forma.
+const MAXIMUM_REGION: usize = 1 << 14;
 
 impl Call<'_> {
     // Propia de mi-os: (operación, ventana, a, b, c, d)
@@ -144,6 +146,15 @@ impl Call<'_> {
                 self.write(a, window::work_area(thread, new))?;
             }
             LOW_HOOK => window::set_low_hook(thread, a as u32, b as u32 != 0)?,
+            SET_REGION => {
+                let region = match (c as u32 != 0, b as u32 as usize) {
+                    (false, _) => None,
+                    (true, 0) => Some(Vec::new()),
+                    (true, count @ 1..=MAXIMUM_REGION) => Some(self.read_many(a, count)?),
+                    _ => return Err(Status::INVALID_PARAMETER),
+                };
+                window::set_region(thread, window, region)?;
+            }
             QUEUE_STATUS => self.write(a, window::queue_status(thread))?,
             _ => return Err(Status::INVALID_PARAMETER),
         }

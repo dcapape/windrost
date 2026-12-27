@@ -349,11 +349,15 @@ rendimiento. La vista de 32 bits de `HKLM\Software` está aparte, en `WOW6432Nod
 Es [RustShell](https://github.com/Alttrest/RustShell), hecho en Rust: una barra de tareas, un
 menú Inicio con buscador, iconos en el escritorio y Alt+Tab con las ventanas a la vista. Está
 en `C:\Windows\RustShell`, con su licencia. No se usa el programa que publica su autor: se
-compila aquí con los cambios de `xtask/parches/rustshell.patch`, que lo pasan al español, le
-hacen usar los programas de mi-os y le quitan lo que preguntaba a Internet sin pedirlo.
+compila aquí desde [una copia](https://github.com/dcapape/RustShell), en su rama `mi-os`, que
+usa los programas de mi-os y no pregunta a Internet sin pedirlo.
 
 - La **tecla Windows** abre el menú Inicio. En él salen los accesos directos y los programas
   con ventanas que se instalen con el gestor.
+- Está en español, y en sus ajustes se puede poner en inglés o en turco. Los textos están en
+  `src/es.rs` y `src/en.rs` de la copia.
+- Sus ajustes están en `C:\Users\usuario\AppData\Local\RustShell`. Si un mi-os anterior los
+  dejó en `C:\RustShell`, al abrirse los lleva allí.
 - «Terminal» abre `brush` si está instalado, y si no, `cmd`.
 - Vienen anclados Archivos, Terminal, el bloc de notas, Rustyard y el editor del registro.
 - El explorador de archivos es arke, que no viene con mi-os: `gestor instalar arke`.
@@ -392,6 +396,9 @@ El núcleo guarda las ventanas, reparte el teclado y el ratón y compone la pant
 `user32.dll` hace lo demás dentro de cada programa: clases, mensajes, marcos, menús,
 diálogos de recursos y controles (botones, textos, barras de desplazamiento, `ListBox`,
 `ComboBox` y `Edit`). `gdi32.dll` dibuja en la memoria del programa.
+
+Una ventana puede tener otra forma, con `SetWindowRgn`: solo se ve, y solo recibe el ratón,
+por esa zona. Los bordes no se suavizan; para eso está `UpdateLayeredWindow`.
 
 Las letras de las ventanas son Selawik, con las medidas de Segoe UI, y las de ancho fijo
 y la consola, Cousine, con las de Courier New. Están en `C:\Windows\Fonts` y las dibuja
@@ -678,8 +685,7 @@ Sin las herramientas de C++ de Visual Studio, Rust necesita el entorno GNU:
 - `usuario/gestor/pruebas.txt` y `pruebas/`: cómo se usa cada app en `cargo xtask apps`, y
   los archivos con los que trabaja.
 - `cortes/`: simula cortes de corriente sobre un disco en memoria.
-- `xtask/`: genera la ISO de arranque y maneja VirtualBox. En `parches/`, los cambios al
-  escritorio.
+- `xtask/`: genera la ISO de arranque y maneja VirtualBox.
 - `limine.conf`: configuración del arrancador.
 
 ## Limitaciones actuales

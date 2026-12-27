@@ -63,6 +63,11 @@ unsafe extern "system" {
     pub fn DeleteDC(context: u64) -> i32;
     pub fn SelectObject(context: u64, object: u64) -> u64;
     pub fn DeleteObject(object: u64) -> i32;
+    pub fn CreateRectRgn(left: i32, top: i32, right: i32, bottom: i32) -> u64;
+    pub fn ExtCreateRegion(change: *const [f32; 6], size: u32, data: *const u32) -> u64;
+    pub fn GetRegionData(region: u64, size: u32, data: *mut u32) -> u32;
+    pub fn CombineRgn(target: u64, first: u64, second: u64, mode: i32) -> i32;
+    pub fn GetRgnBox(region: u64, area: *mut Rect) -> i32;
     pub fn GetStockObject(index: i32) -> u64;
     pub fn CreateSolidBrush(color: u32) -> u64;
     pub fn PatBlt(context: u64, x: i32, y: i32, width: i32, height: i32, rop: u32) -> i32;

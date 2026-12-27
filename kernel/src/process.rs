@@ -671,10 +671,12 @@ const SYSTEM_DLL: &str = r"C:\Windows\System32\ntdll.dll";
 /// Pinget, que aquí es `winget`, le pregunte sus fuentes al `winget` del sistema: se llamaría a
 /// sí mismo sin fin. En las dos últimas carpetas del `PATH` están las órdenes de lo que instalan
 /// él y Rustyard.
-pub const DEFAULT_ENVIRONMENT: &str = "ComSpec=C:\\Windows\\System32\\cmd.exe\0\
+pub const DEFAULT_ENVIRONMENT: &str = "APPDATA=C:\\Users\\usuario\\AppData\\Roaming\0\
+    ComSpec=C:\\Windows\\System32\\cmd.exe\0\
     DXVK_LOG_LEVEL=none\0\
     GPUI_DISABLE_DIRECT_COMPOSITION=1\0\
-    HOME=C:\\Users\\usuario\0HOMEDRIVE=C:\0HOMEPATH=\\Users\\usuario\0OS=Windows_NT\0\
+    HOME=C:\\Users\\usuario\0HOMEDRIVE=C:\0HOMEPATH=\\Users\\usuario\0\
+    LOCALAPPDATA=C:\\Users\\usuario\\AppData\\Local\0OS=Windows_NT\0\
     PATH=C:\\Windows\\System32;C:\\Windows;C:\\Apps\\bin;C:\\Pruebas;C:\\Windows\\Unix;\
     C:\\Users\\usuario\\AppData\\Local\\Microsoft\\WinGet\\Links;\
     C:\\Users\\usuario\\AppData\\Local\\rustyard\\bin\0\
