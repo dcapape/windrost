@@ -57,6 +57,7 @@ impl Call<'_> {
                     present.pixels as u64,
                     size,
                     &present.changed,
+                    b as u32 != 0,
                 )?;
             }
             INVALIDATE => window::invalidate(window, self.optional_rect(a)?, b as u32 != 0)?,

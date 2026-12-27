@@ -360,7 +360,8 @@ fn paint(window: u64, pressed: i32) {
         let inner = Rect::new(edge.left + 1, edge.top + 1, edge.right - 1, edge.bottom - 1);
         graphics::frame(context, &inner, 0x69_6969);
     }
-    if title {
+    // Con `WM_NCCALCSIZE`, un programa puede quitar la barra y dibujar ahí.
+    if title && client.top > 0 {
         let maximized = info.style & ws::MAXIMIZED != 0;
         let top = if maximized { border } else { 1 };
         let bottom = border + CAPTION;

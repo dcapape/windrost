@@ -56,6 +56,7 @@ unsafe extern "system" {
     ) -> u64;
     pub fn MiosUpdateWindowDC(context: u64, bitmap: u64, area: *const Rect);
     pub fn MiosPresent(context: u64);
+    pub fn MiosBackgroundDrawn(context: u64);
     pub fn MiosCreateScreenDC(width: i32, height: i32) -> u64;
     pub fn MiosWindowOf(context: u64) -> u64;
     pub fn GdiFlush() -> i32;

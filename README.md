@@ -558,7 +558,7 @@ arke es un explorador de archivos con ventana: crea carpetas, copia, pega, cambi
 borra y abre archivos, también con el programa que se elija. Ocupa unos 110 MB de memoria,
 porque aquí lo dibuja el procesador, y funciona con 512. No se entera de lo
 que cambian otros programas en la carpeta que enseña (`ReadDirectoryChangesW`): hay que pulsar
-F5. Su menú no tiene lo que añaden otros programas, y al arrancar está negro un segundo.
+F5. Su menú no tiene lo que añaden otros programas.
 
 [Rustyard](https://github.com/rustyardorg/rustyard) es una tienda de programas hechos en Rust,
 con ventana (`rustyard`) y con órdenes (`rustyard install hexyl`). Viene con mi-os, en

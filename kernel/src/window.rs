@@ -95,6 +95,8 @@ struct Window {
     /// Lo que se ve de la ventana. Mide lo que `size`.
     pixels: Vec<u32>,
     size: (i32, i32),
+    /// El programa aún no ha dibujado nada. Si tampoco tiene hijas, no se ve.
+    blank: bool,
     /// La consola que se ve en su zona de dibujo.
     console: Option<Shared>,
     layer: Layer,
@@ -501,6 +503,9 @@ impl Desktop {
         }
         let corner = (frame.left, frame.top);
         let Layer { flags, alpha, key } = window.layer;
+        if window.blank && window.children.is_empty() {
+            return;
+        }
         if flags == 0 {
             canvas.copy(&window.pixels, width, corner, &shown);
         } else {
@@ -1530,6 +1535,7 @@ pub fn create(thread: &UserThread, new: Creation) -> Result<u32> {
         title: new.title,
         pixels: alloc::vec![0; (size.0 * size.1) as usize],
         size,
+        blank: true,
         console: None,
         layer: Layer {
             flags: 0,
@@ -1667,13 +1673,15 @@ pub fn place(thread: &UserThread, handle: u32, placement: &Placement) -> Result 
     Ok(())
 }
 
-/// Copia en la ventana píxeles de la memoria del programa.
+/// Copia en la ventana píxeles de la memoria del programa. `by_itself` es que solo son el marco o
+/// el fondo, que se dibujan sin que el programa haga nada.
 pub fn present(
     thread: &UserThread,
     handle: u32,
     pixels: u64,
     (width, height): (u32, u32),
     changed: &Rect,
+    by_itself: bool,
 ) -> Result {
     let mut desktop = DESKTOP.lock();
     let window = desktop.owned(thread, handle)?;
@@ -1696,6 +1704,15 @@ pub fn present(
         })?;
     }
     drop(space);
+    // Los programas que quitan la barra del título suelen dibujar con la tarjeta gráfica y poner
+    // el fondo negro: en Windows no se ven hasta su primera imagen.
+    let whole = Rect::new(0, 0, window.size.0, window.size.1);
+    let own_title = window.client.top == 0 && window.client != whole;
+    if window.blank && !(by_itself && own_title) {
+        window.blank = false;
+        desktop.redraw(handle);
+        return Ok(());
+    }
     let window = desktop.find(handle).expect("se acaba de encontrar");
     let frame = desktop.frame(window);
     let shown = changed.offset(frame.left, frame.top);
@@ -2079,6 +2096,8 @@ pub fn set_layer(thread: &UserThread, handle: u32, alpha: u32, key: u32, flags: 
         alpha: if has_alpha { alpha.min(255) } else { 255 },
         key: key & 0xFF_FFFF,
     };
+    // Estas llevan lo dibujado en la misma llamada.
+    window.blank &= flags & operation::LAYER_PIXELS == 0;
     desktop.redraw(handle);
     Ok(())
 }
