@@ -371,7 +371,7 @@ impl Store {
         let mut data = read(&handle, self.position.end, PEEK)?;
         let mut at = 0;
         loop {
-            // Puede que haya que leer más para tener entero el siguiente.
+            // Lo leído puede acabar en medio del siguiente, y hasta en medio de su tamaño.
             let needed = block_size(&data[at..]).unwrap_or(PREFIX);
             if data.len() - at < needed {
                 let count = needed.max(PEEK);
@@ -383,6 +383,8 @@ impl Store {
                 if data.len() < needed {
                     return Ok(true);
                 }
+                // Si antes no se veía el tamaño, `needed` no era el del bloque.
+                continue;
             }
             let Some((changes, check)) = parse_block(&data[at..], self.position.sum) else {
                 return Ok(true);

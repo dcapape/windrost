@@ -653,7 +653,7 @@ pub const DEFAULT_ENVIRONMENT: &str = "ComSpec=C:\\Windows\\System32\\cmd.exe\0\
     DXVK_LOG_LEVEL=none\0\
     GPUI_DISABLE_DIRECT_COMPOSITION=1\0\
     HOME=C:\\Users\\usuario\0HOMEDRIVE=C:\0HOMEPATH=\\Users\\usuario\0OS=Windows_NT\0\
-    PATH=C:\\Windows\\System32;C:\\Apps\\bin;C:\\Pruebas;C:\\Windows\\Unix;\
+    PATH=C:\\Windows\\System32;C:\\Windows;C:\\Apps\\bin;C:\\Pruebas;C:\\Windows\\Unix;\
     C:\\Users\\usuario\\AppData\\Local\\Microsoft\\WinGet\\Links;\
     C:\\Users\\usuario\\AppData\\Local\\rustyard\\bin\0\
     PATHEXT=.COM;.EXE;.BAT;.CMD\0PINGET_SOURCE_MODE=private\0\

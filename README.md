@@ -126,6 +126,7 @@ carpeta. Admiten las opciones de Windows más usadas y terminan con sus mismos c
 | `md`, `rd` | crea y borra carpetas; `rd /s /q` borra lo que tengan |
 | `type`, `where`, `ver` | enseña un archivo, busca un programa y dice la versión |
 | `tasklist`, `taskkill` | lista y cierra procesos: `/fo`, `/fi`, `/im`, `/pid`, `/t` |
+| `reg` | consulta y cambia el registro: `query`, `add`, `delete`, `copy`, `compare`, `export`, `import` |
 | `autoria` | dice quién creó y quién cambió algo del registro; no es de Windows (ver [Registro](#registro)) |
 | `winget` | instala programas del catálogo de Windows, con [Pinget](https://github.com/Devolutions/pinget) (ver más abajo) |
 | `notepad` | abre el bloc de notas, `notepad0`, que viene con mi-os |
@@ -268,8 +269,18 @@ archivos sin ningún programa abierto. `usuario/kernel32/src/registry/store.rs` 
 formato.
 
 De cada clave y de cada valor se guarda cuándo se creó y cuándo se cambió por última vez, y con
-qué programa y qué usuario. Windows solo tiene la fecha del último cambio de las claves, así que
-para lo demás hay una orden propia:
+qué programa y qué usuario. Windows solo tiene la fecha del último cambio de las claves.
+
+`regedit` abre el editor del registro, propio, con el árbol de claves a la izquierda y los
+valores a la derecha, como el de Windows. Además tiene columnas con quién cambió y quién creó
+cada valor y cuándo, por las que se puede ordenar, y abajo lo dice entero del valor o la clave
+que se elija. «Buscar» también mira en esos programas y usuarios. `regedit /s archivo.reg`
+importa sin preguntar, y `regedit /e archivo.reg [clave]` exporta. Los archivos `.reg` son los
+de Windows, en los dos sentidos, y se abren con él. Un `.reg` no lleva la autoría: lo que se
+importa pasa a ser de quien lo importa. Al cambiar de nombre una clave se conserva quién la
+creó; al cambiárselo a un valor, que Windows no sabe hacer sin copiarlo, empieza de nuevo.
+
+Desde brush se puede ver con una orden propia:
 
 | Orden | Qué enseña |
 |---|---|
@@ -550,13 +561,16 @@ Sin las herramientas de C++ de Visual Studio, Rust necesita el entorno GNU:
   `dwmapi.dll` y `uxtheme.dll` (dicen que no hay), `winmm.dll`
   (avisos periódicos), `dwrite.dll` (letras), `vulkan-1.dll` (pasa Vulkan a lavapipe), la
   `dxgi.dll` del administrador de tareas y `gestor.exe`, con el `lanzador.exe` que usa para
-  las órdenes. `ordenes/` tiene las de Windows, como `dir`, y `tzutil/` elige la zona
+  las órdenes. `ordenes/` tiene las de Windows, como `dir`, y `reg.exe`;
+  `regedit/`, el editor del registro, y `tzutil/` elige la zona
   horaria. `scp/` compila el de `puressh`, y `shutdown/` es también `halt`, `poweroff` y
   `reboot`.
   - `kernel32/src/registry/`: el registro, del que el núcleo no sabe nada.
 - `programas/` y `ejemplos/`: programas de prueba; los segundos, enlazados como
   cualquier programa de Rust. `cargo xtask test comparar` los ejecuta en Windows y en
   mi-os, y exige la misma salida y el mismo código. Para el dibujo compara cada píxel.
+  El registro se prueba solo en mi-os: `cargo xtask test registro` compara con lo que
+  respondía Windows, guardado en `xtask/src/registro.txt`.
 - `usuario/gestor/pruebas.txt` y `pruebas/`: cómo se usa cada app en `cargo xtask apps`, y
   los archivos con los que trabaja.
 - `cortes/`: simula cortes de corriente sobre un disco en memoria.

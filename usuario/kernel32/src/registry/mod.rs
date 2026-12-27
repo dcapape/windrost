@@ -1276,6 +1276,31 @@ pub unsafe extern "system" fn RegDeleteTreeW(key: u64, path: *const u16) -> u32 
     }))
 }
 
+/// Da otro nombre a una clave, que sigue en el mismo sitio.
+#[unsafe(no_mangle)]
+pub unsafe extern "system" fn RegRenameKey(key: u64, path: *const u16, name: *const u16) -> u32 {
+    let (path, name) = unsafe { (given(path).unwrap_or_default(), given(name)) };
+    let is_valid = |name: &Vec<u16>| {
+        !name.is_empty() && name.len() <= MAX_KEY_NAME && !name.contains(&(b'\\' as u16))
+    };
+    let Some(name) = name.filter(is_valid) else {
+        return error::INVALID_PARAMETER;
+    };
+    finish(with(|store| {
+        let places = places(&store.tree, key, 0)?;
+        let id = find(&store.tree, &places, &path)?[0];
+        let parent = store.tree.parent(id).ok_or(error::ACCESS_DENIED)?;
+        // Tampoco vale el que ya tiene, ni para cambiarle las mayúsculas: Windows no deja.
+        if !store.tree.can_delete(id) || store.tree.child(parent, &name).is_some() {
+            return Err(error::ACCESS_DENIED);
+        }
+        let mut changes = store.tree.rename(id, &name);
+        let now = time::now();
+        changes.extend([Change::Touch(id, now), Change::Touch(parent, now)]);
+        store.commit(changes)
+    }))
+}
+
 // --- Avisos ---
 
 /// Avisa del siguiente cambio de una clave: con un suceso o, si no es asíncrona, no

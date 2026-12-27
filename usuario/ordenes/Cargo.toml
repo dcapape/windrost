@@ -12,3 +12,8 @@ test = false
 [[bin]]
 name = "cmd"
 path = "src/cmd/main.rs"
+
+[[bin]]
+name = "reg"
+path = "src/reg/main.rs"
+test = false

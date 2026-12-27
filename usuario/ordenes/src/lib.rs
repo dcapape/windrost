@@ -3,10 +3,12 @@
 //!
 //! Admiten las opciones de Windows (`/s`, `/q`) y terminan con sus mismos códigos.
 
-mod authors;
+pub mod authors;
 mod files;
 pub mod folders;
 mod processes;
+pub mod regfile;
+pub mod registry;
 pub mod winget;
 pub mod words;
 
@@ -66,13 +68,22 @@ pub fn failure(code: u8, text: impl fmt::Display) -> Failure {
 /// Pregunta algo y devuelve la primera letra de la respuesta, en mayúscula. Si no hay quien
 /// conteste, es que no.
 fn ask(question: &str) -> char {
-    print(format_args!("{question} "));
+    ask_letter(&format!("{question} "))
+}
+
+/// Lo mismo, sin añadir un espacio a la pregunta.
+pub fn ask_letter(question: &str) -> char {
+    print(format_args!("{question}"));
     let answer = read_line().unwrap_or_default();
     match answer.trim().chars().next() {
         Some('y' | 'Y') => 'S',
         Some(letter) => letter.to_ascii_uppercase(),
         None => 'N',
     }
+}
+
+pub fn confirm(question: &str) -> bool {
+    ask_letter(question) == 'S'
 }
 
 /// Lee una línea sin su final, o `None` si ya no hay más. No lee nada de lo que venga
