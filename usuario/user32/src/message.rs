@@ -21,12 +21,10 @@ pub fn call(procedure: Procedure, window: u64, message: u32, wparam: u64, lparam
 
 /// Entrega un mensaje a una ventana de este hilo.
 fn deliver(window: u64, message: u32, wparam: u64, lparam: u64) -> u64 {
-    if message == notice::PLACE {
-        // SAFETY: lo manda `SetWindowPos` de este mismo proceso, que espera.
-        let place = unsafe { &*(lparam as *const window::Position) };
-        let (width, height) = (place.width, place.height);
-        let (after, flags) = (place.after, place.flags);
-        return window::SetWindowPos(window, after, place.x, place.y, width, height, flags) as u64;
+    match message {
+        notice::PLACE => return window::place_packed(window, wparam, lparam) as u64,
+        notice::SHOW => return window::ShowWindow(window, wparam as i32) as u64,
+        _ => {}
     }
     let procedure = with(window, |window| window.procedure).unwrap_or(0);
     if procedure == 0 {
@@ -41,7 +39,7 @@ fn deliver(window: u64, message: u32, wparam: u64, lparam: u64) -> u64 {
 fn deliver_sent(window: u64, message: u32, wparam: u64, lparam: u64, is_foreign: bool) -> u64 {
     let go = || deliver(window, message, wparam, lparam);
     match message {
-        notice::PLACE => go(),
+        notice::PLACE | notice::SHOW => go(),
         _ => hooks::sent(window, (message, wparam, lparam), is_foreign, go),
     }
 }
@@ -92,7 +90,7 @@ fn send_within(
                 let title = unsafe { crate::text::units(lparam as *const u16) };
                 return Ok(window::set_title(window, title) as u64);
             }
-            0x004A | wm::NC_CALC_SIZE | wm::GET_MIN_MAX_INFO | notice::PLACE => return Ok(0),
+            0x004A | wm::NC_CALC_SIZE | wm::GET_MIN_MAX_INFO => return Ok(0),
             _ => {}
         }
     }

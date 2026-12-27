@@ -1,7 +1,8 @@
 //! Funciones de Windows que usa Notepad++ y que no son de un tema concreto. Con
 //! `comparar`, escribe lo que hacen para compararlo con Windows. Sin nada, prueba además
 //! lo que en un Windows de verdad cambiaría cosas del usuario, como el portapapeles o el
-//! ratón, o lo que mi-os hace a su manera. Con `firma` y un archivo, comprueba el suyo.
+//! ratón, o lo que mi-os hace a su manera. Con `firma` y un archivo, comprueba el suyo. Con
+//! `ventana`, solo abre una, para la prueba que la maneja desde fuera.
 
 mod direcciones;
 mod firmas;
@@ -44,6 +45,9 @@ fn main() {
     {
         println!("{}", firmas::trust(file.as_ref()));
         return;
+    }
+    if arguments == ["ventana"] {
+        propias::wait_with_window();
     }
     let compared = arguments == ["comparar"];
     let folder = std::env::temp_dir().join(format!("sueltas-{}", std::process::id()));

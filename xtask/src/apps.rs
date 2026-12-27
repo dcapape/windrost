@@ -272,7 +272,8 @@ fn try_app(app: &App, build: &Build, folder: &Path, disk: &Path) -> Result {
 fn ask_versions(apps: &[App], folder: &Path) -> Result<Installed> {
     let folder = folder.join("consultas");
     fs::create_dir_all(&folder)?;
-    for app in apps {
+    // Las del escritorio prueban varias cosas a la vez, y no están en el catálogo.
+    for app in apps.iter().filter(|app| !app.id.ends_with("-escritorio")) {
         let output = Command::new(programs_dir().join("gestor.exe"))
             .args(["info", &app.id])
             .env("GESTOR_CARPETA", &folder)

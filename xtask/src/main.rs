@@ -1238,6 +1238,7 @@ const SCENARIOS: [Scenario<'static>; 48] = [
             "enlaces: bien",
             "cadena del portapapeles: bien",
             "ratón fingido y última ventana activa: bien",
+            "ventana de otro programa: bien",
             "dibujos de los menús: bien",
             r#"letras: 106 ["Courier New", "Cousine", "Segoe Fluent Icons", "Segoe MDL2 Assets", "Segoe UI", "Selawik"]"#,
             r#"[("Segoe UI", "Normal", 400, 4), ("Segoe UI", "Cursiva", 400, 4), ("Segoe UI", "Negrita", 700, 4)"#,

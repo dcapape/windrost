@@ -77,11 +77,75 @@ index a8f08c1..71e0a05 100644
              13,
              500,
              SUB,
+diff --git a/src/icons.rs b/src/icons.rs
+index 16d6520..38835ed 100644
+--- a/src/icons.rs
++++ b/src/icons.rs
+@@ -370,6 +370,40 @@ unsafe fn window_icon(h: HWND) -> Option<Pixels> {
+     }
+     None
+ }
++/// El icono de los programas de mi-os que no llevan uno dentro.
++unsafe fn own_icon(path: &str) -> Option<Pixels> {
++    if let Some(program) = platform::behind(path) {
++        return binary_icon(&program.to_string_lossy(), 0);
++    }
++    let name = std::path::Path::new(path).file_name()?.to_str()?;
++    let (glyph, color) = match name.to_ascii_lowercase().as_str() {
++        "arke.exe" => ("\u{e8b7}", 0xd89b00),
++        "consola.exe" => ("\u{e756}", 0x2b2f38),
++        "regedit.exe" => ("\u{e7b8}", 0x0078d7),
++        _ => return None,
++    };
++    const SIDE: i32 = 128;
++    const CORNER: f32 = 24.0;
++    let area = R { x: 0, y: 0, w: dip(SIDE), h: dip(SIDE) };
++    let mut canvas = Surface::new(SIDE, SIDE)?;
++    canvas.fill(area, color);
++    canvas.glyph(area, glyph, dip(80), WHITE);
++    let mut bytes = canvas.bytes().to_vec();
++    // GDI no escribe la transparencia: se recortan aquí las esquinas.
++    for (i, pixel) in bytes.chunks_exact_mut(4).enumerate() {
++        let outside = |at: usize| {
++            let half = SIDE as f32 / 2.0;
++            ((at as f32 + 0.5 - half).abs() - (half - CORNER)).max(0.0)
++        };
++        let (x, y) = (i % SIDE as usize, i / SIDE as usize);
++        let cover = (CORNER + 0.5 - outside(x).hypot(outside(y))).clamp(0.0, 1.0);
++        for part in &mut pixel[..3] {
++            *part = (*part as f32 * cover) as u8;
++        }
++        pixel[3] = (255.0 * cover) as u8;
++    }
++    Some(Pixels { w: SIDE, h: SIDE, bytes })
++}
+ pub fn read(src: &Source) -> Option<(Pixels, &'static str)> {
+     unsafe {
+         let path = &src.path;
+@@ -388,6 +422,9 @@ pub fn read(src: &Source) -> Option<(Pixels, &'static str)> {
+             if let Some(v) = binary_icon(path, 0) {
+                 return Some((v, "EXE"));
+             }
++            if let Some(v) = own_icon(path) {
++                return Some((v, "mi-os"));
++            }
+         }
+         if !path.is_empty() {
+             if let Some(v) = shell_image(path, 256) {
 diff --git a/src/main.rs b/src/main.rs
-index 6dc6f77..68eb129 100644
+index 6dc6f77..5fe2cd5 100644
 --- a/src/main.rs
 +++ b/src/main.rs
-@@ -207,13 +207,8 @@ impl App {
+@@ -197,6 +197,8 @@ struct App {
+     saved: Vec<(isize, u32)>,
+     last: Instant,
+     clock_minute: i64,
++    /// La que está marcada en la barra como activa.
++    marked: isize,
+     desktop_drag_frame: bool,
+ }
+ impl App {
+@@ -207,13 +209,8 @@ impl App {
                  fold(name).as_str(),
                  "arke" | "rustfiles" | "file explorer" | "dosya gezgini"
              ) {
@@ -97,7 +161,15 @@ index 6dc6f77..68eb129 100644
              }
          }
          let catalog = app_catalog();
-@@ -928,7 +923,7 @@ impl App {
+@@ -299,6 +296,7 @@ impl App {
+             saved: Vec::new(),
+             last: Instant::now(),
+             clock_minute: 0,
++            marked: 0,
+             desktop_drag_frame: false,
+         }
+     }
+@@ -928,7 +926,7 @@ impl App {
          );
          c.text(
              r(w - 86, 24, 79, 19),
@@ -106,7 +178,7 @@ index 6dc6f77..68eb129 100644
              11,
              400,
              bar_ink,
-@@ -1164,7 +1159,7 @@ impl App {
+@@ -1164,7 +1162,7 @@ impl App {
          c.fill(r(22, 580, w - 44, 1), 0xd1d7e3);
          c.round(r(w - 96, 594, 76, 36), 10, WHITE);
          c.glyph(r(w - 90, 598, 28, 28), "\u{e7e8}", 16, INK);
@@ -115,7 +187,7 @@ index 6dc6f77..68eb129 100644
          if let Some(i) = self.menu_focus {
              if let Some(b) = self.menu_focus_rect(i, w) {
                  c.round(b, 18, 0x4385ef);
-@@ -1193,7 +1188,7 @@ impl App {
+@@ -1193,7 +1191,7 @@ impl App {
                          c.center(r(x + 6, y + 55, 94, 22), &it.name, 11, 400, INK);
                      } else if i == 2 + n + 3 {
                          c.glyph(r(b.x + 6, b.y + 4, 28, 28), "\u{e7e8}", 16, INK);
@@ -124,7 +196,7 @@ index 6dc6f77..68eb129 100644
                      } else if i < 2 + n + 3 {
                          let g = [
                              "\u{e892}",
-@@ -1208,7 +1203,7 @@ impl App {
+@@ -1208,7 +1206,7 @@ impl App {
                      }
                  } else if i == self.menu_count() - 1 {
                      c.glyph(r(b.x + 6, b.y + 4, 28, 28), "\u{e7e8}", 16, INK);
@@ -133,16 +205,34 @@ index 6dc6f77..68eb129 100644
                  } else if let Some(it) =
                      platform::results(&self.search, &self.catalog, &self.desktop, &quick_items())
                          .get(i - 2)
-@@ -2267,6 +2262,8 @@ unsafe fn task_context(a: &mut App, task: isize) {
+@@ -1460,6 +1458,8 @@ impl App {
+         let minute = chrono::Utc::now().timestamp() / 60;
+         let clock_changed = self.clock_minute != minute;
+         self.clock_minute = minute;
++        let active = tasks::foreground();
++        let active_changed = std::mem::replace(&mut self.marked, active) != active;
+         if self.settings.options.mac_bar && (tasks_changed || icons_changed) {
+             self.dock_dirty = true;
+         }
+@@ -1469,6 +1469,7 @@ impl App {
+                     || icons_changed
+                     || content_changed
+                     || clock_changed
++                    || active_changed
+                     || (self.settings.options.mac_bar && self.dock_dirty))
+             {
+                 if self.settings.options.mac_bar {
+@@ -2267,6 +2268,9 @@ unsafe fn task_context(a: &mut App, task: isize) {
  unsafe extern "system" fn wnd(h: HWND, m: u32, w: WPARAM, l: LPARAM) -> LRESULT {
      let kind = GetWindowLongPtrW(h, GWLP_USERDATA);
      match m {
-+        // El fondo no pasa por delante de las ventanas al pulsarlo.
-+        WM_MOUSEACTIVATE if kind == 1 => MA_NOACTIVATE as LRESULT,
++        // El fondo no pasa por delante de las ventanas al pulsarlo, y la barra no les quita el
++        // teclado: si no, nunca encontraría activa la que hay que minimizar.
++        WM_MOUSEACTIVATE if kind == 0 || kind == 1 => MA_NOACTIVATE as LRESULT,
          m if m == WM_APP + 40 && kind == 0 => {
              if let Some(app) = APP.get() {
                  if let Ok(mut a) = app.lock() {
-@@ -4324,6 +4321,9 @@ unsafe fn show_menu(a: &mut App) {
+@@ -4324,6 +4328,9 @@ unsafe fn show_menu(a: &mut App) {
          return;
      }
      a.menu_focus = None;
@@ -152,7 +242,7 @@ index 6dc6f77..68eb129 100644
      let (w, h) = screen();
      let start = a.start(w);
      let handle = create(
-@@ -4432,7 +4432,7 @@ unsafe fn show_network(hwnd: HWND) {
+@@ -4432,7 +4439,7 @@ unsafe fn show_network(hwnd: HWND) {
      AppendMenuW(menu, MF_STRING | MF_GRAYED, 0, ui::wide(label).as_ptr());
      if let Some(bars) = state.bars {
          let signal = if ui::english() {
@@ -161,7 +251,7 @@ index 6dc6f77..68eb129 100644
          } else {
              format!("Wi-Fi sinyali: {}/4", bars.min(4))
          };
-@@ -4613,6 +4613,7 @@ fn main() {
+@@ -4613,6 +4620,7 @@ fn main() {
              return;
          }
          let _co = Com::init();
@@ -169,7 +259,7 @@ index 6dc6f77..68eb129 100644
          let class = wide("RustShellV1");
          let wc = WNDCLASSW {
              style: CS_HREDRAW | CS_VREDRAW | CS_DBLCLKS,
-@@ -4638,6 +4639,9 @@ fn main() {
+@@ -4638,6 +4646,9 @@ fn main() {
              SWP_NOMOVE | SWP_NOSIZE | SWP_NOACTIVATE,
          );
          let bar = create(0, 0, h - BAR, w, BAR, true);
@@ -180,10 +270,10 @@ index 6dc6f77..68eb129 100644
              let mut a = app.lock().unwrap();
              a.bar = bar as isize;
 diff --git a/src/platform.rs b/src/platform.rs
-index 3265f90..db07f73 100644
+index 3265f90..190fc81 100644
 --- a/src/platform.rs
 +++ b/src/platform.rs
-@@ -25,26 +25,15 @@ pub fn system(file: &str) -> String {
+@@ -25,26 +25,34 @@ pub fn system(file: &str) -> String {
          .into_owned()
  }
  pub fn arke() -> String {
@@ -212,10 +302,38 @@ index 3265f90..db07f73 100644
 -    }
 +    // En mi-os, sin argumentos abre el intérprete de comandos en una ventana.
 +    system("consola.exe")
++}
++pub fn registry_editor() -> String {
++    windows().join("regedit.exe").to_string_lossy().into_owned()
++}
++pub fn rustyard() -> String {
++    // El lanzador, que abre la versión del gestor si la hay.
++    windows().join(r"Unix\rustyard.exe").to_string_lossy().into_owned()
++}
++/// El programa que mi-os trae detrás de un lanzador, que no tiene ni sus iconos ni sus
++/// ventanas.
++pub fn behind(target: &str) -> Option<PathBuf> {
++    let name = Path::new(target).file_name()?.to_str()?.to_ascii_lowercase();
++    let program = match name.as_str() {
++        "notepad.exe" => r"Notepad0\notepad0.exe",
++        "taskmgr.exe" => r"Taskman\taskman.exe",
++        "rustyard.exe" => r"Rustyard\rustyard.exe",
++        _ => return None,
++    };
++    Some(windows().join(program))
  }
  pub fn known(id: &windows_sys::core::GUID) -> String {
      unsafe {
-@@ -89,14 +78,11 @@ impl Preferences {
+@@ -80,6 +88,8 @@ pub struct Preferences {
+     pub show_ext: bool,
+     pub background: String,
+     pub initialized: bool,
++    /// Si ya se le han anclado Rustyard y el editor del registro.
++    pub has_tools: bool,
+ }
+ impl Preferences {
+     pub fn load() -> Self {
+@@ -89,14 +99,11 @@ impl Preferences {
              .unwrap_or_default();
          if !prefs.initialized {
              prefs.initialized = true;
@@ -234,7 +352,26 @@ index 3265f90..db07f73 100644
              let folder =
                  roaming().join(r"Microsoft\Internet Explorer\Quick Launch\User Pinned\TaskBar");
              for de in fs::read_dir(folder).into_iter().flatten().flatten() {
-@@ -374,8 +360,8 @@ pub fn wallpaper(w: i32, h: i32, custom: &str) -> Option<Pixels> {
+@@ -117,6 +124,18 @@ impl Preferences {
+                 }
+             }
+         }
++        // Aparte, para que salgan también a quien ya usaba el escritorio.
++        if !prefs.has_tools {
++            prefs.has_tools = true;
++            for (name, target) in [
++                ("Rustyard", rustyard()),
++                ("Editor del registro", registry_editor()),
++            ] {
++                if !prefs.pins.iter().any(|(_, pin)| pin.eq_ignore_ascii_case(&target)) {
++                    prefs.pins.push((name.into(), target));
++                }
++            }
++        }
+         prefs
+     }
+     pub fn save(&self) {
+@@ -374,9 +393,11 @@ pub fn wallpaper(w: i32, h: i32, custom: &str) -> Option<Pixels> {
      None
  }
  pub fn quick_items() -> Vec<Item> {
@@ -243,9 +380,12 @@ index 3265f90..db07f73 100644
 +    let mut items = vec![
 +        Item::new("Dosya Gezgini", arke()),
          Item::new("Terminal", terminal()),
++        Item::new("Rustyard", rustyard()),
++        Item::new("Editor del registro", registry_editor()),
          Item::new("Ayarlar", "ms-settings:"),
          Item::new("Görev Yöneticisi", system("Taskmgr.exe")),
-@@ -387,7 +373,44 @@ pub fn quick_items() -> Vec<Item> {
+         Item::new("Not Defteri", system("notepad.exe")),
+@@ -387,7 +408,44 @@ pub fn quick_items() -> Vec<Item> {
          Item::dir("Resimler", known(&FOLDERID_Pictures)),
          Item::dir("Müzik", known(&FOLDERID_Music)),
          Item::dir("Videolar", known(&FOLDERID_Videos)),
@@ -291,7 +431,7 @@ index 3265f90..db07f73 100644
  }
  unsafe fn get_name(item: &ws::IShellItem, kind: ws::SIGDN) -> String {
      let Ok(p) = item.GetDisplayName(kind) else {
-@@ -474,6 +497,7 @@ pub fn app_catalog() -> Vec<Item> {
+@@ -474,6 +532,7 @@ pub fn app_catalog() -> Vec<Item> {
              }
          }
      }
@@ -299,7 +439,7 @@ index 3265f90..db07f73 100644
      apps.sort_by_key(|it| fold(&it.name));
      apps.dedup_by(|a, b| a.target == b.target);
      apps
-@@ -507,7 +531,8 @@ pub fn results(query: &str, apps: &[Item], desktop: &[Item], quick: &[Item]) ->
+@@ -507,7 +566,8 @@ pub fn results(query: &str, apps: &[Item], desktop: &[Item], quick: &[Item]) ->
  }
  pub fn arke_folder(path: &str) -> bool {
      if !use_arke() {
@@ -309,7 +449,7 @@ index 3265f90..db07f73 100644
      }
      let mut cmd = Command::new(arke());
      if !path.is_empty() {
-@@ -519,6 +544,10 @@ pub fn shell_open(path: &str, args: &str, verb: &str) -> bool {
+@@ -519,6 +579,10 @@ pub fn shell_open(path: &str, args: &str, verb: &str) -> bool {
      if path.trim().is_empty() {
          return false;
      }
@@ -320,7 +460,7 @@ index 3265f90..db07f73 100644
      let (p, a, v) = (wide(path), wide(args), wide(verb));
      unsafe {
          (ShellExecuteW(
-@@ -538,7 +567,7 @@ pub fn launch(item: &Item) -> bool {
+@@ -538,7 +602,7 @@ pub fn launch(item: &Item) -> bool {
          return arke_folder(target);
      }
      if target.eq_ignore_ascii_case(&arke()) {
@@ -355,6 +495,20 @@ index d4e7a87..70ebe24 100644
              } else {
                  "PNG görüntüsü\0*.png\0"
              })
+diff --git a/src/tasks.rs b/src/tasks.rs
+index ba3b983..c6824e9 100644
+--- a/src/tasks.rs
++++ b/src/tasks.rs
+@@ -243,6 +243,9 @@ pub fn slots(pins: &[Item], tasks: &[Task]) -> Vec<Slot> {
+             let exe = t.icon.path.to_ascii_lowercase();
+             let id = &t.icon.app;
+             (!exe.is_empty() && p.target.to_ascii_lowercase() == exe)
++                || behind(&p.target).is_some_and(|program| {
++                    std::path::Path::new(&exe).file_name() == program.file_name()
++                })
+                 || (!id.is_empty()
+                     && (p.icon.app.eq_ignore_ascii_case(id)
+                         || p.target
 diff --git a/src/ui.rs b/src/ui.rs
 index d881612..54c6e74 100644
 --- a/src/ui.rs

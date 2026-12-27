@@ -310,7 +310,10 @@ hacen usar los programas de mi-os y le quitan lo que preguntaba a Internet sin p
 - La **tecla Windows** abre el menú Inicio. En él salen los accesos directos y los programas
   con ventanas que se instalen con el gestor.
 - «Terminal» abre `brush` si está instalado, y si no, `cmd`.
+- Vienen anclados Archivos, Terminal, el bloc de notas, Rustyard y el editor del registro.
 - El explorador de archivos es arke, que no viene con mi-os: `gestor instalar arke`.
+- Al pulsar en la barra el programa que está delante, se minimiza. El borde derecho enseña el
+  escritorio.
 - El tiempo solo se consulta, en `wttr.in`, si se elige una ciudad.
 - Los ajustes de Windows (pantalla, red, sonido…) no existen, y al pedirlos lo dice.
 - No hay vistas en miniatura de las ventanas al pasar por la barra.
