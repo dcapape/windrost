@@ -71,12 +71,15 @@ const EXAMPLES: &str = "ejemplos";
 const SCP: &str = "scp";
 /// Corriente también: las órdenes de Windows, como `dir` o `tasklist`, y `cmd.exe`.
 const ORDERS: &str = "ordenes";
+/// Y el editor del registro, que en Windows no está en `System32`.
+const EDITOR: &str = "regedit";
+const WINDOWS_FOLDER: &str = r"C:\Windows";
 const SYSTEM: &str = r"C:\Windows\System32";
 /// Los programas de prueba, y el que se le da a `run`.
 const TESTS: &str = r"C:\Pruebas";
 const MANAGER: &str = r"C:\Windows\System32\gestor.exe";
 /// Nombre y carpeta de destino.
-const PROGRAMS: [(&str, &str); 74] = [
+const PROGRAMS: [(&str, &str); 76] = [
     ("consola.exe", SYSTEM),
     ("ntdll.dll", SYSTEM),
     ("kernel32.dll", SYSTEM),
@@ -116,6 +119,8 @@ const PROGRAMS: [(&str, &str); 74] = [
     ("shutdown.exe", SYSTEM),
     ("ordenes.exe", SYSTEM),
     ("cmd.exe", SYSTEM),
+    ("reg.exe", SYSTEM),
+    ("regedit.exe", WINDOWS_FOLDER),
     ("procesos.exe", TESTS),
     ("esfuerzo.exe", TESTS),
     ("monitor.exe", TESTS),
@@ -186,10 +191,16 @@ const POWER_CUTS: [&str; 2] = ["cortes", "cortes-registro"];
 const CUTS: u64 = 5;
 /// En lugar de una línea de órdenes: ejecuta `COMPARED`.
 const COMPARE: &str = "comparar";
-/// La otra que habla con este Windows.
+/// La otra que se conecta con este Windows. Su programa solo se ejecuta en mi-os.
 const WATCHING: &str = "vigilancia";
-/// Programas que deben dar el mismo resultado en Windows y en mi-os.
-const COMPARED: [&str; 39] = [
+/// La prueba del registro. Solo se ejecuta en mi-os, y se compara con `REGISTRY_OUTPUT`.
+const REGISTRY: &str = "registro";
+/// Lo que respondía Windows. Ya no se le pregunta: probar el registro en el de verdad puede
+/// estropearlo, y una de esas pruebas coincidió con un pantallazo azul.
+const REGISTRY_OUTPUT: &str = include_str!("registro.txt");
+/// Programas que deben dar el mismo resultado en Windows y en mi-os. Aquí no puede haber
+/// ninguno que use el registro.
+const COMPARED: [&str; 38] = [
     "hola-nt.exe",
     "hola.exe",
     "pruebas.exe uno  \"dos tres\"",
@@ -219,7 +230,6 @@ const COMPARED: [&str; 39] = [
     "certificados.exe",
     "extras.exe comparar",
     "explorador.exe",
-    "registro.exe",
     "permisos.exe",
     "nombres.exe",
     "interprete.exe",
@@ -471,6 +481,7 @@ fn build_programs() -> Result<Vec<Installed>> {
     build(EXAMPLES, &dlltool, "unwind")?;
     build(SCP, &dlltool, "unwind")?;
     build(ORDERS, &[], "unwind")?;
+    build(EDITOR, &[], "unwind")?;
     let install = |(name, folder): &(&str, &str)| {
         Ok(Installed {
             destination: format!("{folder}\\{name}"),
@@ -866,7 +877,60 @@ struct Scenario<'a> {
     expected: &'static [&'static str],
 }
 
-const SCENARIOS: [Scenario<'static>; 45] = [
+const SCENARIOS: [Scenario<'static>; 48] = [
+    Scenario {
+        name: REGISTRY,
+        firmware: Firmware::Bios,
+        command_line: r"ejecutar=C:\Pruebas\registro.exe;C:\Pruebas\registro.exe tandas",
+        disk: true,
+        network: false,
+        keys: &[],
+        // Lo demás lo mira `compare_registry`.
+        expected: &["en memoria: 2904", "en el disco: 2904", PROGRAMS_DONE],
+    },
+    Scenario {
+        name: "reg",
+        firmware: Firmware::Bios,
+        command_line: r"ejecutar=C:\Windows\System32\reg.exe add HKCU\Software\prueba\uno /v n /t REG_DWORD /d 42;C:\Windows\System32\reg.exe add HKCU\Software\prueba /v v /t REG_MULTI_SZ /d a\0b;C:\Windows\System32\reg.exe query HKCU\Software\prueba /s /z;C:\Windows\System32\reg.exe export HKCU\Software\prueba C:\Pruebas\p.reg;C:\Windows\System32\reg.exe delete HKCU\Software\prueba /f;C:\Windows\System32\reg.exe query HKCU\Software\prueba;C:\Windows\System32\reg.exe import C:\Pruebas\p.reg;C:\Windows\System32\reg.exe query HKCU\Software\prueba /s /f 42;C:\Windows\System32\reg.exe copy HKCU\Software\prueba HKCU\Software\otra;C:\Windows\System32\reg.exe compare HKCU\Software\prueba HKCU\Software\otra /s",
+        disk: true,
+        network: false,
+        keys: &[],
+        expected: &[
+            "    v    REG_MULTI_SZ (7)    a\\0b",
+            "    n    REG_DWORD (4)    0x2a",
+            "ERROR: El sistema no ha podido encontrar la clave o el valor del Registro",
+            "Fin de la búsqueda: 1 coincidencias encontradas.",
+            r"< Clave: HKEY_CURRENT_USER\Software\prueba\uno",
+            "Resultado comparado: diferente",
+            "[código de salida: 0x2]",
+            PROGRAMS_DONE,
+        ],
+    },
+    Scenario {
+        name: "regedit",
+        firmware: Firmware::Bios,
+        command_line: r"ejecutar=C:\Pruebas\registro.exe regedit",
+        disk: true,
+        network: false,
+        keys: &[
+            (
+                "editor abierto",
+                "<foto regedit-abierto><tab><abajo><abajo><abajo><abajo><intro><foto regedit-cadena>cambiado<intro><arriba><intro><foto regedit-numero>ff<intro><abajo><f2>Nombre<intro><foto regedit-valores><arriba><arriba><supr><foto regedit-borrar><intro><mayús+tab><alt+e>n<foto regedit-menu>c<foto regedit-nueva>Delta<intro><alt+d>HKCU/Software/mi-os-regedit/Gamma<intro><f2>Omega<intro><alt+d>HKCU<intro><ctrl+f>aguja<foto regedit-buscar><intro><foto regedit-encontrado><f3><foto regedit-siguiente><f5><alt+d>HKCU/Software/mi-os-regedit/Alfa<intro><supr><intro><alt+d>HKCU/Software/mi-os-regedit<intro><ir 780,114><clic><ir 600,400><derecho><foto regedit-orden><esc><alt+f4>",
+            ),
+            ("pregunta: true", "<foto regedit-pregunta><intro>"),
+        ],
+        expected: &[
+            "editor cerrado: exit code: 0",
+            "\"Número\"=dword:000000ff",
+            "\"Nombre\"=\"cambiado\"",
+            r"[HKEY_CURRENT_USER\Software\mi-os-regedit\Delta]",
+            // La que ha cambiado de nombre la había creado el otro programa.
+            "mi-os-regedit\\Omega\n| creación: <2026> C:\\Pruebas\\registro.exe  MI-OS\\usuario\n| último cambio: <2026> C:\\Windows\\regedit.exe",
+            r#"de vuelta: (["Beta", "Delta", "Omega"], 259) ([("Bytes", 3, 4), ("Nombre", 1, 18), ("Número", 4, 4), ("Varios", 7, 18)], 259)"#,
+            r#"importado: ["Beta", "Delta", "Omega"]"#,
+            PROGRAMS_DONE,
+        ],
+    },
     Scenario {
         name: WITH_COREUTILS,
         firmware: Firmware::Bios,
@@ -1568,6 +1632,7 @@ const SCENARIOS: [Scenario<'static>; 45] = [
             r#"(0, "del usuario") ([".abc", ".xyz"], 259)"#,
             r#"0 (0, "de todos")"#,
             "fijas: 5 5",
+            "vistas: bien",
             "archivos usados: 2",
             "tamaño contenido: true",
             "sin huecos: true",
@@ -1952,6 +2017,9 @@ fn test_scenario(scenario: &Scenario, build: &Build, folder: &Path) -> Result {
         }
         Ok(())
     })?;
+    if scenario.name == REGISTRY {
+        compare_registry(folder)?;
+    }
     if draws {
         // Windows tiene las suyas, pero prefiere las que estén junto al programa. Cada prueba
         // usa su carpeta: no se puede reemplazar una DLL que otra esté usando.
@@ -2109,31 +2177,50 @@ fn compare_with_windows(
         let code = output.status.code().unwrap_or_default() as u32;
 
         let start = format!("> {TESTS}\\{} <nul\n", fill(line, HOST_FROM_VM));
-        let result = log
-            .split_once(&start)
-            .and_then(|(_, rest)| rest.split_once("[código de salida: "))
-            .and_then(|(output, rest)| Some((output, rest.split_once(']')?.0)));
-        let Some((actual, actual_code)) = result else {
-            differences += &format!("{line}: no ha terminado en mi-os\n");
-            continue;
-        };
-        // Cuando un programa falla, el núcleo de mi-os añade una explicación.
-        let failed = code >= 0x8000_0000;
-        let mut actual_lines = actual.lines();
-        for expected in expected.lines() {
-            let actual = actual_lines.next().unwrap_or("(nada)");
-            if actual != expected {
-                differences += &format!("{line}:\n  Windows: {expected}\n  mi-os:   {actual}\n");
-            }
-        }
-        if let (Some(extra), false) = (actual_lines.next(), failed) {
-            differences += &format!("{line}: en mi-os sobra «{extra}»\n");
-        }
-        if actual_code != format!("{code:#x}") {
-            differences +=
-                &format!("{line}: código {code:#x} en Windows y {actual_code} en mi-os\n");
+        differences += &differences_in(&log, &start, line, &expected, code);
+    }
+    no_differences(&differences)
+}
+
+/// Compara lo que ha escrito `registro.exe` en mi-os con lo que escribía en Windows.
+fn compare_registry(folder: &Path) -> Result {
+    let bytes = read(&folder.join(format!("{REGISTRY}.log")))?;
+    let log = String::from_utf8_lossy(&bytes).replace('\r', "");
+    let expected = REGISTRY_OUTPUT.replace('\r', "");
+    let start = format!("> {TESTS}\\registro.exe\n");
+    no_differences(&differences_in(&log, &start, "registro.exe", &expected, 0))
+}
+
+/// En qué se diferencia de Windows lo que ha escrito un programa en mi-os. Empieza
+/// después de `start`.
+fn differences_in(log: &str, start: &str, line: &str, expected: &str, code: u32) -> String {
+    let result = log
+        .split_once(start)
+        .and_then(|(_, rest)| rest.split_once("[código de salida: "))
+        .and_then(|(output, rest)| Some((output, rest.split_once(']')?.0)));
+    let Some((actual, actual_code)) = result else {
+        return format!("{line}: no ha terminado en mi-os\n");
+    };
+    let mut differences = String::new();
+    // Cuando un programa falla, el núcleo de mi-os añade una explicación.
+    let failed = code >= 0x8000_0000;
+    let mut actual_lines = actual.lines();
+    for expected in expected.lines() {
+        let actual = actual_lines.next().unwrap_or("(nada)");
+        if actual != expected {
+            differences += &format!("{line}:\n  Windows: {expected}\n  mi-os:   {actual}\n");
         }
     }
+    if let (Some(extra), false) = (actual_lines.next(), failed) {
+        differences += &format!("{line}: en mi-os sobra «{extra}»\n");
+    }
+    if actual_code != format!("{code:#x}") {
+        differences += &format!("{line}: código {code:#x} en Windows y {actual_code} en mi-os\n");
+    }
+    differences
+}
+
+fn no_differences(differences: &str) -> Result {
     if differences.is_empty() {
         Ok(())
     } else {
@@ -2151,6 +2238,9 @@ fn wait_output(vm: &Vm, scenario: &Scenario) -> Result {
     } else if scenario.name == benchmark::NAME {
         // Aquí lo lento no es un fallo.
         5 * BOOT_TIMEOUT
+    } else if scenario.name == REGISTRY {
+        // Escribe miles de valores.
+        3 * BOOT_TIMEOUT
     } else if STRESS.contains(&scenario.name) {
         4 * BOOT_TIMEOUT
     } else if SHUTDOWN.contains(&scenario.name) {

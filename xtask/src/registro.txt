@@ -1,0 +1,250 @@
+clave de la prueba: 0 1
+-- claves
+crear "a\\b\\c": 0 1
+crear "A\\B": 0 2
+crear "a\\": 0 2
+crear "x\\\\y": 0 1
+crear "\\x": 161 0
+crear "Ñandú\\é": 0 1
+abrir "a": 0 true
+abrir "a\\B\\": 0 true
+abrir "a\\\\b": 0 true
+abrir "\\a": 161 false
+abrir "no": 2 false
+abrir "a\\no": 2 false
+abrir "ñANDÚ\\É": 0 true
+abrir "": 0 true
+sin permisos: 5
+cerrada: 6
+predefinida: 6
+con signo: 0 0
+nombre de 255: 0
+borrarla: 0
+nombre de 300: 87
+sin resultado: 87
+sin ruta: 1010
+ruta vacía: 1010
+la misma: 0 true
+otra: 0 false
+cerrarla: 0
+abrir con A: 0 0
+crear con A: 0 1 0
+lista: (["a", "con-a", "x", "Ñandú"], 259)
+-- valores
+"texto": 0 (0, 1, a, [68, 0, 6f, 0, 6c, 0, 61, 0, 0, 0])
+"sin nulo": 0 (0, 1, a, [68, 0, 6f, 0, 6c, 0, 61, 0, 0, 0])
+"cortado": 0 (0, 1, 4, [68, 0, 6f, 0])
+"vacío": 0 (0, 1, 0, [])
+"": 0 (0, 1, a, [68, 0, 6f, 0, 6c, 0, 61, 0, 0, 0])
+"ruta": 0 (0, 2, 20, [25, 0, 53, 0, 79, 0, 73, 0, 74, 0, 65, 0, 6d, 0, 44, 0, 72, 0, 69, 0, 76, 0, 65, 0, 25, 0, 5c, 0, 78, 0, 0, 0])
+"lista": 0 (0, 7, 12, [75, 0, 6e, 0, 6f, 0, 0, 0, 64, 0, 6f, 0, 73, 0, 0, 0, 0, 0])
+"lista corta": 0 (0, 7, 6, [61, 0, 62, 0, 0, 0])
+"bytes": 0 (0, 3, 5, [1, 2, 3, 4, 5])
+"cuatro": 0 (0, 3, 4, [1, 2, 3, 4])
+"número": 0 (0, 4, 4, [7, 0, 0, 0])
+"grande": 0 (0, b, 8, [7, 0, 0, 0, 0, 0, 0, 0])
+"raro": 0 (0, 1234, 3, [9, 8, 7])
+"largo": 0 (ea, 3, 2710, [])
+texto en None: (0, 1, a, [])
+  con A: (0, 1, 5, [])
+texto en Some(0): (ea, 1, a, [])
+  con A: (ea, 1, 5, [])
+texto en Some(9): (ea, 1, a, [])
+  con A: (0, 1, 5, [68, 6f, 6c, 61, 0])
+texto en Some(10): (0, 1, a, [68, 0, 6f, 0, 6c, 0, 61, 0, 0, 0])
+  con A: (0, 1, 5, [68, 6f, 6c, 61, 0])
+  con A en Some(4): (ea, 1, 5, [])
+  con A en Some(5): (0, 1, 5, [68, 6f, 6c, 61, 0])
+lista con A: (0, 7, 9, [75, 6e, 6f, 0, 64, 6f, 73, 0, 0])
+no está: (2, 0, 0, [])
+no está: (2, 0, 64, [])
+sin tamaño: 87
+reservado: 87
+solo si está: 0
+sin datos: 998
+con A: 0
+  (0, 1, a, [68, 0, 6f, 0, 6c, 0, 61, 0, 0, 0])
+vaciado: 0
+cambia: 0
+  (0, 4, 4, [1, 0, 0, 0])
+lista: ([("", 1, 10), ("bytes", 3, 5), ("con-a", 1, 10), ("cortado", 1, 4), ("cuatro", 3, 4), ("grande", 11, 8), ("largo", 3, 10000), ("lista", 7, 18), ("lista corta", 7, 6), ("número", 4, 4), ("raro", 4660, 3), ("ruta", 2, 32), ("sin nulo", 1, 10), ("texto", 4, 4), ("vacío", 1, 0)], 259)
+  modificada: true
+información: (0, [0, 0, 0, 15, 11, 10000])
+borrar: 0 2
+borrar el principal: 0 2
+-- RegGetValue
+"sin nulo" 0x2 en None: (0, 1, c, [])
+"sin nulo" 0x2 en Some(64): (0, 1, a, [68, 0, 6f, 0, 6c, 0, 61, 0, 0, 0])
+"sin nulo" 0x2 en Some(6): (ea, 1, c, [])
+"sin nulo" 0x2 en Some(2): (ea, 1, c, [])
+"cortado" 0x2 en None: (0, 1, 6, [])
+"cortado" 0x2 en Some(64): (0, 1, 6, [68, 0, 6f, 0, 0, 0])
+"cortado" 0x2 en Some(6): (0, 1, 6, [68, 0, 6f, 0, 0, 0])
+"cortado" 0x2 en Some(2): (ea, 1, 6, [])
+"vacío" 0x2 en None: (0, 1, 2, [])
+"vacío" 0x2 en Some(64): (0, 1, 2, [0, 0])
+"vacío" 0x2 en Some(6): (0, 1, 2, [0, 0])
+"vacío" 0x2 en Some(2): (0, 1, 2, [0, 0])
+"ruta" 0x10000004 en None: (0, 2, 22, [])
+"ruta" 0x10000004 en Some(64): (0, 2, 20, [25, 0, 53, 0, 79, 0, 73, 0, 74, 0, 65, 0, 6d, 0, 44, 0, 72, 0, 69, 0, 76, 0, 65, 0, 25, 0, 5c, 0, 78, 0, 0, 0])
+"ruta" 0x10000004 en Some(6): (ea, 2, 22, [])
+"ruta" 0x10000004 en Some(2): (ea, 2, 22, [])
+"ruta" 0x1000ffff en None: (0, 2, 22, [])
+"ruta" 0x1000ffff en Some(64): (0, 2, 20, [25, 0, 53, 0, 79, 0, 73, 0, 74, 0, 65, 0, 6d, 0, 44, 0, 72, 0, 69, 0, 76, 0, 65, 0, 25, 0, 5c, 0, 78, 0, 0, 0])
+"ruta" 0x1000ffff en Some(6): (ea, 2, 22, [])
+"ruta" 0x1000ffff en Some(2): (ea, 2, 22, [])
+"lista corta" 0x20 en None: (0, 7, a, [])
+"lista corta" 0x20 en Some(64): (0, 7, 8, [61, 0, 62, 0, 0, 0, 0, 0])
+"lista corta" 0x20 en Some(6): (ea, 7, 8, [])
+"lista corta" 0x20 en Some(2): (ea, 7, a, [])
+"lista" 0xffff en None: (0, 7, 16, [])
+"lista" 0xffff en Some(64): (0, 7, 12, [75, 0, 6e, 0, 6f, 0, 0, 0, 64, 0, 6f, 0, 73, 0, 0, 0, 0, 0])
+"lista" 0xffff en Some(6): (ea, 7, 16, [])
+"lista" 0xffff en Some(2): (ea, 7, 16, [])
+"cuatro" 0x18 en None: (0, 3, 4, [])
+"cuatro" 0x18 en Some(64): (0, 3, 4, [1, 2, 3, 4])
+"cuatro" 0x18 en Some(6): (0, 3, 4, [1, 2, 3, 4])
+"cuatro" 0x18 en Some(2): (ea, 3, 4, [])
+"cuatro" 0x48 en None: (0, 3, 4, [])
+"cuatro" 0x48 en Some(64): (0, 3, 4, [1, 2, 3, 4])
+"cuatro" 0x48 en Some(6): (0, 3, 4, [1, 2, 3, 4])
+"cuatro" 0x48 en Some(2): (ea, 3, 4, [])
+"número" 0x18 en None: (0, 4, 4, [])
+"número" 0x18 en Some(64): (0, 4, 4, [7, 0, 0, 0])
+"número" 0x18 en Some(6): (0, 4, 4, [7, 0, 0, 0])
+"número" 0x18 en Some(2): (ea, 4, 4, [])
+"número" 0x10 en None: (0, 4, 4, [])
+"número" 0x10 en Some(64): (0, 4, 4, [7, 0, 0, 0])
+"número" 0x10 en Some(6): (0, 4, 4, [7, 0, 0, 0])
+"número" 0x10 en Some(2): (ea, 4, 4, [])
+"grande" 0x48 en None: (0, b, 8, [])
+"grande" 0x48 en Some(64): (0, b, 8, [7, 0, 0, 0, 0, 0, 0, 0])
+"grande" 0x48 en Some(6): (ea, b, 8, [])
+"grande" 0x48 en Some(2): (ea, b, 8, [])
+"raro" 0xffff en None: (0, 1234, 3, [])
+"raro" 0xffff en Some(64): (0, 1234, 3, [9, 8, 7])
+"raro" 0xffff en Some(6): (0, 1234, 3, [9, 8, 7])
+"raro" 0xffff en Some(2): (ea, 1234, 3, [])
+"número" 0x0 en None: (57, 63, 4d, [])
+"número" 0x0 en Some(64): (57, 63, 40, [])
+"número" 0x0 en Some(6): (57, 63, 6, [])
+"número" 0x0 en Some(2): (57, 63, 2, [])
+"nada" 0xffff en None: (2, 0, 0, [])
+"nada" 0xffff en Some(64): (2, 0, 40, [])
+"nada" 0xffff en Some(6): (2, 0, 6, [])
+"nada" 0xffff en Some(2): (2, 0, 2, [])
+otro tipo "número" 0x2: 1630
+otro tipo "número" 0x8: 1630
+otro tipo "bytes" 0x18: 1629
+otro tipo "grande" 0x18: 1630
+otro tipo "ruta" 0x4: 1630
+otro tipo "ruta" 0x10000002: 1630
+sustituida: 0 1 "C:\\x"
+sin clave: 2
+con A en None: (0, 1, 6, [])
+  (0, 7, 5, [])
+con A en Some(64): (0, 1, 5, [68, 6f, 6c, 61, 0])
+  (0, 7, 4, [61, 62, 0, 0])
+con A en Some(5): (0, 1, 5, [68, 6f, 6c, 61, 0])
+  (0, 7, 4, [61, 62, 0, 0])
+con A en Some(4): (ea, 1, 6, [])
+  (0, 7, 4, [61, 62, 0, 0])
+con A en Some(0): (ea, 1, 6, [])
+  (ea, 7, 5, [])
+ceros si falla: 234 [0, 0, 0, 0, 0, 0, 0, 0]
+-- enumerar
+(["A0", "a1", "Alfa", "beta", "zeta", "_x", "ñu"], 259)
+  modificada: true
+información: (0, [7, 4, 5, 1, 5, 10])
+clave en 0: (234, 234) 0 0
+clave en 4: (234, 234) 4 4
+clave en 5: (0, 0) 4 4
+  [65, 108, 102, 97, 0, 46] [65, 108, 102, 97, 0, 46]
+valor en 5 y 64: 234 5 1 10 [0, 0, 0, 0, 0, 0]
+valor en 5 y 0: 234 5 1 10 [0, 0, 0, 0, 0, 0]
+valor en 6 y 10: 0 5 1 10 [118, 97, 108, 111, 114, 0]
+  [104, 0, 111, 0, 108, 0, 97, 0, 0, 0]
+valor en 6 y 4: 234 5 1 10 [118, 97, 108, 111, 114, 0]
+valor con A: 0 5 1 5 [118, 97, 108, 111, 114, 0] [104, 111, 108, 97, 0]
+clase en 3: 234 5 "\0\0\0\0\0\0\0\0"
+clase en 6: 0 5 "clase\0\0\0"
+-- permisos
+0x1: 0 leer 0 escribir 5 claves 5 valores 259 borrar 5 crear 0
+  (5, 0, 0) 0
+0x2: 0 leer 5 escribir 0 claves 5 valores 5 borrar 2 crear 0
+  (0, 0, 0) 0
+0x4: 0 leer 5 escribir 5 claves 5 valores 5 borrar 5 crear 0
+  (5, 0, 0) 0
+0x8: 0 leer 5 escribir 5 claves 259 valores 5 borrar 5 crear 0
+  (5, 0, 0) 0
+0x10: 0 leer 5 escribir 5 claves 5 valores 5 borrar 5 crear 0
+  (5, 0, 0) 0
+0x20019: 0 leer 0 escribir 5 claves 259 valores 259 borrar 5 crear 0
+  (5, 0, 0) 0
+0x20006: 0 leer 5 escribir 0 claves 5 valores 5 borrar 2 crear 0
+  (0, 0, 0) 0
+0x80000000: 0 leer 0 escribir 5 claves 259 valores 259 borrar 5 crear 0
+  (5, 0, 0) 0
+0x2000000: 0 leer 0 escribir 0 claves 259 valores 259 borrar 2 crear 0
+  (0, 0, 0) 0
+-- borrar
+con otras dentro: 5
+no está: 2 2
+sin ruta: 87
+reservado: 87
+una: 0
+ella misma: 0
+borrada: 1018 1018 1018 1018 1018 1018 1018
+de nuevo: 1 259 1018
+cerrar: 0 0 6
+vaciar: 0 ([], 259) ([], 259)
+con todo: 0 1018
+-- volátiles
+0 1021 0
+opción desconocida: 87
+-- lo mismo otra vez
+0 true
+0 false
+0 true
+0 true
+-- renombrar
+uno a tres: 0 (["dos", "tres"], 259)
+fechas: true true
+la abierta sigue: ([("y", 1, 8)], 259) (["dentro"], 259)
+lo de dentro: 0 (0, 1, 14, [100, 0, 101, 0, 110, 0, 116, 0, 114, 0, 111, 0, 0, 0])
+"tres" a "DOS": 5
+"tres" a "TRES": 5
+"tres" a "a\\b": 87
+"tres" a "": 87
+"nada" a "x": 2
+"tres\\dentro" a "fuera": 0
+ella misma: 0 (["cinco", "dos"], 259) (["fuera"], 259)
+larga: 87
+-- avisos
+un valor: 0 258 0 0
+el mismo: 0 258 0 258
+no se pide: 0 258 0 258
+una clave: 0 258 0 0
+más adentro: 0 258 0 258
+con lo de dentro: 0 258 0 0
+otro proceso: 0 258 0 0
+filtro desconocido: 87 258 0 258
+sin suceso: 87
+suceso malo: 6
+dos veces: 0 0
+  258
+al cerrar: 0 0
+esperando: 0 12 Some(0)
+sin permiso: 5
+-- otro proceso
+  desde el otro: (0, 1, 12, [bf, 0, 6c, 0, 6f, 0, 20, 0, 76, 0, 65, 0, 73, 0, 3f, 0, 0, 0])
+lee: 0
+lo que ha escrito: (0, 4, 4, [1, 2, 3, 4])
+lo que ha borrado: 2
+escritor: Some(0)
+escritor: Some(0)
+escritor: Some(0)
+escritos: 120
+cerrar: 0
+limpieza: 0
+queda algo: false

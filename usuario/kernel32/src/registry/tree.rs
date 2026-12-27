@@ -14,7 +14,7 @@ pub type Id = u64;
 pub const MACHINE: Id = 1;
 pub const USERS: Id = 2;
 pub const USER: Id = 3;
-const MACHINE_SOFTWARE: Id = 4;
+pub const MACHINE_SOFTWARE: Id = 4;
 const USER_SOFTWARE: Id = 5;
 pub const MACHINE_CLASSES: Id = 6;
 pub const USER_CLASSES: Id = 7;
@@ -38,10 +38,12 @@ const UNINSTALL: Id = LATER + 3;
 /// bits, no funciona en mi-os. Lo que casi siempre buscan en él, `VCRUNTIME140.dll`, ya está.
 pub const VISUAL_C: Id = LATER + 4;
 const ENVIRONMENT: Id = LATER + 5;
+/// La vista de 32 bits de `HKLM\SOFTWARE`.
+pub const SOFTWARE_32: Id = LATER + 6;
 
 /// Las que existen siempre, que no se guardan ni se pueden borrar. `Software` tiene que
 /// estar: hay programas que la abren sin crearla.
-const FIXED: [(Id, Id, &str); 19] = [
+const FIXED: [(Id, Id, &str); 20] = [
     (MACHINE, 0, ""),
     (USERS, 0, ""),
     (USER, USERS, USER_TEXT),
@@ -66,6 +68,7 @@ const FIXED: [(Id, Id, &str); 19] = [
         "{0e3bb569-69d6-4c34-bff9-c2f81db5e5f0}",
     ),
     (ENVIRONMENT, USER, "Environment"),
+    (SOFTWARE_32, MACHINE_SOFTWARE, "WOW6432Node"),
 ];
 
 fn is_fixed(id: Id) -> bool {
@@ -150,6 +153,27 @@ impl Value {
 }
 
 impl Key {
+    /// Añade los cambios que crean esta clave, con sus valores y sus autores.
+    fn describe(&self, id: Id, name: &[u16], changes: &mut Vec<Change>) {
+        if !is_fixed(id) {
+            changes.push(Change::Create {
+                id,
+                parent: self.parent,
+                volatile: self.volatile,
+                modified: self.trace.modified.time,
+                name: name.to_vec(),
+                class: self.class.clone(),
+            });
+        }
+        if !is_fixed(id) || self.trace != Trace::new(FACTORY) {
+            changes.push(Change::SignKey(id, self.trace));
+        }
+        for value in &self.values {
+            changes.push(Change::Set(id, value.clone()));
+            changes.push(Change::SignValue(id, value.name.clone(), value.trace));
+        }
+    }
+
     pub fn value(&self, name: &[u16]) -> Option<&Value> {
         self.values.iter().find(|value| same(&value.name, name))
     }
@@ -178,7 +202,7 @@ pub enum Change {
     DeleteValue(Id, Vec<u16>),
     /// Con todo lo que tenga dentro.
     DeleteKey(Id),
-    /// De quién es una clave. Este y el siguiente solo hacen falta en las copias.
+    /// De quién es una clave. Este y el siguiente son para las copias y para `rename`.
     SignKey(Id, Trace),
     SignValue(Id, Vec<u16>, Trace),
 }
@@ -479,22 +503,21 @@ impl Tree {
         changes.extend(names.map(|(&name, text)| Change::Name(name, text.clone())));
         // Las madres van antes que las hijas porque su número es menor.
         for (&id, key) in &self.keys {
-            if !is_fixed(id) {
-                changes.push(Change::Create {
-                    id,
-                    parent: key.parent,
-                    volatile: key.volatile,
-                    modified: key.trace.modified.time,
-                    name: key.name.clone(),
-                    class: key.class.clone(),
-                });
-            }
-            if !is_fixed(id) || key.trace != Trace::new(FACTORY) {
-                changes.push(Change::SignKey(id, key.trace));
-            }
-            for value in &key.values {
-                changes.push(Change::Set(id, value.clone()));
-                changes.push(Change::SignValue(id, value.name.clone(), value.trace));
+            key.describe(id, &key.name, &mut changes);
+        }
+        changes
+    }
+
+    /// Los cambios que dan otro nombre a una clave: se quita y se vuelve a poner con lo que
+    /// tiene dentro. Siguen siendo las mismas, con sus números y sus autores.
+    pub fn rename(&self, id: Id, name: &[u16]) -> Vec<Change> {
+        let mut changes = alloc::vec![Change::DeleteKey(id)];
+        let mut pending = Vec::from([id]);
+        while let Some(next) = pending.pop() {
+            if let Some(key) = self.get(next) {
+                let name = if next == id { name } else { &key.name };
+                key.describe(next, name, &mut changes);
+                pending.extend(&key.children);
             }
         }
         changes

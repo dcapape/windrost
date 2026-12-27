@@ -144,6 +144,7 @@ fn scancodes(key: &str) -> Option<Vec<u8>> {
         "<atrás>" => press(0x0E),
         "<f1>" => press(0x3B),
         "<f2>" => press(0x3C),
+        "<f3>" => press(0x3D),
         "<f4>" => press(0x3E),
         "<f5>" => press(0x3F),
         "<esc>" => press(0x01),

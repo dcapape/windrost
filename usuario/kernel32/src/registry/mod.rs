@@ -3,8 +3,8 @@
 //! proceso leen y escriben por turnos (ver `store.rs`).
 //!
 //! Diferencias con Windows: no hay más permisos que los que se piden al abrir la clave,
-//! ni una vista aparte para programas de 32 bits, ni enlaces entre claves; y no existen
-//! `HKEY_CURRENT_CONFIG` ni los datos de rendimiento.
+//! ni enlaces entre claves; las dos vistas, la de 32 bits y la de 64, comparten las clases
+//! enteras; y no existen `HKEY_CURRENT_CONFIG` ni los datos de rendimiento.
 
 mod notify;
 mod store;
@@ -52,8 +52,9 @@ const DELETE: u32 = 0x1_0000;
 const READ: u32 = 0x2_0019;
 const WRITE: u32 = 0x2_0006;
 const ALL_ACCESS: u32 = 0xF_003F;
-/// Vistas de 32 y de 64 bits, que aquí son la misma.
+/// Vistas de 64 y de 32 bits.
 const VIEWS: u32 = 0x300;
+const VIEW_32: u32 = 0x200;
 
 const MAX_KEY_NAME: usize = 256;
 const MAX_VALUE_NAME: usize = 16383;
@@ -222,6 +223,39 @@ fn find(tree: &Tree, places: &[Id], path: &[u16]) -> Result<Vec<Id>> {
     Ok(found)
 }
 
+/// Dónde empieza a buscarse una ruta, y cuál es, según la vista que se pida. Como en Windows,
+/// lo que un programa de 32 bits tendría en `HKLM\SOFTWARE` está en `WOW6432Node`, aunque se
+/// parta de una clave de la otra vista. Sin pedir la de 32 bits no cambia nada.
+fn in_view(tree: &Tree, places: Vec<Id>, path: Vec<u16>, view: u32) -> Result<(Vec<Id>, Vec<u16>)> {
+    match view & VIEWS {
+        VIEWS => return Err(error::INVALID_PARAMETER),
+        VIEW_32 => {}
+        _ => return Ok((places, path)),
+    }
+    let [start] = places[..] else {
+        return Ok((places, path));
+    };
+    let mut parts = split(&path)?;
+    let mut top = start;
+    // Los nombres desde la raíz.
+    while let Some(parent) = tree.parent(top) {
+        if let Some(key) = tree.get(top) {
+            parts.insert(0, &key.name);
+        }
+        top = parent;
+    }
+    let child = |id, at: usize| parts.get(at).and_then(|name| tree.child(id, name));
+    let shared = [Some(tree::MACHINE_CLASSES), Some(tree::SOFTWARE_32)];
+    if top != tree::MACHINE
+        || child(top, 0) != Some(tree::MACHINE_SOFTWARE)
+        || shared.contains(&child(tree::MACHINE_SOFTWARE, 1))
+    {
+        return Ok((places, path));
+    }
+    let path = parts[1..].join(&(b'\\' as u16));
+    Ok((alloc::vec![tree::SOFTWARE_32], path))
+}
+
 // --- Abrir, crear y cerrar ---
 
 unsafe fn open_key(key: u64, path: Option<Vec<u16>>, access: u32, result: *mut u64) -> u32 {
@@ -230,7 +264,8 @@ unsafe fn open_key(key: u64, path: Option<Vec<u16>>, access: u32, result: *mut u
     }
     let opened = with(|store| {
         let places = places(&store.tree, key, 0)?;
-        let found = find(&store.tree, &places, &path.unwrap_or_default())?;
+        let (places, path) = in_view(&store.tree, places, path.unwrap_or_default(), access)?;
+        let found = find(&store.tree, &places, &path)?;
         // Sin pedir ningún permiso no se abre.
         if expand_access(access) == 0 {
             return Err(error::ACCESS_DENIED);
@@ -355,6 +390,7 @@ unsafe fn create_key(key: u64, request: Creation, result: *mut u64, disposition:
     }
     let created = with(|store| {
         let places = places(&store.tree, key, 0)?;
+        let (places, path) = in_view(&store.tree, places, path, request.access)?;
         let class = request.class.unwrap_or_default();
         let volatile = request.options & OPTION_VOLATILE != 0;
         let (found, is_new) = create(store, places, &path, &class, volatile)?;
@@ -597,6 +633,9 @@ fn expand(data: &[u8]) -> Vec<u8> {
     to_bytes(&expanded)
 }
 
+/// Cuánto hay que bajar los indicadores de `RegGetValue` para tener las vistas.
+const PATH_VIEWS: u32 = 8;
+
 struct Wanted {
     path: Option<Vec<u16>>,
     name: Option<Vec<u16>>,
@@ -620,7 +659,11 @@ unsafe fn get_value(
         let name = wanted.name.unwrap_or_default();
         let found = match wanted.path.filter(|path| !path.is_empty()) {
             // La abre la propia función, así que los permisos de esta no cuentan.
-            Some(path) => find(&store.tree, &places(&store.tree, key, 0)?, &path)?,
+            Some(path) => {
+                let places = places(&store.tree, key, 0)?;
+                let (places, path) = in_view(&store.tree, places, path, flags >> PATH_VIEWS)?;
+                find(&store.tree, &places, &path)?
+            }
             None => places(&store.tree, key, QUERY_VALUE)?,
         };
         value(&store.tree, &found, &name).cloned()
@@ -1160,12 +1203,13 @@ pub unsafe extern "system" fn RegDeleteValueA(key: u64, name: *const u8) -> u32 
 }
 
 /// Borra una clave. Si tiene otras dentro, solo si se dice.
-unsafe fn delete_key(key: u64, path: Option<Vec<u16>>, with_children: bool) -> u32 {
+unsafe fn delete_key(key: u64, path: Option<Vec<u16>>, view: u32, with_children: bool) -> u32 {
     let Some(path) = path else {
         return error::INVALID_PARAMETER;
     };
     finish(with(|store| {
         let places = places(&store.tree, key, 0)?;
+        let (places, path) = in_view(&store.tree, places, path, view)?;
         let id = find(&store.tree, &places, &path)?[0];
         let children = store.tree.get(id).map_or(0, |key| key.children.len());
         if !store.tree.can_delete(id) || children > 0 && !with_children {
@@ -1181,25 +1225,25 @@ unsafe fn delete_key(key: u64, path: Option<Vec<u16>>, with_children: bool) -> u
 
 #[unsafe(no_mangle)]
 pub unsafe extern "system" fn RegDeleteKeyW(key: u64, path: *const u16) -> u32 {
-    unsafe { delete_key(key, given(path), false) }
+    unsafe { delete_key(key, given(path), 0, false) }
 }
 
 #[unsafe(no_mangle)]
 pub unsafe extern "system" fn RegDeleteKeyA(key: u64, path: *const u8) -> u32 {
-    unsafe { delete_key(key, narrow(path), false) }
+    unsafe { delete_key(key, narrow(path), 0, false) }
 }
 
 #[unsafe(no_mangle)]
 pub unsafe extern "system" fn RegDeleteKeyExW(
     key: u64,
     path: *const u16,
-    _view: u32,
+    view: u32,
     reserved: u32,
 ) -> u32 {
     if reserved != 0 {
         return error::INVALID_PARAMETER;
     }
-    unsafe { RegDeleteKeyW(key, path) }
+    unsafe { delete_key(key, given(path), view, false) }
 }
 
 /// Borra una clave con todo lo que tiene dentro. Sin ruta, la vacía pero la deja.
@@ -1207,7 +1251,7 @@ pub unsafe extern "system" fn RegDeleteKeyExW(
 pub unsafe extern "system" fn RegDeleteTreeW(key: u64, path: *const u16) -> u32 {
     let path = unsafe { given(path) }.filter(|path| !path.is_empty());
     if path.is_some() {
-        return unsafe { delete_key(key, path, true) };
+        return unsafe { delete_key(key, path, 0, true) };
     }
     finish(with(|store| {
         let places = places(&store.tree, key, DELETE | ENUMERATE | QUERY_VALUE)?;
@@ -1228,6 +1272,31 @@ pub unsafe extern "system" fn RegDeleteTreeW(key: u64, path: *const u16) -> u32 
             changes.extend(names.map(|name| Change::DeleteValue(id, name)));
             changes.push(Change::Touch(id, time::now()));
         }
+        store.commit(changes)
+    }))
+}
+
+/// Da otro nombre a una clave, que sigue en el mismo sitio.
+#[unsafe(no_mangle)]
+pub unsafe extern "system" fn RegRenameKey(key: u64, path: *const u16, name: *const u16) -> u32 {
+    let (path, name) = unsafe { (given(path).unwrap_or_default(), given(name)) };
+    let is_valid = |name: &Vec<u16>| {
+        !name.is_empty() && name.len() <= MAX_KEY_NAME && !name.contains(&(b'\\' as u16))
+    };
+    let Some(name) = name.filter(is_valid) else {
+        return error::INVALID_PARAMETER;
+    };
+    finish(with(|store| {
+        let places = places(&store.tree, key, 0)?;
+        let id = find(&store.tree, &places, &path)?[0];
+        let parent = store.tree.parent(id).ok_or(error::ACCESS_DENIED)?;
+        // Tampoco vale el que ya tiene, ni para cambiarle las mayúsculas: Windows no deja.
+        if !store.tree.can_delete(id) || store.tree.child(parent, &name).is_some() {
+            return Err(error::ACCESS_DENIED);
+        }
+        let mut changes = store.tree.rename(id, &name);
+        let now = time::now();
+        changes.extend([Change::Touch(id, now), Change::Touch(parent, now)]);
         store.commit(changes)
     }))
 }

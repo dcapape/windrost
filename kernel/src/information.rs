@@ -72,7 +72,8 @@ fn performance() -> SystemPerformanceInformation {
     let (free, _) = frames::stats();
     // Lo pedido por los programas y lo que ocupa el núcleo.
     let (committed, limit) = commitment();
-    let committed = committed as u32 + (heap::stats().1 as u64 / PAGE_SIZE) as u32;
+    let kernel = (heap::stats().1 as u64 / PAGE_SIZE) as u32;
+    let committed = committed as u32 + kernel;
     let mut io = IoCounters::default();
     for process in process::all() {
         let one = process.io.counters();
@@ -96,7 +97,10 @@ fn performance() -> SystemPerformanceInformation {
         committed_pages: committed,
         commit_limit: limit as u32,
         peak_commitment: committed,
-        rest: [0; 63],
+        faults: [0; 13],
+        paged_pool: 0,
+        non_paged_pool: kernel,
+        rest: [0; 48],
     }
 }
 
