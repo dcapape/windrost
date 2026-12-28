@@ -1,5 +1,6 @@
 //! Dónde va cada elemento de la lista, y las barras de desplazamiento.
 
+use super::groups::Grid;
 use super::{List, extended, list, style, text_of, view};
 use crate::base::{client, style_of};
 use crate::draw::{line_height, measure, measuring};
@@ -122,6 +123,7 @@ impl List {
         let (mut needs_x, mut needs_y) = (false, false);
         let (mut columns, mut rows) = (1, 1);
         let mut content = Point::default();
+        let mut layout = None;
         // Una barra quita sitio, y con eso puede hacer falta la otra.
         for _ in 0..3 {
             let free = Point {
@@ -150,6 +152,22 @@ impl List {
                     }
                 }
             }
+            if self.is_grouped() {
+                let is_report = self.view == view::REPORT;
+                let found = self.lay_out(&Grid {
+                    top,
+                    columns,
+                    cell: Point {
+                        y: if is_report { row } else { cell.y },
+                        ..cell
+                    },
+                    width: free.x,
+                    line,
+                    is_report,
+                });
+                content.y = found.bottom;
+                layout = Some(found);
+            }
             needs_x = can_scroll && content.x > free.x;
             needs_y = can_scroll && content.y > free.y;
         }
@@ -168,6 +186,7 @@ impl List {
             list_width: self.place.list_width,
             content,
         };
+        self.layout = layout;
         self.scroll = self.clamped_scroll(self.scroll);
         if can_scroll {
             self.set_bars(window, needs_x, needs_y);
@@ -186,7 +205,9 @@ impl List {
         let (step_x, step_y) = self.steps();
         let vertical = match self.view {
             // En filas, como las cuentan los programas.
-            view::REPORT => (self.count(), place.rows, self.scroll.y / step_y),
+            view::REPORT if self.layout.is_none() => {
+                (self.count(), place.rows, self.scroll.y / step_y)
+            }
             _ => (place.content.y, place.height, self.scroll.y),
         };
         let horizontal = match self.view {
@@ -222,7 +243,7 @@ impl List {
     pub fn steps(&self) -> (i32, i32) {
         let place = &self.place;
         match self.view {
-            view::REPORT => (1, place.row.max(1)),
+            view::REPORT if self.layout.is_none() => (1, place.row.max(1)),
             view::LIST => (place.cell.x.max(1), 1),
             _ => (1, 1),
         }
@@ -239,7 +260,9 @@ impl List {
             _ => (place.content.x - place.width).max(0),
         };
         let most_y = match self.view {
-            view::REPORT => (self.count() - place.rows).max(0).saturating_mul(step_y),
+            view::REPORT if self.layout.is_none() => {
+                (self.count() - place.rows).max(0).saturating_mul(step_y)
+            }
             _ => (place.content.y - place.height).max(0),
         };
         let round = |value: i32, step: i32| value.saturating_add(step / 2).div_euclid(step) * step;
@@ -252,6 +275,9 @@ impl List {
     /// Esquina de la casilla de un elemento, sin contar lo desplazado.
     pub fn cell_at(&self, at: i32) -> Point {
         let place = &self.place;
+        if self.layout.is_some() {
+            return self.place_in_group(at);
+        }
         match self.view {
             view::REPORT => Point {
                 x: 0,
@@ -418,6 +444,9 @@ impl List {
     pub fn visible(&self) -> (i32, i32) {
         let place = &self.place;
         let count = self.count();
+        if self.layout.is_some() {
+            return (0, count);
+        }
         let (first, last) = match self.view {
             view::REPORT => {
                 let first = self.scroll.y / place.row.max(1);
@@ -449,6 +478,11 @@ impl List {
     }
 
     pub fn top_index(&self) -> i32 {
+        if let Some(layout) = &self.layout {
+            let top = self.scroll.y + self.place.top;
+            let is_shown = |&&at: &&i32| self.cell_at(at).y >= top;
+            return layout.order.iter().find(is_shown).copied().unwrap_or(-1);
+        }
         match self.view {
             view::REPORT => self.scroll.y / self.place.row.max(1),
             view::LIST => self.scroll.x / self.place.cell.x.max(1) * self.place.rows,
@@ -461,7 +495,7 @@ impl List {
         let place = &self.place;
         let mut new = self.scroll;
         match self.view {
-            view::REPORT => {
+            view::REPORT if self.layout.is_none() => {
                 let row = place.row.max(1);
                 let (top, shown) = (self.scroll.y / row, place.rows.max(1));
                 let extra = partial as i32;
@@ -475,10 +509,18 @@ impl List {
                 let Some(area) = self.bounds(window, at) else {
                     return new;
                 };
-                if area.top < 0 {
-                    new.y += area.top;
+                // Plegado no se puede enseñar.
+                if self.layout.is_some() && self.position(at) < 0 {
+                    return new;
+                }
+                if area.top < place.top {
+                    new.y += area.top - place.top;
+                    // Con el primero de todos sale también su título.
+                    if self.layout.is_some() && self.position(at) == 0 {
+                        new.y = 0;
+                    }
                 } else if area.bottom > place.height {
-                    new.y += (area.bottom - place.height).min(area.top);
+                    new.y += (area.bottom - place.height).min(area.top - place.top);
                 }
                 let cell = self.cell_at(at).x;
                 if self.view == view::LIST {
@@ -496,6 +538,9 @@ impl List {
 
     /// El elemento al que se va con una flecha.
     pub fn neighbour(&self, at: i32, direction: u64) -> i32 {
+        if self.layout.is_some() {
+            return self.neighbour_in_groups(at, direction);
+        }
         let count = self.count();
         let place = &self.place;
         let step = match (self.view, direction) {

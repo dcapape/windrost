@@ -1,9 +1,11 @@
 //! `SysListView32`: lista con iconos, en varias columnas o con detalles.
 //!
 //! `mod.rs` guarda los elementos y atiende los mensajes, `place.rs` dice dónde va cada cosa,
-//! `input.rs` se ocupa del ratón y del teclado, y `draw.rs` la dibuja.
+//! `input.rs` se ocupa del ratón y del teclado, `groups.rs` de los grupos, y `draw.rs` la
+//! dibuja.
 
 mod draw;
+mod groups;
 mod input;
 mod messages;
 mod place;
@@ -17,6 +19,7 @@ use crate::header::{self, hdm};
 use crate::native::*;
 use alloc::vec::Vec;
 
+use groups::{Groups, Layout, NO_GROUP};
 use place::Place;
 
 /// Estilos.
@@ -63,6 +66,7 @@ pub mod mask {
     pub const DATA: u32 = 0x4;
     pub const STATE: u32 = 0x8;
     pub const INDENT: u32 = 0x10;
+    pub const GROUP: u32 = 0x100;
     pub const DO_NOT_ASK: u32 = 0x800;
 }
 
@@ -91,6 +95,7 @@ pub mod lvn {
     pub const MARQUEE: i32 = -156;
     pub const BEGIN_SCROLL: i32 = -180;
     pub const END_SCROLL: i32 = -181;
+    pub const GROUP_INFO: i32 = -188;
     /// Los que llevan texto: la forma acabada en `A` y la acabada en `W`.
     pub const BEGIN_EDIT: [i32; 2] = [-105, -175];
     pub const END_EDIT: [i32; 2] = [-106, -176];
@@ -179,6 +184,8 @@ struct Item {
     state: u32,
     data: u64,
     indent: i32,
+    /// El número de su grupo.
+    group: i32,
     /// Dónde lo ha puesto el programa en la vista de iconos.
     place: Option<Point>,
 }
@@ -226,6 +233,9 @@ pub struct List {
     tips: u64,
     /// Elemento cuyo nombre se cambiará si no llega un doble clic.
     waiting: i32,
+    groups: Groups,
+    /// Con los grupos a la vista, dónde va cada elemento.
+    layout: Option<Layout>,
 }
 
 pub unsafe extern "system" fn procedure(window: u64, message: u32, w: u64, l: u64) -> u64 {
@@ -377,6 +387,7 @@ fn ask(window: u64, at: i32, column: i32, wanted: u32) -> Found {
         image: info.item.image,
         state: info.item.state,
         indent: info.item.indent,
+        group: info.item.group,
     }
 }
 
@@ -387,6 +398,7 @@ struct Found {
     image: i32,
     state: u32,
     indent: i32,
+    group: i32,
 }
 
 /// Texto de una casilla, propio o pedido.
@@ -549,6 +561,10 @@ fn select_range(window: u64, at: i32) {
     } else {
         at
     };
+    if !is_virtual && found.layout.is_some() {
+        select_shown_range(window, mark, at);
+        return;
+    }
     let (first, last) = (mark.min(at), mark.max(at));
     let outside: Vec<i32> = found
         .selected()
@@ -582,6 +598,26 @@ fn select_range(window: u64, at: i32) {
         for other in first..=last {
             change_state(window, other, is::SELECTED, is::SELECTED);
         }
+    }
+    if list(window).is_some_and(|list| list.focus != at) {
+        unfocus(window);
+    }
+    change_state(window, at, is::SELECTED | is::FOCUSED, 3);
+}
+
+/// Lo mismo con grupos: cuenta el orden en que se ven.
+fn select_shown_range(window: u64, mark: i32, at: i32) {
+    let Some(found) = list(window) else {
+        return;
+    };
+    let (mark, to) = (found.position(mark), found.position(at));
+    let range = mark.min(to)..=mark.max(to);
+    let wanted: Vec<(i32, bool)> = (0..found.count())
+        .map(|other| (other, range.contains(&found.position(other))))
+        .collect();
+    for (other, is_in) in wanted {
+        let value = if is_in { is::SELECTED } else { 0 };
+        change_state(window, other, value, is::SELECTED);
     }
     if list(window).is_some_and(|list| list.focus != at) {
         unfocus(window);
@@ -664,6 +700,10 @@ fn insert(window: u64, raw: &Raw, is_narrow: bool) -> i32 {
         } else {
             0
         },
+        group: match raw.mask & mask::GROUP {
+            0 => NO_GROUP,
+            _ => raw.group,
+        },
         place: None,
     };
     found.items.insert(at as usize, item);
@@ -673,7 +713,7 @@ fn insert(window: u64, raw: &Raw, is_narrow: bool) -> i32 {
         }
     }
     found.arrange(window);
-    if found.view == view::REPORT {
+    if found.view == view::REPORT && found.layout.is_none() {
         // Solo cambia lo que queda de aquí abajo.
         if let Some(area) = found.bounds(window, at) {
             let whole = client(window);
@@ -684,6 +724,16 @@ fn insert(window: u64, raw: &Raw, is_narrow: bool) -> i32 {
     }
     if found.has_extended(extended::CHECK_BOXES) {
         change_state(window, at, 0x1000, is::IMAGE);
+    }
+    if raw.mask & mask::GROUP != 0 && raw.group == groups::ASK_GROUP {
+        let asked = ask(window, at, 0, mask::GROUP).group;
+        if let Some(found) = list(window)
+            && let Some(item) = found.items.get_mut(at as usize)
+        {
+            item.group = asked;
+            found.arrange(window);
+            redraw(window);
+        }
     }
     tell_item(window, lvn::INSERTED, at, 0, Point::default(), 0);
     if raw.mask & mask::STATE != 0 && raw.state & raw.state_mask != 0 {
@@ -809,6 +859,11 @@ fn set_item(window: u64, raw: &Raw, is_narrow: bool) -> bool {
         if raw.mask & mask::INDENT != 0 {
             item.indent = raw.indent;
         }
+        if raw.mask & mask::GROUP != 0 && column == 0 {
+            item.group = raw.group;
+            found.arrange(window);
+            redraw(window);
+        }
         if raw.mask & (mask::TEXT | mask::IMAGE | mask::INDENT) != 0 {
             redraw_item(window, raw.item);
         }
@@ -838,6 +893,10 @@ unsafe fn get_item(window: u64, raw: &mut Raw, is_narrow: bool) -> bool {
             .items
             .get(raw.item as usize)
             .map_or(0, |item| item.indent);
+    }
+    if raw.mask & mask::GROUP != 0 {
+        let item = found.items.get(raw.item as usize);
+        raw.group = item.map_or(NO_GROUP, |item| item.group);
     }
     let image = cell.map(|cell| cell.image);
     if raw.mask & mask::IMAGE != 0 {
@@ -1271,6 +1330,9 @@ fn sort(window: u64, order: Option<Order>, data: u64, by_index: bool) -> bool {
         place.map_or(-1, |place| place as i32)
     };
     (found.focus, found.mark) = (new_place(found.focus), new_place(found.mark));
+    if found.layout.is_some() {
+        found.arrange(window);
+    }
     redraw(window);
     true
 }
@@ -1470,6 +1532,8 @@ impl Control for List {
             hover_time: u32::MAX,
             tips: 0,
             waiting: -1,
+            groups: Groups::new(),
+            layout: None,
         }
     }
 

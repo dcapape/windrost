@@ -5,14 +5,16 @@
 mod absent;
 mod channel;
 mod cookies;
-mod dates;
+pub mod dates;
 mod exchange;
 mod handles;
+mod leftover;
 mod narrow;
 mod options;
 mod requests;
 
 use handles::Thing;
+pub use requests::{HttpQueryInfoW, InternetOpenUrlW, InternetOpenW, InternetReadFile};
 
 /// Los errores propios (`ERROR_INTERNET_*` y `ERROR_HTTP_*`).
 pub mod error {

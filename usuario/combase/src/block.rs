@@ -155,15 +155,16 @@ unsafe fn tell<T>(target: *mut T, value: T) {
 /// `STATSTG`.
 #[repr(C)]
 pub struct Statistics {
-    name: *mut u16,
-    kind: u32,
-    size: u64,
-    times: [u64; 3],
-    mode: u32,
-    locks: u32,
+    pub name: *mut u16,
+    pub kind: u32,
+    pub size: u64,
+    /// Cuándo se cambió, se hizo y se leyó.
+    pub times: [u64; 3],
+    pub mode: u32,
+    pub locks: u32,
     pub class: [u8; 16],
-    state: u32,
-    reserved: u32,
+    pub state: u32,
+    pub reserved: u32,
 }
 
 impl Statistics {

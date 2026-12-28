@@ -1,6 +1,7 @@
 //! `bcrypt.dll`: resúmenes, AES, RSA y curvas elípticas, con las bibliotecas de RustCrypto,
 //! que son las mismas con las que se comprueban los certificados.
 
+mod agree;
 mod asymmetric;
 mod derive;
 mod digest;
@@ -41,13 +42,15 @@ enum Algorithm {
     },
     /// Los bytes de cada coordenada; cero si lo dice la clave.
     Curve(u32),
+    /// Lo mismo, para acordar una clave en vez de firmar.
+    Exchange(u32),
     Random,
     Pbkdf2,
     Counter,
     Hkdf,
 }
 
-const ALGORITHMS: [(&str, Algorithm); 17] = [
+const ALGORITHMS: [(&str, Algorithm); 20] = [
     ("MD5", Algorithm::Hash(Kind::Md5)),
     ("SHA1", Algorithm::Hash(Kind::Sha1)),
     ("SHA256", Algorithm::Hash(Kind::Sha256)),
@@ -59,6 +62,9 @@ const ALGORITHMS: [(&str, Algorithm); 17] = [
     ("ECDSA_P256", Algorithm::Curve(32)),
     ("ECDSA_P384", Algorithm::Curve(48)),
     ("ECDSA", Algorithm::Curve(0)),
+    ("ECDH_P256", Algorithm::Exchange(32)),
+    ("ECDH_P384", Algorithm::Exchange(48)),
+    ("ECDH", Algorithm::Exchange(0)),
     ("RNG", Algorithm::Random),
     ("FIPS186DSARNG", Algorithm::Random),
     ("DUALECRNG", Algorithm::Random),
@@ -91,6 +97,8 @@ enum Object {
     Pair(Pair),
     /// Lo que se da para derivar claves, y con qué algoritmo.
     Seed(derive::Seed),
+    /// Lo acordado entre dos claves.
+    Agreed(Vec<u8>),
 }
 
 fn give(object: Object) -> u64 {
@@ -113,6 +121,9 @@ fn fixed(handle: u64) -> Option<Provider> {
         0x1A1 => (Algorithm::Aes, false, Mode::Cbc),
         0x1B1 => (Algorithm::Aes, false, Mode::Ecb),
         0x1E1 => (Algorithm::Aes, false, Mode::Gcm),
+        0x291 => (Algorithm::Exchange(0), false, Mode::Cbc),
+        0x2A1 => (Algorithm::Exchange(32), false, Mode::Cbc),
+        0x2B1 => (Algorithm::Exchange(48), false, Mode::Cbc),
         0x2E1 => (Algorithm::Curve(32), false, Mode::Cbc),
         0x2F1 => (Algorithm::Curve(48), false, Mode::Cbc),
         0x311 => (Algorithm::Rsa { can_encrypt: false }, false, Mode::Cbc),
@@ -251,9 +262,11 @@ pub extern "system" fn BCryptResolveProviders(
     NOT_FOUND
 }
 
-/// Ninguna de las que hay da bloques que soltar.
+/// Lo que dan las funciones que hacen listas.
 #[unsafe(no_mangle)]
-pub extern "system" fn BCryptFreeBuffer(_buffer: u64) {}
+pub unsafe extern "system" fn BCryptFreeBuffer(buffer: *mut u8) {
+    unsafe { crate::memory::CryptMemFree(buffer) }
+}
 
 #[unsafe(no_mangle)]
 pub unsafe extern "system" fn BCryptGetFipsAlgorithmMode(is_enabled: *mut u8) -> Status {
@@ -322,7 +335,9 @@ fn provider_property(provider: &Provider, name: &[u16]) -> Option<Vec<u8>> {
         Algorithm::Aes => key_property(mode_of(&provider.mode), None, name)?,
         Algorithm::Rsa { .. } if same(name, "KeyLengths") => numbers(&[512, 16384, 64]),
         Algorithm::Rsa { .. } if same(name, "PaddingSchemes") => numbers(&[0xF]),
-        Algorithm::Curve(size @ 1..) if same(name, "KeyLengths") => {
+        Algorithm::Curve(size @ 1..) | Algorithm::Exchange(size @ 1..)
+            if same(name, "KeyLengths") =>
+        {
             numbers(&[size * 8, size * 8, 0])
         }
         _ => return None,
@@ -372,7 +387,7 @@ pub unsafe extern "system" fn BCryptGetProperty(
         Ok(Object::Hash(hash)) => hash_property(hash.kind, name),
         Ok(Object::Key(key)) => key_property(mode_of(&key.mode), Some(&key.secret), name),
         Ok(Object::Pair(pair)) => pair.property(name),
-        Ok(Object::Seed(_)) => None,
+        Ok(Object::Seed(_) | Object::Agreed(_)) => None,
         _ => match unsafe { with_provider(handle, |found| Ok(provider_property(found, name))) } {
             Ok(value) => value,
             Err(error) => return error,
@@ -603,7 +618,8 @@ pub unsafe extern "system" fn BCryptImportKeyPair(
     let pair = unsafe {
         with_provider(algorithm, |provider| match provider.algorithm {
             Algorithm::Rsa { can_encrypt } => Pair::import_rsa(kind, blob, can_encrypt),
-            Algorithm::Curve(size) => Pair::import_curve(kind, blob, size),
+            Algorithm::Curve(size) => Pair::import_curve(kind, blob, size, false),
+            Algorithm::Exchange(size) => Pair::import_curve(kind, blob, size, true),
             _ => Err(NOT_SUPPORTED),
         })
     };

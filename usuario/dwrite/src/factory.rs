@@ -1,11 +1,12 @@
-//! El punto de entrada: `IDWriteFactory5`, y los ajustes con los que se pintan las letras.
+//! El punto de entrada: `IDWriteFactory5`.
 
 use crate::analysis::GlyphRun;
+use crate::fonts::{self, Alias, Font};
 use crate::format::Style;
 use crate::object::{Object, Table, query};
 use crate::{
-    E_INVALIDARG, NO_COLOR, Reference, S_OK, accepted, analysis, collection, fallback, fonts,
-    format, hand_over, layout, not_done, nothing, text,
+    BAD_FILE, E_INVALIDARG, Reference, S_OK, analysis, analyzer, collection, colors, draw, face,
+    fallback, files, format, hand_over, interop, layout, numbers, parameters, queue, remote, text,
 };
 use alloc::vec::Vec;
 use core::slice;
@@ -18,13 +19,6 @@ const FACTORIES: [u128; 6] = [
     0x4B0B5BD3_0797_4549_8AC5_FE915CC53856,
     0x958DB99A_BE2A_4F09_AF7D_65189803D1D3,
 ];
-const PARAMETERS: [u128; 4] = [
-    0x2F0DA53A_2ADD_47CD_82EE_D9EC34688E75,
-    0x94413CF4_A6FC_4248_8B50_6674348FCAD3,
-    0xF9D711C3_9777_40AE_87E8_3E5AF9BF0948,
-    0xB7924BAA_391B_412A_8C5C_E44CC2D867DC,
-];
-
 type Factory = Object<()>;
 
 static TABLE: Table<48> = Table([
@@ -32,55 +26,55 @@ static TABLE: Table<48> = Table([
     Factory::add_reference as *const (),
     Factory::release as *const (),
     system_collection as *const (),
-    not_done as *const (), // CreateCustomFontCollection
-    not_done as *const (),
-    not_done as *const (),
-    not_done as *const (), // CreateFontFileReference
-    not_done as *const (),
-    not_done as *const (), // CreateFontFace
-    parameters as *const (),
-    monitor_parameters as *const (),
-    not_done as *const (), // CreateCustomRenderingParams
-    accepted as *const (), // RegisterFontFileLoader: los de aquí no lo necesitan
-    accepted as *const (),
+    custom_collection as *const (),
+    add_collection_loader as *const (),
+    remove_collection_loader as *const (),
+    local_file as *const (),
+    custom_file as *const (),
+    font_face as *const (),
+    parameters::normal as *const (),
+    parameters::of_monitor as *const (),
+    parameters::custom as *const (),
+    add_file_loader as *const (),
+    remove_file_loader as *const (),
     text_format as *const (),
     typography as *const (),
-    not_done as *const (), // GetGdiInterop
+    interop::create as *const (),
     text_layout as *const (),
-    not_done as *const (),
-    not_done as *const (), // CreateEllipsisTrimmingSign
-    not_done as *const (), // CreateTextAnalyzer
-    not_done as *const (), // CreateNumberSubstitution
+    gdi_layout as *const (),
+    trimming_sign as *const (),
+    analyzer::create as *const (),
+    numbers::create as *const (),
     analysis as *const (),
     // IDWriteFactory1
-    not_done as *const (),
-    not_done as *const (),
+    own_characters as *const (),
+    parameters::custom_1 as *const (),
     // IDWriteFactory2
     system_fallback as *const (),
     fallback_builder as *const (),
-    no_color as *const (),
-    not_done as *const (),
+    colors::translate as *const (),
+    parameters::custom_2 as *const (),
     analysis_2 as *const (),
     // IDWriteFactory3
     analysis_2 as *const (),
-    not_done as *const (),
-    not_done as *const (), // CreateFontFaceReference
-    not_done as *const (),
+    parameters::custom_2 as *const (),
+    face_reference as *const (),
+    local_reference as *const (),
     system_set as *const (),
     set_builder as *const (),
     collection_from_set as *const (),
     system_collection_3 as *const (),
-    not_done as *const (), // GetFontDownloadQueue
+    queue::create as *const (),
     // IDWriteFactory4
-    no_color as *const (),
-    not_done as *const (),
-    not_done as *const (),
+    colors::translate_all as *const (),
+    origins as *const (),
+    origins_2 as *const (),
     // IDWriteFactory5
     set_builder as *const (),
     memory_loader as *const (),
-    not_done as *const (), // CreateHttpFontFileLoader
-    nothing as *const (),  // AnalyzeContainerType: ninguno conocido
-    not_done as *const (), // UnpackFontFile
+    remote::create as *const (),
+    container as *const (),
+    unpack as *const (),
 ]);
 
 #[unsafe(no_mangle)]
@@ -99,7 +93,7 @@ unsafe extern "system" fn query_factory(this: u64, id: *const u8, target: *mut u
 // --- Letras ---
 
 unsafe extern "system" fn system_collection(_: u64, target: *mut u64, _is_checked: i32) -> i32 {
-    unsafe { *target = collection::collection(fonts::system()) };
+    unsafe { collection::system().give(target) };
     S_OK
 }
 
@@ -128,8 +122,156 @@ unsafe extern "system" fn collection_from_set(_: u64, set: u64, target: *mut u64
 }
 
 unsafe extern "system" fn memory_loader(_: u64, target: *mut u64) -> i32 {
-    unsafe { *target = collection::loader() };
+    unsafe { *target = files::memory_loader() };
     S_OK
+}
+
+/// Las letras que se dibuja uno mismo: no hay ninguna.
+unsafe extern "system" fn own_characters(_: u64, target: *mut u64, _is_checked: i32) -> i32 {
+    unsafe { *target = collection::collection(&[]) };
+    S_OK
+}
+
+unsafe extern "system" fn add_collection_loader(_: u64, loader: u64) -> i32 {
+    unsafe { files::COLLECTIONS.add(loader) }
+}
+
+unsafe extern "system" fn remove_collection_loader(_: u64, loader: u64) -> i32 {
+    files::COLLECTIONS.remove(loader)
+}
+
+unsafe extern "system" fn add_file_loader(_: u64, loader: u64) -> i32 {
+    unsafe { files::FILES.add(loader) }
+}
+
+unsafe extern "system" fn remove_file_loader(_: u64, loader: u64) -> i32 {
+    files::FILES.remove(loader)
+}
+
+/// Da lo que se ha hecho, o por qué no.
+unsafe fn give(made: Result<u64, i32>, target: *mut u64) -> i32 {
+    let status = made.err().unwrap_or(S_OK);
+    unsafe { *target = made.unwrap_or(0) };
+    status
+}
+
+unsafe extern "system" fn custom_collection(
+    this: u64,
+    loader: u64,
+    key: *const u8,
+    size: u32,
+    target: *mut u64,
+) -> i32 {
+    unsafe {
+        let fonts = files::custom_fonts(this, loader, key, size);
+        give(fonts.map(|fonts| collection::collection(&fonts)), target)
+    }
+}
+
+unsafe extern "system" fn local_file(
+    _: u64,
+    path: *const u16,
+    _time: *const u64,
+    target: *mut u64,
+) -> i32 {
+    unsafe { give(files::local_file(&text::read(path)), target) }
+}
+
+unsafe extern "system" fn custom_file(
+    _: u64,
+    key: *const u8,
+    size: u32,
+    loader: u64,
+    target: *mut u64,
+) -> i32 {
+    unsafe { give(files::custom_file(face::bytes(key, size), loader), target) }
+}
+
+/// La letra de un archivo, con lo que se pida fingir.
+unsafe fn font(
+    file: u64,
+    index: u32,
+    simulations: u32,
+    may_be_many: bool,
+) -> Result<&'static Font, i32> {
+    let how = face::wanted(simulations).ok_or(E_INVALIDARG)?;
+    if file == 0 || index != 0 && !may_be_many {
+        return Err(E_INVALIDARG);
+    }
+    let file = unsafe { files::file_of(file) }?;
+    Font::one(file, index, how, Alias::Own).ok_or(BAD_FILE)
+}
+
+unsafe extern "system" fn font_face(
+    _: u64,
+    kind: u32,
+    count: u32,
+    files: *const u64,
+    index: u32,
+    simulations: u32,
+    target: *mut u64,
+) -> i32 {
+    /// `DWRITE_FONT_FACE_TYPE_TRUETYPE_COLLECTION`.
+    const MANY: u32 = 2;
+    unsafe {
+        *target = 0;
+        if count == 0 || files.is_null() {
+            return E_INVALIDARG;
+        }
+        let made = font(*files, index, simulations, kind == MANY);
+        give(made.map(face::face), target)
+    }
+}
+
+unsafe extern "system" fn face_reference(
+    _: u64,
+    file: u64,
+    index: u32,
+    simulations: u32,
+    target: *mut u64,
+) -> i32 {
+    unsafe {
+        let made = font(file, index, simulations, true).or_else(|status| {
+            let how = face::wanted(simulations).ok_or(E_INVALIDARG)?;
+            // Se puede hablar de una letra antes de bajarla.
+            let made = match status {
+                remote::REMOTE => Font::one(files::File::distant(file), index, how, Alias::Own),
+                _ => None,
+            };
+            made.ok_or(status)
+        });
+        give(made.map(face::reference), target)
+    }
+}
+
+unsafe extern "system" fn local_reference(
+    this: u64,
+    path: *const u16,
+    _time: *const u64,
+    index: u32,
+    simulations: u32,
+    target: *mut u64,
+) -> i32 {
+    unsafe {
+        match files::local_file(&text::read(path)) {
+            Ok(file) => face_reference(this, *Reference(file), index, simulations, target),
+            Err(status) => give(Err(status), target),
+        }
+    }
+}
+
+unsafe extern "system" fn container(_: u64, data: *const u8, size: u32) -> u32 {
+    files::container(unsafe { face::bytes(data, size) })
+}
+
+unsafe extern "system" fn unpack(
+    _: u64,
+    kind: u32,
+    data: *const u8,
+    size: u32,
+    target: *mut u64,
+) -> i32 {
+    unsafe { files::unpack(kind, face::bytes(data, size), target) }
 }
 
 unsafe extern "system" fn system_fallback(_: u64, target: *mut u64) -> i32 {
@@ -189,16 +331,61 @@ unsafe extern "system" fn text_layout(
     height: f32,
     target: *mut u64,
 ) -> i32 {
+    unsafe { laid(text, length, format, [width, height], (None, 0), target) }
+}
+
+unsafe fn laid(
+    text: *const u16,
+    length: u32,
+    format: u64,
+    room: [f32; 2],
+    (density, measuring): (Option<f32>, u32),
+    target: *mut u64,
+) -> i32 {
     unsafe {
         *target = 0;
-        if format == 0 || (text.is_null() && length != 0) {
+        let is_right = room.iter().all(|side| *side >= 0.0);
+        if format == 0 || !is_right || (text.is_null() && length != 0) {
             return E_INVALIDARG;
         }
         let text: Vec<u16> = match length {
             0 => Vec::new(),
             _ => slice::from_raw_parts(text, length as usize).to_vec(),
         };
-        *target = layout::create(text, format, [width, height]);
+        *target = layout::create(text, format, room, density, measuring);
+    }
+    S_OK
+}
+
+/// Con las letras en píxeles enteros, como las coloca GDI.
+unsafe extern "system" fn gdi_layout(
+    _: u64,
+    text: *const u16,
+    length: u32,
+    format: u64,
+    width: f32,
+    height: f32,
+    density: f32,
+    _matrix: *const [f32; 6],
+    is_natural: i32,
+    target: *mut u64,
+) -> i32 {
+    // `DWRITE_MEASURING_MODE_GDI_CLASSIC` y `DWRITE_MEASURING_MODE_GDI_NATURAL`.
+    let measuring = if is_natural != 0 { 2 } else { 1 };
+    if density <= 0.0 {
+        return E_INVALIDARG;
+    }
+    let how = (Some(density), measuring);
+    unsafe { laid(text, length, format, [width, height], how, target) }
+}
+
+unsafe extern "system" fn trimming_sign(_: u64, format: u64, target: *mut u64) -> i32 {
+    unsafe {
+        *target = 0;
+        if format == 0 {
+            return E_INVALIDARG;
+        }
+        *target = draw::dots(format);
     }
     S_OK
 }
@@ -237,59 +424,41 @@ unsafe extern "system" fn analysis_2(
     unsafe { analysis::create(run, 1.0, matrix, (x, y), target) }
 }
 
-/// Ninguna letra tiene colores: se pintan como las demás.
-extern "system" fn no_color() -> i32 {
-    NO_COLOR
+/// `D2D1_POINT_2F`.
+#[repr(C)]
+#[derive(Clone, Copy)]
+struct Point {
+    x: f32,
+    y: f32,
 }
 
-// --- Ajustes para pintar ---
-
-type Parameters = Object<()>;
-
-static PARAMETERS_TABLE: Table<11> = Table([
-    query_parameters as *const (),
-    Parameters::add_reference as *const (),
-    Parameters::release as *const (),
-    gamma as *const (),
-    contrast as *const (),
-    one as *const (), // GetClearTypeLevel
-    geometry as *const (),
-    nothing as *const (), // GetRenderingMode: el normal
-    one as *const (),     // GetGrayscaleEnhancedContrast
-    nothing as *const (),
-    nothing as *const (),
-]);
-
-unsafe extern "system" fn parameters(_: u64, target: *mut u64) -> i32 {
-    unsafe { *target = Parameters::create(&PARAMETERS_TABLE, ()) };
+/// Dónde se pone cada letra de un tramo.
+unsafe extern "system" fn origins(
+    _: u64,
+    run: *const GlyphRun,
+    origin: Point,
+    target: *mut [f32; 2],
+) -> i32 {
+    unsafe {
+        let Some(run) = run.as_ref().filter(|run| run.face != 0) else {
+            return E_INVALIDARG;
+        };
+        let mut at = 0;
+        analysis::places(run, (origin.x, origin.y), |_, (x, y)| {
+            *target.add(at) = [x, y];
+            at += 1;
+        });
+    }
     S_OK
 }
 
-unsafe extern "system" fn monitor_parameters(this: u64, _monitor: u64, target: *mut u64) -> i32 {
-    unsafe { parameters(this, target) }
-}
-
-unsafe extern "system" fn query_parameters(this: u64, id: *const u8, target: *mut u64) -> i32 {
-    unsafe { query(this, id, target, &PARAMETERS) }
-}
-
-/// Los valores que trae Windows si no se tocan.
-pub const GAMMA: f32 = 1.8;
-pub const CONTRAST: f32 = 0.5;
-
-extern "system" fn gamma(_: u64) -> f32 {
-    GAMMA
-}
-
-extern "system" fn contrast(_: u64) -> f32 {
-    CONTRAST
-}
-
-extern "system" fn one(_: u64) -> f32 {
-    1.0
-}
-
-extern "system" fn geometry(_: u64) -> u32 {
-    const RED_FIRST: u32 = 1;
-    RED_FIRST
+unsafe extern "system" fn origins_2(
+    this: u64,
+    run: *const GlyphRun,
+    _measuring: u32,
+    origin: Point,
+    _matrix: *const [f32; 6],
+    target: *mut [f32; 2],
+) -> i32 {
+    unsafe { origins(this, run, origin, target) }
 }

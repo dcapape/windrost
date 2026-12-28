@@ -20,7 +20,7 @@ use crate::window::{
     self, CreateStruct, CreateWindowExW, DestroyWindow, EnableWindow, Position, SetWindowPos, swp,
     with,
 };
-use crate::{Bool, FALSE, TRUE, scroll};
+use crate::{Bool, FALSE, TRUE, directory, scroll};
 use alloc::collections::BTreeMap;
 use alloc::vec::Vec;
 use comun::user::Lock;
@@ -791,7 +791,8 @@ fn message(window: u64, combo: &Combo, message: u32, wparam: u64, lparam: u64) -
             send(combo.edit, em::SET_LIMIT, wparam, 0);
             1
         }
-        cb::DIRECTORY => ERROR,
+        // SAFETY: es un texto del programa.
+        cb::DIRECTORY => unsafe { directory::list(window, true, wparam, lparam) },
         cb::SHOW => {
             match wparam {
                 0 => close(window, false),

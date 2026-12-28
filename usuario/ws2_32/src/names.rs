@@ -9,11 +9,12 @@ use alloc::string::String;
 use alloc::vec::Vec;
 use comun::nt::{Endpoint, NetworkInformation, Status, network};
 use comun::random;
-use core::net::Ipv4Addr;
+use core::net::{IpAddr, Ipv4Addr, Ipv6Addr, SocketAddr, SocketAddrV6};
 use core::ptr;
 
 const DNS_PORT: u16 = 53;
 const TYPE_ADDRESS: u16 = 1;
+const TYPE_LONG_ADDRESS: u16 = 28;
 /// El nombre de una dirección.
 const TYPE_POINTER: u16 = 12;
 const CLASS_INTERNET: u16 = 1;
@@ -100,6 +101,11 @@ fn read_address(data: &[u8], at: usize, length: usize) -> Option<Ipv4Addr> {
     Some(Ipv4Addr::from_octets(octets))
 }
 
+fn read_long_address(data: &[u8], at: usize, length: usize) -> Option<Ipv6Addr> {
+    let octets: [u8; 16] = data.get(at..at + length)?.try_into().ok()?;
+    Some(Ipv6Addr::from(octets))
+}
+
 /// Lo que trae una respuesta. `None` si no contesta a esta pregunta.
 fn answers<T>(data: &[u8], question: &[u8], wanted: u16, read: Read<T>) -> Option<Result<Vec<T>>> {
     const RESPONSE: u8 = 0x80;
@@ -149,14 +155,19 @@ fn ask<T>(name: &str, kind: u16, read: Read<T>) -> Result<Vec<T>> {
             &milliseconds(NETWORK_LIMIT),
         ))
         .map_err(|_| error::TRY_AGAIN)?;
-        check(native::NtCreateSocket(&mut socket, network::UDP, 0))?;
     }
-    let socket = Handle(socket);
-    let server = Endpoint {
-        address: information.dns,
-        port: DNS_PORT,
-        reserved: 0,
+    // Los dos servidores saben lo mismo: el de IPv6 solo hace falta si no hay otro.
+    let (server, kind_of_socket) = match information.dns {
+        [0, 0, 0, 0] if information.long.dns != [0; 16] => {
+            let server = Ipv6Addr::from(information.long.dns);
+            (IpAddr::from(server), network::UDP | network::LONG)
+        }
+        server => (IpAddr::from(server), network::UDP),
     };
+    let server = Endpoint::from(SocketAddr::new(server, DNS_PORT));
+    // SAFETY: el puntero es válido durante la llamada.
+    check(unsafe { native::NtCreateSocket(&mut socket, kind_of_socket, 0) })?;
+    let socket = Handle(socket);
     let limit = milliseconds(ANSWER_LIMIT);
     // SAFETY: igual que arriba.
     unsafe {
@@ -195,38 +206,153 @@ fn ask<T>(name: &str, kind: u16, read: Read<T>) -> Result<Vec<T>> {
     Err(error::TRY_AGAIN)
 }
 
-/// La dirección que tiene este equipo o, sin red, la de él mismo.
-fn own_address() -> Ipv4Addr {
+/// Lo que se sabe ya de la red, sin esperar.
+fn network_now() -> NetworkInformation {
     let mut information = NetworkInformation::default();
     // SAFETY: los punteros son válidos durante la llamada.
-    let status = unsafe { native::NtQueryNetwork(&mut information, &0) };
-    match status == Status::SUCCESS && information.address != [0; 4] {
-        true => Ipv4Addr::from_octets(information.address),
-        false => Ipv4Addr::LOCALHOST,
+    unsafe { native::NtQueryNetwork(&mut information, &0) };
+    information
+}
+
+/// Las direcciones que tiene este equipo o, sin red, la de él mismo.
+fn own_addresses(version: Version) -> Vec<Endpoint> {
+    let information = network_now();
+    let mut found = Vec::new();
+    if version != Version::Short {
+        let long = &information.long;
+        let all = long.addresses.iter().map(|one| one.address);
+        let all = core::iter::once(long.local).chain(all);
+        let real = all.filter(|address| *address != [0; 16]);
+        found.extend(real.map(|address| long_endpoint(address.into())));
     }
+    if version != Version::Long && information.address != [0; 4] {
+        found.push(short_endpoint(information.address.into()));
+    }
+    if found.is_empty() {
+        found = version.pick(Ipv6Addr::LOCALHOST, Ipv4Addr::LOCALHOST);
+    }
+    found
+}
+
+fn short_endpoint(address: Ipv4Addr) -> Endpoint {
+    SocketAddr::new(address.into(), 0).into()
+}
+
+/// Las que solo valen en una red llevan el número de la tarjeta.
+fn long_endpoint(address: Ipv6Addr) -> Endpoint {
+    let scope = match address.is_unicast_link_local() {
+        true => network::CARD,
+        false => 0,
+    };
+    SocketAddr::V6(SocketAddrV6::new(address, 0, 0, scope)).into()
+}
+
+/// Qué direcciones se buscan.
+#[derive(Clone, Copy, PartialEq)]
+pub enum Version {
+    Short,
+    Long,
+    Both,
+}
+
+impl Version {
+    /// La de cada versión que se busque. Como en Windows, primero la de IPv6.
+    fn pick(self, long: Ipv6Addr, short: Ipv4Addr) -> Vec<Endpoint> {
+        let long = (self != Self::Short).then(|| long_endpoint(long));
+        let short = (self != Self::Long).then(|| short_endpoint(short));
+        long.into_iter().chain(short).collect()
+    }
+
+    fn admits(self, address: &Endpoint) -> bool {
+        match self {
+            Self::Both => true,
+            Self::Short => address.family == Endpoint::V4,
+            Self::Long => address.family == Endpoint::V6,
+        }
+    }
+}
+
+/// Una dirección escrita. Las de IPv6 pueden decir de qué tarjeta: `fe80::1%2`.
+fn written(name: &str) -> Option<Endpoint> {
+    if let Ok(address) = name.parse() {
+        return Some(short_endpoint(address));
+    }
+    let (address, scope) = match name.split_once('%') {
+        Some((address, scope)) => (address, scope.parse().ok()?),
+        None => (name, 0),
+    };
+    let address = SocketAddrV6::new(address.parse().ok()?, 0, 0, scope);
+    Some(SocketAddr::V6(address).into())
 }
 
 /// Las direcciones de un nombre, que también puede ser una dirección escrita.
-pub fn addresses(name: &str) -> Result<Vec<Ipv4Addr>> {
-    if let Ok(address) = name.parse() {
-        return Ok([address].into());
+pub fn addresses(name: &str, version: Version) -> Result<Vec<Endpoint>> {
+    if let Some(address) = written(name) {
+        return match version.admits(&address) {
+            true => Ok([address].into()),
+            false => Err(error::HOST_NOT_FOUND),
+        };
     }
     if name.eq_ignore_ascii_case("localhost") {
-        return Ok([Ipv4Addr::LOCALHOST].into());
+        return Ok(version.pick(Ipv6Addr::LOCALHOST, Ipv4Addr::LOCALHOST));
     }
     if name.eq_ignore_ascii_case(HOST_NAME) {
-        return Ok([own_address()].into());
+        return Ok(own_addresses(version));
     }
-    ask(name, TYPE_ADDRESS, read_address)
+    // Sin una dirección de IPv6 con la que salir, las de los demás no sirven de nada.
+    let long = match version {
+        Version::Short => None,
+        Version::Both if network_now().long.addresses[0].length == 0 => None,
+        _ => Some(ask(name, TYPE_LONG_ADDRESS, read_long_address)),
+    };
+    let short = match version {
+        Version::Long => None,
+        _ => Some(ask(name, TYPE_ADDRESS, read_address)),
+    };
+    let mut found = Vec::new();
+    let mut failure = error::NO_DATA;
+    match long {
+        Some(Ok(addresses)) => found.extend(addresses.into_iter().map(long_endpoint)),
+        Some(Err(error)) => failure = error,
+        None => {}
+    }
+    match short {
+        Some(Ok(addresses)) => found.extend(addresses.into_iter().map(short_endpoint)),
+        Some(Err(error)) => failure = error,
+        None => {}
+    }
+    match found.is_empty() {
+        true => Err(failure),
+        false => Ok(found),
+    }
+}
+
+/// Las de IPv4, que son las que entienden las funciones de antes.
+pub fn short_addresses(name: &str) -> Result<Vec<IpAddr>> {
+    let found = addresses(name, Version::Short)?;
+    Ok(found.iter().map(Endpoint::ip).collect())
 }
 
 /// El nombre de una dirección.
-pub fn name_of(address: Ipv4Addr) -> Result<String> {
-    if address.is_loopback() || address == own_address() {
+pub fn name_of(address: IpAddr) -> Result<String> {
+    use core::fmt::Write;
+    let is_own = |own: &Endpoint| own.ip() == address;
+    if address.is_loopback() || own_addresses(Version::Both).iter().any(is_own) {
         return Ok(HOST_NAME.into());
     }
-    let [a, b, c, d] = address.octets();
-    let reversed = alloc::format!("{d}.{c}.{b}.{a}.in-addr.arpa");
+    let reversed = match address {
+        IpAddr::V4(address) => {
+            let [a, b, c, d] = address.octets();
+            alloc::format!("{d}.{c}.{b}.{a}.in-addr.arpa")
+        }
+        IpAddr::V6(address) => {
+            let mut reversed = String::new();
+            for byte in address.octets().iter().rev() {
+                let _ = write!(reversed, "{:x}.{:x}.", byte & 0xF, byte >> 4);
+            }
+            reversed + "ip6.arpa"
+        }
+    };
     let read = |data: &[u8], at, _| read_name(data, at);
     let mut names = ask(&reversed, TYPE_POINTER, read)?;
     Ok(names.swap_remove(0))
@@ -263,14 +389,18 @@ pub fn look_up<C: Copy>(
     const PASSIVE: i32 = 1;
     const CANONICAL_NAME: i32 = 2;
     const NUMERIC_HOST: i32 = 4;
+    /// Las de IPv4, escritas como de IPv6: si no hay otras, o también.
+    const MAPPED: i32 = 0x800;
+    const ALL: i32 = 0x100;
     let (flags, family, kind, protocol) = hints.map_or((0, 0, 0, 0), |hints| {
         (hints.flags, hints.family, hints.kind, hints.protocol)
     });
-    match family {
-        AF_UNSPEC | AF_INET => {}
-        AF_INET6 => return Err(error::NO_DATA),
+    let version = match family {
+        AF_UNSPEC => Version::Both,
+        AF_INET => Version::Short,
+        AF_INET6 => Version::Long,
         _ => return Err(error::NO_SUCH_FAMILY),
-    }
+    };
     let port = match service {
         None | Some("") => 0,
         Some(service) => match service.parse() {
@@ -280,12 +410,31 @@ pub fn look_up<C: Copy>(
     };
     let found = match name {
         None | Some("") if service.is_none() => return Err(error::HOST_NOT_FOUND),
-        None | Some("") if flags & PASSIVE != 0 => [Ipv4Addr::UNSPECIFIED].into(),
-        None | Some("") => [Ipv4Addr::LOCALHOST].into(),
-        Some(name) if flags & NUMERIC_HOST != 0 && name.parse::<Ipv4Addr>().is_err() => {
+        None | Some("") if flags & PASSIVE != 0 => {
+            version.pick(Ipv6Addr::UNSPECIFIED, Ipv4Addr::UNSPECIFIED)
+        }
+        None | Some("") => version.pick(Ipv6Addr::LOCALHOST, Ipv4Addr::LOCALHOST),
+        Some(name) if flags & NUMERIC_HOST != 0 && written(name).is_none() => {
             return Err(error::HOST_NOT_FOUND);
         }
-        Some(name) => addresses(name)?,
+        Some(name) if version == Version::Long && flags & MAPPED != 0 => {
+            let long = addresses(name, version);
+            let mut found = long.as_ref().cloned().unwrap_or_default();
+            if (found.is_empty() || flags & ALL != 0)
+                && let Ok(short) = addresses(name, Version::Short)
+            {
+                let short = short.iter().filter_map(|address| match address.ip() {
+                    IpAddr::V4(address) => Some(long_endpoint(address.to_ipv6_mapped())),
+                    IpAddr::V6(_) => None,
+                });
+                found.extend(short);
+            }
+            match found.is_empty() {
+                true => long?,
+                false => found,
+            }
+        }
+        Some(name) => addresses(name, version)?,
     };
     let mut next = ptr::null_mut();
     for (index, address) in found.iter().enumerate().rev() {
@@ -294,18 +443,19 @@ pub fn look_up<C: Copy>(
             Some(name) if flags & CANONICAL_NAME != 0 && index == 0 => encode(name),
             _ => Vec::new(),
         };
+        let address = Address::new(Endpoint { port, ..*address });
         let node = Box::leak(Box::new(Node {
             information: Information {
                 flags: 0,
-                family: AF_INET,
+                family: address.family(),
                 kind,
                 protocol,
-                length: Address::SIZE as usize,
+                length: address.size() as usize,
                 canonical_name: ptr::null_mut(),
                 address: ptr::null_mut(),
                 next,
             },
-            address: Address::new(address.octets(), port),
+            address,
             name: canonical,
         }));
         node.information.address = &mut node.address;
@@ -456,50 +606,53 @@ pub unsafe extern "system" fn inet_addr(text: *const u8) -> u32 {
 }
 
 /// Devuelve uno si es una dirección, cero si no, y -1 si la familia no vale.
-fn parse_address(family: i32, text: Option<String>, target: *mut [u8; 4]) -> i32 {
-    if family != AF_INET {
-        return finish(Err(error::NO_SUCH_FAMILY));
+unsafe fn parse_address(family: i32, text: Option<String>, target: *mut u8) -> i32 {
+    fn put<const N: usize>(address: Option<[u8; N]>, target: *mut u8) -> i32 {
+        let Some(address) = address else {
+            return 0;
+        };
+        // SAFETY: lo garantiza quien llama a la función exportada.
+        unsafe { target.copy_from_nonoverlapping(address.as_ptr(), N) };
+        1
     }
-    match text.and_then(|text| text.parse::<Ipv4Addr>().ok()) {
-        Some(address) => {
-            // SAFETY: lo garantiza quien llama a la función exportada.
-            unsafe { target.write_unaligned(address.octets()) };
-            1
-        }
-        None => 0,
+    let text = text.unwrap_or_default();
+    match family {
+        AF_INET => put(text.parse().ok().map(|one: Ipv4Addr| one.octets()), target),
+        AF_INET6 => put(text.parse().ok().map(|one: Ipv6Addr| one.octets()), target),
+        _ => finish(Err(error::NO_SUCH_FAMILY)),
     }
 }
 
 #[unsafe(no_mangle)]
-pub unsafe extern "system" fn inet_pton(family: i32, text: *const u8, target: *mut [u8; 4]) -> i32 {
-    parse_address(family, unsafe { narrow(text) }, target)
+pub unsafe extern "system" fn inet_pton(family: i32, text: *const u8, target: *mut u8) -> i32 {
+    unsafe { parse_address(family, narrow(text), target) }
 }
 
 #[unsafe(no_mangle)]
-pub unsafe extern "system" fn InetPtonW(
-    family: i32,
-    text: *const u16,
-    target: *mut [u8; 4],
-) -> i32 {
-    parse_address(family, unsafe { wide(text) }, target)
+pub unsafe extern "system" fn InetPtonW(family: i32, text: *const u16, target: *mut u8) -> i32 {
+    unsafe { parse_address(family, wide(text), target) }
 }
 
 /// Escribe una dirección. Devuelve el mismo sitio, o nulo.
 unsafe fn show_address<C: Copy + Default>(
     family: i32,
-    address: *const [u8; 4],
+    address: *const u8,
     encode: fn(&str) -> Vec<C>,
     target: *mut C,
     size: usize,
 ) -> *const C {
     let result = (|| {
-        if family != AF_INET {
-            return Err(error::NO_SUCH_FAMILY);
-        }
         // SAFETY: lo garantiza quien llama a la función exportada.
         unsafe {
-            let text = alloc::format!("{}", Ipv4Addr::from_octets(address.read_unaligned()));
+            let address = match family {
+                AF_INET => IpAddr::from(address.cast::<[u8; 4]>().read_unaligned()),
+                AF_INET6 => IpAddr::from(address.cast::<[u8; 16]>().read_unaligned()),
+                _ => return Err(error::NO_SUCH_FAMILY),
+            };
+            let text = alloc::format!("{address}");
+            // Aquí, que no quepa es un dato que no vale.
             copy(&encode(&text), C::default(), target, size.min(64) as i32)
+                .map_err(|_| error::INVALID)
         }
     })();
     match result {
@@ -514,7 +667,7 @@ unsafe fn show_address<C: Copy + Default>(
 #[unsafe(no_mangle)]
 pub unsafe extern "system" fn inet_ntop(
     family: i32,
-    address: *const [u8; 4],
+    address: *const u8,
     target: *mut u8,
     size: usize,
 ) -> *const u8 {
@@ -524,7 +677,7 @@ pub unsafe extern "system" fn inet_ntop(
 #[unsafe(no_mangle)]
 pub unsafe extern "system" fn InetNtopW(
     family: i32,
-    address: *const [u8; 4],
+    address: *const u8,
     target: *mut u16,
     size: usize,
 ) -> *const u16 {
@@ -572,7 +725,7 @@ unsafe fn name_information<C: Copy + Default>(
             return Err(error::HOST_NOT_FOUND);
         }
         if is_asked(&host) {
-            let address = Ipv4Addr::from_octets(endpoint.address);
+            let address = endpoint.ip();
             let name = match flags & NUMERIC_HOST {
                 0 => name_of(address),
                 _ if flags & NAME_REQUIRED != 0 => return Err(error::INVALID),
@@ -585,7 +738,10 @@ unsafe fn name_information<C: Copy + Default>(
                 },
                 Ok(name) => name,
                 Err(_) if flags & NAME_REQUIRED != 0 => return Err(error::HOST_NOT_FOUND),
-                Err(_) => alloc::format!("{address}"),
+                Err(_) => records::address_text(Endpoint {
+                    port: 0,
+                    ..endpoint
+                }),
             };
             put(&name, host)?;
         }

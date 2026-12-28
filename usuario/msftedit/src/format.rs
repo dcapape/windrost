@@ -13,6 +13,10 @@ pub mod effect {
     pub const SMALL_CAPITALS: u32 = 0x40;
     pub const CAPITALS: u32 = 0x80;
     pub const HIDDEN: u32 = 0x100;
+    pub const OUTLINE: u32 = 0x200;
+    pub const SHADOW: u32 = 0x400;
+    pub const EMBOSS: u32 = 0x800;
+    pub const IMPRINT: u32 = 0x1000;
     pub const SUBSCRIPT: u32 = 0x1_0000;
     pub const SUPERSCRIPT: u32 = 0x2_0000;
     /// Un enlace con su dirección aparte, que no se busca en el texto.
@@ -26,8 +30,17 @@ pub mod effect {
     pub const RAISED: u32 = SUBSCRIPT | SUPERSCRIPT;
 }
 
+/// Los que no caben en `CHARFORMAT`: solo se ven desde `ITextFont2`.
+pub mod extra {
+    pub const DOUBLE_STRIKE: u8 = 0x1;
+    pub const OVERLAPPING: u8 = 0x2;
+}
+
 /// En la máscara, los datos que no son efectos.
 pub mod mask {
+    /// Estos dos no se pueden pedir con `CHARFORMAT`.
+    pub const EXTRA: u32 = 0x8000;
+    pub const COOKIE: u32 = 0x100_0000;
     pub const ANIMATION: u32 = 0x4_0000;
     pub const STYLE: u32 = 0x8_0000;
     pub const KERNING: u32 = 0x10_0000;
@@ -104,6 +117,10 @@ pub struct Letter {
     pub underline: u8,
     pub underline_color: u8,
     pub animation: u8,
+    /// Los de `extra`.
+    pub extra: u8,
+    /// Un número del programa.
+    pub cookie: i32,
 }
 
 impl Letter {
@@ -125,6 +142,8 @@ impl Letter {
             underline: 1,
             underline_color: 0,
             animation: 0,
+            extra: 0,
+            cookie: 0,
         }
     }
 
@@ -180,6 +199,8 @@ impl Letter {
             (mask::STYLE, self.style == other.style),
             (mask::ANIMATION, self.animation == other.animation),
             (mask::UNDERLINE_KIND, self.underline == other.underline),
+            (mask::EXTRA, self.extra == other.extra),
+            (mask::COOKIE, self.cookie == other.cookie),
         ] {
             different |= if is_same { 0 } else { bit };
         }
@@ -220,6 +241,7 @@ pub unsafe fn read_letter(from: u64, faces: &mut Faces) -> Option<Asked> {
             return None;
         }
         let mut given: u32 = get(from, 4);
+        given &= !(mask::EXTRA | mask::COOKIE);
         let mut letter = Letter::new(0, get(from, 12));
         letter.effects = get(from, 8);
         letter.offset = get(from, 16);
@@ -364,6 +386,12 @@ impl Asked {
         if given & mask::ANIMATION != 0 {
             letter.animation = new.animation;
         }
+        if given & mask::EXTRA != 0 {
+            letter.extra = new.extra;
+        }
+        if given & mask::COOKIE != 0 {
+            letter.cookie = new.cookie;
+        }
     }
 }
 
@@ -395,7 +423,7 @@ pub mod number {
 }
 
 /// En `PARAFORMAT`, lo que se cambia.
-mod part {
+pub mod part {
     pub const START: u32 = 0x1;
     pub const RIGHT: u32 = 0x2;
     pub const OFFSET: u32 = 0x4;
@@ -411,6 +439,9 @@ mod part {
     pub const NUMBER_STYLE: u32 = 0x2000;
     pub const NUMBER_TAB: u32 = 0x4000;
     pub const NUMBER_START: u32 = 0x8000;
+    /// Estos dos no se pueden pedir con `PARAFORMAT`.
+    pub const UPRIGHT: u32 = 0x100_0000;
+    pub const GRID: u32 = 0x200_0000;
     pub const RELATIVE_START: u32 = 0x8000_0000;
     /// Los que son un sí o un no van en la mitad alta.
     pub const EFFECTS: u32 = 0x00FF_0000;
@@ -438,6 +469,9 @@ pub struct Paragraph {
     pub number_style: u16,
     pub number_tab: u16,
     pub border: [u16; 3],
+    /// Cómo se ponen en la línea las letras de distinto alto.
+    pub upright: u8,
+    pub has_grid: bool,
 }
 
 impl Default for Paragraph {
@@ -454,12 +488,15 @@ impl Default for Paragraph {
             after: 0,
             line: 0,
             rule: 0,
-            style: 0,
+            // Ninguno.
+            style: -1,
             shading: [0; 2],
             number_start: 0,
             number_style: 0,
             number_tab: 0,
             border: [0; 3],
+            upright: 0,
+            has_grid: false,
         }
     }
 }
@@ -476,6 +513,10 @@ pub struct AskedParagraph {
 }
 
 impl AskedParagraph {
+    pub fn new(mask: u32, new: Paragraph) -> Self {
+        Self { mask, new }
+    }
+
     pub unsafe fn read(from: u64) -> Option<Self> {
         unsafe {
             let size: u32 = get(from, 0);
@@ -483,6 +524,7 @@ impl AskedParagraph {
                 return None;
             }
             let mut given: u32 = get(from, 4);
+            given &= !(part::UPRIGHT | part::GRID);
             let count = get::<i16>(from, 26).clamp(0, MOST_TABS as i16) as usize;
             let mut new = Paragraph {
                 numbering: get(from, 8),
@@ -567,13 +609,20 @@ impl AskedParagraph {
         if has(part::NUMBER_START) {
             to.number_start = new.number_start;
         }
+        if has(part::UPRIGHT) {
+            to.upright = new.upright;
+        }
+        if has(part::GRID) {
+            to.has_grid = new.has_grid;
+        }
         let changed = ((self.mask & part::EFFECTS) >> 16) as u16;
         to.effects = to.effects & !changed | new.effects & changed;
     }
 }
 
 impl Paragraph {
-    fn difference(&self, other: &Self) -> u32 {
+    /// En qué no se parecen dos, como máscara.
+    pub fn difference(&self, other: &Self) -> u32 {
         let mut different = ((self.effects ^ other.effects) as u32) << 16 & part::EFFECTS;
         for (bit, is_same) in [
             (part::START, self.start == other.start),
@@ -594,6 +643,8 @@ impl Paragraph {
             (part::NUMBER_STYLE, self.number_style == other.number_style),
             (part::NUMBER_TAB, self.number_tab == other.number_tab),
             (part::NUMBER_START, self.number_start == other.number_start),
+            (part::UPRIGHT, self.upright == other.upright),
+            (part::GRID, self.has_grid == other.has_grid),
         ] {
             different |= if is_same { 0 } else { bit };
         }

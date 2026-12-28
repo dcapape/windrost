@@ -44,6 +44,8 @@ pub struct Window {
     pub active: bool,
     pub system_menu: u64,
     pub layer: Option<(u32, u8, u32)>,
+    /// Su forma, que es de la ventana. Cero si es un rectángulo.
+    pub region: u64,
     /// Barras de desplazamiento: horizontal, vertical y la del control `ScrollBar`.
     pub bars: [Bar; 3],
     pub dialog: Option<Dialog>,
@@ -280,6 +282,7 @@ pub unsafe extern "system" fn CreateWindowExW(
             icons: [0; 2],
             properties: Vec::new(),
             bitmap: 0,
+            region: 0,
             size: (0, 0),
             client: new.client,
             contexts: Vec::new(),
@@ -419,6 +422,10 @@ fn discard(window: u64) {
         return;
     };
     paint::discard(&old);
+    if old.region != 0 {
+        // SAFETY: era de la ventana.
+        unsafe { DeleteObject(old.region) };
+    }
     if old.system_menu != 0 {
         menu::DestroyMenu(old.system_menu);
     }
@@ -1778,6 +1785,11 @@ pub unsafe extern "system" fn RemovePropW(window: u64, name: u64) -> u64 {
     old
 }
 
+/// Todas las de una ventana. Un nombre que empieza por cero es un número.
+pub fn properties(window: u64) -> Option<Vec<(Vec<u16>, u64)>> {
+    with(window, |window| window.properties.clone())
+}
+
 // Las que contiene un diálogo.
 
 #[unsafe(no_mangle)]
@@ -1984,13 +1996,65 @@ pub unsafe extern "system" fn SetWindowCompositionAttribute(
     request(operation::SET_LAYER, window, [255, 0, layer as u64, 0]).is_ok() as Bool
 }
 
-/// Las ventanas son siempre rectángulos.
-#[unsafe(no_mangle)]
-pub extern "system" fn SetWindowRgn(_: u64, region: u64, _: Bool) -> i32 {
-    (region == 0) as i32
+#[link(name = "gdi32")]
+unsafe extern "system" {
+    fn CombineRgn(target: u64, first: u64, second: u64, mode: i32) -> i32;
+    fn GetRegionData(region: u64, size: u32, target: *mut u32) -> u32;
 }
 
+/// La forma de una ventana. Desde aquí la región es de la ventana, no del programa.
 #[unsafe(no_mangle)]
-pub extern "system" fn GetWindowRgn(_: u64, _: u64) -> i32 {
-    0
+pub extern "system" fn SetWindowRgn(window: u64, region: u64, redraw: Bool) -> i32 {
+    /// Lo que va delante de los rectángulos, en números de 32 bits.
+    const HEADER: usize = 8;
+    if with(window, |_| ()).is_none() {
+        return 0;
+    }
+    let mut data: Vec<u32> = Vec::new();
+    if region != 0 {
+        // SAFETY: se dice cuánto cabe.
+        unsafe {
+            let size = GetRegionData(region, 0, core::ptr::null_mut());
+            data.resize(size as usize / 4, 0);
+            if size == 0 || GetRegionData(region, size, data.as_mut_ptr()) == 0 {
+                return 0;
+            }
+        }
+    }
+    let (at, count) = match data.get(HEADER..) {
+        Some(parts) => (parts.as_ptr() as u64, parts.len() as u64 / 4),
+        None => (0, 0),
+    };
+    if request(operation::SET_REGION, window, [at, count, 0, 0]).is_err() {
+        return 0;
+    }
+    let old = with(window, |window| {
+        core::mem::replace(&mut window.region, region)
+    });
+    if let Some(old @ 1..) = old
+        && old != region
+    {
+        // SAFETY: era de la ventana.
+        unsafe { DeleteObject(old) };
+    }
+    if redraw != 0 {
+        const KEEP: u32 = 1 | 2 | 4 | 0x10 | 0x20;
+        SetWindowPos(window, 0, 0, 0, 0, 0, KEEP);
+    }
+    1
+}
+
+pub fn region(window: u64) -> u64 {
+    with(window, |window| window.region).unwrap_or(0)
+}
+
+/// Copia la forma en una región del programa.
+#[unsafe(no_mangle)]
+pub extern "system" fn GetWindowRgn(window: u64, target: u64) -> i32 {
+    const COPY: i32 = 5;
+    match region(window) {
+        0 => 0,
+        // SAFETY: no lleva punteros.
+        region => unsafe { CombineRgn(target, region, 0, COPY) },
+    }
 }

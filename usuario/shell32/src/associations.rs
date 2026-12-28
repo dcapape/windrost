@@ -58,6 +58,16 @@ lazy! { c"version.dll":
 // --- El registro ---
 
 fn read(path: &[u16], name: &str) -> Option<Vec<u16>> {
+    read_from(CURRENT_USER, path, name)
+}
+
+/// Un texto de una clase de archivos (`.txt`, `txtfile\DefaultIcon`…).
+pub fn class_value(class: &[u16], name: &str) -> Option<Vec<u16>> {
+    const CLASSES: u64 = 0xFFFF_FFFF_8000_0000;
+    read_from(CLASSES, class, name)
+}
+
+fn read_from(root: u64, path: &[u16], name: &str) -> Option<Vec<u16>> {
     const TEXTS: u32 = 2;
     let (path, name) = (terminated(path), terminated(&wide(name)));
     let mut text = alloc::vec![0; 1024];
@@ -65,7 +75,7 @@ fn read(path: &[u16], name: &str) -> Option<Vec<u16>> {
     // SAFETY: los textos acaban en nulo y se dice cuánto cabe.
     let status = unsafe {
         let (path, name, data) = (path.as_ptr(), name.as_ptr(), text.as_mut_ptr());
-        RegGetValueW(CURRENT_USER, path, name, TEXTS, null_mut(), data, &mut size)
+        RegGetValueW(root, path, name, TEXTS, null_mut(), data, &mut size)
     };
     let length = text.iter().position(|&c| c == 0)?;
     text.truncate(length);
@@ -454,7 +464,15 @@ pub unsafe extern "system" fn SHAssocEnumHandlers(
 
 // --- Preguntas ---
 
-/// De un tipo de archivo o de una clase, con qué se abre. Lo demás no se sabe.
+/// La clase de una extensión, o la que se da.
+pub fn class_of(name: &[u16]) -> Vec<u16> {
+    match name.first() {
+        Some(&c) if c == b'.' as u16 => class_value(name, "").unwrap_or(name.to_vec()),
+        _ => name.to_vec(),
+    }
+}
+
+/// De un tipo de archivo o de una clase, con qué se abre y lo que diga de él el registro.
 #[unsafe(no_mangle)]
 pub unsafe extern "system" fn AssocQueryStringW(
     flags: u32,
@@ -470,14 +488,26 @@ pub unsafe extern "system" fn AssocQueryStringW(
     const COMMAND: u32 = 1;
     const PROGRAM: u32 = 2;
     const PROGRAM_NAME: u32 = 4;
+    const CLASS_NAME: u32 = 3;
+    const TIP: u32 = 11;
+    const CONTENT: u32 = 14;
+    const ICON: u32 = 15;
+    const CLASS_ID: u32 = 20;
     if name.is_null() || size.is_null() {
         return E_INVALIDARG;
     }
     let (name, verb) = unsafe { (units(name), units(extra)) };
-    if flags & BY_PROGRAM != 0 || !(verb.is_empty() || same(verb, &wide("open"))) {
+    if flags & BY_PROGRAM != 0 {
         return NO_ASSOCIATION;
     }
+    let class = class_of(name);
+    let inside = |more: &str| [&class[..], &wide(more)].concat();
     let line = match name.first() {
+        // Imprimir, editar… solo si la clase dice cómo.
+        _ if !(verb.is_empty() || same(verb, &wide("open"))) => class_value(
+            &[&inside(r"\shell\")[..], verb, &wide(r"\command")].concat(),
+            "",
+        ),
         Some(&c) if c == b'.' as u16 => associated(name),
         _ => class_command(name),
     };
@@ -485,6 +515,14 @@ pub unsafe extern "system" fn AssocQueryStringW(
         COMMAND => Some(line),
         PROGRAM => program_of(&line),
         PROGRAM_NAME => program_of(&line).map(|program| shown_name(&program)),
+        _ => None,
+    });
+    let answer = answer.or_else(|| match kind {
+        CLASS_NAME => class_value(&class, "FriendlyTypeName").or(class_value(&class, "")),
+        TIP => class_value(&class, "InfoTip"),
+        CONTENT => crate::mime::of_extension(name),
+        ICON => class_value(&inside(r"\DefaultIcon"), ""),
+        CLASS_ID => class_value(name, ""),
         _ => None,
     });
     let Some(answer) = answer else {

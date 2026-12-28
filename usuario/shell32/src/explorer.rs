@@ -4,7 +4,7 @@
 use crate::class::{give, keep};
 use crate::lazy::lazy;
 use crate::object::{Table, UNKNOWN, add_reference, guid};
-use crate::{E_FAIL, E_INVALIDARG, E_NOTIMPL, S_FALSE, S_OK};
+use crate::{E_FAIL, E_INVALIDARG, S_FALSE, S_OK};
 use alloc::boxed::Box;
 use alloc::vec::Vec;
 use comun::user::Lock;
@@ -16,51 +16,6 @@ const E_NOINTERFACE: i32 = 0x8000_4002_u32 as i32;
 lazy! { c"user32.dll":
     fn PostThreadMessageW(thread: u32, message: u32, wide: u64, long: u64) -> i32;
     fn PrivateExtractIconsW(name: *const u16, index: i32, width: i32, height: i32, icons: *mut u64, ids: *mut u32, count: u32, flags: u32) -> u32;
-}
-
-/// Funciones que fallan. Delante del destino, que dejan a cero, reciben lo que se diga.
-macro_rules! not_done {
-    ($($name:ident($($argument:ident),*);)*) => { $(
-        #[unsafe(no_mangle)]
-        pub unsafe extern "system" fn $name($($argument: u64,)* target: *mut u64) -> i32 {
-            $(let _ = $argument;)*
-            if !target.is_null() {
-                // SAFETY: lo garantiza quien llama.
-                unsafe { *target = 0 };
-            }
-            E_NOTIMPL
-        }
-    )* };
-}
-
-not_done! {
-    SHBindToObject(folder, list, context, id);
-    SHGetPropertyStoreFromParsingName(name, context, flags, id);
-    SHGetImageList(which, id);
-    SHCreateDataObject(folder, count, lists, inner, id);
-    SHCreateShellItemArrayFromDataObject(data, id);
-}
-
-#[unsafe(no_mangle)]
-pub extern "system" fn SHGetDataFromIDListW(
-    _folder: u64,
-    _list: *const u8,
-    _format: i32,
-    _target: u64,
-    _size: i32,
-) -> i32 {
-    E_NOTIMPL
-}
-
-/// Abrir el explorador en una carpeta. Lo que hay es el que tenga abierto el usuario.
-#[unsafe(no_mangle)]
-pub extern "system" fn SHOpenFolderAndSelectItems(
-    _folder: *const u8,
-    _count: u32,
-    _items: u64,
-    _flags: u32,
-) -> i32 {
-    E_NOTIMPL
 }
 
 lazy! { c"comdlg32.dll":
@@ -134,17 +89,8 @@ unsafe extern "system" fn choose_program_for(
     unsafe { choose_program(owner, file, how as u32) }
 }
 
-/// El cuadro de dar formato a un disco.
-#[unsafe(no_mangle)]
-pub extern "system" fn SHFormatDrive(_owner: u64, _drive: u32, _kind: u32, _how: u32) -> u32 {
-    const FAILED: u32 = u32::MAX;
-    FAILED
-}
-
 comun::numbered! {
     SHRestricted: SHRestricted = 100;
-    SHChangeNotifyRegister: SHChangeNotifyRegister = 2;
-    SHChangeNotifyDeregister: SHChangeNotifyDeregister = 4;
     SHDefExtractIconW: SHDefExtractIconW = 6;
     SHCreateStdEnumFmtEtc: SHCreateStdEnumFmtEtc = 74;
 }
@@ -154,66 +100,10 @@ extern "system" fn SHRestricted(_which: u32) -> u32 {
     0
 }
 
-// --- Avisos de cambios ---
-
-/// Cero: no se ha podido apuntar la ventana.
-extern "system" fn SHChangeNotifyRegister(
-    _window: u64,
-    _sources: i32,
-    _events: i32,
-    _message: u32,
-    _count: i32,
-    _entries: u64,
-) -> u32 {
-    0
-}
-
-extern "system" fn SHChangeNotifyDeregister(_id: u32) -> i32 {
-    0
-}
-
-#[unsafe(no_mangle)]
-pub extern "system" fn SHChangeNotification_Lock(
-    _change: u64,
-    _process: u32,
-    _lists: u64,
-    _event: u64,
-) -> u64 {
-    0
-}
-
-#[unsafe(no_mangle)]
-pub extern "system" fn SHChangeNotification_Unlock(_lock: u64) -> i32 {
-    0
-}
-
-// --- Papelera: no hay, así que siempre está vacía ---
-
-/// `SHQUERYRBINFO`.
-#[repr(C)]
-pub struct BinInfo {
-    size: u32,
-    bytes: i64,
-    items: i64,
-}
-
-#[unsafe(no_mangle)]
-pub unsafe extern "system" fn SHQueryRecycleBinW(_root: *const u16, info: *mut BinInfo) -> i32 {
-    if info.is_null() {
-        return E_INVALIDARG;
-    }
-    // SAFETY: lo garantiza quien llama.
-    unsafe { ((*info).bytes, (*info).items) = (0, 0) };
-    S_OK
-}
-
-#[unsafe(no_mangle)]
-pub extern "system" fn SHUpdateRecycleBinIcon() {}
-
 // --- Iconos ---
 
 /// Un icono de un archivo en dos tamaños, que van juntos en `sizes`.
-unsafe extern "system" fn SHDefExtractIconW(
+pub unsafe extern "system" fn SHDefExtractIconW(
     path: *const u16,
     index: i32,
     _flags: u32,
@@ -265,7 +155,7 @@ unsafe extern "system" fn SHCreateStdEnumFmtEtc(
     unsafe { CreateFormatEnumerator(count, formats, target) }
 }
 
-/// El programa tiene que decir quién arrastra: no hay uno para quien no lo da.
+/// Sin decir quién arrastra, se suelta al soltar el botón.
 #[unsafe(no_mangle)]
 pub unsafe extern "system" fn SHDoDragDrop(
     _window: u64,
@@ -274,6 +164,10 @@ pub unsafe extern "system" fn SHDoDragDrop(
     allowed: u32,
     effect: *mut u32,
 ) -> i32 {
+    let source = match source {
+        0 => crate::drop::source(),
+        source => source,
+    };
     unsafe { DoDragDrop(data, source, allowed, effect) }
 }
 

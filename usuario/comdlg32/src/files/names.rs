@@ -126,6 +126,17 @@ pub fn is_folder(path: &[u16]) -> bool {
     attributes(path).is_some_and(|found| found & DIRECTORY != 0)
 }
 
+/// Si una ruta es una carpeta o está dentro de ella.
+pub fn is_within(path: &[u16], folder: &[u16]) -> bool {
+    let folder = folder.strip_suffix(&[BAR]).unwrap_or(folder);
+    // El equipo lo contiene todo.
+    if folder.is_empty() {
+        return true;
+    }
+    let is_whole_name = path.get(folder.len()).is_none_or(|&unit| unit == BAR);
+    path.len() >= folder.len() && is_whole_name && same(&path[..folder.len()], folder)
+}
+
 pub fn is_read_only(path: &[u16]) -> bool {
     attributes(path).is_some_and(|found| found & 1 != 0)
 }

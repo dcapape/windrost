@@ -4,7 +4,7 @@
 //!
 //! No usa interrupciones: la pila de red mira los anillos en cada tic.
 
-use super::packet::Mac;
+use super::packet::{Mac, Nic};
 use crate::arch::pci::{self, Device};
 use crate::memory::paging::{self, NO_CACHE, NO_EXECUTE, WRITE};
 use crate::memory::{NETWORK_BASE, OutOfMemory, PAGE_SIZE, frames, phys_to_virt};
@@ -85,8 +85,8 @@ struct TransmitDescriptor {
 }
 
 pub struct E1000 {
-    pub mac: Mac,
-    pub traffic: Traffic,
+    mac: Mac,
+    traffic: Traffic,
     receive: *mut ReceiveDescriptor,
     receive_next: usize,
     transmit: *mut TransmitDescriptor,
@@ -158,7 +158,8 @@ impl E1000 {
         write(INTERRUPT_MASK_CLEAR, u32::MAX);
         write(CONTROL, CONTROL_AUTO_SPEED | CONTROL_LINK_UP);
         for index in 0..128 {
-            write(MULTICAST_TABLE + index * 4, 0);
+            // Todos los grupos: los que no interesan se descartan después.
+            write(MULTICAST_TABLE + index * 4, u32::MAX);
         }
         // Al reiniciarse, la tarjeta copia aquí la dirección de su memoria.
         let (low, high) = (read(ADDRESS_LOW).to_le_bytes(), read(ADDRESS_HIGH));
@@ -230,9 +231,18 @@ impl E1000 {
             transmit_next: 0,
         })
     }
+}
 
-    /// Copia en `target` la siguiente trama recibida y devuelve su tamaño.
-    pub fn receive(&mut self, target: &mut Vec<u8>) -> bool {
+impl Nic for E1000 {
+    fn mac(&self) -> Mac {
+        self.mac
+    }
+
+    fn traffic(&self) -> Traffic {
+        self.traffic
+    }
+
+    fn receive(&mut self, target: &mut Vec<u8>) -> bool {
         loop {
             // SAFETY: `receive_next` siempre está dentro del anillo.
             let slot = unsafe { self.receive.add(self.receive_next) };
@@ -272,7 +282,7 @@ impl E1000 {
 
     /// Envía una trama. Si no queda sitio se pierde, como en cualquier red: quien
     /// necesite que llegue la repetirá.
-    pub fn send(&mut self, frame: &[u8]) {
+    fn send(&mut self, frame: &[u8]) {
         // SAFETY: `transmit_next` siempre está dentro del anillo.
         let slot = unsafe { self.transmit.add(self.transmit_next) };
         // SAFETY: es memoria del anillo.

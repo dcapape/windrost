@@ -582,13 +582,16 @@ fn exact(font: &Font, glyph: Glyph) -> f32 {
     font.letters.exact_advance(glyph)
 }
 
+fn exact_abc(font: &Font, glyph: Glyph) -> [f32; 3] {
+    let [left, _, width, _] = font.letters.cell(glyph).map(|size| size as f32);
+    [left, width, exact(font, glyph) - left - width]
+}
+
 by_letter! {
     GetCharABCWidthsW: [i32; 3] = abc;
     GetCharABCWidthsA: [i32; 3] = abc;
-    GetCharABCWidthsFloatW: [f32; 3] = |font, glyph| {
-        let [left, _, width, _] = font.letters.cell(glyph).map(|size| size as f32);
-        [left, width, exact(font, glyph) - left - width]
-    };
+    GetCharABCWidthsFloatW: [f32; 3] = exact_abc;
+    GetCharABCWidthsFloatA: [f32; 3] = exact_abc;
     GetCharWidthA: i32 = |font, glyph| font.advance(glyph);
     GetCharWidth32A: i32 = |font, glyph| font.advance(glyph);
     // En dieciseisavos.

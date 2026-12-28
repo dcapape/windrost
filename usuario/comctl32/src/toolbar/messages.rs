@@ -22,6 +22,8 @@ mod tb {
     pub const BUTTON: u32 = 0x417;
     pub const COUNT: u32 = 0x418;
     pub const TO_INDEX: u32 = 0x419;
+    pub const SAVE_A: u32 = 0x41A;
+    pub const CUSTOMIZE: u32 = 0x41B;
     pub const ADD_STRING_A: u32 = 0x41C;
     pub const RECT: u32 = 0x41D;
     pub const RAW_SIZE: u32 = 0x41E;
@@ -63,6 +65,7 @@ mod tb {
     pub const HOT: u32 = 0x447;
     pub const SET_HOT: u32 = 0x448;
     pub const TEXT_W: u32 = 0x44B;
+    pub const SAVE_W: u32 = 0x44C;
     pub const ADD_STRING_W: u32 = 0x44D;
     pub const ACCELERATOR_A: u32 = 0x44E;
     pub const INSERT_MARK: u32 = 0x44F;
@@ -113,7 +116,7 @@ mod field {
 
 const NOTHING: u64 = u64::MAX;
 
-unsafe fn insert(window: u64, at: usize, raw: &Raw, is_narrow: bool) {
+pub unsafe fn insert(window: u64, at: usize, raw: &Raw, is_narrow: bool) {
     /// Por debajo son números de texto, no direcciones.
     const NUMBERS: i64 = 0x1_0000;
     let Some(found) = bar(window) else {
@@ -384,6 +387,8 @@ pub unsafe fn handle(window: u64, message: u32, w: u64, l: u64) -> u64 {
                 let hit = found.hit(low(l), high(l));
                 if hit >= 0 {
                     left_down(window, w, l);
+                } else if style_of(window) & style::ADJUSTABLE != 0 {
+                    custom::customize(window);
                 } else {
                     let at = Point {
                         x: low(l),
@@ -718,6 +723,9 @@ pub unsafe fn handle(window: u64, message: u32, w: u64, l: u64) -> u64 {
                 if bitmap != 0 {
                     crate::images::ImageList_AddMasked(found.bitmaps, bitmap, theme::GRAY);
                 }
+                if added.instance == COMMON {
+                    custom::add_common(found.bitmaps, added.id);
+                }
                 // Aunque falten dibujos, los que vengan detrás conservan su número.
                 let count = crate::images::ImageList_GetImageCount(found.bitmaps);
                 if count < first + w as i32 {
@@ -729,7 +737,19 @@ pub unsafe fn handle(window: u64, message: u32, w: u64, l: u64) -> u64 {
                 redraw(window);
                 number as u64
             }
-            tb::LOAD_IMAGES => 0,
+            tb::LOAD_IMAGES => custom::load_common(window, w),
+            tb::CUSTOMIZE => {
+                custom::customize(window);
+                0
+            }
+            tb::SAVE_A | tb::SAVE_W => {
+                let place = &*(l as *const custom::Place);
+                let is_narrow = message == tb::SAVE_A;
+                (match w {
+                    0 => custom::restore(window, place, is_narrow),
+                    _ => custom::save(window, place, is_narrow),
+                }) as u64
+            }
 
             tb::ADD_STRING_A | tb::ADD_STRING_W => {
                 add_strings(found, w, l, message == tb::ADD_STRING_A) as u64

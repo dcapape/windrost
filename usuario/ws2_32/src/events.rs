@@ -3,23 +3,25 @@
 //!
 //! Los dos salen de un mismo hilo, que espera en un puerto lo que contesta el controlador
 //! `\Device\Afd`. Cada cosa se avisa una vez, y no vuelve a avisarse hasta que el programa
-//! llama a la función que le toca: recibir, o un envío que no cabía.
+//! llama a la función que le toca: recibir, aceptar, o un envío que no cabía.
 
 use crate::native::{self, CompletionPacket};
+use crate::overlapped;
 use crate::socket::{self, Buffer};
 use crate::{Result, code, error, finish};
 use alloc::boxed::Box;
 use alloc::collections::BTreeMap;
-use comun::nt::{AfdPollInfo, IoStatus, ObjectAttributes, Status, UnicodeString, afd};
+use comun::nt::{AfdPollInfo, Arrival, IoStatus, ObjectAttributes, Status, UnicodeString, afd};
 use comun::user::Lock;
 use core::ptr;
 use core::sync::atomic::{AtomicU32, Ordering::Relaxed};
 
 pub const READ: u32 = 1;
 pub const WRITE: u32 = 2;
+pub const ACCEPT: u32 = 8;
 const CONNECT: u32 = 0x10;
 const CLOSE: u32 = 0x20;
-const ALL: u32 = READ | WRITE | CONNECT | CLOSE;
+const ALL: u32 = READ | WRITE | ACCEPT | CONNECT | CLOSE;
 
 /// A quién se avisa.
 #[derive(Clone, Copy)]
@@ -32,7 +34,7 @@ enum Target {
     },
 }
 
-type PostMessage = unsafe extern "system" fn(u64, u32, u64, u64) -> i32;
+pub type PostMessage = unsafe extern "system" fn(u64, u32, u64, u64) -> i32;
 
 /// Una pregunta al controlador. El núcleo escribe en ella hasta que contesta.
 struct Poll {
@@ -202,6 +204,9 @@ impl Watch {
         if on & WRITE != 0 {
             mask |= afd::SEND;
         }
+        if on & ACCEPT != 0 {
+            mask |= afd::ACCEPT;
+        }
         if on & CONNECT != 0 && self.connecting {
             mask |= afd::CONNECT | afd::CONNECT_FAIL;
         }
@@ -236,7 +241,7 @@ impl Watch {
     fn tell(&mut self, socket: u64, events: u32, status: Status) {
         let events = events & self.mask();
         let has = |event: u32| events & event != 0;
-        let mut news = [None; 4];
+        let mut news = [None; 5];
         if has(afd::CONNECT_FAIL) {
             news[0] = Some((CONNECT, code(status)));
         } else if has(afd::CONNECT) {
@@ -252,6 +257,9 @@ impl Watch {
             news[3] = Some((CLOSE, error::RESET));
         } else if has(afd::DISCONNECT) && !has(afd::RECEIVE) {
             news[3] = Some((CLOSE, 0));
+        }
+        if has(afd::ACCEPT) {
+            news[4] = Some((ACCEPT, 0));
         }
         self.connecting &= news[0].is_none();
         for (event, error) in news.into_iter().flatten() {
@@ -333,6 +341,21 @@ pub fn is_watched(socket: u64) -> bool {
     COUNT.load(Relaxed) != 0 && WATCHES.lock().contains_key(&socket)
 }
 
+/// Una conexión aceptada avisa a quien avisaba el que la esperaba.
+pub fn inherit(listener: u64, accepted: u64) {
+    if COUNT.load(Relaxed) == 0 {
+        return;
+    }
+    let chosen = WATCHES
+        .lock()
+        .get(&listener)
+        .map(|watch| (watch.wanted, watch.target));
+    if let Some((wanted, target)) = chosen {
+        // Si no se puede, el programa puede pedirlo él.
+        let _ = select(accepted, wanted, Some(target));
+    }
+}
+
 /// El programa ha hecho lo que hace falta para que se le vuelva a avisar.
 pub fn again(socket: u64, events: u32) {
     if COUNT.load(Relaxed) == 0 {
@@ -388,18 +411,21 @@ pub extern "system" fn WSAEventSelect(socket: u64, event: u64, wanted: u32) -> i
     })
 }
 
+/// La función que avisa a una ventana. Un programa con ventanas ya tiene `user32`.
+pub fn poster() -> Option<PostMessage> {
+    // SAFETY: los dos textos acaban en nulo, y es la función con ese nombre.
+    unsafe {
+        let library = native::LoadLibraryA(c"user32.dll".as_ptr());
+        let address = native::GetProcAddress(library, c"PostMessageW".as_ptr());
+        core::mem::transmute::<u64, Option<PostMessage>>(address)
+    }
+}
+
 pub extern "system" fn WSAAsyncSelect(socket: u64, window: u64, message: u32, wanted: u32) -> i32 {
     if wanted == 0 {
         return finish(select(socket, 0, None));
     }
-    // Un programa con ventanas ya tiene `user32`.
-    // SAFETY: los dos textos acaban en nulo, y es la función con ese nombre.
-    let post = unsafe {
-        let library = native::LoadLibraryA(c"user32.dll".as_ptr());
-        let address = native::GetProcAddress(library, c"PostMessageW".as_ptr());
-        core::mem::transmute::<u64, Option<PostMessage>>(address)
-    };
-    finish(match post {
+    finish(match poster() {
         Some(post) if window != 0 => {
             let target = Target::Window {
                 post,
@@ -470,44 +496,6 @@ pub unsafe extern "system" fn WSAWaitForMultipleEvents(
     unsafe { native::WaitForMultipleObjectsEx(count, events, all, ms, alertable) }
 }
 
-/// Cómo ha acabado una operación. Las de aquí no quedan nunca pendientes.
-pub unsafe extern "system" fn WSAGetOverlappedResult(
-    socket: u64,
-    operation: *const IoStatus,
-    done: *mut u32,
-    _wait: i32,
-    flags: *mut u32,
-) -> i32 {
-    const INCOMPLETE: i32 = 996;
-    if operation.is_null() || done.is_null() || flags.is_null() {
-        crate::WSASetLastError(error::FAULT);
-        return 0;
-    }
-    // SAFETY: lo garantiza quien llama.
-    let result = socket::check_socket(socket).and_then(|()| unsafe {
-        let IoStatus {
-            status,
-            information,
-        } = operation.read_volatile();
-        match Status(status as u32) {
-            Status::SUCCESS => {
-                *done = information as u32;
-                *flags = 0;
-                Ok(())
-            }
-            Status::PENDING => Err(INCOMPLETE),
-            status => Err(code(status)),
-        }
-    });
-    match result {
-        Ok(()) => 1,
-        Err(error) => {
-            crate::WSASetLastError(error);
-            0
-        }
-    }
-}
-
 // --- Enviar de varias partes ---
 
 /// `WSAMSG`.
@@ -533,6 +521,7 @@ pub unsafe extern "system" fn WSASendMsg(
     if message.is_null() {
         return finish(Err(error::FAULT));
     }
+    // Lo que se pida en los datos de control solo ajusta por dónde sale, y solo hay una tarjeta.
     unsafe {
         let Message {
             to,
@@ -545,4 +534,69 @@ pub unsafe extern "system" fn WSASendMsg(
             socket, buffers, count, sent, flags, to, length, overlapped, routine,
         )
     }
+}
+
+/// `WSARecvMsg`, que se pide a `WSAIoctl`. Con los datos va lo que se haya pedido saber de
+/// ellos con `IP_PKTINFO` y otras opciones.
+pub unsafe extern "system" fn WSARecvMsg(
+    socket: u64,
+    message: *mut Message,
+    received: *mut u32,
+    overlapped: u64,
+    routine: u64,
+) -> i32 {
+    const CONTROL_CUT: u32 = 0x200;
+    if message.is_null() {
+        return finish(Err(error::FAULT));
+    }
+    let message = unsafe { &mut *message };
+    let from = message.to.cast_mut();
+    let (buffers, count) = (message.buffers, message.count);
+    if buffers.is_null() && count > 0 {
+        return finish(Err(error::FAULT));
+    }
+    if overlapped != 0 {
+        let (flags, length) = (&raw mut message.flags, &raw mut message.length);
+        let control = &raw mut message.control as u64;
+        return finish(unsafe {
+            overlapped::receive(
+                socket,
+                buffers,
+                count,
+                received,
+                flags,
+                (from, length),
+                control,
+                overlapped,
+                routine,
+            )
+        });
+    }
+    finish((|| {
+        // SAFETY: lo garantiza quien llama.
+        let parts = match count {
+            0 => &[],
+            count => unsafe { core::slice::from_raw_parts(buffers, count as usize) },
+        };
+        let mut arrival = Arrival::default();
+        // SAFETY: igual que arriba.
+        unsafe {
+            let flags = message.flags as i32;
+            let total = socket::receive_parts(socket, parts, flags, &mut arrival)?;
+            if !from.is_null() {
+                socket::Address::new(arrival.from).write(from, &mut message.length)?;
+            }
+            if !received.is_null() {
+                *received = total;
+            }
+        }
+        let control = &arrival.control[..arrival.length as usize];
+        // SAFETY: igual que arriba.
+        if unsafe { message.control.fill(control) } {
+            message.flags = 0;
+            return Ok(());
+        }
+        message.flags = CONTROL_CUT;
+        Err(error::MESSAGE_SIZE)
+    })())
 }

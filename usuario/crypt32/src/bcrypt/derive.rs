@@ -67,7 +67,7 @@ impl Seed {
 }
 
 /// El nombre de un resumen, dado como datos.
-fn hash_named(value: &[u8]) -> Result<HashKind> {
+pub fn hash_named(value: &[u8]) -> Result<HashKind> {
     let (units, _) = value.as_chunks();
     let units: Vec<u16> = units.iter().map(|&unit| u16::from_le_bytes(unit)).collect();
     let name = units.split(|&unit| unit == 0).next().unwrap_or_default();
@@ -148,7 +148,7 @@ pub struct Parameters {
 }
 
 impl Parameters {
-    unsafe fn find(&self, kind: u32) -> Option<&[u8]> {
+    pub unsafe fn find(&self, kind: u32) -> Option<&[u8]> {
         let list = unsafe { slice::from_raw_parts(self.list, self.count as usize) };
         let found = list.iter().find(|parameter| parameter.kind == kind)?;
         Some(unsafe { bytes(found.data, found.size) })

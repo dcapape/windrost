@@ -3,8 +3,8 @@
 //! dibuja plano.
 //!
 //! El texto y su formato están en `document.rs`, las líneas en `layout.rs`, y el estado de
-//! cada ventana en `rich.rs`. No entiende de imágenes, de objetos ni de tablas, y no tiene el
-//! modelo de objetos de texto (`ITextDocument`).
+//! cada ventana en `rich.rs`. El modelo de objetos de texto (`ITextDocument`) está en
+//! `model`. No entiende de imágenes, de objetos ni de tablas.
 
 #![no_std]
 #![allow(non_snake_case)]
@@ -20,6 +20,8 @@ mod base;
 #[allow(dead_code, clippy::too_many_arguments)]
 #[path = "../../comctl32/src/draw.rs"]
 mod draw;
+#[path = "../../combase/src/lazy.rs"]
+mod lazy;
 #[allow(dead_code)]
 #[path = "../../comctl32/src/native.rs"]
 mod native;
@@ -29,22 +31,27 @@ mod object;
 
 mod clipboard;
 mod document;
+mod drop;
 mod format;
+mod host;
 mod input;
 mod layout;
 mod links;
 mod messages;
+mod model;
 mod ole;
 mod pages;
 mod print;
 mod rich;
 mod rtf;
+mod services;
 mod stream;
 mod system;
 mod view;
 mod words;
 
 use native::*;
+use services::{CreateTextServices, ShutdownTextServices};
 
 comun::runtime!();
 comun::numbers_above!(1000);
@@ -116,19 +123,6 @@ pub unsafe extern "system" fn DllGetVersion(version: *mut Version) -> i32 {
     }
     (version.major, version.minor) = (5, 50);
     (version.build, version.platform) = (19041, WINDOWS_NT);
-    0
-}
-
-/// El control sin ventana no está hecho.
-pub unsafe extern "system" fn CreateTextServices(_: u64, _: u64, target: *mut u64) -> i32 {
-    const E_NOTIMPL: i32 = 0x8000_4001_u32 as i32;
-    if !target.is_null() {
-        unsafe { *target = 0 };
-    }
-    E_NOTIMPL
-}
-
-pub extern "system" fn ShutdownTextServices(_: u64) -> i32 {
     0
 }
 

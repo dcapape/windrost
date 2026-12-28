@@ -1,13 +1,11 @@
 //! `ToolbarWindow32`: botones con dibujo, con texto o con los dos.
-//!
-//! No están los dibujos que trae `comctl32` (cortar, copiar, pegar...) ni el diálogo para
-//! elegir los botones.
 
+mod custom;
 mod messages;
 
 use crate::base::{
-    Control, Given, Header as Notice, Mouse, client, contains, dispatch, is_enabled, nm, parent_of,
-    place, redraw, send, set_style, state, style_of, wants_wide, watch_leave,
+    Control, Given, Header as Notice, Mouse, client, contains, dispatch, is_enabled, is_pressed,
+    nm, parent_of, place, redraw, send, set_style, state, style_of, wants_wide, watch_leave,
 };
 use crate::draw::{
     Custom, DEFAULT_COLOR, Direction, answer, chevron, clipped, fill, format, frame, item_state,
@@ -21,6 +19,7 @@ use alloc::vec::Vec;
 pub mod style {
     pub const TIPS: u32 = 0x100;
     pub const WRAPS: u32 = 0x200;
+    pub const ALT_DRAG: u32 = 0x400;
     pub const LIST: u32 = 0x1000;
     pub const CUSTOM_ERASE: u32 = 0x2000;
     pub const TRANSPARENT: u32 = 0x8000;
@@ -29,6 +28,7 @@ pub mod style {
     pub const BOTTOM: u32 = 0x3;
     pub const NO_RESIZE: u32 = 0x4;
     pub const NO_ALIGN: u32 = 0x8;
+    pub const ADJUSTABLE: u32 = 0x20;
     pub const NO_DIVIDER: u32 = 0x40;
     pub const VERTICAL: u32 = 0x80;
 }
@@ -643,6 +643,17 @@ fn left_down(window: u64, w: u64, l: u64) {
         return;
     };
     let index = hit as usize;
+    // Con Mayús, o con Alt si lo pide el estilo, se mueven de sitio.
+    if style_of(window) & style::ADJUSTABLE != 0 {
+        const ALT: i32 = 0x12;
+        let own = match style_of(window) & style::ALT_DRAG {
+            0 => key::SHIFT,
+            _ => ALT,
+        };
+        if is_pressed(own) {
+            return custom::drag(window, index);
+        }
+    }
     let is_whole = button.has(kind::WHOLE_DROPDOWN);
     let arrow = found.arrow_of(button);
     let on_arrow = button.has(kind::DROPDOWN | kind::WHOLE_DROPDOWN)

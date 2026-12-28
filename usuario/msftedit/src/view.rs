@@ -3,7 +3,8 @@
 use crate::base::*;
 use crate::document::{END, LINE, TAB, is_low};
 use crate::draw::{self, theme};
-use crate::format::{Letter, effect, number};
+use crate::format::{Letter, effect, extra, number};
+use crate::host::{self, host, is_enabled, style_of};
 use crate::layout::*;
 use crate::native::*;
 use crate::rich::{Rich, es, rich};
@@ -19,6 +20,8 @@ const SELECTED_TEXT: u32 = 0xFF_FFFF;
 pub struct Look {
     pub text: u32,
     pub selection: Option<(usize, usize)>,
+    /// Los de `bUnderlineColor`, desde el 1.
+    pub colors: [u32; 16],
 }
 
 /// Dibuja unas líneas. `origin` es la esquina del texto.
@@ -26,7 +29,7 @@ pub fn draw_lines(context: u64, measure: &mut Measure, lines: &[Line], origin: P
     for line in lines {
         Drawing {
             places: measure.places(line),
-            runs: measure.runs(line.start, line.end),
+            runs: measure.runs_of(line),
             context,
             line,
             origin,
@@ -176,13 +179,14 @@ impl Drawing<'_> {
         let letter = &run.letter;
         let is_link = letter.has(effect::LINK);
         let is_under = letter.has(effect::UNDERLINE) || is_link;
-        if !is_under && !letter.has(effect::STRIKE_OUT) || letter.has(effect::HIDDEN) {
+        let is_struck = letter.has(effect::STRIKE_OUT) || letter.extra & extra::DOUBLE_STRIKE != 0;
+        if !is_under && !is_struck || letter.has(effect::HIDDEN) {
             return;
         }
         let units = &measure.document.text()[run.from..run.to];
         let is_drawn = |at: usize| {
             let unit = units[at - run.from];
-            let skips = letter.underline == WORDS && !letter.has(effect::STRIKE_OUT);
+            let skips = letter.underline == WORDS && !is_struck;
             !matches!(unit, END | LINE) && !(skips && is_space(unit))
         };
         let mut at = run.from;
@@ -206,7 +210,10 @@ impl Drawing<'_> {
                 } else {
                     1
                 };
-                let own = UNDERLINE_COLORS.get(letter.underline_color.wrapping_sub(1) as usize);
+                let own = self
+                    .look
+                    .colors
+                    .get(letter.underline_color.wrapping_sub(1) as usize);
                 let color = own.copied().filter(|_| !is_chosen).unwrap_or(color);
                 underline(
                     self.context,
@@ -217,16 +224,23 @@ impl Drawing<'_> {
                     color,
                 );
             }
-            if letter.has(effect::STRIKE_OUT) {
+            if is_struck {
                 let y = base - (run.ascent - run.raise) * 3 / 10;
-                draw::fill(self.context, &Rect::new(left, y, right, y + thick), color);
+                let lines = match letter.extra & extra::DOUBLE_STRIKE {
+                    0 => 0..1,
+                    _ => -1..1,
+                };
+                for step in lines {
+                    let y = y + 2 * thick * step;
+                    draw::fill(self.context, &Rect::new(left, y, right, y + thick), color);
+                }
             }
         }
     }
 }
 
 /// Los de `bUnderlineColor`, desde el 1.
-const UNDERLINE_COLORS: [u32; 16] = [
+pub const EFFECT_COLORS: [u32; 16] = [
     0x00_0000, 0xFF_0000, 0xFF_FF00, 0x00_FF00, 0xFF_00FF, 0x00_00FF, 0x00_FFFF, 0xFF_FFFF,
     0x80_0000, 0x80_8000, 0x00_8000, 0x80_0080, 0x00_0080, 0x00_8080, 0x80_8080, 0xC0_C0C0,
 ];
@@ -291,21 +305,30 @@ pub fn lines_between(layout: &Layout, top: i32, bottom: i32) -> Range<usize> {
 
 pub fn paint(window: u64, given: u64) {
     draw::paint(window, given, 0, |context, _, update| {
-        let Some(rich) = rich(window) else { return };
+        if let Some(rich) = rich(window) {
+            paint_part(rich, context, update);
+        }
+    });
+}
+
+/// Dibuja lo que cae en una parte, con su fondo si lo tiene.
+pub fn paint_part(rich: &mut Rich, context: u64, update: &Rect) {
+    if host(rich.window).is_none_or(|host| !host.is_clear.get()) {
         draw::fill(context, update, rich.back_color());
-        let (area, origin) = (rich.area(), rich.origin());
-        let look = Look {
-            text: rich.text_color(),
-            selection: rich.shows_selection().then(|| rich.range()),
-        };
-        // El cursor cabe en el borde, y el texto desplazado no se sale de su sitio.
-        let area = Rect::new(area.left - 1, area.top, area.right + 1, area.bottom);
-        draw::clipped(context, &area, || {
-            rich.measuring(|layout, measure| {
-                let (top, bottom) = (update.top.max(area.top), update.bottom.min(area.bottom));
-                let lines = lines_between(layout, top - origin.y, bottom - origin.y);
-                draw_lines(context, measure, &layout.lines[lines], origin, &look);
-            });
+    }
+    let (area, origin) = (rich.area(), rich.origin());
+    let look = Look {
+        text: rich.text_color(),
+        selection: rich.shows_selection().then(|| rich.range()),
+        colors: rich.effect_colors,
+    };
+    // El cursor cabe en el borde, y el texto desplazado no se sale de su sitio.
+    let area = Rect::new(area.left - 1, area.top, area.right + 1, area.bottom);
+    draw::clipped(context, &area, || {
+        rich.measuring(|layout, measure| {
+            let (top, bottom) = (update.top.max(area.top), update.bottom.min(area.bottom));
+            let lines = lines_between(layout, top - origin.y, bottom - origin.y);
+            draw_lines(context, measure, &layout.lines[lines], origin, &look);
         });
     });
 }
@@ -314,6 +337,9 @@ pub fn paint(window: u64, given: u64) {
 pub fn paint_edge(window: u64) {
     const EX_STYLE: i32 = -20;
     const CLIENT_EDGE: i64 = 0x200;
+    if host(window).is_some() {
+        return;
+    }
     let Some(rich) = rich(window) else { return };
     // SAFETY: solo lee un número.
     let ex_style = unsafe { GetWindowLongPtrW(window, EX_STYLE) };
@@ -365,6 +391,11 @@ pub fn update(window: u64, show: bool) {
         let sideways = bar(width, area.width() - rich.bar(), rich.scroll.x);
         let down = bar(rich.layout.height(), area.height(), rich.scroll.y);
         let bars = rich.bars;
+        if let Some(host) = host(window) {
+            host.set_bar(HORIZONTAL as usize, bars.0, &sideways);
+            host.set_bar(VERTICAL as usize, bars.1, &down);
+            break;
+        }
         // SAFETY: los punteros son válidos durante cada llamada. Puede llegar `WM_SIZE`.
         unsafe {
             if bars.0 {
@@ -397,30 +428,25 @@ fn place_caret(window: u64) {
     }
     let place = rich.caret_box().offset(rich.origin().x, rich.origin().y);
     let area = rich.area();
-    let is_seen = rich.is_empty() && place.bottom > area.top && place.top < area.bottom;
-    // SAFETY: el cursor es de esta ventana, que tiene el teclado.
-    unsafe {
-        if !is_seen {
-            if rich.drag.caret.take().is_some() {
-                DestroyCaret();
-            }
-            return;
-        }
-        if rich.drag.caret != Some(place.height()) {
-            rich.drag.caret = Some(place.height());
-            CreateCaret(window, 0, 1, place.height());
-            ShowCaret(window);
-        }
-        SetCaretPos(place.left, place.top);
+    let is_wanted = rich.model.caret.get() != crate::model::NO_CARET;
+    let is_seen =
+        is_wanted && rich.is_empty() && place.bottom > area.top && place.top < area.bottom;
+    if !is_seen {
+        return rich.drop_caret();
     }
+    let height = place.height();
+    let is_new = rich.drag.caret.replace(height) != Some(height);
+    if is_new {
+        host::create_caret(window, height);
+    }
+    host::place_caret(window, place.left, place.top);
 }
 
 impl Rich {
     /// Sin cursor hasta que vuelva a hacer falta.
     pub fn drop_caret(&mut self) {
         if self.drag.caret.take().is_some() {
-            // SAFETY: es el de esta ventana.
-            unsafe { DestroyCaret() };
+            host::destroy_caret(self.window);
         }
     }
 }

@@ -223,18 +223,22 @@ impl Input {
     /// Espera al siguiente suceso. Falla si se pulsa Ctrl+C o el hilo debe terminar.
     fn next(&self, thread: &UserThread, interruptions: usize) -> Result<InputRecord, Status> {
         let interrupted = || self.interruptions.load(Relaxed) != interruptions;
+        let waiting = thread.wait_io(self.wait_key());
         loop {
             if thread.is_doomed() {
                 return Err(Status::THREAD_IS_TERMINATING);
             }
-            if interrupted() {
+            if interrupted() || waiting.is_cancelled() {
                 return Err(Status::CANCELLED);
             }
             if let Some(record) = self.pop() {
                 return Ok(record);
             }
             scheduler::block_while(self.wait_key(), || {
-                !self.has_input() && !thread.is_doomed() && !interrupted()
+                !self.has_input()
+                    && !thread.is_doomed()
+                    && !interrupted()
+                    && !waiting.is_cancelled()
             });
         }
     }

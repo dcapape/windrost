@@ -12,7 +12,7 @@ use crate::paint::invalidate;
 use crate::scroll::{self, ScrollInfo, SetScrollInfo, order};
 use crate::text::{lower, units};
 use crate::window::{CreateStruct, SetWindowPos, swp, with};
-use crate::{TRUE, combo};
+use crate::{TRUE, combo, directory};
 use alloc::collections::BTreeMap;
 use alloc::vec::Vec;
 use comun::user::Lock;
@@ -33,7 +33,9 @@ pub mod lb {
     pub const GET_TEXT_LENGTH: u32 = 0x18A;
     pub const GET_COUNT: u32 = 0x18B;
     pub const SELECT_STRING: u32 = 0x18C;
+    pub const DIRECTORY: u32 = 0x18D;
     pub const GET_TOP: u32 = 0x18E;
+    pub const ADD_FILE: u32 = 0x196;
     pub const FIND: u32 = 0x18F;
     pub const GET_SELECTED_COUNT: u32 = 0x190;
     pub const GET_SELECTED_ITEMS: u32 = 0x191;
@@ -1131,6 +1133,9 @@ fn message(window: u64, message: u32, wparam: u64, lparam: u64) -> Option<i64> {
             insert(window, place, lparam)
         }
         lb::INSERT => insert(window, Some(at), lparam),
+        // SAFETY: son textos del programa.
+        lb::DIRECTORY => unsafe { directory::list(window, false, wparam, lparam) as i32 },
+        lb::ADD_FILE => unsafe { directory::add_file(window, lparam) as i32 },
         lb::DELETE => remove(window, at),
         lb::RESET => {
             reset(window);

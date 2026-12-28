@@ -107,6 +107,7 @@ impl Call<'_> {
             QUIT => window::quit(thread, a),
             SET_PARENT => window::set_parent(thread, window, a as u32)?,
             SET_CLIPBOARD => {
+                self.check_job(comun::nt::job::NO_WRITE_CLIPBOARD)?;
                 let length = c as usize;
                 if length > MAXIMUM_CLIPBOARD {
                     return Err(Status::NO_MEMORY);
@@ -116,6 +117,7 @@ impl Call<'_> {
                 window::set_clipboard(a as u32, data);
             }
             GET_CLIPBOARD => {
+                self.check_job(comun::nt::job::NO_READ_CLIPBOARD)?;
                 let data = window::clipboard(a as u32).ok_or(Status::NOT_FOUND)?;
                 let count = data.len().min(c as usize);
                 self.process.space.lock().write(b, &data[..count])?;
@@ -144,6 +146,43 @@ impl Call<'_> {
                 self.write(a, window::work_area(thread, new))?;
             }
             LOW_HOOK => window::set_low_hook(thread, a as u32, b as u32 != 0)?,
+            CURSOR_IMAGE => {
+                let (width, height) = (b as u32 as i32, (b >> 32) as i32);
+                let allowed = 1..=window::LARGEST_CURSOR;
+                if !allowed.contains(&width) || !allowed.contains(&height) {
+                    return Err(Status::INVALID_PARAMETER);
+                }
+                const MOST: u64 = 1024;
+                let [frames, steps, count]: [u64; 3] = match d {
+                    0 => [1, 0, 0],
+                    _ => self.read(d)?,
+                };
+                let area = (width * height) as u64;
+                if !(1..=MOST).contains(&frames)
+                    || count > MOST
+                    || frames * area > (window::LARGEST_CURSOR.pow(2) * 64) as u64
+                {
+                    return Err(Status::INVALID_PARAMETER);
+                }
+                let steps: Vec<[u32; 2]> = self.read_many(steps, count as usize)?;
+                if steps.iter().any(|step| step[0] as u64 >= frames) {
+                    return Err(Status::INVALID_PARAMETER);
+                }
+                let pixels = self.read_many(a, (frames * area) as usize)?;
+                let hot = (c as i32, (c >> 32) as i32);
+                window::set_cursor_image(pixels, (width, height), hot, steps);
+            }
+            SET_REGION => {
+                let region = match (a, b as usize) {
+                    (0, _) => None,
+                    (_, 0) => Some(Vec::new()),
+                    (_, count @ 1..=MAXIMUM) => Some(self.read_many(a, count)?),
+                    _ => return Err(Status::INVALID_PARAMETER),
+                };
+                window::set_region(thread, window, region)?;
+            }
+            ADD_HOT_KEY => window::add_hot_key(thread, window, a as u32, b as u32, c as u16)?,
+            REMOVE_HOT_KEY => window::remove_hot_key(thread, window, a as u32)?,
             QUEUE_STATUS => self.write(a, window::queue_status(thread))?,
             _ => return Err(Status::INVALID_PARAMETER),
         }

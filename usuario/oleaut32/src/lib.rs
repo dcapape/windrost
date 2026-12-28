@@ -1,6 +1,6 @@
 //! `oleaut32.dll` de mi-os: los textos de COM (`BSTR`), los valores con tipo (`VARIANT`) y
-//! sus conversiones, las listas (`SAFEARRAY`), las fechas y el error del hilo. No hay
-//! bibliotecas de tipos. Los programas suelen pedir sus funciones por número.
+//! sus conversiones, las listas (`SAFEARRAY`), las fechas, el error del hilo y las bibliotecas
+//! de tipos. Los programas suelen pedir sus funciones por número.
 
 #![no_std]
 #![allow(non_snake_case)]
@@ -12,17 +12,24 @@ extern crate alloc;
 mod absent;
 mod arithmetic;
 mod array;
+mod bags;
 mod call;
+mod conversions;
 mod dates;
 mod errors;
 mod font;
+mod format;
+mod image;
+mod keys;
 #[path = "../../combase/src/lazy.rs"]
 mod lazy;
 #[allow(dead_code)] // tiene también lo que solo usa `combase`
 #[path = "../../combase/src/object.rs"]
 mod object;
+mod picture;
 mod properties;
 mod simple;
+mod types;
 mod value;
 mod values;
 mod variant;
@@ -95,8 +102,8 @@ comun::numbered! {
     DispGetParam: absent::DispGetParam = 28;
     DispGetIDsOfNames: call::DispGetIDsOfNames = 29;
     DispInvoke: call::DispInvoke = 30;
-    CreateDispTypeInfo: absent::CreateDispTypeInfo = 31;
-    CreateStdDispatch: absent::CreateStdDispatch = 32;
+    CreateDispTypeInfo: types::CreateDispTypeInfo = 31;
+    CreateStdDispatch: types::CreateStdDispatch = 32;
     RegisterActiveObject: absent::RegisterActiveObject = 33;
     RevokeActiveObject: absent::RevokeActiveObject = 34;
     GetActiveObject: absent::GetActiveObject = 35;
@@ -169,14 +176,15 @@ comun::numbered! {
     SafeArrayPtrOfIndex: array::SafeArrayPtrOfIndex = 148;
     SysStringByteLen: SysStringByteLen = 149;
     SysAllocStringByteLen: SysAllocStringByteLen = 150;
-    LoadTypeLib: LoadTypeLib = 161;
-    LoadRegTypeLib: LoadRegTypeLib = 162;
-    RegisterTypeLib: RegisterTypeLib = 163;
-    QueryPathOfRegTypeLib: absent::QueryPathOfRegTypeLib = 164;
+    CreateTypeLib: types::CreateTypeLib = 160;
+    LoadTypeLib: types::LoadTypeLib = 161;
+    LoadRegTypeLib: types::LoadRegTypeLib = 162;
+    RegisterTypeLib: types::RegisterTypeLib = 163;
+    QueryPathOfRegTypeLib: types::QueryPathOfRegTypeLib = 164;
     VarParseNumFromStr: arithmetic::VarParseNumFromStr = 46;
     VarNumFromParseNum: arithmetic::VarNumFromParseNum = 47;
-    VarFormatFromTokens: absent::VarFormatFromTokens = 139;
-    VarTokenizeFormatString: absent::VarTokenizeFormatString = 140;
+    VarFormatFromTokens: format::VarFormatFromTokens = 139;
+    VarTokenizeFormatString: format::VarTokenizeFormatString = 140;
     VarAdd: arithmetic::VarAdd = 141;
     VarAnd: arithmetic::VarAnd = 142;
     VarDiv: arithmetic::VarDiv = 143;
@@ -203,13 +211,13 @@ comun::numbered! {
     VarDecAdd: simple::VarDecAdd = 177;
     VarDecDiv: simple::VarDecDiv = 178;
     VarDecMul: simple::VarDecMul = 179;
-    CreateTypeLib2: absent::CreateTypeLib2 = 180;
+    CreateTypeLib2: types::CreateTypeLib2 = 180;
     VarDecSub: simple::VarDecSub = 181;
     VarDecAbs: simple::VarDecAbs = 182;
-    LoadTypeLibEx: LoadTypeLibEx = 183;
+    LoadTypeLibEx: types::LoadTypeLibEx = 183;
     SystemTimeToVariantTime: dates::SystemTimeToVariantTime = 184;
     VariantTimeToSystemTime: dates::VariantTimeToSystemTime = 185;
-    UnRegisterTypeLib: UnRegisterTypeLib = 186;
+    UnRegisterTypeLib: types::UnRegisterTypeLib = 186;
     VarDecFix: simple::VarDecFix = 187;
     VarDecInt: simple::VarDecInt = 188;
     VarDecNeg: simple::VarDecNeg = 189;
@@ -246,7 +254,9 @@ comun::numbered! {
     VarCySub: simple::VarCySub = 305;
     VarBstrCat: errors::VarBstrCat = 313;
     VarBstrCmp: errors::VarBstrCmp = 314;
-    GetRecordInfoFromTypeInfo: absent::GetRecordInfoFromTypeInfo = 323;
+    GetRecordInfoFromGuids: types::GetRecordInfoFromGuids = 322;
+    ClearCustData: types::ClearCustData = 171;
+    GetRecordInfoFromTypeInfo: types::GetRecordInfoFromTypeInfo = 323;
     VarDateFromUdate: dates::VarDateFromUdate = 330;
     VarUdateFromDate: dates::VarUdateFromDate = 331;
     GetAltMonthNames: absent::GetAltMonthNames = 332;
@@ -260,14 +270,199 @@ comun::numbered! {
     SafeArrayCopyData: array::SafeArrayCopyData = 412;
     OleCreatePropertyFrameIndirect: absent::OleCreatePropertyFrame = 416;
     OleCreatePropertyFrame: absent::OleCreatePropertyFrame = 417;
-    OleLoadPicture: absent::OleLoadPicture = 418;
-    OleCreatePictureIndirect: absent::OleCreatePictureIndirect = 419;
+    OleLoadPicture: picture::OleLoadPicture = 418;
+    OleCreatePictureIndirect: picture::OleCreatePictureIndirect = 419;
     OleCreateFontIndirect: font::OleCreateFontIndirect = 420;
     OleTranslateColor: absent::OleTranslateColor = 421;
     VarUI8FromStr: simple::VarUI8FromStr = 435;
     VarUI8FromDec: simple::VarUI8FromDec = 441;
-    RegisterTypeLibForUser: RegisterTypeLib = 442;
-    UnRegisterTypeLibForUser: UnRegisterTypeLib = 443;
+    RegisterTypeLibForUser: types::RegisterTypeLibForUser = 442;
+    UnRegisterTypeLibForUser: types::UnRegisterTypeLibForUser = 443;
+    VarI2FromUI1: simple::VarI2FromUI1 = 48;
+    VarI2FromDisp: simple::VarI2FromDisp = 55;
+    VarI2FromBool: simple::VarI2FromBool = 56;
+    VarI4FromUI1: simple::VarI4FromUI1 = 58;
+    VarI4FromI2: simple::VarI4FromI2 = 59;
+    VarI4FromDisp: simple::VarI4FromDisp = 65;
+    VarI4FromBool: simple::VarI4FromBool = 66;
+    VarR4FromUI1: simple::VarR4FromUI1 = 68;
+    VarR4FromI2: simple::VarR4FromI2 = 69;
+    VarR4FromDisp: simple::VarR4FromDisp = 75;
+    VarR4FromBool: simple::VarR4FromBool = 76;
+    VarR8FromUI1: simple::VarR8FromUI1 = 78;
+    VarR8FromI2: simple::VarR8FromI2 = 79;
+    VarR8FromDisp: simple::VarR8FromDisp = 85;
+    VarDateFromUI1: simple::VarDateFromUI1 = 88;
+    VarDateFromDisp: simple::VarDateFromDisp = 95;
+    VarCyFromUI1: simple::VarCyFromUI1 = 98;
+    VarCyFromDisp: simple::VarCyFromDisp = 105;
+    VarBstrFromDisp: simple::VarBstrFromDisp = 115;
+    VarBoolFromUI1: simple::VarBoolFromUI1 = 118;
+    VarBoolFromDisp: simple::VarBoolFromDisp = 126;
+    VarUI1FromI2: simple::VarUI1FromI2 = 130;
+    VarUI1FromI4: simple::VarUI1FromI4 = 131;
+    VarUI1FromR4: simple::VarUI1FromR4 = 132;
+    VarUI1FromR8: simple::VarUI1FromR8 = 133;
+    VarUI1FromCy: simple::VarUI1FromCy = 134;
+    VarUI1FromDate: simple::VarUI1FromDate = 135;
+    VarUI1FromDisp: simple::VarUI1FromDisp = 137;
+    VarUI1FromBool: simple::VarUI1FromBool = 138;
+    VarDecFromDate: simple::VarDecFromDate = 195;
+    VarDecFromCy: simple::VarDecFromCy = 196;
+    VarDecFromDisp: simple::VarDecFromDisp = 198;
+    VarDecFromBool: simple::VarDecFromBool = 199;
+    VarI2FromI1: simple::VarI2FromI1 = 205;
+    VarI2FromUI2: simple::VarI2FromUI2 = 206;
+    VarI2FromUI4: simple::VarI2FromUI4 = 207;
+    VarI4FromI1: simple::VarI4FromI1 = 209;
+    VarI4FromUI2: simple::VarI4FromUI2 = 210;
+    VarI4FromUI4: simple::VarI4FromUI4 = 211;
+    VarR4FromI1: simple::VarR4FromI1 = 213;
+    VarR4FromUI2: simple::VarR4FromUI2 = 214;
+    VarR4FromUI4: simple::VarR4FromUI4 = 215;
+    VarR8FromI1: simple::VarR8FromI1 = 217;
+    VarR8FromUI2: simple::VarR8FromUI2 = 218;
+    VarR8FromUI4: simple::VarR8FromUI4 = 219;
+    VarDateFromI1: simple::VarDateFromI1 = 221;
+    VarDateFromUI2: simple::VarDateFromUI2 = 222;
+    VarDateFromUI4: simple::VarDateFromUI4 = 223;
+    VarDateFromDec: simple::VarDateFromDec = 224;
+    VarCyFromI1: simple::VarCyFromI1 = 225;
+    VarCyFromUI2: simple::VarCyFromUI2 = 226;
+    VarCyFromUI4: simple::VarCyFromUI4 = 227;
+    VarBoolFromI1: simple::VarBoolFromI1 = 233;
+    VarBoolFromUI2: simple::VarBoolFromUI2 = 234;
+    VarBoolFromUI4: simple::VarBoolFromUI4 = 235;
+    VarBoolFromDec: simple::VarBoolFromDec = 236;
+    VarUI1FromI1: simple::VarUI1FromI1 = 237;
+    VarUI1FromUI2: simple::VarUI1FromUI2 = 238;
+    VarUI1FromUI4: simple::VarUI1FromUI4 = 239;
+    VarDecFromI1: simple::VarDecFromI1 = 241;
+    VarI1FromUI1: simple::VarI1FromUI1 = 244;
+    VarI1FromI2: simple::VarI1FromI2 = 245;
+    VarI1FromI4: simple::VarI1FromI4 = 246;
+    VarI1FromR4: simple::VarI1FromR4 = 247;
+    VarI1FromR8: simple::VarI1FromR8 = 248;
+    VarI1FromDate: simple::VarI1FromDate = 249;
+    VarI1FromCy: simple::VarI1FromCy = 250;
+    VarI1FromDisp: simple::VarI1FromDisp = 252;
+    VarI1FromBool: simple::VarI1FromBool = 253;
+    VarI1FromUI2: simple::VarI1FromUI2 = 254;
+    VarI1FromUI4: simple::VarI1FromUI4 = 255;
+    VarI1FromDec: simple::VarI1FromDec = 256;
+    VarUI2FromUI1: simple::VarUI2FromUI1 = 257;
+    VarUI2FromI2: simple::VarUI2FromI2 = 258;
+    VarUI2FromI4: simple::VarUI2FromI4 = 259;
+    VarUI2FromR4: simple::VarUI2FromR4 = 260;
+    VarUI2FromR8: simple::VarUI2FromR8 = 261;
+    VarUI2FromDate: simple::VarUI2FromDate = 262;
+    VarUI2FromCy: simple::VarUI2FromCy = 263;
+    VarUI2FromDisp: simple::VarUI2FromDisp = 265;
+    VarUI2FromBool: simple::VarUI2FromBool = 266;
+    VarUI2FromI1: simple::VarUI2FromI1 = 267;
+    VarUI2FromUI4: simple::VarUI2FromUI4 = 268;
+    VarUI4FromUI1: simple::VarUI4FromUI1 = 270;
+    VarUI4FromI2: simple::VarUI4FromI2 = 271;
+    VarUI4FromI4: simple::VarUI4FromI4 = 272;
+    VarUI4FromR4: simple::VarUI4FromR4 = 273;
+    VarUI4FromR8: simple::VarUI4FromR8 = 274;
+    VarUI4FromDate: simple::VarUI4FromDate = 275;
+    VarUI4FromCy: simple::VarUI4FromCy = 276;
+    VarUI4FromDisp: simple::VarUI4FromDisp = 278;
+    VarUI4FromBool: simple::VarUI4FromBool = 279;
+    VarUI4FromI1: simple::VarUI4FromI1 = 280;
+    VarUI4FromUI2: simple::VarUI4FromUI2 = 281;
+    VarI8FromUI1: simple::VarI8FromUI1 = 333;
+    VarI8FromI2: simple::VarI8FromI2 = 334;
+    VarI8FromR4: simple::VarI8FromR4 = 335;
+    VarI8FromR8: simple::VarI8FromR8 = 336;
+    VarI8FromCy: simple::VarI8FromCy = 337;
+    VarI8FromDate: simple::VarI8FromDate = 338;
+    VarI8FromDisp: simple::VarI8FromDisp = 340;
+    VarI8FromBool: simple::VarI8FromBool = 341;
+    VarI8FromI1: simple::VarI8FromI1 = 342;
+    VarI8FromUI2: simple::VarI8FromUI2 = 343;
+    VarI8FromUI4: simple::VarI8FromUI4 = 344;
+    VarI2FromI8: simple::VarI2FromI8 = 346;
+    VarI2FromUI8: simple::VarI2FromUI8 = 347;
+    VarI4FromI8: simple::VarI4FromI8 = 348;
+    VarI4FromUI8: simple::VarI4FromUI8 = 349;
+    VarR4FromI8: simple::VarR4FromI8 = 360;
+    VarR4FromUI8: simple::VarR4FromUI8 = 361;
+    VarR8FromI8: simple::VarR8FromI8 = 362;
+    VarR8FromUI8: simple::VarR8FromUI8 = 363;
+    VarDateFromI8: simple::VarDateFromI8 = 364;
+    VarDateFromUI8: simple::VarDateFromUI8 = 365;
+    VarCyFromI8: simple::VarCyFromI8 = 366;
+    VarCyFromUI8: simple::VarCyFromUI8 = 367;
+    VarBoolFromI8: simple::VarBoolFromI8 = 370;
+    VarBoolFromUI8: simple::VarBoolFromUI8 = 371;
+    VarUI1FromI8: simple::VarUI1FromI8 = 372;
+    VarUI1FromUI8: simple::VarUI1FromUI8 = 373;
+    VarI1FromI8: simple::VarI1FromI8 = 376;
+    VarI1FromUI8: simple::VarI1FromUI8 = 377;
+    VarUI2FromI8: simple::VarUI2FromI8 = 378;
+    VarUI2FromUI8: simple::VarUI2FromUI8 = 379;
+    VarUI4FromI8: simple::VarUI4FromI8 = 425;
+    VarUI4FromUI8: simple::VarUI4FromUI8 = 426;
+    VarI8FromUI8: simple::VarI8FromUI8 = 427;
+    VarUI8FromI8: simple::VarUI8FromI8 = 428;
+    VarUI8FromUI1: simple::VarUI8FromUI1 = 429;
+    VarUI8FromI2: simple::VarUI8FromI2 = 430;
+    VarUI8FromR4: simple::VarUI8FromR4 = 431;
+    VarUI8FromR8: simple::VarUI8FromR8 = 432;
+    VarUI8FromCy: simple::VarUI8FromCy = 433;
+    VarUI8FromDate: simple::VarUI8FromDate = 434;
+    VarUI8FromDisp: simple::VarUI8FromDisp = 436;
+    VarUI8FromBool: simple::VarUI8FromBool = 437;
+    VarUI8FromI1: simple::VarUI8FromI1 = 438;
+    VarUI8FromUI2: simple::VarUI8FromUI2 = 439;
+    VarUI8FromUI4: simple::VarUI8FromUI4 = 440;
+    VarCyAbs: simple::VarCyAbs = 306;
+    VarCyNeg: simple::VarCyNeg = 309;
+    VarCyFix: simple::VarCyFix = 307;
+    VarCyInt: simple::VarCyInt = 308;
+    VarCyMulI4: simple::VarCyMulI4 = 304;
+    VarCyMulI8: simple::VarCyMulI8 = 329;
+    VarCyRound: simple::VarCyRound = 310;
+    VarCyCmp: simple::VarCyCmp = 311;
+    VarCyCmpR8: simple::VarCyCmpR8 = 312;
+    VarDecCmpR8: simple::VarDecCmpR8 = 298;
+    VarR4CmpR8: simple::VarR4CmpR8 = 316;
+    VarR8Pow: simple::VarR8Pow = 315;
+    VarR8Round: simple::VarR8Round = 317;
+    VarFormat: format::VarFormat = 87;
+    VarFormatDateTime: format::VarFormatDateTime = 97;
+    VarFormatNumber: format::VarFormatNumber = 107;
+    VarFormatPercent: format::VarFormatPercent = 117;
+    VarFormatCurrency: format::VarFormatCurrency = 127;
+    VarMonthName: format::VarMonthName = 129;
+    VarWeekdayName: format::VarWeekdayName = 128;
+    BstrFromVector: array::BstrFromVector = 414;
+    VectorFromBstr: array::VectorFromBstr = 413;
+    SafeArrayAddRef: array::SafeArrayAddRef = 353;
+    SafeArrayReleaseData: array::SafeArrayReleaseData = 354;
+    SafeArrayReleaseDescriptor: array::SafeArrayReleaseDescriptor = 355;
+    SafeArraySetIID: array::SafeArraySetIID = 57;
+    DllCanUnloadNow: absent::DllCanUnloadNow = 301;
+    DllGetClassObject: absent::DllGetClassObject = 302;
+    DllRegisterServer: absent::DllRegisterServer = 320;
+    GetVarConversionLocaleSetting: absent::GetVarConversionLocaleSetting = 326;
+    SetVarConversionLocaleSetting: absent::SetVarConversionLocaleSetting = 325;
+    OACleanup: absent::OACleanup = 500;
+    OaEnablePerUserTLibRegistration: absent::OaEnablePerUserTLibRegistration = 444;
+    SetOaNoCache: absent::SetOaNoCache = 327;
+    OleIconToCursor: picture::OleIconToCursor = 415;
+    OleLoadPictureEx: picture::OleLoadPictureEx = 401;
+    OleLoadPictureFile: picture::OleLoadPictureFile = 422;
+    OleLoadPictureFileEx: picture::OleLoadPictureFileEx = 402;
+    OleLoadPicturePath: picture::OleLoadPicturePath = 424;
+    OleSavePictureFile: picture::OleSavePictureFile = 423;
+    VarDateFromUdateEx: dates::VarDateFromUdateEx = 319;
+    DllUnregisterServer: absent::DllRegisterServer = 321;
+    OACreateTypeLib2: types::CreateTypeLib2 = 352;
+    SysAddRefString: SysAddRefString = 356;
+    SysReleaseString: SysReleaseString = 357;
 }
 
 #[unsafe(no_mangle)]
@@ -370,7 +565,22 @@ unsafe extern "system" fn SysReAllocString(old: *mut *mut u16, text: *const u16)
 }
 
 unsafe extern "system" fn SysFreeString(text: *mut u16) {
+    if !text.is_null() && !array::is_held(text.cast()) {
+        unsafe { HeapFree(process_heap(), 0, text.cast::<u8>().sub(HEADER)) };
+    }
+}
+
+/// Un texto retenido no se borra hasta que se deja de retener.
+extern "system" fn SysAddRefString(text: *const u16) -> i32 {
     if !text.is_null() {
+        array::hold(text as u64);
+    }
+    S_OK
+}
+
+unsafe extern "system" fn SysReleaseString(text: *mut u16) {
+    if array::let_go(text as u64) {
+        // SAFETY: ya habían pedido borrarlo, y nadie más lo retiene.
         unsafe { HeapFree(process_heap(), 0, text.cast::<u8>().sub(HEADER)) };
     }
 }
@@ -384,55 +594,4 @@ unsafe extern "system" fn SysStringByteLen(text: *const u16) -> u32 {
 
 unsafe extern "system" fn SysStringLen(text: *const u16) -> u32 {
     unsafe { SysStringByteLen(text) / 2 }
-}
-
-// --- Bibliotecas de tipos (`.tlb`) ---
-//
-// No se entiende ese formato: es como si no estuvieran.
-
-const CANNOT_LOAD_LIBRARY: i32 = 0x8002_9C4A_u32 as i32;
-const REGISTRY_ACCESS: i32 = 0x8002_801C_u32 as i32;
-
-unsafe extern "system" fn LoadTypeLib(file: *const u16, target: *mut u64) -> i32 {
-    unsafe { LoadTypeLibEx(file, 0, target) }
-}
-
-unsafe extern "system" fn LoadTypeLibEx(file: *const u16, _how: u32, target: *mut u64) -> i32 {
-    if file.is_null() || target.is_null() {
-        return E_INVALIDARG;
-    }
-    // SAFETY: lo garantiza quien llama.
-    unsafe { *target = 0 };
-    CANNOT_LOAD_LIBRARY
-}
-
-extern "system" fn RegisterTypeLib(library: u64, _file: *const u16, _help: *const u16) -> i32 {
-    match library {
-        0 => E_INVALIDARG,
-        _ => REGISTRY_ACCESS,
-    }
-}
-
-extern "system" fn UnRegisterTypeLib(
-    _id: u64,
-    _major: u16,
-    _minor: u16,
-    _language: u32,
-    _kind: u32,
-) -> i32 {
-    REGISTRY_ACCESS
-}
-
-/// No hay ninguna registrada.
-unsafe extern "system" fn LoadRegTypeLib(
-    _id: u64,
-    _major: u16,
-    _minor: u16,
-    _language: u32,
-    target: *mut u64,
-) -> i32 {
-    const NOT_REGISTERED: i32 = 0x8002_801D_u32 as i32;
-    // SAFETY: lo garantiza quien llama.
-    unsafe { *target = 0 };
-    NOT_REGISTERED
 }

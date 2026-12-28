@@ -11,6 +11,7 @@ members = [
     "usuario/comctl32",
     "usuario/comdlg32",
     "usuario/crypt32",
+    "usuario/d2d1",
     "usuario/dwmapi",
     "usuario/dxgi",
     "usuario/gdi32",
@@ -24,6 +25,7 @@ members = [
     "usuario/ntdll",
     "usuario/oleaut32",
     "usuario/ordenes",
+    "usuario/explorer",
     "usuario/regedit",
     "usuario/scp",
     "usuario/secur32",
@@ -49,7 +51,7 @@ license = "GPL-3.0-or-later"
 
 # Bibliotecas externas: `fontdue` dibuja las letras, `ttf-parser` es de `dwrite.dll` y `gdi32.dll`, `libm` es de `gdi32.dll`, `puressh` trae `scp.exe`, `ash` es de
 # `vulkan.exe`, `unicode-normalization` es de `kernel32.dll`, `tokio` es de `tuberias_tokio.exe`, `md-5`, `sha1` y `sha2` son también de `kernel32.dll`,
-# `miniz_oxide`, de `user32.dll`, y las demás son de `gestor.exe` y `crypt32.dll`. La versión es exacta: se cambia con `cargo xtask componentes actualizar`, que pasa las pruebas antes de aceptarla.
+# `miniz_oxide`, de `user32.dll`, `weezl` y `zune-jpeg`, de `oleaut32.dll`, `tiny-skia`, de `d2d1.dll`, `harfrust`, `unicode-bidi`, `unicode-linebreak` y `unicode-script`, de `dwrite.dll`, y las demás son de `gestor.exe` y `crypt32.dll`. La versión es exacta: se cambia con `cargo xtask componentes actualizar`, que pasa las pruebas antes de aceptarla.
 [workspace.dependencies]
 aes = { version = "=0.9.4", default-features = false }
 ash = { version = "=0.38.0", default-features = false, features = ["std"] }
@@ -57,6 +59,7 @@ compcol = { version = "=0.8.3", default-features = false, features = ["bcj", "bc
 fontdue = { version = "=0.9.5", default-features = false }
 getrandom = { version = "=0.4.4", default-features = false }
 ghash = { version = "=0.6.0", default-features = false }
+harfrust = { version = "=0.3.2", default-features = false }
 hmac = { version = "=0.13.0", default-features = false }
 libm = { version = "=0.2.16", default-features = false }
 md-5 = { version = "=0.11.0", default-features = false }
@@ -72,10 +75,17 @@ sha1 = { version = "=0.11.0", default-features = false }
 sha2 = { version = "=0.11.3", default-features = false }
 tar-no-std = { version = "=0.6.0", default-features = false }
 # La última que no necesita `dlltool` para enlazar.
+tiny-skia = { version = "=0.11.4", default-features = false }
 tokio = { version = "=1.47.1", default-features = false }
 ttf-parser = { version = "=0.25.1", default-features = false }
+unicode-bidi = { version = "=0.3.18", default-features = false, features = ["hardcoded-data"] }
+unicode-linebreak = { version = "=0.1.5" }
 unicode-normalization = { version = "=0.1.26", default-features = false }
+unicode-script = { version = "=0.5.9", default-features = false }
 webpki-roots = { version = "=1.0.12" }
+weezl = { version = "=0.2.1", default-features = false, features = ["alloc"] }
+zune-core = { version = "=0.5.6", default-features = false }
+zune-jpeg = { version = "=0.5.19", default-features = false }
 
 # El núcleo dibuja píxel a píxel: sin nada de optimización se nota.
 [profile.dev.package.kernel]

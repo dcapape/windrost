@@ -34,6 +34,7 @@ mod keys;
 mod layout;
 mod memory;
 mod message;
+mod more;
 mod names;
 mod oids;
 mod personal;

@@ -4,6 +4,7 @@ use crate::base::*;
 use crate::clipboard;
 use crate::document::{Change, END, Kind, LINE, TAB};
 use crate::format::{Paragraph, align, effect, number};
+use crate::host::{self, has_focus, pointer_in};
 use crate::links;
 use crate::native::*;
 use crate::rich::*;
@@ -17,7 +18,7 @@ const INSERT: u64 = 0x2D;
 
 /// De cuánto en cuánto se elige arrastrando.
 #[derive(Clone, Copy, Default, PartialEq)]
-enum Unit {
+pub enum Unit {
     #[default]
     Letter,
     Word,
@@ -147,7 +148,10 @@ fn command(window: u64, message: (u32, u64, u64)) -> bool {
 /// Borra lo elegido, o un trozo si no hay nada elegido.
 fn erase(window: u64, message: (u32, u64, u64), (from, to): (usize, usize), kind: Kind) {
     let is_free = rich(window).is_some_and(|rich| !rich.is_read_only());
-    if !is_free || !may_change(window, message) {
+    if !is_free {
+        return host::refuse_key(window);
+    }
+    if !may_change(window, message) {
         return;
     }
     let Some(rich) = rich(window) else { return };
@@ -169,7 +173,10 @@ pub fn write(window: u64, message: (u32, u64, u64)) {
 
 fn put(window: u64, message: (u32, u64, u64), unit: u16) {
     let is_free = rich(window).is_some_and(|rich| !rich.is_read_only());
-    if !is_free || !may_change(window, message) {
+    if !is_free {
+        return host::refuse_key(window);
+    }
+    if !may_change(window, message) {
         return;
     }
     let Some(rich) = rich(window) else { return };
@@ -209,7 +216,7 @@ impl Rich {
     }
 
     /// Mueve el cursor con una tecla.
-    fn travel(&mut self, code: u64, shift: bool, control: bool) {
+    pub fn travel(&mut self, code: u64, shift: bool, control: bool) {
         let (from, to) = self.range();
         let length = self.document.length();
         // Hasta dónde se llega: eligiendo, también detrás del último final.
@@ -361,13 +368,11 @@ const DRAG_TIMER: u64 = 0x5E1;
 /// Pulsa el botón. `is_double` es si es la segunda vez.
 pub fn mouse_down(window: u64, x: i32, y: i32, is_double: bool) {
     const NEAR: i32 = 4;
-    // SAFETY: no llevan punteros. Mandan mensajes, así que nadie tiene prestado el estado.
-    unsafe {
-        if !has_focus(window) {
-            SetFocus(window);
-        }
-        SetCapture(window);
+    // Mandan mensajes, así que nadie tiene prestado el estado.
+    if !has_focus(window) {
+        host::take_focus(window);
     }
+    host::capture(window, true);
     let Some(rich) = rich(window) else { return };
     // SAFETY: solo leen números.
     let (now, pause) = unsafe { (GetTickCount(), GetDoubleClickTime()) };
@@ -408,14 +413,8 @@ pub fn mouse_move(window: u64, x: i32, y: i32) {
     }
     let area = rich.area();
     let is_out = y < area.top || y >= area.bottom || x < area.left || x >= area.right;
-    // SAFETY: el reloj es de esta ventana.
-    unsafe {
-        match is_out {
-            // Fuera se sigue moviendo aunque el ratón esté quieto.
-            true => SetTimer(window, DRAG_TIMER, PACE_MS, 0),
-            false => KillTimer(window, DRAG_TIMER) as u64,
-        };
-    }
+    // Fuera se sigue moviendo aunque el ratón esté quieto.
+    host::timer(window, DRAG_TIMER, is_out.then_some(PACE_MS));
     rich.extend(x, y);
 }
 
@@ -432,11 +431,9 @@ pub fn tick(window: u64, timer: u64) -> bool {
 pub fn mouse_up(window: u64) {
     let Some(rich) = rich(window) else { return };
     if core::mem::take(&mut rich.drag.is_on) {
-        // SAFETY: no llevan punteros, y el estado no se vuelve a usar.
-        unsafe {
-            KillTimer(window, DRAG_TIMER);
-            ReleaseCapture();
-        }
+        // El estado no se vuelve a usar.
+        host::timer(window, DRAG_TIMER, None);
+        host::capture(window, false);
     }
 }
 
@@ -444,16 +441,15 @@ pub fn mouse_up(window: u64) {
 pub fn lose_capture(window: u64) {
     if let Some(rich) = rich(window) {
         rich.drag.is_on = false;
-        // SAFETY: el reloj es de esta ventana.
-        unsafe { KillTimer(window, DRAG_TIMER) };
+        host::timer(window, DRAG_TIMER, None);
     }
 }
 
 /// Pulsar con el derecho fuera de lo elegido mueve el cursor.
 pub fn right_down(window: u64, x: i32, y: i32) {
     if !has_focus(window) {
-        // SAFETY: no lleva punteros, y nadie tiene prestado el estado.
-        unsafe { SetFocus(window) };
+        // Nadie tiene prestado el estado.
+        host::take_focus(window);
     }
     let Some(rich) = rich(window) else { return };
     let (at, at_end) = rich.at_point(x, y);
@@ -486,7 +482,7 @@ impl Rich {
     }
 
     /// La palabra, el párrafo o la línea de un sitio.
-    fn unit_at(&self, unit: Unit, at: usize, at_end: bool) -> (usize, usize) {
+    pub fn unit_at(&self, unit: Unit, at: usize, at_end: bool) -> (usize, usize) {
         let document = &self.document;
         match unit {
             Unit::Letter => (at, at),
@@ -569,10 +565,14 @@ pub fn notify_link(window: u64, message: (u32, u64, u64), x: i32, y: i32) -> boo
 
 /// Pone el puntero que toca. Devuelve si lo ha puesto.
 pub fn set_cursor(window: u64) -> bool {
+    set_cursor_at(window, pointer_in(window))
+}
+
+/// Lo mismo, con el puntero en un sitio.
+pub fn set_cursor_at(window: u64, at: Point) -> bool {
     const ARROW: u64 = 32512;
     const TEXT: u64 = 32513;
     const HAND: u64 = 32649;
-    let at = pointer_in(window);
     let Some(rich) = rich(window) else {
         return false;
     };
@@ -582,6 +582,7 @@ pub fn set_cursor(window: u64) -> bool {
         None => TEXT,
     };
     // SAFETY: son punteros del sistema.
-    unsafe { SetCursor(LoadCursorW(0, shape)) };
+    let cursor = unsafe { LoadCursorW(0, shape) };
+    host::set_cursor(window, cursor, shape == TEXT);
     true
 }

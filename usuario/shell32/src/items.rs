@@ -6,7 +6,7 @@
 
 use crate::text::*;
 use crate::{
-    E_INVALIDARG, E_OUTOFMEMORY, FILE_NOT_FOUND, FOLDERS, S_OK, info, object, paths, place,
+    E_INVALIDARG, E_OUTOFMEMORY, FILE_NOT_FOUND, FOLDERS, S_OK, bin, info, object, paths, place,
 };
 use alloc::string::String;
 use alloc::vec::Vec;
@@ -14,13 +14,35 @@ use core::{ptr, slice};
 
 /// «Este equipo», como la describe la documentación de los accesos directos: el tamaño,
 /// el tipo, su orden y su identificador.
-const COMPUTER: [u8; 20] = [
+pub const COMPUTER: [u8; 20] = [
     20, 0, 0x1F, 0x50, 0xE0, 0x4F, 0xD0, 0x20, 0xEA, 0x3A, 0x69, 0x10, 0xA2, 0xD8, 0x08, 0x00,
     0x2B, 0x30, 0x30, 0x9D,
 ];
 pub const COMPUTER_NAME: &str = "::{20D04FE0-3AEA-1069-A2D8-08002B30309D}";
 /// Lo que lleva cada nombre delante, para no leer uno hecho por otro.
 const MARK: [u8; 4] = *b"mios";
+/// Los atributos, las tres fechas y el tamaño de un archivo, o ceros si no existe.
+pub fn about(path: &[u16]) -> (u32, [u32; 6], u32) {
+    match find(path) {
+        Some(found) => (found.attributes, found.times, found.size[1]),
+        None => (0, [0; 6], 0),
+    }
+}
+
+/// Lo que dice el disco de un archivo.
+pub fn find(path: &[u16]) -> Option<Found> {
+    let mut found = Found::new();
+    // SAFETY: el texto acaba en nulo y `found` tiene el tamaño de la estructura.
+    unsafe {
+        let search = FindFirstFileW(terminated(path).as_ptr(), &mut found);
+        if search == u64::MAX {
+            return None;
+        }
+        FindClose(search);
+    }
+    Some(found)
+}
+
 /// El tamaño y la marca.
 const HEADER: usize = 6;
 /// `CSIDL_DESKTOP` y `CSIDL_DRIVES`: no son carpetas del disco.
@@ -32,6 +54,7 @@ const DESKTOP: u128 = 0xB4BFCC3A_DB2C_424C_B029_7FE99A87C641;
 unsafe extern "system" {
     fn FindClose(search: u64) -> i32;
     fn FindFirstFileW(path: *const u16, target: *mut Found) -> u64;
+    fn FindNextFileW(search: u64, target: *mut Found) -> i32;
     fn GetFileAttributesW(path: *const u16) -> u32;
 }
 
@@ -142,8 +165,37 @@ fn add_name(list: &mut Vec<u8>, name: &[u16]) {
     list.extend(name.iter().flat_map(|c| c.to_le_bytes()));
 }
 
+/// Un elemento suelto, con un nombre.
+pub fn element(name: &[u16]) -> Vec<u8> {
+    let mut element = Vec::new();
+    add_name(&mut element, name);
+    element
+}
+
+/// Enseña todo lo que hay en una carpeta, también `.` y `..`.
+pub fn look(folder: &[u16], mut show: impl FnMut(&Found)) -> Result<(), i32> {
+    let folder = folder.strip_suffix(&[BACKSLASH]).unwrap_or(folder);
+    let pattern = [folder, &[BACKSLASH, b'*' as u16, 0]].concat();
+    let mut found = Found::new();
+    // SAFETY: el texto acaba en nulo y `found` tiene el tamaño de la estructura.
+    unsafe {
+        let search = FindFirstFileW(pattern.as_ptr(), &mut found);
+        if search == u64::MAX {
+            return Err(FILE_NOT_FOUND);
+        }
+        loop {
+            show(&found);
+            if FindNextFileW(search, &mut found) == 0 {
+                break;
+            }
+        }
+        FindClose(search);
+    }
+    Ok(())
+}
+
 /// El nombre que lleva un elemento, si es de los de aquí.
-fn name_of(element: &[u8]) -> Option<Vec<u16>> {
+pub fn name_of(element: &[u8]) -> Option<Vec<u16>> {
     let name = element.get(2..)?.strip_prefix(&MARK)?;
     let units = name.as_chunks::<2>().0.iter();
     Some(units.map(|&unit| u16::from_le_bytes(unit)).collect())
@@ -161,14 +213,20 @@ fn pieces(path: &[u16]) -> Option<(Vec<u16>, impl Iterator<Item = &[u16]>)> {
 
 /// Lista de una ruta que puede no existir, con los nombres como vienen.
 pub unsafe extern "system" fn SHSimpleIDListFromPath(path: *const u16) -> *mut u8 {
-    let path = paths::canonical(unsafe { units(path) });
-    let Some((drive, names)) = pieces(&path) else {
-        return ptr::null_mut();
-    };
+    match simple(unsafe { units(path) }) {
+        Some(list) => allocated_list([&list, &[]]),
+        None => ptr::null_mut(),
+    }
+}
+
+/// Lo mismo, sin los dos ceros del final.
+pub fn simple(path: &[u16]) -> Option<Vec<u8>> {
+    let path = paths::canonical(path);
+    let (drive, names) = pieces(&path)?;
     let mut list = COMPUTER.to_vec();
     add_name(&mut list, &drive);
     names.for_each(|name| add_name(&mut list, name));
-    allocated_list([&list, &[]])
+    Some(list)
 }
 
 /// Lista de una ruta que existe, con sus nombres escritos como en el disco.
@@ -210,6 +268,8 @@ pub fn from_path(path: &[u16]) -> Result<Vec<u8>, i32> {
 pub enum Place {
     Desktop,
     Computer,
+    /// La papelera. Lo que hay en ella son rutas, aunque se enseñe con el nombre que tenía.
+    Bin,
     Path(Vec<u16>),
 }
 
@@ -217,13 +277,16 @@ pub unsafe fn resolve(list: *const u8) -> Option<Place> {
     if list.is_null() {
         return None;
     }
-    let mut elements = elements(unsafe { content(list) });
-    match elements.next() {
+    let mut elements = elements(unsafe { content(list) }).peekable();
+    let (mut path, mut in_bin) = (Vec::new(), false);
+    match elements.peek() {
         None => return Some(Place::Desktop),
-        Some(first) if first != COMPUTER => return None,
-        Some(_) => {}
+        Some(&first) if first == COMPUTER => _ = elements.next(),
+        // Cada elemento de la papelera lleva su ruta entera.
+        Some(&first) if first == bin::ELEMENT => (_, in_bin) = (elements.next(), true),
+        // Lo que hay en la carpeta del escritorio está directamente en él.
+        Some(_) => path = desktop(),
     }
-    let mut path = Vec::new();
     for element in elements {
         if path.last().is_some_and(|&c| c != BACKSLASH) {
             path.push(BACKSLASH);
@@ -231,6 +294,7 @@ pub unsafe fn resolve(list: *const u8) -> Option<Place> {
         path.extend(name_of(element)?);
     }
     Some(match path.is_empty() {
+        true if in_bin => Place::Bin,
         true => Place::Computer,
         false => Place::Path(path),
     })
@@ -256,6 +320,7 @@ pub unsafe extern "system" fn SHParseDisplayName(
         let list = match name {
             [] => Ok(COMPUTER.to_vec()),
             _ if same(name, &wide(COMPUTER_NAME)) => Ok(COMPUTER.to_vec()),
+            _ if bin::is_named(name) => Ok(bin::ELEMENT.to_vec()),
             _ => from_path(name),
         };
         let list = match list {
@@ -280,7 +345,7 @@ pub unsafe extern "system" fn SHGetPathFromIDListW(list: *const u8, target: *mut
     let path = match unsafe { resolve(list) } {
         Some(Place::Path(path)) => path,
         Some(Place::Desktop) => desktop(),
-        Some(Place::Computer) | None => Vec::new(),
+        Some(Place::Computer | Place::Bin) | None => Vec::new(),
     };
     let fits = !path.is_empty() && path.len() < MAX_PATH;
     unsafe { put(target, if fits { &path } else { &[] }) };
@@ -319,6 +384,7 @@ pub unsafe extern "system" fn SHGetSpecialFolderLocation(
         match old & 0xFF {
             OLD_DESKTOP => give(target, &[]),
             OLD_COMPUTER => give(target, &COMPUTER),
+            bin::OLD_ID => give(target, &bin::ELEMENT),
             old => match FOLDERS.iter().find(|folder| folder.old == old) {
                 Some(folder) => give_folder(target, folder),
                 None => E_INVALIDARG,
@@ -340,8 +406,10 @@ pub unsafe extern "system" fn SHGetKnownFolderIDList(
     unsafe {
         *target = ptr::null_mut();
         let id = object::guid(id);
-        if id == DESKTOP {
-            return give(target, &[]);
+        match id {
+            DESKTOP => return give(target, &[]),
+            bin::KNOWN_ID => return give(target, &bin::ELEMENT),
+            _ => {}
         }
         match FOLDERS.iter().find(|folder| folder.id == id) {
             Some(folder) => give_folder(target, folder),
@@ -352,7 +420,7 @@ pub unsafe extern "system" fn SHGetKnownFolderIDList(
 
 // --- Trabajar con las listas ---
 
-unsafe extern "system" fn ILGetSize(list: *const u8) -> u32 {
+pub unsafe extern "system" fn ILGetSize(list: *const u8) -> u32 {
     if list.is_null() {
         return 0;
     }
@@ -420,6 +488,24 @@ union Value {
     text: *mut u16,
     offset: u32,
     narrow: [u8; 260],
+}
+
+impl StrRet {
+    pub const fn empty() -> Self {
+        Self {
+            kind: 0,
+            value: Value { narrow: [0; 260] },
+        }
+    }
+
+    /// Con el texto, que suelta quien lo recibe. Nada si no hay memoria.
+    pub fn new(text: &[u16]) -> Option<Self> {
+        let text = allocated(text);
+        (!text.is_null()).then_some(Self {
+            kind: 0,
+            value: Value { text },
+        })
+    }
 }
 
 #[unsafe(no_mangle)]

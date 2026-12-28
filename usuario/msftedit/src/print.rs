@@ -84,7 +84,13 @@ impl Rich {
         let bottom = &lines[band.end - 1];
         let used = bottom.top + bottom.height - top;
         if draws {
-            draw(asked, dpi, &lines[band.clone()], &mut measure);
+            draw(
+                asked,
+                dpi,
+                &lines[band.clone()],
+                &mut measure,
+                self.effect_colors,
+            );
         }
         let next = bottom.end.min(last);
         asked.area.bottom = asked.area.top + (used as i64 * TWIPS / dpi as i64) as i32;
@@ -113,13 +119,19 @@ impl Rich {
             page: *area,
             range: [0, -1],
         };
-        draw(&asked, dpi, &printing.layout.lines[band], &mut measure);
+        draw(
+            &asked,
+            dpi,
+            &printing.layout.lines[band],
+            &mut measure,
+            self.effect_colors,
+        );
         self.printing = Some(printing);
         true
     }
 }
 
-fn draw(asked: &Asked, dpi: i32, lines: &[Line], measure: &mut Measure) {
+fn draw(asked: &Asked, dpi: i32, lines: &[Line], measure: &mut Measure, colors: [u32; 16]) {
     const TRANSPARENT: i32 = 1;
     let Some(first) = lines.first() else { return };
     let pixels = |twips: i32| (twips as i64 * dpi as i64 / TWIPS) as i32;
@@ -130,6 +142,7 @@ fn draw(asked: &Asked, dpi: i32, lines: &[Line], measure: &mut Measure) {
     let look = Look {
         text: 0,
         selection: None,
+        colors,
     };
     // SAFETY: lo que se cambia en el contexto se repone.
     unsafe {

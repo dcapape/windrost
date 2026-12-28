@@ -174,7 +174,7 @@ pub extern "system" fn GetClipboardData(format: u32) -> u64 {
 }
 
 /// Formatos que hay y cuántas veces ha cambiado.
-fn formats() -> (Vec<u32>, u32) {
+pub fn formats() -> (Vec<u32>, u32) {
     let mut formats = alloc::vec![0u32; 64];
     let (mut count, mut changes) = (0u32, 0u32);
     let target = formats.as_mut_ptr() as u64;

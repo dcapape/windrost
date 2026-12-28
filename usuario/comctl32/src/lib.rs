@@ -23,11 +23,16 @@ mod drag;
 mod draw;
 mod flat;
 mod header;
+mod image_list;
 mod images;
 mod label;
+mod leftover;
 mod link;
 mod list;
 mod native;
+#[allow(dead_code)]
+#[path = "../../combase/src/object.rs"]
+mod object;
 mod pager;
 mod picker;
 mod pointers;

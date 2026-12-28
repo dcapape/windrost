@@ -317,6 +317,18 @@ pub mod operation {
     /// Este hilo quiere ver, antes que nadie, el teclado o el ratón de todos.
     /// `(LOW_KEY o LOW_MOUSE, sí o no)`
     pub const LOW_HOOK: u32 = 44;
+    /// Un puntero dibujado por el programa, con el color multiplicado por la opacidad.
+    /// `(*u32, ancho y alto, columna y fila del punto activo, *movimiento)`, de 32 bits cada
+    /// uno. El movimiento, si lo hay, son tres números de 64: cuántas imágenes lleva, dónde
+    /// están los pasos y cuántos son. Cada paso es el número de su imagen y sus milisegundos.
+    pub const CURSOR_IMAGE: u32 = 45;
+    /// La forma de la ventana, respecto a su esquina. `(*Rect, cuántos)`. Con un puntero
+    /// nulo vuelve a ser un rectángulo.
+    pub const SET_REGION: u32 = 46;
+    /// Un atajo para todo el sistema. `(número, teclas que lo acompañan, tecla)`
+    pub const ADD_HOT_KEY: u32 = 47;
+    /// `(número)`
+    pub const REMOVE_HOT_KEY: u32 = 48;
 
     /// De `GET_MESSAGE`.
     pub const WAIT: u32 = 1;
@@ -356,6 +368,7 @@ pub mod message {
     pub const SYSTEM_KEY_UP: u32 = 0x0105;
     pub const KEY_LAST: u32 = 0x0109;
     pub const TIMER: u32 = 0x0113;
+    pub const HOT_KEY: u32 = 0x0312;
     pub const NC_MOUSE_FIRST: u32 = 0x00A0;
     pub const NC_MOUSE_LAST: u32 = 0x00AD;
     pub const MOUSE_FIRST: u32 = 0x0200;
@@ -377,6 +390,17 @@ pub mod pretended {
     pub const UP: u32 = 2;
     pub const CHARACTER: u32 = 4;
     pub const SCAN: u32 = 8;
+}
+
+/// Teclas que acompañan a un atajo, las de `RegisterHotKey`.
+pub mod with_key {
+    pub const ALT: u32 = 1;
+    pub const CONTROL: u32 = 2;
+    pub const SHIFT: u32 = 4;
+    pub const WINDOWS: u32 = 8;
+    pub const ALL: u32 = 15;
+    /// No repetirlo mientras siga pulsado.
+    pub const NO_REPEAT: u32 = 0x4000;
 }
 
 /// Formas del puntero.

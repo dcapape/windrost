@@ -1,0 +1,445 @@
+//! Pruebas de IPv6 entre dos equipos de mentira, que comparten un cable que también es de
+//! mentira: la red de una máquina virtual no siempre lo tiene.
+
+use super::packet::{ETHERTYPE_LONG, ICMP6, Mac, Nic, Packet, UDP};
+use super::{Class, Entry, Family, Kind, Stack, discovery, fragments, packet};
+use crate::scheduler::{self, TICKS_PER_SECOND, ticks};
+use crate::sync::Mutex;
+use alloc::boxed::Box;
+use alloc::collections::VecDeque;
+use alloc::sync::Arc;
+use alloc::vec::Vec;
+use comun::nt::{Endpoint, Status, Traffic, network};
+use core::net::{IpAddr, Ipv6Addr, SocketAddr};
+
+/// Las tramas que ha enviado una tarjeta y las que le han llegado.
+#[derive(Default)]
+struct Wire {
+    sent: Vec<Vec<u8>>,
+    received: VecDeque<Vec<u8>>,
+}
+
+struct Fake {
+    mac: Mac,
+    wire: Arc<Mutex<Wire>>,
+}
+
+impl Nic for Fake {
+    fn mac(&self) -> Mac {
+        self.mac
+    }
+
+    fn traffic(&self) -> Traffic {
+        Traffic::default()
+    }
+
+    fn receive(&mut self, target: &mut Vec<u8>) -> bool {
+        match self.wire.lock().received.pop_front() {
+            Some(frame) => *target = frame,
+            None => return false,
+        }
+        true
+    }
+
+    fn send(&mut self, frame: &[u8]) {
+        self.wire.lock().sent.push(frame.to_vec());
+    }
+}
+
+struct Computer {
+    stack: Stack,
+    wire: Arc<Mutex<Wire>>,
+}
+
+impl Computer {
+    fn new(last: u8) -> Self {
+        let wire = Arc::new(Mutex::new(Wire::default()));
+        let mac = [2, 0, 0, 0, 0, last];
+        let nic = Fake {
+            mac,
+            wire: wire.clone(),
+        };
+        Self {
+            stack: Stack::new(Some(Box::new(nic))),
+            wire,
+        }
+    }
+
+    fn local(&self) -> Ipv6Addr {
+        self.stack.link.discovery.information().local.into()
+    }
+
+    fn open(&mut self, kind: Kind, port: u16) -> u64 {
+        let id = self.stack.add(kind, Family::Long, 1);
+        self.stack.entry(id).0.port = port;
+        id
+    }
+
+    fn read(&mut self, id: u64, most: usize) -> Option<(Vec<u8>, Endpoint)> {
+        let mut data = alloc::vec![0; most];
+        let received = self.stack.receive_into(id, &mut data, false).unwrap()?;
+        data.truncate(received.count);
+        Some((data, received.from))
+    }
+}
+
+/// Lleva las tramas de cada uno a los demás. Devuelve todas.
+fn carry(computers: &mut [&mut Computer]) -> Vec<Vec<u8>> {
+    let mut all = Vec::new();
+    for from in 0..computers.len() {
+        let sent = core::mem::take(&mut computers[from].wire.lock().sent);
+        for (to, computer) in computers.iter().enumerate() {
+            if to != from {
+                computer.wire.lock().received.extend(sent.iter().cloned());
+            }
+        }
+        all.extend(sent);
+    }
+    for computer in computers {
+        computer.stack.poll();
+    }
+    all
+}
+
+/// Los deja funcionar hasta que pase algo. Devuelve lo que ha pasado por el cable.
+fn run(
+    computers: &mut [&mut Computer],
+    mut is_done: impl FnMut(&mut [&mut Computer]) -> bool,
+) -> Vec<Vec<u8>> {
+    let end = ticks() + 10 * TICKS_PER_SECOND;
+    let mut all = Vec::new();
+    loop {
+        all.extend(carry(computers));
+        if is_done(computers) {
+            return all;
+        }
+        assert!(ticks() < end, "no ha pasado lo que se esperaba");
+        scheduler::sleep_ms(1);
+    }
+}
+
+fn sees(class: Class) -> Kind {
+    Kind::Udp {
+        peer: None,
+        queue: VecDeque::new(),
+        class,
+    }
+}
+
+fn datagrams(echo: bool) -> Kind {
+    sees(match echo {
+        true => Class::Echoes,
+        false => Class::Datagrams,
+    })
+}
+
+const ROUTER_MAC: Mac = [2, 0, 0, 0, 0, 0xFE];
+const ROUTER: Ipv6Addr = Ipv6Addr::new(0xFE80, 0, 0, 0, 0, 0, 0, 1);
+const ALL: Ipv6Addr = Ipv6Addr::new(0xFF02, 0, 0, 0, 0, 0, 0, 1);
+const PREFIX: Ipv6Addr = Ipv6Addr::new(0x2001, 0xDB8, 1, 0, 0, 0, 0, 0);
+const NAMES: Ipv6Addr = Ipv6Addr::new(0x2001, 0xDB8, 1, 0, 0, 0, 0, 0x53);
+const FAR: Ipv6Addr = Ipv6Addr::new(0x2001, 0xDB8, 9, 0, 0, 0, 0, 1);
+
+/// Un mensaje de ICMP que envía el encaminador.
+fn from_router(to: Ipv6Addr, kind: u8, parts: &[&[u8]]) -> Vec<u8> {
+    let message = discovery::message(ROUTER.into(), to.into(), kind, 0, parts);
+    let mut frame = [&[0x33, 0x33, 0, 0, 0, 1][..], &ROUTER_MAC].concat();
+    frame.extend(ETHERTYPE_LONG.to_be_bytes());
+    frame.extend([0x60, 0, 0, 0]);
+    frame.extend((message.len() as u16).to_be_bytes());
+    frame.extend([ICMP6, 255]);
+    frame.extend(ROUTER.octets());
+    frame.extend(to.octets());
+    frame.extend(message);
+    frame
+}
+
+/// Lo que anuncia: durante cuánto sirve, su red y a quién preguntar los nombres.
+fn advertisement(lifetime: u16) -> Vec<u8> {
+    let seconds = 7200u32.to_be_bytes();
+    let head = [&[64, 0][..], &lifetime.to_be_bytes(), &[0; 8]].concat();
+    let mac = [&[1, 1][..], &ROUTER_MAC].concat();
+    let prefix = [
+        &[3, 4, 64, 0xC0][..],
+        &seconds,
+        &seconds,
+        &[0; 4],
+        &PREFIX.octets(),
+    ];
+    let names = [&[25, 3, 0, 0][..], &seconds, &NAMES.octets()].concat();
+    from_router(ALL, 134, &[&head, &mac, &prefix.concat(), &names])
+}
+
+/// Lo que responde un servidor de DHCPv6 a un mensaje, con una dirección o solo los nombres.
+fn from_server(asked: &[u8], kind: u8, lease: Option<(Ipv6Addr, u32)>) -> Vec<u8> {
+    let option = |kind: u16, data: &[u8]| {
+        let length = (data.len() as u16).to_be_bytes();
+        [&kind.to_be_bytes()[..], &length, data].concat()
+    };
+    let mut message = [&[kind], &asked[1..4]].concat();
+    // Quién pregunta es la primera opción de lo que ha enviado.
+    let client = 4 + 4 + packet::u16_at(asked, 6) as usize;
+    message.extend_from_slice(&asked[4..client]);
+    message.extend(option(2, b"servidor"));
+    if let Some((address, seconds)) = lease {
+        let seconds = seconds.to_be_bytes();
+        let one = option(5, &[&address.octets()[..], &seconds, &seconds].concat());
+        message.extend(option(3, &[&[0, 0, 0, 1][..], &[0; 8], &one].concat()));
+    }
+    message.extend(option(23, &NAMES.octets()));
+    message
+}
+
+/// Un equipo al que el encaminador le dice que pregunte a un servidor.
+pub fn long_dhcp() {
+    const GIVEN: Ipv6Addr = Ipv6Addr::new(0x2001, 0xDB8, 1, 0, 0, 0, 0x77, 0x77);
+    // Con una dirección, que hay que alargar enseguida, y solo los nombres.
+    for (flags, is_managed) in [(0x80, true), (0x40, false)] {
+        let mut a = Computer::new(5);
+        let mut server = Computer::new(6);
+        let id = server.open(datagrams(false), 547);
+        let servers: IpAddr = "ff02::1:2".parse::<Ipv6Addr>().unwrap().into();
+        server.stack.entry(id).0.groups.push(servers);
+        server.stack.link.join(servers);
+        run(&mut [&mut a, &mut server], |all| {
+            all.iter().all(|one| !one.local().is_unspecified())
+        });
+        let head = [&[64, flags][..], &1800u16.to_be_bytes(), &[0; 8]].concat();
+        let router = from_router(ALL, 134, &[&head]);
+        a.wire.lock().received.push_back(router);
+        let mut asked = Vec::new();
+        run(&mut [&mut a, &mut server], |all| {
+            if let Some((message, from)) = all[1].read(id, 1000) {
+                let (kind, lease) = (message[0], is_managed.then_some((GIVEN, 4)));
+                asked.push(kind);
+                let answer = from_server(&message, if kind == 1 { 2 } else { 7 }, lease);
+                let to = SocketAddr::new(from.ip(), from.port);
+                let sent = all[1].stack.send(id, &answer, Some(to));
+                assert_eq!(sent, Ok(Some(answer.len())));
+            }
+            let found = all[0].stack.link.discovery.information();
+            let has_address = Ipv6Addr::from(found.addresses[0].address) == GIVEN;
+            // La dirección se alarga a mitad de su plazo.
+            let is_long = asked.len() > 2 || !is_managed;
+            Ipv6Addr::from(found.dns) == NAMES && has_address == is_managed && is_long
+        });
+        match is_managed {
+            true => assert_eq!(asked[..3], [1, 3, 5]),
+            false => assert_eq!(asked, [11]),
+        }
+    }
+}
+
+/// Paquetes que se parten y se juntan, de las dos versiones.
+pub fn pieces() {
+    let body: Vec<u8> = (0..5000u32).map(|at| (at * 13 / 5) as u8).collect();
+    let mut short = [0x45, 0, 0, 0, 0x12, 0x34, 0, 0, 64, UDP, 0, 0].to_vec();
+    short.extend([10, 0, 0, 1, 10, 0, 0, 2]);
+    short.extend(&body);
+    let length = (short.len() as u16).to_be_bytes();
+    short[2..4].copy_from_slice(&length);
+    fragments::seal(&mut short, 20);
+    let mut long = [&[0x60, 0, 0, 0][..], &5000u16.to_be_bytes(), &[UDP, 64]].concat();
+    long.extend(ROUTER.octets());
+    long.extend(FAR.octets());
+    long.extend(&body);
+    for packet in [short, long] {
+        fragments::check(&packet, 1500);
+        fragments::check(&packet, 1280);
+    }
+}
+
+pub fn long_addresses() {
+    let (mut a, mut b) = (Computer::new(1), Computer::new(2));
+    let none = Err(Status::NETWORK_UNREACHABLE);
+
+    // Al principio no se sabe. Cada uno se pone su dirección y busca un encaminador.
+    a.stack.poll();
+    assert!(a.local().is_unspecified());
+    assert_eq!(a.stack.link.reaches(FAR.into()), Ok(false));
+    let ready = |all: &mut [&mut Computer]| all.iter().all(|one| !one.local().is_unspecified());
+    let seen = run(&mut [&mut a, &mut b], ready);
+    let expected: Ipv6Addr = "fe80::ff:fe00:2".parse().unwrap();
+    assert_eq!(b.local(), expected);
+    let kinds: Vec<u8> = seen
+        .iter()
+        .filter_map(|frame| Packet::parse(&frame[14..]))
+        .filter(|packet| packet.protocol == ICMP6 && packet.is_intact())
+        .map(|packet| packet.data[0])
+        .collect();
+    assert!(kinds.contains(&135) && kinds.contains(&143), "{kinds:?}");
+
+    // Un tercero con la dirección física del primero no puede quedarse con la suya.
+    let mut copy = Computer::new(1);
+    let end = ticks() + TICKS_PER_SECOND * 3 / 2;
+    run(&mut [&mut a, &mut copy], |_| ticks() >= end);
+    assert!(copy.local().is_unspecified() && !a.local().is_unspecified());
+
+    talk(&mut a, &mut b);
+
+    // Sin encaminador no se sale de la red, y se sabe pronto.
+    run(&mut [&mut a, &mut b], |all| {
+        all[0].stack.link.reaches(FAR.into()) == none
+    });
+
+    // Aparece uno: con su red se hacen una dirección cada uno, y lo de fuera pasa por él.
+    for one in [&a, &b] {
+        one.wire.lock().received.push_back(advertisement(1800));
+    }
+    run(&mut [&mut a, &mut b], |all| {
+        let ready = |one: &&mut Computer| one.stack.link.reaches(FAR.into()) == Ok(true);
+        all.iter().all(ready)
+    });
+    let found = a.stack.link.discovery.information();
+    let own: Ipv6Addr = "2001:db8:1::ff:fe00:1".parse().unwrap();
+    assert_eq!(Ipv6Addr::from(found.addresses[0].address), own);
+    assert_eq!(found.addresses[0].length, 64);
+    assert_eq!(Ipv6Addr::from(found.gateway), ROUTER);
+    assert_eq!(Ipv6Addr::from(found.dns), NAMES);
+    let id = a.open(datagrams(false), 6000);
+    let to = SocketAddr::new(FAR.into(), 53);
+    assert_eq!(a.stack.send(id, b"lejos", Some(to)), Ok(Some(5)));
+    let sent = carry(&mut [&mut a, &mut b]);
+    let frame = sent.last().unwrap();
+    let packet = Packet::parse(&frame[14..]).unwrap();
+    assert_eq!((&frame[..6], packet.protocol), (&ROUTER_MAC[..], UDP));
+    assert_eq!((packet.from, packet.to), (own.into(), FAR.into()));
+
+    // Se despide, y ya no se sale.
+    for one in [&a, &b] {
+        one.wire.lock().received.push_back(advertisement(0));
+    }
+    carry(&mut [&mut a, &mut b]);
+    assert_eq!(a.stack.link.reaches(FAR.into()), none);
+}
+
+/// Ecos, UDP y TCP entre los dos.
+fn talk(a: &mut Computer, b: &mut Computer) {
+    let there: IpAddr = b.local().into();
+    let id = a.open(datagrams(true), 77);
+    let to = SocketAddr::new(there, 5);
+    let sent = a.stack.send(id, &[64, 0, 0, 0, 1, 2, 3], Some(to));
+    assert_eq!(sent, Ok(Some(7)));
+    let mut answer = None;
+    run(&mut [&mut *a, &mut *b], |all| {
+        answer = all[0].read(id, 100);
+        answer.is_some()
+    });
+    let (data, from) = answer.unwrap();
+    assert_eq!((data[0], &data[4..]), (129, &[1, 2, 3][..]));
+    assert_eq!(
+        (from.ip(), from.port, from.scope),
+        (there, 5, network::CARD)
+    );
+
+    // Un datagrama a su dirección y otro a un grupo en el que está.
+    let group: IpAddr = "ff02::1234".parse::<Ipv6Addr>().unwrap().into();
+    let (one, two) = (
+        a.open(datagrams(false), 5000),
+        b.open(datagrams(false), 5001),
+    );
+    b.stack.entry(two).0.groups.push(group);
+    b.stack.link.join(group);
+    for to in [there, group] {
+        let to = SocketAddr::new(to, 5001);
+        assert_eq!(a.stack.send(one, b"hola", Some(to)), Ok(Some(4)));
+        let mut answer = None;
+        run(&mut [&mut *a, &mut *b], |all| {
+            answer = all[1].read(two, 100);
+            answer.is_some()
+        });
+        let (data, from) = answer.unwrap();
+        assert_eq!((&data[..], from.port), (&b"hola"[..], 5000));
+        assert_eq!(from.ip(), IpAddr::from(a.local()));
+    }
+
+    // Uno que no cabe en una trama se parte, y uno que no se puede partir no sale.
+    let to = SocketAddr::new(there, 5001);
+    let long: Vec<u8> = (0..60_000_u32).map(|at| (at * 7 / 3) as u8).collect();
+    assert_eq!(a.stack.send(one, &long, Some(to)), Ok(Some(long.len())));
+    let mut answer = None;
+    let seen = run(&mut [&mut *a, &mut *b], |all| {
+        answer = all[1].read(two, 1 << 16);
+        answer.is_some()
+    });
+    assert!(answer.unwrap().0 == long, "ha cambiado al partirlo");
+    assert!(seen.len() > 40 && seen.iter().all(|frame| frame.len() <= 1514));
+    let too_long = Err(Status::INVALID_BUFFER_SIZE);
+    assert_eq!(a.stack.send(one, &[0; 65_528], Some(to)), too_long);
+
+    // A un puerto en el que no atiende nadie, lo dicen.
+    let nobody = SocketAddr::new(there, 4999);
+    assert_eq!(a.stack.send(one, b"hola", Some(nobody)), Ok(Some(4)));
+    run(&mut [&mut *a, &mut *b], |all| {
+        let answer = all[0].stack.receive_into(one, &mut [0; 10], false);
+        matches!(answer, Err(Status::PORT_UNREACHABLE))
+    });
+
+    // Uno que ve los paquetes enteros: la petición de eco llega, y la suma la pone el sistema.
+    let watcher = b.open(sees(Class::Raw(ICMP6)), 0);
+    let raw = a.open(sees(Class::Raw(ICMP6)), 0);
+    let echo = [128, 0, 0, 0, 0, 9, 0, 1, b'e', b'c', b'o'];
+    let there_too = SocketAddr::new(there, 0);
+    assert_eq!(a.stack.send(raw, &echo, Some(there_too)), Ok(Some(11)));
+    let mut seen = Vec::new();
+    run(&mut [&mut *a, &mut *b], |all| {
+        seen.extend(all[1].read(watcher, 100).map(|(data, _)| data));
+        seen.iter().any(|data| data.ends_with(b"eco"))
+    });
+    let mut seen = Vec::new();
+    run(&mut [&mut *a, &mut *b], |all| {
+        seen.extend(all[0].read(raw, 100).map(|(data, _)| data));
+        seen.iter()
+            .any(|data| data[0] == 129 && data.ends_with(b"eco"))
+    });
+
+    // Donde no escucha nadie se rechaza.
+    let id = a.open(Kind::Idle, 5002);
+    assert_eq!(a.stack.connect(id, SocketAddr::new(there, 9)), Ok(None));
+    run(&mut [&mut *a, &mut *b], |all| {
+        let is_open = |entry: &mut Entry| entry.tcp().map(|tcp| tcp.is_open());
+        is_open(all[0].stack.entry(id).0) == Some(Err(Status::CONNECTION_REFUSED))
+    });
+
+    // Una conexión con bastantes datos. A mitad, un encaminador dice que no caben.
+    const SIZE: usize = 200_000;
+    let listener = b.open(Kind::Listening(4), 80);
+    let id = a.open(Kind::Idle, 5003);
+    let to = SocketAddr::new(there, 80);
+    let data: Vec<u8> = (0..SIZE).map(|at| (at * 7 / 5) as u8).collect();
+    let (mut sent, mut received, mut accepted) = (0, Vec::new(), None);
+    let mut largest = [0; 2];
+    let mut is_told = false;
+    let end = ticks() + 20 * TICKS_PER_SECOND;
+    while received.len() < SIZE {
+        assert!(ticks() < end, "han llegado {} bytes", received.len());
+        if a.stack.connect(id, to) == Ok(Some(())) && sent < SIZE {
+            sent += a.stack.send(id, &data[sent..], None).unwrap().unwrap_or(0);
+        }
+        if let (None, Some(at)) = (accepted, b.stack.arrived(listener)) {
+            let new = b.open(Kind::Idle, 0);
+            assert_eq!(b.stack.give(at, new).ip(), IpAddr::from(a.local()));
+            accepted = Some(new);
+        }
+        if let Some((part, _)) = accepted.and_then(|id| b.read(id, 1 << 16)) {
+            received.extend(part);
+        }
+        // Los que ya iban por el camino al decirlo son como antes.
+        let was_told = is_told;
+        for frame in carry(&mut [&mut *a, &mut *b]) {
+            largest[was_told as usize] = largest[was_told as usize].max(frame.len());
+            if received.len() > SIZE / 2 && !is_told && frame.len() > 1400 {
+                let size = 1300u32.to_be_bytes();
+                let lost = &frame[14..14 + packet::LONG_HEADER + 20];
+                let told = from_router(a.local(), 2, &[&size, lost]);
+                a.wire.lock().received.push_back(told);
+                a.stack.poll();
+                carry(&mut [&mut *a, &mut *b]);
+                is_told = true;
+            }
+        }
+        scheduler::sleep_ms(1);
+    }
+    assert!(received == data, "los datos han cambiado por el camino");
+    assert_eq!((largest, is_told), ([1514, 1314], true));
+}

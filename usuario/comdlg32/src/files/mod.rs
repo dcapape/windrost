@@ -5,8 +5,8 @@ mod names;
 mod window;
 
 pub use window::{
-    Setup, folder, name, open_modern, rearrange, selection, set_extension, set_folder, set_labels,
-    set_name,
+    Setup, folder, forget_folder, name, open_modern, rearrange, selection, set_cancel_label,
+    set_extension, set_folder, set_labels, set_name,
 };
 
 use crate::dialog::{ended, give, length_in, read, units, write};
@@ -14,6 +14,7 @@ use crate::error::{BUFFER_TOO_SMALL, DIALOG_FAILURE, INVALID_NAME, STRUCT_SIZE, 
 use crate::native::*;
 use alloc::string::String;
 use alloc::vec::Vec;
+pub use names::is_within;
 use names::{extension_start, name_start, parent, same};
 
 /// `OPENFILENAMEW`. Con textos de un byte es igual, así que sirve para las dos formas.

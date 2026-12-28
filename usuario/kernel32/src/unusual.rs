@@ -725,3 +725,28 @@ pub unsafe extern "system" fn SymSrvGetFileIndexInfo(
         index(path.strip_suffix(&[0]).unwrap_or(&path), target, narrow)
     }
 }
+
+/// Otra forma de llegar a un archivo que ya está abierto, con sus propios permisos.
+#[unsafe(no_mangle)]
+pub extern "system" fn ReOpenFile(file: u64, access: u32, sharing: u32, flags: u32) -> u64 {
+    const OPEN_EXISTING: u32 = 3;
+    let mut path = [0; 1024];
+    // SAFETY: se dice cuánto cabe, y el texto acaba en nulo.
+    unsafe {
+        let room = path.len() as u32;
+        let length = crate::volume::GetFinalPathNameByHandleW(file, path.as_mut_ptr(), room, 0);
+        if length == 0 || length >= room {
+            return crate::INVALID_HANDLE;
+        }
+        let none = core::ptr::null();
+        crate::file::CreateFileW(
+            path.as_ptr(),
+            access,
+            sharing,
+            none,
+            OPEN_EXISTING,
+            flags,
+            0,
+        )
+    }
+}

@@ -1,16 +1,24 @@
-//! Un texto colocado en líneas (`IDWriteTextLayout`): qué dibujo lleva cada carácter,
-//! dónde cae y cuánto ocupa todo. Las líneas solo se parten donde el texto lo dice.
+//! Un texto colocado en su caja (`IDWriteTextLayout3`): lo que el programa le cambia, y lo
+//! que mide. Repartirlo es cosa de `shape` y de `place`; pintarlo, de `draw`.
 
-use crate::analysis::GlyphRun;
-use crate::fonts::{self, Font};
-use crate::format::{self, FormatData, Style};
-use crate::object::{Object, Table, method, query};
-use crate::{E_INVALIDARG, NO_ROOM, Reference, S_OK, collection, face, fallback, not_done, text};
+use crate::format::{self, FormatData};
+use crate::object::{Object, Table, query};
+use crate::place::{self, Axes, Placed};
+use crate::shape::{self, DELIMITER, Look, Whole};
+use crate::{
+    E_INVALIDARG, NO_FONT, NO_ROOM, Reference, S_OK, SAME_AXIS, draw, hit, not_done, text,
+};
+use alloc::string::String;
+use alloc::sync::Arc;
 use alloc::vec::Vec;
 use comun::user::Lock;
-use core::ptr;
 
-const LAYOUT: u128 = 0x53737037_6D14_410B_9BFE_0B182BB70961;
+const LAYOUTS: [u128; 4] = [
+    0x53737037_6D14_410B_9BFE_0B182BB70961,
+    0x9064D822_80A7_465C_A986_DF65F78B8FEB,
+    0x1093C18F_8D5E_43F0_B064_0917311B525E,
+    0x07DDCD52_020E_4DE8_AC33_6C953D83F92D,
+];
 
 /// `DWRITE_TEXT_RANGE`.
 #[repr(C)]
@@ -23,17 +31,33 @@ pub struct Range {
 /// Empieza por su formato, para compartir las funciones de `format`.
 #[repr(C)]
 pub struct LayoutData {
-    format: Lock<FormatData>,
-    text: Vec<u16>,
-    /// Dónde empieza cada estilo. El primero, siempre en cero.
-    styles: Lock<Vec<(usize, Style)>>,
+    pub format: Lock<FormatData>,
+    pub text: Vec<u16>,
+    /// Dónde empieza cada aspecto, y cuántas veces han cambiado. El primero, en cero; el
+    /// último llega más allá del texto.
+    looks: Lock<(Vec<(u32, Look)>, u32)>,
     /// Ancho y alto disponibles.
     room: Lock<[f32; 2]>,
+    /// Si las letras avanzan píxeles enteros, como en GDI, cuántos hay por unidad.
+    density: Whole,
+    /// `DWRITE_MEASURING_MODE`.
+    pub measuring: u32,
+    /// Lo último que se colocó, con los cambios que había entonces.
+    placed: Lock<Option<(Stamp, Arc<Laid>)>>,
 }
 
-type Layout = Object<LayoutData>;
+type Stamp = (u32, u32, [f32; 2]);
 
-static TABLE: Table<67> = {
+/// Un texto ya colocado, con lo que hace falta para pintarlo.
+pub struct Laid {
+    pub placed: Placed,
+    pub looks: Vec<(u32, Look)>,
+    pub sign: Reference,
+}
+
+pub type Layout = Object<LayoutData>;
+
+static TABLE: Table<84> = {
     let own = [
         set_room::<0> as *const (),
         set_room::<1> as *const (),
@@ -43,39 +67,60 @@ static TABLE: Table<67> = {
         set_style as *const (),
         set_stretch as *const (),
         set_size as *const (),
-        not_done as *const (), // SetUnderline
-        not_done as *const (), // SetStrikethrough
-        not_done as *const (), // SetDrawingEffect
-        not_done as *const (), // SetInlineObject
+        set_underline as *const (),
+        set_strike as *const (),
+        set_effect as *const (),
+        set_object as *const (),
         set_typography as *const (),
-        crate::accepted as *const (), // SetLocaleName
+        set_locale as *const (),
         room::<0> as *const (),
         room::<1> as *const (),
-        not_done as *const (), // GetFontCollection
-        not_done as *const (),
-        not_done as *const (),
-        not_done as *const (),
-        not_done as *const (),
-        not_done as *const (),
-        not_done as *const (),
-        not_done as *const (),
-        not_done as *const (),
-        not_done as *const (),
-        not_done as *const (),
-        not_done as *const (),
-        not_done as *const (),
-        not_done as *const (), // GetLocaleName
-        draw as *const (),
-        line_metrics as *const (),
-        metrics as *const (),
-        not_done as *const (), // GetOverhangMetrics
-        not_done as *const (), // GetClusterMetrics
-        not_done as *const (), // DetermineMinWidth
-        not_done as *const (), // HitTestPoint
-        position as *const (),
-        not_done as *const (), // HitTestTextRange
+        collection as *const (),
+        family_length as *const (),
+        family as *const (),
+        weight as *const (),
+        style as *const (),
+        stretch as *const (),
+        size as *const (),
+        underline as *const (),
+        strike as *const (),
+        effect as *const (),
+        object as *const (),
+        typography as *const (),
+        locale_length as *const (),
+        locale as *const (),
+        draw::draw as *const (),
+        line_metrics::<false> as *const (),
+        metrics::<false> as *const (),
+        overhang as *const (),
+        cluster_metrics as *const (),
+        least as *const (),
+        hit::point as *const (),
+        hit::position as *const (),
+        hit::range as *const (),
+        // IDWriteTextLayout1
+        set_kerning as *const (),
+        kerning as *const (),
+        set_spacing as *const (),
+        spacing as *const (),
+        // IDWriteTextLayout2
+        metrics::<true> as *const (),
+        format::MORE[0],
+        format::MORE[1],
+        format::MORE[2],
+        format::MORE[3],
+        format::MORE[4],
+        format::MORE[5],
+        format::MORE[6],
+        format::MORE[7],
+        // IDWriteTextLayout3
+        invalidate as *const (),
+        format::SPACING[0],
+        format::SPACING[1],
+        line_metrics::<true> as *const (),
     ];
-    let mut table = [query_layout as *const (); 67];
+    let mut table = [not_done as *const (); 84];
+    table[0] = query_layout as *const ();
     table[1] = Layout::add_reference as *const ();
     table[2] = Layout::release as *const ();
     let mut at = 0;
@@ -91,382 +136,360 @@ static TABLE: Table<67> = {
     Table(table)
 };
 
-pub unsafe fn create(text: Vec<u16>, format: u64, room: [f32; 2]) -> u64 {
+pub unsafe fn create(
+    text: Vec<u16>,
+    format: u64,
+    room: [f32; 2],
+    density: Whole,
+    measuring: u32,
+) -> u64 {
     let format = unsafe { format::data(format) }.lock().clone();
-    let styles = alloc::vec![(0, format.style.clone())];
+    let look = Look::new(format.style.clone(), format.locale.clone());
     let data = LayoutData {
         format: Lock::new(format),
         text,
-        styles: Lock::new(styles),
+        looks: Lock::new((alloc::vec![(0, look)], 0)),
         room: Lock::new(room),
+        density,
+        measuring,
+        placed: Lock::new(None),
     };
     Layout::create(&TABLE, data)
 }
 
 unsafe extern "system" fn query_layout(this: u64, id: *const u8, target: *mut u64) -> i32 {
-    unsafe { query(this, id, target, &[format::FORMAT, LAYOUT]) }
+    let [first, second, third, fourth] = LAYOUTS;
+    let own = [
+        format::FORMAT,
+        format::FORMAT_1,
+        first,
+        second,
+        third,
+        fourth,
+    ];
+    unsafe { query(this, id, target, &own) }
 }
 
-unsafe fn data<'a>(this: u64) -> &'a LayoutData {
+pub unsafe fn data<'a>(this: u64) -> &'a LayoutData {
     unsafe { &Layout::at(this).data }
+}
+
+impl LayoutData {
+    /// El texto colocado con lo que se le ha dicho hasta ahora.
+    ///
+    /// Mientras se coloca no se queda cogido ningún cerrojo: se pregunta a objetos del
+    /// programa, que pueden volver a llamar a este.
+    pub unsafe fn placed(&self) -> Result<Arc<Laid>, i32> {
+        let format = self.format.lock().clone();
+        let (looks, changes) = self.looks.lock().clone();
+        let room = *self.room.lock();
+        let stamp = (format.changes, changes, room);
+        if let Some((known, laid)) = &*self.placed.lock()
+            && *known == stamp
+        {
+            return Ok(laid.clone());
+        }
+        let paragraph = &format.paragraph;
+        let axes = Axes::of(paragraph).ok_or(SAME_AXIS)?;
+        // De derecha a izquierda, o de abajo arriba.
+        let base = paragraph.reading as u8 % 2;
+        let (fallback, density) = (*format.fallback, self.density);
+        let shaped =
+            unsafe { shape::text(&self.text, &looks, fallback, base, density, axes.stacked) };
+        let mut shaped = shaped.ok_or(NO_FONT)?;
+        let delimiter = paragraph.trimming[1];
+        for cluster in &mut shaped.clusters {
+            let units = &self.text[cluster.start..cluster.start + cluster.length];
+            let c = char::decode_utf16(units.iter().copied()).next();
+            if delimiter != 0 && c.is_some_and(|c| c.is_ok_and(|c| c as u32 == delimiter)) {
+                cluster.flags |= DELIMITER;
+            }
+        }
+        // Una línea vacía mide lo que las letras que se escribirían en ella.
+        let end = self.text.len();
+        let last = looks.partition_point(|(start, _)| *start as usize <= end) - 1;
+        let style = &looks[last].1.style;
+        let font = unsafe { shape::chosen(style) }.ok_or(NO_FONT)?;
+        let empty = shape::reach(font, style.size, self.density);
+        let empty = shape::middle(empty, axes.is_vertical());
+        let placed = unsafe { place::place(shaped, paragraph, axes, room, base, empty, end) };
+        let laid = Arc::new(Laid {
+            placed,
+            looks,
+            sign: paragraph.sign.clone(),
+        });
+        // El de antes se suelta ya sin el cerrojo.
+        let _old = self.placed.lock().replace((stamp, laid.clone()));
+        Ok(laid)
+    }
 }
 
 // --- Cambios de un trozo ---
 
-/// Cambia el estilo de ese trozo, partiendo los que toca.
-unsafe fn change(this: u64, Range { start, length }: Range, change: impl Fn(&mut Style)) -> i32 {
-    let data = unsafe { data(this) };
-    let whole = data.text.len();
-    let first = (start as usize).min(whole);
-    let last = (start.saturating_add(length) as usize).min(whole);
-    let mut styles = data.styles.lock();
-    for at in [first, last] {
-        let next = styles.partition_point(|(start, _)| *start <= at);
-        let (start, style) = &styles[next - 1];
-        if *start < at && at < whole {
-            let style = style.clone();
-            styles.insert(next, (at, style));
+/// Cambia el aspecto de ese trozo, partiendo los que toca.
+unsafe fn change(this: u64, Range { start, length }: Range, change: impl Fn(&mut Look)) -> i32 {
+    let end = start.saturating_add(length);
+    let mut old = Vec::new();
+    {
+        let mut looks = unsafe { data(this) }.looks.lock();
+        let (looks, changes) = &mut *looks;
+        *changes = changes.wrapping_add(1);
+        for at in [start, end] {
+            let next = looks.partition_point(|(start, _)| *start <= at);
+            let (before, look) = &looks[next - 1];
+            if *before < at && start < end {
+                let look = look.clone();
+                looks.insert(next, (at, look));
+            }
         }
+        let inside = looks.iter_mut().filter(|(at, _)| (start..end).contains(at));
+        for (_, look) in inside {
+            old.push(look.clone());
+            change(look);
+        }
+        looks.dedup_by(|(_, next), (_, before)| next == before);
     }
-    let inside = styles
-        .iter_mut()
-        .filter(|(at, _)| (first..last).contains(at));
-    inside.for_each(|(_, style)| change(style));
+    // Lo que tenía puesto se suelta aquí, sin el cerrojo.
+    drop(old);
     S_OK
+}
+
+/// El aspecto de un carácter, y hasta dónde llega si se pregunta.
+unsafe fn look(this: u64, at: u32, range: *mut Range) -> Look {
+    let looks = unsafe { data(this) }.looks.lock();
+    let next = looks.0.partition_point(|(start, _)| *start <= at);
+    let (start, look) = &looks.0[next - 1];
+    if !range.is_null() {
+        let end = looks.0.get(next).map_or(u32::MAX, |(start, _)| *start);
+        unsafe {
+            range.write(Range {
+                start: *start,
+                length: end - start,
+            })
+        };
+    }
+    look.clone()
 }
 
 unsafe extern "system" fn set_collection(this: u64, collection: u64, range: Range) -> i32 {
     unsafe {
         let collection = Reference::new(collection);
-        change(this, range, |style| style.collection = collection.clone())
+        change(this, range, |look| {
+            look.style.collection = collection.clone()
+        })
     }
 }
 
 unsafe extern "system" fn set_family(this: u64, name: *const u16, range: Range) -> i32 {
+    if name.is_null() {
+        return E_INVALIDARG;
+    }
     unsafe {
         let name = text::read(name);
-        change(this, range, |style| style.family = name.clone())
+        change(this, range, |look| look.style.family = name.clone())
     }
 }
 
 unsafe extern "system" fn set_weight(this: u64, weight: u32, range: Range) -> i32 {
-    unsafe { change(this, range, |style| style.weight = weight) }
+    unsafe { change(this, range, |look| look.style.weight = weight) }
 }
 
 unsafe extern "system" fn set_style(this: u64, value: u32, range: Range) -> i32 {
-    unsafe { change(this, range, |style| style.style = value) }
+    unsafe { change(this, range, |look| look.style.style = value) }
 }
 
 unsafe extern "system" fn set_stretch(this: u64, stretch: u32, range: Range) -> i32 {
-    unsafe { change(this, range, |style| style.stretch = stretch) }
+    unsafe { change(this, range, |look| look.style.stretch = stretch) }
 }
 
 unsafe extern "system" fn set_size(this: u64, size: f32, range: Range) -> i32 {
     if size <= 0.0 {
         return E_INVALIDARG;
     }
-    unsafe { change(this, range, |style| style.size = size) }
+    unsafe { change(this, range, |look| look.style.size = size) }
+}
+
+unsafe extern "system" fn set_underline(this: u64, is_on: i32, range: Range) -> i32 {
+    unsafe { change(this, range, |look| look.is_underlined = is_on != 0) }
+}
+
+unsafe extern "system" fn set_strike(this: u64, is_on: i32, range: Range) -> i32 {
+    unsafe { change(this, range, |look| look.is_struck = is_on != 0) }
+}
+
+unsafe extern "system" fn set_effect(this: u64, effect: u64, range: Range) -> i32 {
+    unsafe {
+        let effect = Reference::new(effect);
+        change(this, range, |look| look.effect = effect.clone())
+    }
+}
+
+unsafe extern "system" fn set_object(this: u64, object: u64, range: Range) -> i32 {
+    unsafe {
+        let object = Reference::new(object);
+        change(this, range, |look| look.object = object.clone())
+    }
 }
 
 unsafe extern "system" fn set_typography(this: u64, typography: u64, range: Range) -> i32 {
     unsafe {
         let typography = Reference::new(typography);
-        change(this, range, |style| style.typography = typography.clone())
+        change(this, range, |look| {
+            look.style.typography = typography.clone()
+        })
+    }
+}
+
+unsafe extern "system" fn set_locale(this: u64, name: *const u16, range: Range) -> i32 {
+    if name.is_null() {
+        return E_INVALIDARG;
+    }
+    unsafe {
+        let name = text::read(name).to_ascii_lowercase();
+        change(this, range, |look| look.locale = name.clone())
+    }
+}
+
+unsafe extern "system" fn set_kerning(this: u64, is_on: i32, range: Range) -> i32 {
+    unsafe { change(this, range, |look| look.is_kerned = is_on != 0) }
+}
+
+unsafe extern "system" fn set_spacing(
+    this: u64,
+    leading: f32,
+    trailing: f32,
+    least: f32,
+    range: Range,
+) -> i32 {
+    if least < 0.0 {
+        return E_INVALIDARG;
+    }
+    unsafe {
+        change(this, range, |look| {
+            look.spacing = [leading, trailing, least]
+        })
     }
 }
 
 unsafe extern "system" fn set_room<const WHICH: usize>(this: u64, room: f32) -> i32 {
+    if room.is_nan() || room < 0.0 {
+        return E_INVALIDARG;
+    }
     unsafe { data(this) }.room.lock()[WHICH] = room;
     S_OK
 }
+
+/// Un objeto de los de dentro ha cambiado de tamaño.
+unsafe extern "system" fn invalidate(this: u64) -> i32 {
+    let _old = unsafe { data(this) }.placed.lock().take();
+    S_OK
+}
+
+// --- Lo que tiene cada trozo ---
 
 unsafe extern "system" fn room<const WHICH: usize>(this: u64) -> f32 {
     unsafe { data(this) }.room.lock()[WHICH]
 }
 
-// --- Colocación ---
-
-/// Qué ocupa un carácter.
-#[derive(Clone, Copy, PartialEq)]
-enum Kind {
-    Glyph,
-    /// Llega hasta la siguiente parada, sin dibujo.
-    Tab,
-    /// Acaba la línea, sin ocupar sitio.
-    Break,
-    /// No ocupa sitio ni se ve.
-    Hidden,
-}
-
-/// Letras seguidas con el mismo aspecto.
-struct Run {
-    font: &'static Font,
-    size: f32,
-    is_kerned: bool,
-    /// Número de su estilo: dos trozos con estilos dados aparte no se juntan.
-    style: usize,
-    kind: Kind,
-    start: usize,
-    length: usize,
-    line: usize,
-    x: f32,
-    glyphs: Vec<u16>,
-    advances: Vec<f32>,
-    /// Qué letra de las anteriores es la de cada unidad del texto.
-    map: Vec<u16>,
-}
-
-/// Un carácter en su sitio.
-struct Place {
-    start: usize,
-    length: usize,
-    line: usize,
-    x: f32,
-    width: f32,
-    ascent: f32,
-    height: f32,
-    is_space: bool,
-}
-
-#[derive(Default)]
-struct Line {
-    length: usize,
-    trailing: usize,
-    newline: usize,
-    top: f32,
-    ascent: f32,
-    descent: f32,
-    /// Sin los espacios del final, y con ellos.
-    width: f32,
-    whole: f32,
-}
-
-struct Placed {
-    runs: Vec<Run>,
-    places: Vec<Place>,
-    lines: Vec<Line>,
-}
-
-fn kind(c: u32) -> Kind {
-    match c {
-        0x09 => Kind::Tab,
-        0x0A..=0x0D | 0x85 | 0x2028 | 0x2029 => Kind::Break,
-        0x00..=0x1F | 0x7F..=0x9F | 0xAD => Kind::Hidden,
-        0x200B..=0x200F | 0x202A..=0x202E | 0x2060..=0x206F => Kind::Hidden,
-        0xFE00..=0xFE0F | 0xFEFF => Kind::Hidden,
-        _ => Kind::Glyph,
-    }
-}
-
-/// La letra de ese estilo, o la del sistema si no hay ninguna con ese nombre.
-unsafe fn chosen(style: &Style) -> Option<&'static Font> {
-    let is_italic = style.style != 0;
-    let fonts = unsafe { collection::fonts_of(*style.collection) };
-    let first = |fonts, family: &str| {
-        fonts::matching(fonts, family, style.weight, is_italic)
-            .first()
-            .copied()
-    };
-    first(fonts, &style.family).or_else(|| first(fonts::system(), "Segoe UI"))
-}
-
-/// La que tenga ese carácter: la elegida, o la primera de las de reserva.
-unsafe fn with(style: &Style, own: &'static Font, others: u64, c: u32) -> &'static Font {
-    if own.glyph(c) != 0 {
-        return own;
-    }
-    let is_italic = style.style != 0;
-    let mut found = None;
-    if others != 0 {
-        found = unsafe { fallback::find(others, c, style.weight, is_italic) };
-    }
-    if found.is_none() {
-        let system = Reference(fallback::system());
-        found = unsafe { fallback::find(*system, c, style.weight, is_italic) };
-    }
-    found.unwrap_or(own)
-}
-
-/// Coloca el texto entero. `None` si no hay ni una letra con la que hacerlo.
-unsafe fn place(data: &LayoutData) -> Option<Placed> {
-    let (tab, others) = {
-        let format = data.format.lock();
-        (format.tab, format.fallback.clone())
-    };
-    let styles = data.styles.lock().clone();
-    let mut fonts = Vec::new();
-    for (_, style) in &styles {
-        fonts.push((unsafe { chosen(style) }?, unsafe {
-            format::is_kerned(*style.typography)
-        }));
-    }
-    let mut placed = Placed {
-        runs: Vec::new(),
-        places: Vec::new(),
-        lines: alloc::vec![Line::default()],
-    };
-    let mut at = 0;
-    let mut style = 0;
-    for c in char::decode_utf16(data.text.iter().copied()) {
-        let (c, length) = match c {
-            Ok(c) => (c as u32, c.len_utf16()),
-            Err(_) => (char::REPLACEMENT_CHARACTER as u32, 1),
-        };
-        while styles.get(style + 1).is_some_and(|(start, _)| *start <= at) {
-            style += 1;
-        }
-        let (own, is_kerned) = fonts[style];
-        let kind = kind(c);
-        let look = &styles[style].1;
-        let font = match kind {
-            Kind::Glyph => unsafe { with(look, own, *others, c) },
-            _ => own,
-        };
-        let line = placed.lines.len() - 1;
-        placed.add(
-            c,
-            kind,
-            (at, length),
-            (font, look.size, is_kerned, style),
-            tab,
-        );
-        at += length;
-        // Un retorno y un salto seguidos son uno solo.
-        let is_joined = c == 0x0D && data.text.get(at) == Some(&0x0A);
-        if kind == Kind::Break && !is_joined {
-            placed.lines[line].newline = 1 + (c == 0x0A && follows_return(&data.text, at)) as usize;
-            placed.lines.push(Line::default());
-        }
-    }
-    placed.finish(styles.last().map(|(_, style)| style.size)?, fonts.last()?.0);
-    Some(placed)
-}
-
-/// Si el salto que acaba en `end` va detrás de un retorno.
-fn follows_return(text: &[u16], end: usize) -> bool {
-    end >= 2 && text[end - 2] == 0x0D
-}
-
-impl Placed {
-    /// Añade un carácter al final de la última línea.
-    fn add(
-        &mut self,
-        c: u32,
-        kind: Kind,
-        (start, length): (usize, usize),
-        (font, size, is_kerned, style): (&'static Font, f32, bool, usize),
-        tab: f32,
-    ) {
-        let line = self.lines.len() - 1;
-        let is_same = self.runs.last().is_some_and(|run| {
-            run.line == line && run.style == style && run.kind == kind && ptr::eq(run.font, font)
-        });
-        let scale = size / font.units();
-        if !is_same {
-            self.runs.push(Run {
-                font,
-                size,
-                is_kerned,
-                style,
-                kind,
-                start,
-                length: 0,
-                line,
-                x: self.lines[line].whole,
-                glyphs: Vec::new(),
-                advances: Vec::new(),
-                map: Vec::new(),
-            });
-        }
-        let run = self.runs.last_mut().expect("se acaba de añadir");
-        let width = match kind {
-            Kind::Tab => {
-                let x = self.lines[line].whole;
-                (crate::raster::floor(x / tab) + 1) as f32 * tab - x
+/// Las que dan un valor del aspecto de un carácter.
+macro_rules! getters {
+    ($($name:ident: $kind:ty = |$look:ident| $value:expr;)*) => {$(
+        unsafe extern "system" fn $name(
+            this: u64,
+            at: u32,
+            target: *mut $kind,
+            range: *mut Range,
+        ) -> i32 {
+            unsafe {
+                let $look = look(this, at, range);
+                *target = $value;
             }
-            Kind::Break => 0.0,
-            Kind::Hidden => {
-                run.glyphs.push(font.glyph(b' ' as u32));
-                run.advances.push(0.0);
-                0.0
-            }
-            Kind::Glyph => {
-                let glyph = font.glyph(c);
-                if let (true, Some(&before)) = (run.is_kerned, run.glyphs.last()) {
-                    let closer = font.kerning(before, glyph) as f32 * scale;
-                    if closer != 0.0 {
-                        *run.advances.last_mut().expect("hay una por letra") += closer;
-                        self.places.last_mut().expect("ya hay una").width += closer;
-                        self.lines[line].whole += closer;
-                    }
-                }
-                run.glyphs.push(glyph);
-                run.advances.push(font.advance(glyph) as f32 * scale);
-                font.advance(glyph) as f32 * scale
-            }
-        };
-        run.length += length;
-        let glyph = run.glyphs.len().saturating_sub(1) as u16;
-        run.map.extend(core::iter::repeat_n(glyph, length));
-        let row = &mut self.lines[line];
-        let is_space = kind != Kind::Tab
-            && char::from_u32(c).is_some_and(|c| c.is_whitespace() && c != '\u{A0}');
-        let (ascent, descent) = reach(font, size);
-        self.places.push(Place {
-            start,
-            length,
-            line,
-            x: row.whole,
-            width,
-            ascent,
-            height: ascent + descent,
-            is_space,
-        });
-        row.whole += width;
-        row.length += length;
-        row.trailing = if is_space { row.trailing + length } else { 0 };
-        if !is_space {
-            row.width = row.whole;
+            S_OK
         }
-        row.reach(font, size);
-    }
-
-    /// Pone cada línea debajo de la anterior. Una vacía mide lo que su letra.
-    fn finish(&mut self, size: f32, font: &Font) {
-        let mut top = 0.0;
-        for line in &mut self.lines {
-            if line.length == 0 {
-                line.reach(font, size);
-            }
-            line.top = top;
-            top += line.ascent + line.descent;
-        }
-        // Lo que se han acercado las últimas letras de cada línea.
-        for place in &self.places {
-            if !place.is_space {
-                self.lines[place.line].width = place.x + place.width;
-            }
-        }
-    }
+    )*};
 }
 
-/// Lo que sube y lo que baja una letra desde el renglón.
-fn reach(font: &Font, size: f32) -> (f32, f32) {
-    let scale = size / font.units();
-    let (ascent, descent, gap) = font.line();
-    let descent = descent as f32 + gap as f32;
-    (ascent as f32 * scale, descent * scale)
+getters! {
+    weight: u32 = |look| look.style.weight;
+    style: u32 = |look| look.style.style;
+    stretch: u32 = |look| look.style.stretch;
+    size: f32 = |look| look.style.size;
+    underline: i32 = |look| look.is_underlined as i32;
+    strike: i32 = |look| look.is_struck as i32;
+    kerning: i32 = |look| look.is_kerned as i32;
+    family_length: u32 = |look| text::length(&look.style.family);
+    locale_length: u32 = |look| text::length(&look.locale);
 }
 
-impl Line {
-    fn reach(&mut self, font: &Font, size: f32) {
-        let (ascent, descent) = reach(font, size);
-        self.ascent = self.ascent.max(ascent);
-        self.descent = self.descent.max(descent);
-    }
+/// Y las que dan un objeto, con una referencia para quien llama.
+macro_rules! objects {
+    ($($name:ident = |$look:ident| $value:expr;)*) => {$(
+        unsafe extern "system" fn $name(
+            this: u64,
+            at: u32,
+            target: *mut u64,
+            range: *mut Range,
+        ) -> i32 {
+            unsafe {
+                let $look = look(this, at, range);
+                $value.give(target);
+            }
+            S_OK
+        }
+    )*};
 }
 
-// --- Consultas ---
+objects! {
+    collection = |look| look.style.collection;
+    effect = |look| look.effect;
+    object = |look| look.object;
+    typography = |look| look.style.typography;
+}
+
+unsafe fn name(
+    this: u64,
+    at: u32,
+    target: *mut u16,
+    size: u32,
+    range: *mut Range,
+    which: fn(&Look) -> &String,
+) -> i32 {
+    unsafe { text::give(which(&look(this, at, range)), target, size) }
+}
+
+unsafe extern "system" fn family(
+    this: u64,
+    at: u32,
+    target: *mut u16,
+    size: u32,
+    range: *mut Range,
+) -> i32 {
+    unsafe { name(this, at, target, size, range, |look| &look.style.family) }
+}
+
+unsafe extern "system" fn locale(
+    this: u64,
+    at: u32,
+    target: *mut u16,
+    size: u32,
+    range: *mut Range,
+) -> i32 {
+    unsafe { name(this, at, target, size, range, |look| &look.locale) }
+}
+
+unsafe extern "system" fn spacing(
+    this: u64,
+    at: u32,
+    leading: *mut f32,
+    trailing: *mut f32,
+    least: *mut f32,
+    range: *mut Range,
+) -> i32 {
+    unsafe { [*leading, *trailing, *least] = look(this, at, range).spacing };
+    S_OK
+}
+
+// --- Medidas ---
 
 /// `DWRITE_LINE_METRICS`.
 #[repr(C)]
@@ -479,29 +502,42 @@ struct LineMetrics {
     is_trimmed: i32,
 }
 
-unsafe extern "system" fn line_metrics(
+/// Las de siempre o, con `MORE`, `DWRITE_LINE_METRICS1`, que añade lo que se separa la
+/// línea por arriba y por abajo: aquí, nada.
+unsafe extern "system" fn line_metrics<const MORE: bool>(
     this: u64,
-    target: *mut LineMetrics,
+    target: *mut u8,
     room: u32,
     count: *mut u32,
 ) -> i32 {
     unsafe {
-        let Some(placed) = place(data(this)) else {
-            return crate::NO_FONT;
+        let laid = match data(this).placed() {
+            Ok(laid) => laid,
+            Err(status) => {
+                *count = 0;
+                return status;
+            }
         };
-        *count = placed.lines.len() as u32;
-        for (at, line) in placed.lines.iter().take(room as usize).enumerate() {
-            target.add(at).write(LineMetrics {
+        let lines = &laid.placed.lines;
+        *count = lines.len() as u32;
+        if lines.len() > room as usize {
+            return NO_ROOM;
+        }
+        let size = size_of::<LineMetrics>() + if MORE { size_of::<[f32; 2]>() } else { 0 };
+        for (at, line) in lines.iter().enumerate() {
+            let target = target.add(at * size);
+            target.cast::<LineMetrics>().write(LineMetrics {
                 length: line.length as u32,
                 trailing: line.trailing as u32,
                 newline: line.newline as u32,
-                height: line.ascent + line.descent,
-                baseline: line.ascent,
-                is_trimmed: 0,
+                height: line.height,
+                baseline: line.baseline,
+                is_trimmed: line.is_trimmed as i32,
             });
-        }
-        if placed.lines.len() > room as usize {
-            return NO_ROOM;
+            if MORE {
+                let spaces = target.add(size_of::<LineMetrics>()).cast::<[f32; 2]>();
+                spaces.write([0.0; 2]);
+            }
         }
     }
     S_OK
@@ -520,158 +556,110 @@ struct TextMetrics {
     lines: u32,
 }
 
-unsafe extern "system" fn metrics(this: u64, target: *mut TextMetrics) -> i32 {
+/// Con `MORE`, `DWRITE_TEXT_METRICS1`, que añade el alto con los espacios del final.
+unsafe extern "system" fn metrics<const MORE: bool>(this: u64, target: *mut TextMetrics) -> i32 {
     unsafe {
         let data = data(this);
-        let Some(placed) = place(data) else {
-            return crate::NO_FONT;
+        let laid = match data.placed() {
+            Ok(laid) => laid,
+            Err(status) => {
+                target.write_bytes(0, 1);
+                if MORE {
+                    target.add(1).cast::<f32>().write(0.0);
+                }
+                return status;
+            }
         };
-        let lines = &placed.lines;
-        let widest = |of: fn(&Line) -> f32| lines.iter().map(of).fold(0.0, f32::max);
+        let [left, top, width, whole, height] = laid.placed.area;
+        // En columnas, los espacios del final alargan hacia abajo.
+        let ([left, top, width, whole, height], tall) = match laid.placed.axes.is_vertical() {
+            true => ([top, left, height, height, width], whole),
+            false => (laid.placed.area, height),
+        };
         target.write(TextMetrics {
-            left: 0.0,
-            top: 0.0,
-            width: widest(|line| line.width),
-            whole: widest(|line| line.whole),
-            height: lines.iter().map(|line| line.ascent + line.descent).sum(),
-            room: *data.room.lock(),
-            levels: 1,
-            lines: lines.len() as u32,
-        });
-    }
-    S_OK
-}
-
-/// `DWRITE_HIT_TEST_METRICS`.
-#[repr(C)]
-struct HitMetrics {
-    start: u32,
-    length: u32,
-    left: f32,
-    top: f32,
-    width: f32,
-    height: f32,
-    level: u32,
-    is_text: i32,
-    is_trimmed: i32,
-}
-
-/// Dónde cae un carácter. El que sigue al último es el final del texto.
-unsafe extern "system" fn position(
-    this: u64,
-    at: u32,
-    is_after: i32,
-    x: *mut f32,
-    y: *mut f32,
-    target: *mut HitMetrics,
-) -> i32 {
-    unsafe {
-        let data = data(this);
-        let Some(placed) = place(data) else {
-            return crate::NO_FONT;
-        };
-        let at = at as usize;
-        let mut places = placed.places.iter();
-        let found = places.find(|p| (p.start..p.start + p.length).contains(&at));
-        let last = placed.lines.len() - 1;
-        let (start, length, line, left, width) = match found {
-            Some(p) => (p.start, p.length, p.line, p.x, p.width),
-            None => (data.text.len(), 0, last, placed.lines[last].whole, 0.0),
-        };
-        let line = &placed.lines[line];
-        // Al final del texto, lo alto que sea su última letra, si está en esa línea.
-        let near = placed.places.last().filter(|p| p.line == last);
-        let (ascent, height) = match found.or(near) {
-            Some(p) => (p.ascent, p.height),
-            None => (line.ascent, line.ascent + line.descent),
-        };
-        let top = line.top + line.ascent - ascent;
-        *x = if is_after != 0 { left + width } else { left };
-        *y = top;
-        target.write(HitMetrics {
-            start: start as u32,
-            length: length as u32,
             left,
             top,
             width,
+            whole,
             height,
-            level: 0,
-            is_text: found.is_some() as i32,
-            is_trimmed: 0,
+            room: *data.room.lock(),
+            levels: laid.placed.levels as u32,
+            lines: laid.placed.lines.len() as u32,
         });
+        if MORE {
+            target.add(1).cast::<f32>().write(tall);
+        }
     }
     S_OK
 }
 
-/// `DWRITE_GLYPH_RUN_DESCRIPTION`.
-#[repr(C)]
-struct Description {
-    locale: *const u16,
-    text: *const u16,
-    length: u32,
-    map: *const u16,
-    start: u32,
-}
-
-/// Da cada tramo al `IDWriteTextRenderer` del programa, que es quien lo pinta. Mientras,
-/// el programa puede volver a preguntar a este objeto: no se queda cogido ningún cerrojo.
-unsafe extern "system" fn draw(this: u64, context: u64, renderer: u64, x: f32, y: f32) -> i32 {
-    type DrawGlyphRun = unsafe extern "system" fn(
-        u64,
-        u64,
-        f32,
-        f32,
-        u32,
-        *const GlyphRun,
-        *const Description,
-        u64,
-    ) -> i32;
-    const DRAW_GLYPH_RUN: usize = 6;
+/// `DWRITE_OVERHANG_METRICS`: lo que se sale la tinta por cada lado de la caja.
+unsafe extern "system" fn overhang(this: u64, target: *mut [f32; 4]) -> i32 {
     unsafe {
         let data = data(this);
-        let Some(placed) = place(data) else {
-            return crate::NO_FONT;
-        };
-        let locale = data.format.lock().locale.clone();
-        let locale: Vec<u16> = locale.encode_utf16().chain([0]).collect();
-        let draw = method::<DrawGlyphRun>(renderer, DRAW_GLYPH_RUN);
-        for run in &placed.runs {
-            let line = &placed.lines[run.line];
-            let offsets = alloc::vec![[0.0; 2]; run.glyphs.len()];
-            let face = Reference(face::face(run.font));
-            let glyphs = GlyphRun {
-                face: *face,
-                size: run.size,
-                count: run.glyphs.len() as u32,
-                glyphs: run.glyphs.as_ptr(),
-                advances: run.advances.as_ptr(),
-                offsets: offsets.as_ptr(),
-                is_sideways: 0,
-                level: 0,
-            };
-            let description = Description {
-                locale: locale.as_ptr(),
-                text: data.text[run.start..].as_ptr(),
-                length: run.length as u32,
-                map: run.map.as_ptr(),
-                start: run.start as u32,
-            };
-            // El renglón cae en un píxel entero, para que las letras salgan nítidas.
-            let baseline = crate::raster::floor(y + line.top + line.ascent + 0.5) as f32;
-            let status = draw(
-                renderer,
-                context,
-                x + run.x,
-                baseline,
-                0,
-                &glyphs,
-                &description,
-                0,
-            );
-            if status < 0 {
+        let laid = match data.placed() {
+            Ok(laid) => laid,
+            Err(status) => {
+                target.write([0.0; 4]);
                 return status;
             }
+        };
+        let objects = |look: usize| *laid.looks[look].1.object;
+        let [left, top, right, bottom] = laid.placed.ink(&objects, *laid.sign, data.density);
+        let [width, height] = *data.room.lock();
+        target.write([-left, -top, right - width, bottom - height]);
+    }
+    S_OK
+}
+
+/// `DWRITE_CLUSTER_METRICS`.
+#[repr(C)]
+struct ClusterMetrics {
+    width: f32,
+    length: u16,
+    flags: u16,
+}
+
+unsafe extern "system" fn cluster_metrics(
+    this: u64,
+    target: *mut ClusterMetrics,
+    room: u32,
+    count: *mut u32,
+) -> i32 {
+    unsafe {
+        let laid = match data(this).placed() {
+            Ok(laid) => laid,
+            Err(status) => {
+                *count = 0;
+                return status;
+            }
+        };
+        let placed = &laid.placed;
+        *count = placed.clusters.len() as u32;
+        if placed.clusters.len() > room as usize {
+            return NO_ROOM;
         }
+        for (at, (width, length, flags)) in placed.told().enumerate() {
+            target.add(at).write(ClusterMetrics {
+                width,
+                length,
+                flags,
+            });
+        }
+    }
+    S_OK
+}
+
+unsafe extern "system" fn least(this: u64, target: *mut f32) -> i32 {
+    unsafe {
+        let laid = match data(this).placed() {
+            Ok(laid) => laid,
+            Err(status) => {
+                *target = 0.0;
+                return status;
+            }
+        };
+        *target = laid.placed.least();
     }
     S_OK
 }

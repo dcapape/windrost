@@ -17,6 +17,7 @@ mod block;
 mod class;
 mod clipboard;
 mod composite;
+mod compound;
 mod context;
 mod create;
 mod drag;
@@ -28,7 +29,10 @@ mod medium;
 mod moniker;
 mod object;
 mod others;
+mod propset;
+mod rest;
 mod runtime;
+mod storage;
 mod thread;
 mod variant;
 
@@ -208,23 +212,6 @@ pub extern "system" fn CoDisableCallCancellation(_reserved: u64) -> i32 {
 pub extern "system" fn CoCancelCall(_thread: u32, _seconds: u32) -> i32 {
     const CO_E_CANCEL_DISABLED: i32 = 0x8001_0140_u32 as i32;
     CO_E_CANCEL_DISABLED
-}
-
-/// Un archivo con carpetas dentro (`IStorage`).
-#[unsafe(no_mangle)]
-pub unsafe extern "system" fn StgCreateStorageEx(
-    _name: *const u16,
-    _mode: u32,
-    _format: u32,
-    _attributes: u32,
-    _options: u64,
-    _descriptor: u64,
-    _interface: *const Guid,
-    target: *mut u64,
-) -> i32 {
-    const STG_E_UNIMPLEMENTEDFUNCTION: i32 = 0x8003_00FE_u32 as i32;
-    unsafe { *target = 0 };
-    STG_E_UNIMPLEMENTEDFUNCTION
 }
 
 // --- Memoria ---

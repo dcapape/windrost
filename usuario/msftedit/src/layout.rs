@@ -38,6 +38,8 @@ pub struct Fonts {
     pub dpi: i32,
     /// Aumento, como fracción.
     pub zoom: (i32, i32),
+    /// Cada cuánto para el tabulador si el párrafo no lo dice.
+    pub tab: i32,
     list: Vec<Font>,
 }
 
@@ -57,6 +59,7 @@ impl Fonts {
             context: unsafe { CreateCompatibleDC(like) },
             dpi,
             zoom: (1, 1),
+            tab: USUAL_TAB,
             list: Vec::new(),
         }
     }
@@ -184,12 +187,14 @@ impl Fonts {
             effects: letter.effects & !effect::RAISED,
             ..*letter
         };
-        offset
-            + match letter.effects & effect::RAISED {
-                effect::SUPERSCRIPT => self.size(faces, &whole).1 * 3 / 8,
-                effect::SUBSCRIPT => -self.size(faces, &whole).1 / 6,
-                _ => 0,
-            }
+        if offset != 0 {
+            return offset;
+        }
+        match letter.effects & effect::RAISED {
+            effect::SUPERSCRIPT => self.size(faces, &whole).1 * 3 / 8,
+            effect::SUBSCRIPT => -self.size(faces, &whole).1 / 6,
+            _ => 0,
+        }
     }
 }
 
@@ -288,6 +293,33 @@ impl Measure<'_> {
         self.document.text()[at]
     }
 
+    /// Los trozos de una línea ya colocada, cada uno a su altura.
+    pub fn runs_of(&mut self, line: &Line) -> Vec<Run> {
+        const TOP: u8 = 1;
+        const BOTTOM: u8 = 3;
+        const CENTER: u8 = 4;
+        let upright = self.document.paragraph(line.paragraph).upright;
+        let mut runs = self.runs(line.start, line.end);
+        if !matches!(upright, TOP | BOTTOM | CENTER) {
+            return runs;
+        }
+        let seen = |run: &&Run| !run.letter.has(effect::HIDDEN);
+        let above = runs.iter().filter(seen).map(|run| run.ascent).max();
+        let below = runs.iter().filter(seen).map(|run| run.height - run.ascent);
+        let (above, below) = (above.unwrap_or(0), below.max().unwrap_or(0));
+        for run in &mut runs {
+            let free = above + below - run.height;
+            let ascent = match upright {
+                TOP => above,
+                BOTTOM => above - free,
+                _ => above - free / 2,
+            };
+            run.raise += ascent - run.ascent;
+            run.ascent = ascent;
+        }
+        runs
+    }
+
     /// Los trozos de una línea que se escriben igual.
     pub fn runs(&mut self, from: usize, to: usize) -> Vec<Run> {
         let mut runs = Vec::new();
@@ -349,7 +381,7 @@ impl Measure<'_> {
             found = Some((hanging, 0));
         }
         let Some((place, kind)) = found else {
-            let every = self.fonts.pixels(USUAL_TAB).max(1);
+            let every = self.fonts.pixels(self.fonts.tab).max(1);
             return (x / every + 1) * every;
         };
         if !matches!(kind, CENTER | RIGHT | DECIMAL) {

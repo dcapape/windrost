@@ -86,9 +86,6 @@ pub mod lvm {
     pub const EDIT_W: u32 = 0x1076;
     pub const SET_VIEW: u32 = 0x108E;
     pub const VIEW: u32 = 0x108F;
-    pub const REMOVE_ALL_GROUPS: u32 = 0x10A0;
-    pub const ENABLE_GROUPS: u32 = 0x109D;
-    pub const INSERT_GROUP: u32 = 0x1091;
     pub const CANCEL_EDIT: u32 = 0x10B3;
     pub const INDEX_TO_ID: u32 = 0x10B4;
     pub const ID_TO_INDEX: u32 = 0x10B5;
@@ -541,10 +538,14 @@ pub unsafe fn handle(window: u64, message: u32, w: u64, l: u64) -> u64 {
                 result
             }
 
+            // La cuarta es la de los títulos de los grupos.
+            lvm::IMAGES if index == 3 => found.groups.images,
             lvm::IMAGES => found.images.get(w as usize).copied().unwrap_or(0),
             lvm::SET_IMAGES => {
-                let Some(place) = found.images.get_mut(w as usize) else {
-                    return 0;
+                let place = match w {
+                    3 => &mut found.groups.images,
+                    0..3 => &mut found.images[w as usize],
+                    _ => return 0,
                 };
                 let old = core::mem::replace(place, l);
                 found.arrange(window);
@@ -651,10 +652,10 @@ pub unsafe fn handle(window: u64, message: u32, w: u64, l: u64) -> u64 {
             lvm::TIPS => found.tips,
             lvm::SET_TIPS => core::mem::replace(&mut found.tips, w),
             lvm::INDEX_TO_ID | lvm::ID_TO_INDEX => w,
-            // No hay grupos: así lo entienden los programas que los piden.
-            lvm::ENABLE_GROUPS | lvm::INSERT_GROUP => NOTHING,
-            lvm::REMOVE_ALL_GROUPS => 0,
-            _ => shared(window, message, w, l),
+            _ => match groups::handle(window, message, w, l) {
+                Some(result) => result,
+                None => shared(window, message, w, l),
+            },
         }
     }
 }

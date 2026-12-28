@@ -1647,7 +1647,8 @@ fn editor() -> io::Result<()> {
     println!("borrada: {deleted}");
     run(&["/s", FILE])?;
     let (_, edited) = open(key, "mi-os-regedit", READ);
-    println!("de vuelta: {:?} {:?}", children(edited), values(edited));
+    let all = children(edited);
+    println!("de vuelta: {all:?} {:?}", values(edited));
     close(edited);
     // Y otra vez, abriendo el archivo como un explorador: ahora pregunta.
     // SAFETY: los textos acaban en nulo.
@@ -1666,7 +1667,8 @@ fn editor() -> io::Result<()> {
     thread::sleep(Duration::from_millis(300));
     println!("pregunta: {}", is_asking());
     let mut found = Vec::new();
-    while found.is_empty() && start.elapsed() < Duration::from_secs(20) {
+    // Van apareciendo una a una.
+    while found.len() < all.0.len() && start.elapsed() < Duration::from_secs(20) {
         let (_, edited) = open(key, "mi-os-regedit", READ);
         found = children(edited).0;
         close(edited);

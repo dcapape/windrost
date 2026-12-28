@@ -465,10 +465,16 @@ pub extern "system" fn SetWindowContextHelpId(window: u64, _id: u32) -> Bool {
     window::IsWindow(window)
 }
 
-/// Son siempre rectángulos.
 #[unsafe(no_mangle)]
-pub extern "system" fn GetWindowRgnBox(_window: u64, _area: *mut Rect) -> i32 {
-    0
+pub unsafe extern "system" fn GetWindowRgnBox(window: u64, area: *mut Rect) -> i32 {
+    #[link(name = "gdi32")]
+    unsafe extern "system" {
+        fn GetRgnBox(region: u64, area: *mut Rect) -> i32;
+    }
+    match window::region(window) {
+        0 => 0,
+        region => unsafe { GetRgnBox(region, area) },
+    }
 }
 
 /// Las ventanas no se pegan a los lados.

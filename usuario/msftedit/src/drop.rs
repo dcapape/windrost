@@ -1,0 +1,200 @@
+//! Lo que se suelta encima del control: `IDropTarget`.
+
+use crate::clipboard::rtf_format;
+use crate::host::from_screen;
+use crate::lazy::lazy;
+use crate::model::Model;
+use crate::native::Point;
+use crate::object::*;
+use crate::rich::{rich, settle};
+use crate::system::*;
+use alloc::rc::Rc;
+use alloc::vec::Vec;
+use core::cell::Cell;
+
+lazy! { c"ole32.dll":
+    fn ReleaseStgMedium(medium: *mut Medium) -> ();
+}
+
+const TARGET: u128 = interface(0x0000_0122);
+const S_OK: i32 = 0;
+const UNICODE_TEXT: u32 = 13;
+
+const NOTHING: u32 = 0;
+const COPY: u32 = 1;
+const MOVE: u32 = 2;
+
+/// `STGMEDIUM`.
+#[repr(C)]
+#[derive(Default)]
+pub struct Medium {
+    kind: u32,
+    data: u64,
+    owner: u64,
+}
+
+/// `FORMATETC`.
+#[repr(C)]
+struct Format {
+    format: u16,
+    device: u64,
+    aspect: u32,
+    index: i32,
+    medium: u32,
+}
+
+impl Format {
+    fn new(format: u32) -> Self {
+        const CONTENT: u32 = 1;
+        const MEMORY: u32 = 1;
+        Self {
+            format: format as u16,
+            device: 0,
+            aspect: CONTENT,
+            index: -1,
+            medium: MEMORY,
+        }
+    }
+}
+
+pub struct Target {
+    model: Rc<Model>,
+    /// Lo que se arrastra se puede poner aquí.
+    is_good: Cell<bool>,
+}
+
+type Held = Object<Target>;
+
+impl Target {
+    pub fn create(model: Rc<Model>) -> u64 {
+        let is_good = Cell::new(false);
+        Held::create(&TABLE, Self { model, is_good })
+    }
+
+    /// Mueve el cursor a donde se soltaría, y dice qué se haría.
+    fn over(&self, keys: u32, at: i64, effect: &mut u32) -> i32 {
+        const CONTROL: u32 = 8;
+        let window = self.model.window();
+        let allowed = *effect;
+        *effect = NOTHING;
+        let Some(rich) = rich(window).filter(|rich| self.is_good.get() && !rich.is_read_only())
+        else {
+            return S_OK;
+        };
+        let at = place(window, at);
+        let (at, at_end) = rich.at_point(at.x, at.y);
+        rich.select_at(at, at, at_end);
+        settle(window);
+        let wanted = if keys & CONTROL != 0 { COPY } else { MOVE };
+        *effect = match allowed & wanted {
+            0 => allowed & (COPY | MOVE),
+            wanted => wanted,
+        };
+        S_OK
+    }
+}
+
+/// Un punto de la pantalla, que viene en un solo número.
+fn place(window: u64, at: i64) -> Point {
+    from_screen(window, at as i32, (at >> 32) as i32)
+}
+
+fn target<'a>(this: u64) -> &'a Target {
+    // SAFETY: es un objeto de los de aquí.
+    &unsafe { Held::at(this) }.data
+}
+
+/// Los datos de un formato, si los tiene.
+unsafe fn take(source: u64, format: u32) -> Option<Vec<u8>> {
+    type Get = unsafe extern "system" fn(u64, *const Format, *mut Medium) -> i32;
+    let mut medium = Medium::default();
+    unsafe {
+        if method::<Get>(source, 3)(source, &Format::new(format), &mut medium) != S_OK {
+            return None;
+        }
+        let data = GlobalLock(medium.data);
+        let found = (!data.is_null()).then(|| {
+            let data = core::slice::from_raw_parts(data, GlobalSize(medium.data)).to_vec();
+            GlobalUnlock(medium.data);
+            data
+        });
+        ReleaseStgMedium(&mut medium);
+        found
+    }
+}
+
+unsafe fn has(source: u64, format: u32) -> bool {
+    type Ask = unsafe extern "system" fn(u64, *const Format) -> i32;
+    unsafe { method::<Ask>(source, 5)(source, &Format::new(format)) == S_OK }
+}
+
+unsafe extern "system" fn query_interface(this: u64, id: *const u8, target: *mut u64) -> i32 {
+    unsafe { query(this, id, target, &[TARGET]) }
+}
+
+unsafe extern "system" fn enter(
+    this: u64,
+    source: u64,
+    keys: u32,
+    at: i64,
+    effect: *mut u32,
+) -> i32 {
+    let target = target(this);
+    unsafe {
+        let is_good = has(source, UNICODE_TEXT) || has(source, rtf_format());
+        target.is_good.set(is_good);
+        target.over(keys, at, &mut *effect)
+    }
+}
+
+unsafe extern "system" fn over(this: u64, keys: u32, at: i64, effect: *mut u32) -> i32 {
+    target(this).over(keys, at, unsafe { &mut *effect })
+}
+
+extern "system" fn leave(this: u64) -> i32 {
+    target(this).is_good.set(false);
+    S_OK
+}
+
+unsafe extern "system" fn drop_it(
+    this: u64,
+    source: u64,
+    keys: u32,
+    at: i64,
+    effect: *mut u32,
+) -> i32 {
+    let target = target(this);
+    let window = target.model.window();
+    unsafe {
+        target.over(keys, at, &mut *effect);
+        target.is_good.set(false);
+        if *effect == NOTHING {
+            return S_OK;
+        }
+        let (data, text) = (take(source, rtf_format()), take(source, UNICODE_TEXT));
+        let is_put = rich(window).is_some_and(|rich| {
+            let data = data.filter(|_| !rich.is_plain);
+            let taken = rich.prepared(data, text);
+            let from = rich.range().0;
+            let count = rich.put(taken);
+            // Lo que se ha soltado queda elegido.
+            rich.select(from, from + count);
+            count > 0
+        });
+        if !is_put {
+            *effect = NOTHING;
+        }
+    }
+    settle(window);
+    S_OK
+}
+
+static TABLE: Table<7> = Table([
+    query_interface as *const (),
+    Held::add_reference as *const (),
+    Held::release as *const (),
+    enter as *const (),
+    over as *const (),
+    leave as *const (),
+    drop_it as *const (),
+]);

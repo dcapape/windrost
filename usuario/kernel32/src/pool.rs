@@ -3,20 +3,21 @@
 
 use crate::file::CloseHandle;
 use crate::module::FreeLibrary;
-use crate::native::{RtlWaitOnAddress, RtlWakeAddressAll};
+use crate::native::{NtQueueApcThread, RtlWaitOnAddress, RtlWakeAddressAll};
 use crate::sync::{
     CreateEventW, CreateSemaphoreW, INFINITE, LeaveCriticalSection, ReleaseMutex, ReleaseSemaphore,
     SetEvent, WaitForMultipleObjects, WaitForSingleObject,
 };
-use crate::thread::CreateThread;
+use crate::thread::{CreateThread, GetCurrentThreadId, OpenThread};
 use crate::time::{now, uptime};
 use crate::{Bool, FALSE, INVALID_HANDLE, TRUE, error, fail};
 use alloc::collections::VecDeque;
 use alloc::sync::Arc;
 use alloc::vec::Vec;
+use comun::nt::Status;
 use comun::user::Lock;
 use core::ptr;
-use core::sync::atomic::{AtomicU32, AtomicU64, Ordering};
+use core::sync::atomic::{AtomicBool, AtomicU32, AtomicU64, Ordering};
 
 /// Lo que recibe la función de un trabajo para pedir cosas al acabar. Lo que no se ha pedido
 /// es cero.
@@ -558,6 +559,126 @@ pub unsafe extern "system" fn SetThreadpoolTimerEx(
 #[unsafe(no_mangle)]
 pub unsafe extern "system" fn IsThreadpoolTimerSet(timer: *const Work) -> Bool {
     unsafe { &*timer }.alarm.lock().due.is_some() as Bool
+}
+
+// --- Las funciones de `SetWaitableTimer` ---
+
+/// Un temporizador del núcleo con una función, que llama el hilo que lo puso.
+struct Routine {
+    /// El temporizador del programa.
+    handle: u64,
+    /// El hilo, con permiso para dejarle cosas que hacer.
+    thread: u64,
+    function: extern "system" fn(u64, u32, u32),
+    argument: u64,
+    /// Ya no tiene que llamarse, aunque estuviera a punto.
+    is_off: AtomicBool,
+}
+
+impl Drop for Routine {
+    fn drop(&mut self) {
+        CloseHandle(self.thread);
+    }
+}
+
+type Pending = (Arc<Routine>, Arc<Work>);
+
+static ROUTINES: Lock<Vec<Pending>> = Lock::new(Vec::new());
+/// Cuántas hay, para no pedir el cerrojo cada vez que se cierra algo.
+static HAS_ROUTINES: AtomicU32 = AtomicU32::new(0);
+
+/// Se ha cerrado, parado o vuelto a poner un temporizador: su función ya no se llama.
+pub fn closed(handle: u64) {
+    if HAS_ROUTINES.load(Ordering::Acquire) == 0 {
+        return;
+    }
+    let mut gone = Vec::new();
+    {
+        let mut routines = ROUTINES.lock();
+        while let Some(at) = routines.iter().position(|one| one.0.handle == handle) {
+            gone.push(routines.swap_remove(at));
+        }
+        HAS_ROUTINES.store(routines.len() as u32, Ordering::Release);
+    }
+    // Fuera del cerrojo: al soltarlos se cierra el hilo, que vuelve a pasar por aquí.
+    for (routine, work) in gone {
+        routine.is_off.store(true, Ordering::Relaxed);
+        set_timer(&work, None, 0);
+    }
+}
+
+/// Es la hora: se le deja al hilo.
+extern "system" fn hand_over(_: *mut Instance, routine: u64, _: u64, _: u32) {
+    let routine = {
+        let routines = ROUTINES.lock();
+        let mut known = routines.iter().map(|one| &one.0);
+        // Puede haberse quitado mientras llegaba.
+        match known.find(|known| Arc::as_ptr(known) as u64 == routine) {
+            Some(routine) => routine.clone(),
+            None => return,
+        }
+    };
+    let (thread, time) = (routine.thread, now() as u64);
+    let given = Arc::into_raw(routine);
+    // SAFETY: la referencia pasa al hilo, que la suelta en `run_routine`.
+    unsafe {
+        let start = run_routine as *const () as u64;
+        if NtQueueApcThread(thread, start, given as u64, time, 0) != Status::SUCCESS {
+            // El hilo ya no está.
+            drop(Arc::from_raw(given));
+        }
+    }
+}
+
+/// Lo que hace el hilo.
+extern "system" fn run_routine(routine: u64, time: u64, _: u64) {
+    // SAFETY: viene de `hand_over`.
+    let routine = unsafe { Arc::from_raw(routine as *const Routine) };
+    if !routine.is_off.load(Ordering::Relaxed) {
+        let (function, argument) = (routine.function, routine.argument);
+        // El programa puede acabar el hilo desde su función.
+        drop(routine);
+        function(argument, time as u32, (time >> 32) as u32);
+    }
+}
+
+/// Llama a una función a la hora de un temporizador. Sin función, quita la que tuviera.
+pub unsafe fn call_at(
+    handle: u64,
+    due: *const i64,
+    period: u32,
+    routine: u64,
+    argument: u64,
+) -> Bool {
+    const SET_CONTEXT: u32 = 0x10;
+    closed(handle);
+    if routine == 0 {
+        return TRUE;
+    }
+    let thread = OpenThread(SET_CONTEXT, FALSE, GetCurrentThreadId());
+    if thread == 0 {
+        return FALSE;
+    }
+    let routine = Arc::new(Routine {
+        handle,
+        thread,
+        // SAFETY: la da el programa.
+        function: unsafe {
+            core::mem::transmute::<u64, extern "system" fn(u64, u32, u32)>(routine)
+        },
+        argument,
+        is_off: AtomicBool::new(false),
+    });
+    let context = Arc::as_ptr(&routine) as u64;
+    let work = Work::new(Action::Modern(hand_over), context, None);
+    {
+        let mut routines = ROUTINES.lock();
+        routines.push((routine, work.clone()));
+        HAS_ROUTINES.store(routines.len() as u32, Ordering::Release);
+    }
+    // SAFETY: la hora la ha leído ya el núcleo.
+    set_timer(&work, unsafe { remaining(due) }, period);
+    TRUE
 }
 
 // --- Temporizadores de antes de los grupos ---

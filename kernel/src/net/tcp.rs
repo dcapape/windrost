@@ -1,12 +1,12 @@
-//! Una conexión TCP (RFC 9293), solo del lado que la inicia. Con ventana escalada
+//! Una conexión TCP (RFC 9293), la inicie quien la inicie. Con ventana escalada
 //! (RFC 7323), plazos de reenvío medidos (RFC 6298) y arranque lento.
 
-use super::packet::{Link, TCP, checksum, pseudo_header, u16_at, u32_at};
+use super::packet::{Link, TCP, TIME_TO_LIVE, Way, checksum, pseudo_header, u16_at, u32_at};
 use crate::scheduler::{TICKS_PER_SECOND, ticks};
 use alloc::collections::VecDeque;
 use alloc::vec::Vec;
 use comun::nt::{Status, afd};
-use core::net::SocketAddrV4;
+use core::net::{IpAddr, SocketAddr};
 
 const FIN: u8 = 1 << 0;
 const SYN: u8 = 1 << 1;
@@ -14,7 +14,7 @@ const RST: u8 = 1 << 2;
 const PSH: u8 = 1 << 3;
 const ACK: u8 = 1 << 4;
 
-/// Lo que cabe en una trama Ethernet sin fragmentar.
+/// Lo que cabe en una trama Ethernet sin fragmentar. En IPv6, algo menos.
 const SEGMENT: usize = 1460;
 const DEFAULT_SEGMENT: usize = 536;
 /// Lo que se guarda sin que el programa lo haya leído.
@@ -31,7 +31,10 @@ const LINGER: u64 = TICKS_PER_SECOND * 20;
 
 #[derive(Clone, Copy, PartialEq, Eq)]
 enum State {
+    /// La ha pedido este lado.
     Connecting,
+    /// La ha pedido el otro, y falta que confirme la respuesta.
+    Accepting,
     Open,
     Closed,
 }
@@ -87,8 +90,13 @@ impl<'a> Segment<'a> {
         }
     }
 
+    /// ¿Pide una conexión nueva?
+    pub fn is_request(&self) -> bool {
+        self.flags & (SYN | ACK | RST) == SYN
+    }
+
     /// Rechaza un segmento que no es de ninguna conexión.
-    pub fn refuse(&self, link: &mut Link, peer: SocketAddrV4) {
+    pub fn refuse(&self, link: &mut Link, local: IpAddr, peer: SocketAddr) {
         if self.flags & RST != 0 {
             return;
         }
@@ -98,20 +106,20 @@ impl<'a> Segment<'a> {
             _ => (self.acknowledged, 0, RST),
         };
         let header = Header {
-            from: self.to,
+            from: SocketAddr::new(local, self.to),
             peer,
             sequence,
             acknowledged,
             flags,
             window: 0,
         };
-        header.send(link, &[], &[]);
+        header.send(link, TIME_TO_LIVE, &[], &[]);
     }
 }
 
 struct Header {
-    from: u16,
-    peer: SocketAddrV4,
+    from: SocketAddr,
+    peer: SocketAddr,
     sequence: u32,
     acknowledged: u32,
     flags: u8,
@@ -120,9 +128,9 @@ struct Header {
 
 impl Header {
     /// `options` debe ocupar un múltiplo de cuatro bytes.
-    fn send(&self, link: &mut Link, options: &[u8], data: &[u8]) {
+    fn send(&self, link: &mut Link, hops: u8, options: &[u8], data: &[u8]) {
         let mut header = Vec::with_capacity(20 + options.len());
-        header.extend(self.from.to_be_bytes());
+        header.extend(self.from.port().to_be_bytes());
         header.extend(self.peer.port().to_be_bytes());
         header.extend(self.sequence.to_be_bytes());
         header.extend(self.acknowledged.to_be_bytes());
@@ -131,20 +139,26 @@ impl Header {
         header.extend(self.window.to_be_bytes());
         header.extend([0; 4]);
         header.extend_from_slice(options);
-        let to = *self.peer.ip();
+        let (from, to) = (self.from.ip(), self.peer.ip());
         let length = header.len() + data.len();
-        let pseudo = pseudo_header(link.config.address, to, TCP, length);
+        let pseudo = pseudo_header(from, to, TCP, length);
         let sum = checksum(&[&pseudo, &header, data]);
         header[16..18].copy_from_slice(&sum.to_be_bytes());
-        link.send(to, TCP, &[&header, data]);
+        let way = Way {
+            whole: true,
+            ..Way::with_hops(hops)
+        };
+        link.send(from, to, TCP, way, &[&header, data]);
     }
 }
 
 pub struct Tcp {
-    port: u16,
-    peer: SocketAddrV4,
+    local: SocketAddr,
+    peer: SocketAddr,
     state: State,
     error: Option<Status>,
+    /// Por cuántos equipos puede pasar cada paquete.
+    pub hops: u8,
     /// Ha llegado a abrirse.
     connected: bool,
 
@@ -157,6 +171,8 @@ pub struct Tcp {
     /// Datos desde `unacknowledged`.
     outgoing: VecDeque<u8>,
     segment: usize,
+    /// Lo que cabe en un paquete hasta el otro lado.
+    largest: usize,
     /// Lo que admite el otro lado, y lo que se cree que admite la red.
     window: usize,
     window_shift: u8,
@@ -193,18 +209,50 @@ fn distance(a: u32, b: u32) -> i32 {
 }
 
 impl Tcp {
-    pub fn connect(link: &mut Link, port: u16, peer: SocketAddrV4, sequence: u32) -> Self {
-        let mut tcp = Self {
-            port,
+    pub fn connect(link: &mut Link, port: u16, peer: SocketAddr, sequence: u32, hops: u8) -> Self {
+        let local = SocketAddr::new(link.source_for(peer.ip()), port);
+        let largest = link.segment(peer.ip());
+        let mut tcp = Self::new(State::Connecting, local, peer, sequence, largest);
+        tcp.hops = hops;
+        tcp.send_syn(link);
+        tcp
+    }
+
+    /// Contesta a quien pide una conexión.
+    pub fn accept(
+        link: &mut Link,
+        local: SocketAddr,
+        peer: SocketAddr,
+        request: &Segment,
+        sequence: u32,
+    ) -> Self {
+        let largest = link.segment(peer.ip());
+        let mut tcp = Self::new(State::Accepting, local, peer, sequence, largest);
+        tcp.read_options(request);
+        tcp.send_syn(link);
+        tcp
+    }
+
+    fn new(
+        state: State,
+        local: SocketAddr,
+        peer: SocketAddr,
+        sequence: u32,
+        largest: usize,
+    ) -> Self {
+        Self {
+            local,
             peer,
-            state: State::Connecting,
+            state,
             error: None,
+            hops: TIME_TO_LIVE,
             connected: false,
             unacknowledged: sequence,
             next_out: sequence.wrapping_add(1),
             highest: sequence.wrapping_add(1),
             outgoing: VecDeque::new(),
-            segment: DEFAULT_SEGMENT,
+            segment: DEFAULT_SEGMENT.min(largest),
+            largest,
             window: 0,
             window_shift: 0,
             congestion: 0,
@@ -224,20 +272,23 @@ impl Tcp {
             sample: Some((sequence.wrapping_add(1), ticks())),
             round_trip: None,
             abandoned: None,
-        };
-        tcp.send_syn(link);
-        tcp
+        }
     }
 
-    pub fn is(&self, port: u16, peer: SocketAddrV4) -> bool {
-        self.port == port && self.peer == peer && self.state != State::Closed
+    pub fn is(&self, local: SocketAddr, peer: SocketAddr) -> bool {
+        self.local == local && self.peer == peer && self.state != State::Closed
     }
 
-    pub fn port(&self) -> u16 {
-        self.port
+    pub fn local(&self) -> SocketAddr {
+        self.local
     }
 
-    pub fn peer(&self) -> SocketAddrV4 {
+    /// Aún no se han puesto de acuerdo los dos lados.
+    fn is_starting(&self) -> bool {
+        matches!(self.state, State::Connecting | State::Accepting)
+    }
+
+    pub fn peer(&self) -> SocketAddr {
         self.peer
     }
 
@@ -246,6 +297,7 @@ impl Tcp {
         Some(match self.state {
             State::Closed => return None,
             State::Connecting => 3,
+            State::Accepting => 4,
             State::Open => match (self.closing, self.close_confirmed, self.finished) {
                 (false, _, false) => 5,
                 (false, _, true) => 8,
@@ -261,13 +313,17 @@ impl Tcp {
     pub fn is_open(&self) -> Result<bool, Status> {
         match self.error {
             Some(error) => Err(error),
-            None => Ok(self.state != State::Connecting),
+            None => Ok(!self.is_starting()),
         }
     }
 
     pub fn can_send(&self) -> bool {
-        self.state != State::Connecting && self.outgoing.len() < SEND_CAPACITY
-            || self.error.is_some()
+        !self.is_starting() && self.outgoing.len() < SEND_CAPACITY || self.error.is_some()
+    }
+
+    /// Cuánto cabe ahora mismo.
+    pub fn send_room(&self) -> usize {
+        SEND_CAPACITY - self.outgoing.len()
     }
 
     pub fn can_receive(&self) -> bool {
@@ -352,7 +408,7 @@ impl Tcp {
 
     /// El programa la suelta: se termina de enviar lo pendiente y se despide.
     pub fn abandon(&mut self, link: &mut Link) {
-        if self.state == State::Connecting || !self.incoming.is_empty() {
+        if self.is_starting() || !self.incoming.is_empty() {
             self.reset(link);
         } else {
             self.abandoned = Some(ticks() + LINGER);
@@ -361,6 +417,11 @@ impl Tcp {
     }
 
     /// Ya no hace falta recordarla.
+    /// Cuántos bytes hay por leer.
+    pub fn available(&self) -> usize {
+        self.incoming.len()
+    }
+
     pub fn is_over(&self) -> bool {
         let Some(until) = self.abandoned else {
             return self.state == State::Closed;
@@ -369,8 +430,9 @@ impl Tcp {
         self.state == State::Closed || agreed || ticks() >= until
     }
 
-    fn reset(&mut self, link: &mut Link) {
-        if self.state == State::Open {
+    /// La corta sin despedirse.
+    pub fn reset(&mut self, link: &mut Link) {
+        if matches!(self.state, State::Open | State::Accepting) {
             self.send(link, RST | ACK, self.next_out, &[]);
         }
         self.fail(Status::CONNECTION_ABORTED);
@@ -389,18 +451,24 @@ impl Tcp {
     }
 
     fn send_syn(&mut self, link: &mut Link) {
-        let segment = (SEGMENT as u16).to_be_bytes();
+        let segment = (self.largest as u16).to_be_bytes();
         // Tamaño máximo, relleno y escala de la ventana.
         let options = [2, 4, segment[0], segment[1], 1, 3, 3, RECEIVE_SHIFT];
+        // Al contestar, la escala solo se dice si el otro la ha dicho.
+        let (flags, options) = match self.state {
+            State::Accepting if self.receive_shift == 0 => (SYN | ACK, &options[..4]),
+            State::Accepting => (SYN | ACK, &options[..]),
+            _ => (SYN, &options[..]),
+        };
         let header = Header {
-            from: self.port,
+            from: self.local,
             peer: self.peer,
             sequence: self.unacknowledged,
-            acknowledged: 0,
-            flags: SYN,
+            acknowledged: self.next_in,
+            flags,
             window: u16::MAX,
         };
-        header.send(link, &options, &[]);
+        header.send(link, self.hops, options, &[]);
         self.timer = Some(ticks() + self.timeout);
     }
 
@@ -409,14 +477,14 @@ impl Tcp {
         self.announced = window << self.receive_shift;
         self.acknowledge = false;
         let header = Header {
-            from: self.port,
+            from: self.local,
             peer: self.peer,
             sequence,
             acknowledged: self.next_in,
             flags,
             window: window as u16,
         };
-        header.send(link, &[], data);
+        header.send(link, self.hops, &[], data);
     }
 
     /// Envía lo que permitan las ventanas y, si hace falta, un acuse. Con `force`
@@ -470,6 +538,17 @@ impl Tcp {
         }
     }
 
+    /// Por el camino cabe menos de lo que se creía: se repite en trozos más pequeños.
+    pub fn shrink(&mut self, link: &mut Link) {
+        self.largest = link.segment(self.peer.ip()).min(self.largest);
+        if self.segment > self.largest {
+            self.segment = self.largest;
+            self.sample = None;
+            self.next_out = self.unacknowledged;
+            self.flush(link, false);
+        }
+    }
+
     /// Repite lo que lleve demasiado tiempo sin acuse.
     pub fn tick(&mut self, link: &mut Link) {
         if self.timer.is_none_or(|timer| ticks() < timer) {
@@ -482,7 +561,7 @@ impl Tcp {
         self.timeout = (self.timeout * 2).min(LONGEST_TIMEOUT);
         self.timer = None;
         self.sample = None;
-        if self.state == State::Connecting {
+        if self.is_starting() {
             return self.send_syn(link);
         }
         self.threshold = (self.congestion / 2).max(2 * self.segment);
@@ -494,6 +573,17 @@ impl Tcp {
     pub fn receive(&mut self, link: &mut Link, segment: &Segment) {
         if self.state == State::Connecting {
             return self.receive_answer(link, segment);
+        }
+        if self.state == State::Accepting && segment.flags & RST == 0 {
+            if segment.flags & SYN != 0 {
+                // No le ha llegado la respuesta.
+                return self.send_syn(link);
+            }
+            if segment.flags & ACK == 0 || segment.acknowledged != self.next_out {
+                return;
+            }
+            self.window = (segment.window as usize) << self.window_shift;
+            self.open(segment);
         }
         if segment.flags & RST != 0 {
             // Solo vale en su sitio exacto: así no puede provocarlo cualquiera.
@@ -524,26 +614,36 @@ impl Tcp {
         if segment.flags & SYN == 0 {
             return;
         }
-        self.state = State::Open;
-        self.connected = true;
-        self.unacknowledged = segment.acknowledged;
+        self.read_options(segment);
+        // En este segmento la ventana aún va sin escalar.
+        self.window = segment.window as usize;
+        self.open(segment);
+        self.acknowledge = true;
+        self.flush(link, false);
+    }
+
+    /// Lo que el otro lado dice de sí mismo al empezar.
+    fn read_options(&mut self, segment: &Segment) {
         self.next_in = segment.sequence.wrapping_add(1);
         if let Some(&[high, low]) = segment.option(2) {
             let theirs = u16::from_be_bytes([high, low]) as usize;
-            self.segment = theirs.clamp(DEFAULT_SEGMENT, SEGMENT);
+            self.segment = theirs.clamp(DEFAULT_SEGMENT, self.largest);
         }
         if let Some(&[shift]) = segment.option(3) {
             self.window_shift = shift.min(14);
             self.receive_shift = RECEIVE_SHIFT;
         }
-        // En este segmento la ventana aún va sin escalar.
-        self.window = segment.window as usize;
+    }
+
+    /// Los dos lados están de acuerdo.
+    fn open(&mut self, segment: &Segment) {
+        self.state = State::Open;
+        self.connected = true;
+        self.unacknowledged = segment.acknowledged;
         self.congestion = 10 * self.segment;
         self.measure(segment.acknowledged);
         self.timer = None;
         self.retries = 0;
-        self.acknowledge = true;
-        self.flush(link, false);
     }
 
     fn receive_acknowledgment(&mut self, segment: &Segment) {

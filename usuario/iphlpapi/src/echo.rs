@@ -1,10 +1,11 @@
 //! Mandar ecos (ICMP) y esperar la respuesta: lo que hace `ping`.
 
 use crate::changes::spawn;
-use crate::{error, set_error};
+use crate::{Address, error, set_error};
 use alloc::boxed::Box;
 use alloc::vec::Vec;
 use comun::nt::{Endpoint, Status, network};
+use core::net::SocketAddr;
 use core::sync::atomic::{AtomicU32, Ordering::Relaxed};
 use core::{ptr, slice};
 
@@ -19,6 +20,8 @@ mod outcome {
     pub const TIMED_OUT: u32 = 11010;
     pub const TOO_FAR: u32 = 11013;
     pub const REASSEMBLY: u32 = 11014;
+    pub const UNREACHABLE: u32 = 11040;
+    pub const WRONG_SCOPE: u32 = 11045;
     pub const GENERAL_FAILURE: u32 = 11050;
 }
 
@@ -82,11 +85,9 @@ pub extern "system" fn IcmpCreateFile() -> u64 {
     create(network::ECHO)
 }
 
-/// No hay versión 6.
 #[unsafe(no_mangle)]
 pub extern "system" fn Icmp6CreateFile() -> u64 {
-    set_error(error::NOT_SUPPORTED);
-    INVALID
+    create(network::ECHO | network::LONG)
 }
 
 #[unsafe(no_mangle)]
@@ -121,10 +122,27 @@ pub struct Reply {
 
 const _: () = assert!(size_of::<Reply>() == 40);
 
+/// `ICMPV6_ECHO_REPLY`. La dirección va sin alinear, como en Windows.
+#[repr(C)]
+#[derive(Clone, Copy)]
+pub struct LongReply {
+    port: u16,
+    flow: [u8; 4],
+    address: [u8; 16],
+    scope: [u8; 4],
+    status: u32,
+    time: u32,
+}
+
+const _: () = {
+    assert!(size_of::<LongReply>() == 36);
+    assert!(core::mem::offset_of!(LongReply, status) == 28);
+};
+
 /// Lo que se pide, con las direcciones del programa: tienen que durar hasta la respuesta.
 struct Job {
     socket: u64,
-    to: [u8; 4],
+    to: Endpoint,
     /// Con su cabecera delante.
     data: Vec<u8>,
     reply: usize,
@@ -141,9 +159,8 @@ impl Job {
         let size = self.data.len() - head;
         let number = NEXT.fetch_add(1, Relaxed) as u16;
         let to = Endpoint {
-            address: self.to,
             port: number,
-            reserved: 0,
+            ..self.to
         };
         // SAFETY: no tiene requisitos.
         let start = unsafe { GetTickCount64() };
@@ -185,14 +202,16 @@ impl Job {
                     &limit,
                 );
                 match status {
-                    Status::SUCCESS if from.port == number && count as usize >= head => {
+                    Status::SUCCESS | Status::BUFFER_OVERFLOW
+                        if from.port == number && count as usize >= head =>
+                    {
                         let time = (GetTickCount64() - start) as u32;
                         let answer = &answer[..count as usize];
-                        self.write(from.address, time, answer, size);
+                        self.write(from, time, answer, size);
                         return Ok(1);
                     }
                     // La de otro que ya no se esperaba.
-                    Status::SUCCESS => {}
+                    Status::SUCCESS | Status::BUFFER_OVERFLOW => {}
                     Status::TIMEOUT => return Err(outcome::TIMED_OUT),
                     _ => return Err(outcome::GENERAL_FAILURE),
                 }
@@ -200,42 +219,108 @@ impl Job {
         }
     }
 
-    unsafe fn write(&self, address: [u8; 4], time: u32, answer: &[u8], size: usize) {
+    fn is_long(&self) -> bool {
+        self.to.family == Endpoint::V6
+    }
+
+    /// Dónde va cómo ha ido, dentro de la respuesta.
+    fn status_place(&self) -> usize {
+        self.reply
+            + match self.is_long() {
+                true => core::mem::offset_of!(LongReply, status),
+                false => core::mem::offset_of!(Reply, status),
+            }
+    }
+
+    unsafe fn write(&self, from: Endpoint, time: u32, answer: &[u8], size: usize) {
         let (head, data) = answer.split_at(network::ECHO_HEADER);
-        let status = match (head[0], head[1]) {
-            (0, _) => 0,
-            (3, 0) => outcome::NETWORK_UNREACHABLE,
-            (3, 2) => outcome::PROTOCOL_UNREACHABLE,
-            (3, 3) => outcome::PORT_UNREACHABLE,
-            (3, 4) => outcome::PACKET_TOO_BIG,
-            (3, _) => outcome::HOST_UNREACHABLE,
-            (11, 1) => outcome::REASSEMBLY,
-            _ => outcome::TOO_FAR,
-        };
         let data = &data[..data.len().min(size)];
-        let place = self.reply + size_of::<Reply>();
-        let reply = Reply {
-            address,
-            status,
-            time,
-            size: data.len() as u16,
-            reserved: 1,
-            data: place as u64,
-            options: Options {
-                hops: head[2],
-                service: 0,
-                flags: 0,
-                size: 0,
-                data: 0,
-            },
-        };
         // SAFETY: se comprobó que cabían la respuesta y tantos datos como se mandan.
         unsafe {
             (self.reply as *mut u8).write_bytes(0, self.room);
-            (self.reply as *mut Reply).write_unaligned(reply);
+            let place = match self.is_long() {
+                true => {
+                    let reply = LongReply {
+                        port: 0,
+                        flow: [0; 4],
+                        address: from.address,
+                        scope: from.scope.to_ne_bytes(),
+                        status: long_status(head[0], head[1]),
+                        time,
+                    };
+                    (self.reply as *mut LongReply).write_unaligned(reply);
+                    self.reply + size_of::<LongReply>()
+                }
+                false => {
+                    let place = self.reply + size_of::<Reply>();
+                    let [a, b, c, d, ..] = from.address;
+                    let reply = Reply {
+                        address: [a, b, c, d],
+                        status: status(head[0], head[1]),
+                        time,
+                        size: data.len() as u16,
+                        reserved: 1,
+                        data: place as u64,
+                        options: Options {
+                            hops: head[2],
+                            service: 0,
+                            flags: 0,
+                            size: 0,
+                            data: 0,
+                        },
+                    };
+                    (self.reply as *mut Reply).write_unaligned(reply);
+                    place
+                }
+            };
             (place as *mut u8).copy_from(data.as_ptr(), data.len());
         }
     }
+}
+
+/// Lo que significa el mensaje que ha llegado.
+fn status(kind: u8, code: u8) -> u32 {
+    match (kind, code) {
+        (0, _) => 0,
+        (3, 0) => outcome::NETWORK_UNREACHABLE,
+        (3, 2) => outcome::PROTOCOL_UNREACHABLE,
+        (3, 3) => outcome::PORT_UNREACHABLE,
+        (3, 4) => outcome::PACKET_TOO_BIG,
+        (3, _) => outcome::HOST_UNREACHABLE,
+        (11, 1) => outcome::REASSEMBLY,
+        _ => outcome::TOO_FAR,
+    }
+}
+
+/// Igual, con los números de IPv6.
+fn long_status(kind: u8, code: u8) -> u32 {
+    match (kind, code) {
+        (129, _) => 0,
+        (1, 0) => outcome::NETWORK_UNREACHABLE,
+        // Prohibido por quien manda en esa red.
+        (1, 1) => outcome::PROTOCOL_UNREACHABLE,
+        (1, 2) => outcome::WRONG_SCOPE,
+        (1, 3) => outcome::HOST_UNREACHABLE,
+        (1, 4) => outcome::PORT_UNREACHABLE,
+        (1, _) => outcome::UNREACHABLE,
+        (3, 1) => outcome::REASSEMBLY,
+        _ => outcome::TOO_FAR,
+    }
+}
+
+/// Lo que comparten las dos versiones al pedir un eco.
+struct Request {
+    socket: u64,
+    event: u64,
+    routine: Option<Routine>,
+    context: u64,
+    to: Endpoint,
+    data: *const u8,
+    size: u16,
+    options: *const Options,
+    reply: *mut u8,
+    room: u32,
+    timeout: u32,
 }
 
 #[unsafe(no_mangle)]
@@ -253,6 +338,78 @@ pub unsafe extern "system" fn IcmpSendEcho2Ex(
     room: u32,
     timeout: u32,
 ) -> u32 {
+    let request = Request {
+        socket,
+        event,
+        routine,
+        context,
+        // Va en el orden de la red.
+        to: SocketAddr::new(to.to_ne_bytes().into(), 0).into(),
+        data,
+        size,
+        options,
+        reply,
+        room,
+        timeout,
+    };
+    unsafe { send(request, size_of::<Reply>()) }
+}
+
+#[unsafe(no_mangle)]
+pub unsafe extern "system" fn Icmp6SendEcho2(
+    socket: u64,
+    event: u64,
+    routine: Option<Routine>,
+    context: u64,
+    _from: *const Address,
+    to: *const Address,
+    data: *const u8,
+    size: u16,
+    options: *const Options,
+    reply: *mut u8,
+    room: u32,
+    timeout: u32,
+) -> u32 {
+    let to = match to.is_null() {
+        true => None,
+        // SAFETY: lo garantiza quien llama.
+        false => unsafe { Address::read(to) },
+    };
+    let Some(to) = to.filter(|to| to.family == Endpoint::V6) else {
+        set_error(error::INVALID_PARAMETER);
+        return 0;
+    };
+    let request = Request {
+        socket,
+        event,
+        routine,
+        context,
+        to,
+        data,
+        size,
+        options,
+        reply,
+        room,
+        timeout,
+    };
+    unsafe { send(request, size_of::<LongReply>()) }
+}
+
+/// `head` es lo que ocupa la respuesta sin sus datos.
+unsafe fn send(request: Request, head: usize) -> u32 {
+    let Request {
+        socket,
+        event,
+        routine,
+        context,
+        to,
+        data,
+        size,
+        options,
+        reply,
+        room,
+        timeout,
+    } = request;
     const HOPS: u8 = 128;
     const CURRENT_PROCESS: u64 = u64::MAX;
     const CURRENT_THREAD: u64 = u64::MAX - 1;
@@ -264,10 +421,10 @@ pub unsafe extern "system" fn IcmpSendEcho2Ex(
     if reply.is_null() {
         return fail(error::INVALID_PARAMETER);
     }
-    if (room as usize) < size_of::<Reply>() + size as usize {
+    if (room as usize) < head + size as usize {
         return fail(outcome::BUFFER_TOO_SMALL);
     }
-    if to == 0 {
+    if to.ip().is_unspecified() {
         return fail(error::INVALID_PARAMETER);
     }
     // SAFETY: lo garantiza quien llama.
@@ -279,8 +436,7 @@ pub unsafe extern "system" fn IcmpSendEcho2Ex(
     }
     let job = Job {
         socket,
-        // Va en el orden de la red.
-        to: to.to_ne_bytes(),
+        to,
         data: message,
         reply: reply as usize,
         room: room as usize,
@@ -299,12 +455,12 @@ pub unsafe extern "system" fn IcmpSendEcho2Ex(
         unsafe { DuplicateHandle(me, CURRENT_THREAD, me, &mut thread, 0, 0, SAME_ACCESS) };
     }
     let started = spawn(Box::new(move || {
-        let (address, status) = (job.reply, &mut 0);
+        let (place, status) = (job.status_place(), &mut 0);
         if let Err(error) = job.run() {
             *status = error;
             // Quien mire la respuesta verá por qué no la hay.
             // SAFETY: cabe al menos una.
-            unsafe { ptr::write_unaligned((address + 4) as *mut u32, error) };
+            unsafe { ptr::write_unaligned(place as *mut u32, error) };
         }
         // SAFETY: el suceso es del programa; el hilo se duplicó antes.
         unsafe {
@@ -389,14 +545,18 @@ pub unsafe extern "system" fn IcmpParseReplies(reply: *const Reply, size: u32) -
     reply.reserved as u32
 }
 
-macro_rules! no_version_6 {
-    ($($name:ident)*) => { $(
-        #[unsafe(no_mangle)]
-        pub extern "system" fn $name() -> u32 {
-            set_error(error::NOT_SUPPORTED);
-            0
-        }
-    )* };
+#[unsafe(no_mangle)]
+pub unsafe extern "system" fn Icmp6ParseReplies(reply: *const LongReply, size: u32) -> u32 {
+    if reply.is_null() || (size as usize) < size_of::<LongReply>() {
+        set_error(error::INVALID_PARAMETER);
+        return 0;
+    }
+    // SAFETY: lo garantiza quien llama.
+    let reply = unsafe { reply.read_unaligned() };
+    // Aquí no se cuentan: la ha habido si dice de quién es.
+    if reply.address == [0; 16] {
+        set_error(reply.status);
+        return 0;
+    }
+    1
 }
-
-no_version_6! { Icmp6ParseReplies Icmp6SendEcho2 }

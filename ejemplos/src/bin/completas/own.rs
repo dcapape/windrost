@@ -391,6 +391,7 @@ pub fn run() {
     crate::windows::run();
     crate::rest::run();
     crate::last::run();
+    crate::added::run();
     match WRONG.get() {
         0 => println!("todo bien"),
         wrong => {

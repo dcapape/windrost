@@ -6,6 +6,7 @@
 //! archivo que se está copiando no se puede cancelar hasta que acaba, y no hay ventana con lo
 //! que falta.
 
+use crate::bin;
 use crate::item::{self, hand_over};
 use crate::object::{Object, Table, add_reference, method, query, release};
 use crate::operation::*;
@@ -59,6 +60,8 @@ mod notice {
 struct Thing {
     item: u64,
     path: Vec<u16>,
+    /// El que lleva si no se le da otro. Lo de la papelera recupera el suyo.
+    name: Vec<u16>,
 }
 
 impl Thing {
@@ -69,17 +72,19 @@ impl Thing {
         }
         let path = unsafe { item::path_of(item) }?;
         unsafe { add_reference(item) };
-        Ok(Self { item, path })
+        let name = bin::shown_name(&path);
+        Ok(Self { item, path, name })
     }
 
     /// La que hay en una ruta. Si no hay nada, no tiene objeto.
     fn at(path: Vec<u16>) -> Self {
         let item = item::from_whole_path(&path).unwrap_or(0);
-        Self { item, path }
+        let name = split(&path).1.to_vec();
+        Self { item, path, name }
     }
 
     fn name(&self) -> &[u16] {
-        split(&self.path).1
+        &self.name
     }
 
     fn holds(&self, path: &[u16]) -> bool {
@@ -427,7 +432,7 @@ unsafe extern "system" fn perform(this: u64) -> i32 {
         add_reference(this);
         let sinks = queue.sinks.borrow().iter().map(|sink| sink.1).collect();
         let mut run = Run {
-            operation: Operation::new(queue.window.get(), queue.flags.get() as u16),
+            operation: Operation::new(queue.window.get(), queue.flags.get()),
             early: queue.flags.get() & Run::EARLY_FAILURE != 0,
             sinks,
             own_sink: 0,
@@ -550,6 +555,7 @@ impl Run {
     fn step(&mut self, action: &Action) -> Going {
         match action {
             Action::Rename(thing, name) => self.rename(thing, name),
+            Action::Delete(thing) if self.operation.recycles(&thing.path) => self.recycle(thing),
             Action::Delete(thing) => self.delete(thing),
             Action::New(folder, name, attributes) => self.create(folder, name, *attributes),
             Action::Move(thing, folder, name) | Action::Copy(thing, folder, name) => {
@@ -656,13 +662,33 @@ impl Run {
         Ok(())
     }
 
+    /// Avisa de que se ha borrado algo y, si está en la papelera, de dónde.
+    fn deleted(&self, thing: &Thing, status: i32, made: Option<&Thing>) {
+        let made = made.map_or(0, |made| made.item);
+        let after = [0, thing.item, status as u64, made, 0, 0, 0];
+        let _ = self.tell(notice::DELETE + 1, after);
+    }
+
+    /// Lo lleva entero a la papelera.
+    fn recycle(&mut self, thing: &Thing) -> Going {
+        if let Err(status) = self.before(notice::DELETE, [thing.item, 0, 0]) {
+            self.deleted(thing, status, None);
+            return Err(status);
+        }
+        match bin::put(&thing.path) {
+            Ok(path) => {
+                self.deleted(thing, done::WHOLE, Some(&Thing::at(path)));
+                Ok(())
+            }
+            Err(error) => {
+                self.deleted(thing, numbered(error), None);
+                self.failed(error)
+            }
+        }
+    }
+
     fn delete(&mut self, thing: &Thing) -> Going {
-        let after = |run: &Self, status: i32| {
-            let _ = run.tell(
-                notice::DELETE + 1,
-                [0, thing.item, status as u64, 0, 0, 0, 0],
-            );
-        };
+        let after = |run: &Self, status: i32| run.deleted(thing, status, None);
         if let Err(status) = self.before(notice::DELETE, [thing.item, 0, 0]) {
             after(self, status);
             return Err(status);

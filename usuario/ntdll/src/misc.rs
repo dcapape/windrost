@@ -175,7 +175,7 @@ answers! {
         NtLockVirtualMemory NtUnlockVirtualMemory NtLockFile NtUnlockFile
     }
     Status::OBJECT_NAME_NOT_FOUND => {
-        NtOpenDirectoryObject NtOpenSymbolicLinkObject NtOpenSection
+        NtOpenDirectoryObject NtOpenSymbolicLinkObject
         NtAlpcConnectPort NtConnectPort NtSecureConnectPort
     }
     Status::NOT_SUPPORTED => {

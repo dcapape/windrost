@@ -73,6 +73,41 @@ unsafe extern "system" fn text_free(_flags: u64, text: *mut *mut u16) {
     unsafe { SysFreeString(text.replace(ptr::null_mut())) };
 }
 
+/// Lo que va delante de una ventana: el número es suyo y vale en todos los programas.
+const SAME_COMPUTER: u32 = 0x4874_6457;
+
+extern "system" fn window_size(_flags: u64, start: u32, _window: u64) -> u32 {
+    start.next_multiple_of(4) + size_of::<[u32; 2]>() as u32
+}
+
+unsafe extern "system" fn window_write(
+    _flags: u64,
+    target: *mut u8,
+    window: *const u64,
+) -> *mut u8 {
+    // SAFETY: quien llama ha reservado lo que dice `window_size`.
+    unsafe {
+        let target = aligned(target).cast::<[u32; 2]>();
+        target.write([SAME_COMPUTER, *window as u32]);
+        target.add(1).cast()
+    }
+}
+
+unsafe extern "system" fn window_read(_flags: u64, source: *mut u8, target: *mut u64) -> *mut u8 {
+    // SAFETY: lo garantiza quien llama.
+    unsafe {
+        let source = aligned(source).cast::<[u32; 2]>();
+        let [context, window] = source.read();
+        if context != SAME_COMPUTER {
+            bad_data();
+        }
+        *target = window as u64;
+        source.add(1).cast()
+    }
+}
+
+extern "system" fn window_free(_flags: u64, _window: u64) {}
+
 /// Estas funciones no devuelven errores: los lanzan.
 fn bad_data() {
     const BAD_STUB_DATA: u32 = 1783;
@@ -98,6 +133,17 @@ comun::numbered! {
     LPSAFEARRAY_UserMarshal: cannot_write = 292;
     LPSAFEARRAY_UserUnmarshal: cannot_write = 293;
     LPSAFEARRAY_UserFree: cannot_write = 294;
+    LPSAFEARRAY_Size: cannot_write = 295;
+    LPSAFEARRAY_Marshal: cannot_write = 296;
+    LPSAFEARRAY_Unmarshal: cannot_write = 297;
+    HWND_UserFree: window_free = 445;
+    HWND_UserMarshal: window_write = 446;
+    HWND_UserSize: window_size = 447;
+    HWND_UserUnmarshal: window_read = 448;
+    HWND_UserFree64: window_free = 449;
+    HWND_UserMarshal64: window_write = 450;
+    HWND_UserSize64: window_size = 451;
+    HWND_UserUnmarshal64: window_read = 452;
 }
 
 #[unsafe(no_mangle)]

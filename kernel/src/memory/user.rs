@@ -12,7 +12,9 @@
 use super::paging::{self, COPY, NO_EXECUTE, PRESENT, SHARED, USER, WRITE};
 use super::{PAGE_SIZE, frames, phys_to_virt};
 use crate::arch::processor;
+use crate::job::Job;
 use crate::pe::Placement;
+use crate::section::{Body, Section};
 use alloc::collections::BTreeMap;
 use alloc::sync::Arc;
 use alloc::vec::Vec;
@@ -42,6 +44,20 @@ pub fn commitment() -> (u64, u64) {
     )
 }
 
+/// Pide páginas que no son de ningún proceso, sino de quienes las compartan.
+pub fn charge_shared(pages: u64) -> Result<(), Status> {
+    let (committed, limit) = commitment();
+    if committed.saturating_add(pages) > limit {
+        return Err(Status::COMMITMENT_LIMIT);
+    }
+    COMMITTED.fetch_add(pages, Ordering::Relaxed);
+    Ok(())
+}
+
+pub fn discharge_shared(pages: u64) {
+    COMMITTED.fetch_sub(pages, Ordering::Relaxed);
+}
+
 pub struct AddressSpace {
     root: u64,
     /// Zonas reservadas, por su inicio.
@@ -58,6 +74,9 @@ pub struct AddressSpace {
     /// Bytes de direcciones reservadas.
     reserved: u64,
     peak_reserved: u64,
+    /// Los trabajos en los que está el proceso, que también llevan la cuenta, y su número.
+    jobs: Vec<Arc<Job>>,
+    process: u64,
 }
 
 /// Cuánto ocupa un proceso, en bytes.
@@ -84,6 +103,36 @@ struct Region {
     stack_limit: Option<u64>,
     /// La imagen de la que sale lo que contiene.
     image: Option<Arc<Placement>>,
+    /// La memoria compartida que enseña.
+    view: Option<View>,
+}
+
+/// Un trozo de una sección puesto en un proceso.
+struct View {
+    body: Arc<Body>,
+    /// Por qué página de la sección empieza.
+    first: u64,
+    /// Lo que cambie el proceso es solo suyo.
+    copies: bool,
+    /// Si lo que cambie lo ven los demás.
+    writes: bool,
+    /// Si se le puede dar permiso para escribir.
+    can_write: bool,
+}
+
+impl Drop for View {
+    fn drop(&mut self) {
+        if self.writes {
+            self.body.remove_writer();
+        }
+    }
+}
+
+impl Region {
+    /// Si lo que contiene es solo del proceso, y no de un archivo ni de una sección.
+    fn is_private(&self) -> bool {
+        self.image.is_none() && self.view.is_none()
+    }
 }
 
 /// Qué ha pasado al tocar una página en la que la CPU no ha podido entrar.
@@ -156,7 +205,17 @@ impl AddressSpace {
             peak_committed: AtomicU64::new(0),
             reserved: 0,
             peak_reserved: 0,
+            jobs: Vec::new(),
+            process: 0,
         })
+    }
+
+    /// Lo que ha pedido el proceso cuenta desde ahora también en esos trabajos.
+    pub fn join(&mut self, process: u64, jobs: &[Arc<Job>]) {
+        self.process = process;
+        let committed = self.committed.load(Ordering::Relaxed) * PAGE_SIZE;
+        jobs.iter().for_each(|job| job.charge(committed, committed));
+        self.jobs.extend_from_slice(jobs);
     }
 
     pub fn usage(&self) -> Usage {
@@ -177,11 +236,17 @@ impl AddressSpace {
         COMMITTED.fetch_add(pages, Ordering::Relaxed);
         let committed = self.committed.fetch_add(pages, Ordering::Relaxed) + pages;
         self.peak_committed.fetch_max(committed, Ordering::Relaxed);
+        for job in &self.jobs {
+            job.charge(pages * PAGE_SIZE, committed * PAGE_SIZE);
+        }
     }
 
     fn discharge(&self, pages: u64) {
         COMMITTED.fetch_sub(pages, Ordering::Relaxed);
         self.committed.fetch_sub(pages, Ordering::Relaxed);
+        self.jobs
+            .iter()
+            .for_each(|job| job.discharge(pages * PAGE_SIZE));
     }
 
     /// Mapea una página que no tenía marco, y la cuenta.
@@ -217,9 +282,21 @@ impl AddressSpace {
             0 => flags,
             _ => flags & !COPY | WRITE,
         };
+        let found = self.region(page);
+        let view = found.and_then(|(start, region)| {
+            let view = region.view.as_ref()?;
+            Some((view, view.first + (page - start) / PAGE_SIZE))
+        });
         if entry & PRESENT != 0 {
-            if !writing || entry & SHARED == 0 {
+            if !writing || entry & SHARED == 0 || entry & WRITE != 0 {
                 return Ok(entry);
+            }
+            if let Some((view, index)) = view.filter(|(view, _)| !view.copies) {
+                // Ahora se sabe que va a cambiar.
+                let frame = view.body.frame(index, true)?;
+                paging::replace(self.root, page, frame, own | SHARED);
+                processor::forget(self.root, page..page + PAGE_SIZE);
+                return paging::entry(self.root, page).ok_or(Status::ACCESS_VIOLATION);
             }
             let frame = frames::allocate_spare().map_err(|_| Status::NO_MEMORY)?;
             copy_frame(paging::address_of(entry), frame);
@@ -228,10 +305,22 @@ impl AddressSpace {
             self.shared.fetch_sub(1, Ordering::Relaxed);
             self.private.fetch_add(1, Ordering::Relaxed);
             self.charge(1);
+        } else if let Some((view, index)) = view {
+            let frame = view.body.frame(index, writing && !view.copies)?;
+            if writing && view.copies {
+                self.add_private(page, Some(frame), own)?;
+                self.charge(1);
+            } else {
+                // Mientras no se escriba, no se sabe si cambia.
+                let flags = match own & WRITE {
+                    0 => own,
+                    _ if writing => own,
+                    _ => own & !WRITE | COPY,
+                };
+                self.add_page(page, frame, flags | SHARED)?;
+            }
         } else {
-            let image = self
-                .region(page)
-                .and_then(|(_, region)| region.image.as_ref());
+            let image = found.and_then(|(_, region)| region.image.as_ref());
             match image {
                 Some(image) if !image.is_blank(page) => {
                     let frame = image.frame(page)?;
@@ -306,6 +395,7 @@ impl AddressSpace {
             kind: memory::PRIVATE,
             stack_limit: None,
             image: None,
+            view: None,
         };
         self.regions.insert(start, region);
         self.reserved += end - start;
@@ -334,6 +424,68 @@ impl AddressSpace {
             }
         }
         Ok(())
+    }
+
+    /// Enseña un trozo de una sección. Devuelve dónde ha quedado y cuánto mide.
+    pub fn attach_section(
+        &mut self,
+        base: Option<u64>,
+        section: &Section,
+        offset: u64,
+        size: u64,
+        protection: u32,
+    ) -> Result<(u64, u64), Status> {
+        if !offset.is_multiple_of(GRANULARITY) {
+            return Err(Status::MAPPED_ALIGNMENT);
+        }
+        let limit = section.size.next_multiple_of(PAGE_SIZE);
+        let left = limit.checked_sub(offset).filter(|&left| left > 0);
+        let left = left.ok_or(Status::INVALID_VIEW_SIZE)?;
+        let size = if size == 0 { left } else { size };
+        if size > left {
+            return Err(Status::INVALID_VIEW_SIZE);
+        }
+        if !section.allows(protection) {
+            return Err(Status::SECTION_PROTECTION);
+        }
+        let flags = page_flags(protection)?;
+        let copies = matches!(protection, memory::WRITE_COPY | memory::EXECUTE_WRITE_COPY);
+        let (base, size) = self.reserve(base, size)?;
+        let can_write = !copies && section.allows(memory::READ_WRITE);
+        let writes = can_write && flags & WRITE != 0;
+        if writes {
+            section.body.add_writer();
+        }
+        let view = View {
+            body: section.body.clone(),
+            first: offset / PAGE_SIZE,
+            copies,
+            writes,
+            can_write,
+        };
+        if let Some(region) = self.regions.get_mut(&base) {
+            region.view = Some(view);
+        }
+        self.describe(base, memory::MAPPED, protection);
+        for page in each_page(&(base..base + size)) {
+            if paging::promise(self.root, page, flags).is_err() {
+                self.release(base)?;
+                return Err(Status::NO_MEMORY);
+            }
+        }
+        Ok((base, size))
+    }
+
+    /// Si es un trozo de una sección, que solo se quita entero y a su manera.
+    pub fn is_view(&self, address: u64) -> bool {
+        self.region(address)
+            .is_some_and(|(_, region)| region.view.is_some())
+    }
+
+    /// Lo que enseña, para guardarlo en su archivo.
+    pub fn body_of(&self, address: u64) -> Option<Arc<Body>> {
+        let view = self.region(address)?.1.view.as_ref()?;
+        Some(view.body.clone())
     }
 
     /// Reserva una pila, que recibe memoria según se usa. Devuelve su inicio y su
@@ -500,9 +652,16 @@ impl AddressSpace {
         {
             return Err(Status::NO_MEMORY);
         }
-        let is_image = self
-            .region(range.start)
-            .is_some_and(|r| r.1.image.is_some());
+        let is_image = self.region(range.start).is_some_and(|r| !r.1.is_private());
+        if !self.jobs.is_empty() && !is_image {
+            let is_new = |page: &u64| paging::entry(self.root, *page).is_none();
+            let new = each_page(&range).filter(is_new).count() as u64 * PAGE_SIZE;
+            let own = self.committed.load(Ordering::Relaxed) * PAGE_SIZE;
+            let allows = |job: &Arc<Job>| job.allows(self.process, own, new);
+            if new > 0 && !self.jobs.iter().all(allows) {
+                return Err(Status::COMMITMENT_LIMIT);
+            }
+        }
         let mut changed = false;
         for page in each_page(&range) {
             match paging::set_flags(self.root, page, flags) {
@@ -529,10 +688,8 @@ impl AddressSpace {
         let released = unsafe { paging::release(self.root, range.clone()) };
         self.private.fetch_sub(released.private, Ordering::Relaxed);
         self.shared.fetch_sub(released.shared, Ordering::Relaxed);
-        let is_image = self
-            .region(range.start)
-            .is_some_and(|r| r.1.image.is_some());
-        // De una imagen solo cuentan las páginas que ha copiado.
+        let is_image = self.region(range.start).is_some_and(|r| !r.1.is_private());
+        // De una imagen o de una sección solo cuentan las páginas que ha copiado.
         let lazy = if is_image { 0 } else { released.lazy };
         self.discharge(released.private + lazy);
         Ok(range)
@@ -572,6 +729,19 @@ impl AddressSpace {
         let range = pages(base, size)?;
         if each_page(&range).any(|page| paging::entry(self.root, page).is_none()) {
             return Err(Status::NOT_COMMITTED);
+        }
+        if let Some((&start, region)) = self.regions.range_mut(..=range.start).next_back()
+            && base < start + region.size
+            && let Some(view) = &mut region.view
+            && flags & WRITE != 0
+            && !view.copies
+            && !view.writes
+        {
+            if !view.can_write {
+                return Err(Status::SECTION_PROTECTION);
+            }
+            view.body.add_writer();
+            view.writes = true;
         }
         let mut old = None;
         for page in each_page(&range) {

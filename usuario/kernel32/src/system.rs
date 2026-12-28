@@ -10,7 +10,7 @@ use comun::nt::{
     CURRENT_PROCESS, Peb, SystemBasicInformation, SystemPerformanceInformation, VmCounters,
     WINDOWS_VERSION as VERSION, process, system,
 };
-use core::arch::x86_64::__cpuid;
+use core::arch::x86_64::{__cpuid, __cpuid_count};
 
 /// `SYSTEM_INFO`.
 #[repr(C)]
@@ -582,6 +582,125 @@ pub unsafe extern "system" fn GetLogicalProcessorInformation(
         for index in 0..processors() as usize {
             *target.add(index) = [1 << index, 0, 0, 0]; // qué CPU son, y que es un núcleo
         }
+    }
+    TRUE
+}
+
+/// Una caché, como la describe el procesador.
+struct Cache {
+    /// 0, para todo; 1, instrucciones; 2, datos.
+    kind: u32,
+    level: u8,
+    ways: u8,
+    line: u16,
+    size: u32,
+}
+
+/// Las del procesador, si es de los que las cuentan una a una.
+fn caches() -> Vec<Cache> {
+    const INTEL_LEAF: u32 = 4;
+    const AMD_LEAF: u32 = 0x8000_001D;
+    const MOST: u32 = 8;
+    let basic = __cpuid(0);
+    let is_amd = basic.ebx.to_le_bytes() == *b"Auth";
+    let leaf = match is_amd {
+        true if __cpuid(0x8000_0000).eax >= AMD_LEAF => AMD_LEAF,
+        false if basic.eax >= INTEL_LEAF => INTEL_LEAF,
+        _ => return Vec::new(),
+    };
+    let known = (0..MOST).map(|at| __cpuid_count(leaf, at));
+    let known = known.take_while(|cache| cache.eax & 0x1F != 0);
+    known
+        .map(|cache| {
+            let ways = (cache.ebx >> 22) + 1;
+            let parts = (cache.ebx >> 12 & 0x3FF) + 1;
+            let line = (cache.ebx & 0xFFF) + 1;
+            Cache {
+                kind: match cache.eax & 0x1F {
+                    1 => 2,
+                    2 => 1,
+                    _ => 0,
+                },
+                level: (cache.eax >> 5 & 7) as u8,
+                ways: u8::try_from(ways).unwrap_or(u8::MAX),
+                line: line as u16,
+                size: ways * parts * line * (cache.ecx + 1),
+            }
+        })
+        .collect()
+}
+
+/// Lo mismo con más detalle: los núcleos, el nodo de memoria, las cachés, el procesador entero y
+/// el grupo. De las cachés, la última la comparten todos.
+#[unsafe(no_mangle)]
+pub unsafe extern "system" fn GetLogicalProcessorInformationEx(
+    wanted: u32,
+    target: *mut u8,
+    size: *mut u32,
+) -> Bool {
+    const CORE: u32 = 0;
+    const NODE: u32 = 1;
+    const CACHE: u32 = 2;
+    const PACKAGE: u32 = 3;
+    const GROUP: u32 = 4;
+    const ALL: u32 = 0xFFFF;
+    if size.is_null() || wanted > GROUP && wanted != ALL {
+        return fail(error::INVALID_PARAMETER);
+    }
+    let count = processors();
+    let everyone = u64::MAX >> (64 - count.clamp(1, 64));
+    let mut data = Vec::<u8>::new();
+    // Cada entrada: qué es, cuánto mide, lo suyo y a qué procesadores afecta.
+    let mut add = |kind: u32, own: &[u8], mask: u64| {
+        if wanted != ALL && wanted != kind {
+            return;
+        }
+        data.extend(kind.to_le_bytes());
+        data.extend((8 + own.len() as u32 + 16).to_le_bytes());
+        data.extend(own);
+        data.extend(mask.to_le_bytes());
+        data.extend([0; 8]); // el grupo 0
+    };
+    // Al final de lo suyo va cuántos grupos hay.
+    let mut plain = [0; 24];
+    plain[22] = 1;
+    for at in 0..count {
+        add(CORE, &plain, 1 << at);
+    }
+    add(NODE, &plain, everyone);
+    let caches = caches();
+    let last = caches.iter().map(|cache| cache.level).max();
+    for cache in caches {
+        let mut own = [0; 32];
+        own[0] = cache.level;
+        own[1] = cache.ways;
+        own[2..4].copy_from_slice(&cache.line.to_le_bytes());
+        own[4..8].copy_from_slice(&cache.size.to_le_bytes());
+        own[8..12].copy_from_slice(&cache.kind.to_le_bytes());
+        own[30] = 1;
+        match cache.level > 2 && Some(cache.level) == last {
+            true => add(CACHE, &own, everyone),
+            false => (0..count).for_each(|at| add(CACHE, &own, 1 << at)),
+        }
+    }
+    add(PACKAGE, &plain, everyone);
+    if wanted == GROUP || wanted == ALL {
+        data.extend(GROUP.to_le_bytes());
+        data.extend(80u32.to_le_bytes());
+        // Cuántos puede haber y cuántos hay; del único, cuántos procesadores caben y tiene.
+        data.extend([1, 0, 1, 0]);
+        data.extend([0; 20]);
+        data.extend([count as u8; 2]);
+        data.extend([0; 38]);
+        data.extend(everyone.to_le_bytes());
+    }
+    // SAFETY: lo garantiza quien llama, y se mira que quepa.
+    unsafe {
+        let room = size.replace(data.len() as u32);
+        if target.is_null() || (room as usize) < data.len() {
+            return fail(error::INSUFFICIENT_BUFFER);
+        }
+        target.copy_from_nonoverlapping(data.as_ptr(), data.len());
     }
     TRUE
 }

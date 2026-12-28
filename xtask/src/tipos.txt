@@ -1,0 +1,1246 @@
+nueva: 0x0
+hecha
+biblioteca: 0x0
+  7e570001-4d49-4f53-8000001122334455 0x409 3 [3, 7, 8]
+  [Some("Prueba"), Some("Biblioteca de prueba de mi-os")] 12
+  0x0 Some("Biblioteca de prueba de mi-os") 0 None
+  nombres 45 244 [7e570064-4d49-4f53-8000001122334455=8:«dato»] [7e570065-4d49-4f53-8000001122334455=3:«-7»]
+  tipos 11
+tipo 0: 0 Some("Color") None 0 None
+  7e570002-4d49-4f53-8000001122334455 0x409 0xffffffff 0xffffffff 4 0 [0, 4, 0, 0, 4, 0, 0, 0]
+  0x0 None 0 None
+  0 0x0 0x0 true 0
+  otra cara: 0x8002802b 
+  variable 0: 0x40000000 2 0x0 vt3/0x0 3:«1» ["Rojo"] índice 0x0 0
+    Some("Rojo") None 0 None,
+  variable 1: 0x40000001 2 0x0 vt3/0x0 3:«2» ["Verde"] índice 0x0 1
+    Some("Verde") Some("El del campo") 33 None, [7e570066-4d49-4f53-8000001122334455=3:«99»]
+  variable 2: 0x40000002 2 0x0 vt3/0x0 3:«-4» ["Azul"] índice 0x0 2
+    Some("Azul") None 0 None,
+  variable 3: 0x40000003 2 0x0 vt3/0x0 3:«305419896» ["Grande"] índice 0x0 3
+    Some("Grande") None 0 None,
+  tras la última: 0x8002802b 0x8002802b
+tipo 1: 1 Some("Punto") None 0 None
+  7e57000a-4d49-4f53-8000001122334455 0x409 0xffffffff 0xffffffff 36 1 [0, 5, 0, 0, 4, 0, 0, 0]
+  0x0 None 0 None
+  1 0x0 0x0 true 1
+  otra cara: 0x8002802b 
+  variable 0: 0x40000000 0 0x0 vt2/0x0 0 ["x"] índice 0x0 0
+    Some("x") None 0 None,
+  variable 1: 0x40000001 0 0x0 vt5/0x0 4 ["y"] índice 0x0 1
+    Some("y") None 0 None,
+  variable 2: 0x40000002 0 0x0 vt8/0x0 12 ["nombre"] índice 0x0 2
+    Some("nombre") None 0 None,
+  variable 3: 0x40000003 0 0x0 vt2[0+3][5+2]/0x0 20 ["tabla"] índice 0x0 3
+    Some("tabla") None 0 None,
+  variable 4: 0x40000004 0 0x0 Color/0x0 32 ["Color"] índice 0x0 4
+    Some("Color") None 0 None,
+  tras la última: 0x8002802b 0x8002802b
+tipo 2: 7 Some("Mezcla") None 0 None
+  00000000-0000-0000-0000000000000000 0x409 0xffffffff 0xffffffff 8 7 [0, 2, 0, 0, 4, 0, 0, 0]
+  0x0 None 0 None
+  7 0x0 0x0 true 2
+  otra cara: 0x8002802b 
+  variable 0: 0x40000000 0 0x0 vt3/0x0 0 ["entero"] índice 0x0 0
+    Some("entero") None 0 None,
+  variable 1: 0x40000001 0 0x0 vt5/0x0 0 ["real"] índice 0x0 1
+    Some("real") None 0 None,
+  tras la última: 0x8002802b 0x8002802b
+tipo 3: 6 Some("Numero") None 0 None
+  00000000-0000-0000-0000000000000000 0x409 0xffffffff 0xffffffff 4 6 [0, 0, 0, 0, 4, 0, 0, 0]
+  es vt3
+  0x0 None 0 None
+  6 0x0 0x0 true 3
+  otra cara: 0x8002802b 
+  tras la última: 0x8002802b 0x8002802b
+tipo 4: 6 Some("PuntoPuntero") None 0 None
+  7e570003-4d49-4f53-8000001122334455 0x409 0xffffffff 0xffffffff 8 6 [0, 0, 0, 0, 4, 0, 0, 0]
+  es Punto*
+  0x0 None 0 None
+  6 0x0 0x0 true 4
+  otra cara: 0x8002802b 
+  tras la última: 0x8002802b 0x8002802b
+tipo 5: 3 Some("IBasica") None 0 None
+  7e570004-4d49-4f53-8000001122334455 0x409 0xffffffff 0xffffffff 8 3 [1, 0, 1, 32, 4, 256, 0, 0]
+  0x0 None 0 None
+  3 0x100 0x0 true 5
+  base 0: 0x0 IUnknown 0x0 0x0 datos 0x8002802b
+  otra cara: 0x8002802b 
+  función 0: 0x60010000 [1, 1, 4] 2/0 24 0 0x0 vt25 (Punto*/0x1, vt5*/0x2) ["Medir", "Punto", "lado"]
+    Some("Medir") None 0 None
+    0x0 None 0 None
+    índice 0x0 0, mops 0x0 None,
+    entrada 0x800288bd None None 0
+  tras la última: 0x8002802b 0x8002802b
+tipo 6: 4 Some("IPrueba") Some("La interfaz de prueba") 77 None
+  7e570005-4d49-4f53-8000001122334455 0x409 0xffffffff 0xffffffff 8 4 [12, 0, 1, 56, 4, 4288, 1, 2]
+  0x0 Some("La interfaz de prueba") 0 None
+  4 0x11c0 0x0 true 6
+  base 0: 0x0 IDispatch 0x0 0x0 datos 0x8002802b
+  otra cara: 0x0 IPrueba
+  función 0: 0x60000000 [4, 1, 4] 2/0 0 0 0x1 vt24 (GUID*/0x1, vt24**/0x2) ["QueryInterface", "riid", "ppvObj"]
+    Some("QueryInterface") None 0 None
+    0x0 None 0 None
+    índice 0x8002802b 0, mops 0x0 None,
+    entrada 0x800288bd None None 0
+  función 1: 0x60000001 [4, 1, 4] 0/0 4 0 0x1 vt19 () ["AddRef"]
+    Some("AddRef") None 0 None
+    0x0 None 0 None
+    índice 0x8002802b 0, mops 0x0 None,
+    entrada 0x800288bd None None 0
+  función 2: 0x60000002 [4, 1, 4] 0/0 8 0 0x1 vt19 () ["Release"]
+    Some("Release") None 0 None
+    0x0 None 0 None
+    índice 0x8002802b 0, mops 0x0 None,
+    entrada 0x800288bd None None 0
+  función 3: 0x60010000 [4, 1, 4] 1/0 12 0 0x1 vt24 (vt23*/0x2) ["GetTypeInfoCount", "pctinfo"]
+    Some("GetTypeInfoCount") None 0 None
+    0x0 None 0 None
+    índice 0x8002802b 0, mops 0x0 None,
+    entrada 0x800288bd None None 0
+  función 4: 0x60010001 [4, 1, 4] 3/0 16 0 0x1 vt24 (vt23/0x1, vt19/0x1, vt24**/0x2) ["GetTypeInfo", "itinfo", "lcid", "pptinfo"]
+    Some("GetTypeInfo") None 0 None
+    0x0 None 0 None
+    índice 0x8002802b 0, mops 0x0 None,
+    entrada 0x800288bd None None 0
+  función 5: 0x60010002 [4, 1, 4] 5/0 20 0 0x1 vt24 (GUID*/0x1, vt16**/0x1, vt23/0x1, vt19/0x1, vt3*/0x2) ["GetIDsOfNames", "riid", "rgszNames", "cNames", "lcid", "rgdispid"]
+    Some("GetIDsOfNames") None 0 None
+    0x0 None 0 None
+    índice 0x8002802b 0, mops 0x0 None,
+    entrada 0x800288bd None None 0
+  función 6: 0x60010003 [4, 1, 4] 8/0 24 0 0x1 vt24 (vt3/0x1, GUID*/0x1, vt19/0x1, vt18/0x1, DISPPARAMS*/0x1, vt12*/0x2, EXCEPINFO*/0x2, vt23*/0x2) ["Invoke", "dispidMember", "riid", "lcid", "wFlags", "pdispparams", "pvarResult", "pexcepinfo", "puArgErr"]
+    Some("Invoke") None 0 None
+    0x0 None 0 None
+    índice 0x8002802b 0, mops 0x0 None,
+    entrada 0x800288bd None None 0
+  función 7: 0x1 [4, 1, 4] 2/0 56 0 0x0 vt3 (vt3/0x1, vt3/0x31=3:«5») ["Sumar", "a", "b"]
+    Some("Sumar") Some("Suma dos números") 78 None
+    0x0 Some("Suma dos números") 0 None
+    índice 0x0 0, mops 0x0 None, [7e570067-4d49-4f53-8000001122334455=8:«de la función»] [7e570068-4d49-4f53-8000001122334455=3:«2147483647»]
+    entrada 0x800288bd None None 0
+  función 8: 0x0 [4, 2, 4] 0/0 64 0 0x0 vt8 () ["nombre"]
+    Some("nombre") None 0 None
+    0x0 None 0 None
+    índice 0x0 1, mops 0x0 None,
+    entrada 0x800288bd None None 0
+  función 9: 0x0 [4, 4, 4] 1/0 72 0 0x0 vt24 (vt8/0x1) ["nombre"]
+    Some("nombre") None 0 None
+    0x0 None 0 None
+    índice 0x0 2, mops 0x0 None,
+    entrada 0x800288bd None None 0
+  función 10: 0x3 [4, 1, 4] 3/0 80 0 0x40 vt24 (Color/0x1, SAFEARRAY(vt12)*/0x3, vt8/0x31=8:«hola») ["Pintar", "Color", "resto", "saludo"]
+    Some("Pintar") None 0 None
+    0x0 None 0 None
+    índice 0x0 3, mops 0x0 None,
+    entrada 0x800288bd None None 0
+  función 11: 0x4 [4, 1, 4] 1/0 88 0 0x0 vt12 (vt12/0x11) ["Quizas", "valor"]
+    Some("Quizas") None 0 None
+    0x0 None 0 None
+    índice 0x0 4, mops 0x0 None,
+    entrada 0x800288bd None None 0
+  tras la última: 0x8002802b 0x8002802b
+ la otra cara: 0x0
+tipo 6: 4 Some("IPrueba") Some("La interfaz de prueba") 77 None
+  7e570005-4d49-4f53-8000001122334455 0x409 0xffffffff 0xffffffff 8 3 [5, 0, 1, 96, 4, 4544, 1, 2]
+  0x0 Some("La interfaz de prueba") 0 None
+  3 0x11c0 0x0 true 6
+  base 0: 0x0 IDispatch 0x0 0x0 datos 0x8002802b
+  otra cara: 0x0 IPrueba
+  función 0: 0x1 [1, 1, 4] 3/0 56 0 0x0 vt25 (vt3/0x1, vt3/0x31=3:«5», vt3*/0xa) ["Sumar", "a", "b", "total"]
+    Some("Sumar") Some("Suma dos números") 78 None
+    0x0 Some("Suma dos números") 0 None
+    índice 0x0 0, mops 0x0 None, [7e570067-4d49-4f53-8000001122334455=8:«de la función»] [7e570068-4d49-4f53-8000001122334455=3:«2147483647»]
+    entrada 0x800288bd None None 0
+  función 1: 0x0 [1, 2, 4] 1/0 64 0 0x0 vt25 (vt8*/0xa) ["nombre", "valor"]
+    Some("nombre") None 0 None
+    0x0 None 0 None
+    índice 0x0 1, mops 0x0 None,
+    entrada 0x800288bd None None 0
+  función 2: 0x0 [1, 4, 4] 1/0 72 0 0x0 vt25 (vt8/0x1) ["nombre", "valor"]
+    Some("nombre") None 0 None
+    0x0 None 0 None
+    índice 0x0 2, mops 0x0 None,
+    entrada 0x800288bd None None 0
+  función 3: 0x3 [1, 1, 4] 3/0 80 0 0x40 vt25 (Color/0x1, SAFEARRAY(vt12)*/0x3, vt8/0x31=8:«hola») ["Pintar", "Color", "resto", "saludo"]
+    Some("Pintar") None 0 None
+    0x0 None 0 None
+    índice 0x0 3, mops 0x0 None,
+    entrada 0x800288bd None None 0
+  función 4: 0x4 [1, 1, 4] 2/0 88 0 0x0 vt25 (vt12/0x11, vt12*/0xa) ["Quizas", "valor", "hecho"]
+    Some("Quizas") None 0 None
+    0x0 None 0 None
+    índice 0x0 4, mops 0x0 None,
+    entrada 0x800288bd None None 0
+  tras la última: 0x8002802b 0x8002802b
+tipo 7: 4 Some("IPrueba2") None 0 None
+  7e570009-4d49-4f53-8000001122334455 0x409 0xffffffff 0xffffffff 8 4 [14, 0, 1, 56, 4, 4160, 0, 0]
+  0x0 None 0 None
+  4 0x1140 0x0 true 7
+  base 0: 0x0 IDispatch 0x0 0x0 datos 0x8002802b
+  otra cara: 0x0 IPrueba2
+  función 0: 0x60000000 [4, 1, 4] 2/0 0 0 0x1 vt24 (GUID*/0x1, vt24**/0x2) ["QueryInterface", "riid", "ppvObj"]
+    Some("QueryInterface") None 0 None
+    0x0 None 0 None
+    índice 0x8002802b 0, mops 0x0 None,
+    entrada 0x800288bd None None 0
+  función 1: 0x60000001 [4, 1, 4] 0/0 4 0 0x1 vt19 () ["AddRef"]
+    Some("AddRef") None 0 None
+    0x0 None 0 None
+    índice 0x8002802b 0, mops 0x0 None,
+    entrada 0x800288bd None None 0
+  función 2: 0x60000002 [4, 1, 4] 0/0 8 0 0x1 vt19 () ["Release"]
+    Some("Release") None 0 None
+    0x0 None 0 None
+    índice 0x8002802b 0, mops 0x0 None,
+    entrada 0x800288bd None None 0
+  función 3: 0x60010000 [4, 1, 4] 1/0 12 0 0x1 vt24 (vt23*/0x2) ["GetTypeInfoCount", "pctinfo"]
+    Some("GetTypeInfoCount") None 0 None
+    0x0 None 0 None
+    índice 0x8002802b 0, mops 0x0 None,
+    entrada 0x800288bd None None 0
+  función 4: 0x60010001 [4, 1, 4] 3/0 16 0 0x1 vt24 (vt23/0x1, vt19/0x1, vt24**/0x2) ["GetTypeInfo", "itinfo", "lcid", "pptinfo"]
+    Some("GetTypeInfo") None 0 None
+    0x0 None 0 None
+    índice 0x8002802b 0, mops 0x0 None,
+    entrada 0x800288bd None None 0
+  función 5: 0x60010002 [4, 1, 4] 5/0 20 0 0x1 vt24 (GUID*/0x1, vt16**/0x1, vt23/0x1, vt19/0x1, vt3*/0x2) ["GetIDsOfNames", "riid", "rgszNames", "cNames", "lcid", "rgdispid"]
+    Some("GetIDsOfNames") None 0 None
+    0x0 None 0 None
+    índice 0x8002802b 0, mops 0x0 None,
+    entrada 0x800288bd None None 0
+  función 6: 0x60010003 [4, 1, 4] 8/0 24 0 0x1 vt24 (vt3/0x1, GUID*/0x1, vt19/0x1, vt18/0x1, DISPPARAMS*/0x1, vt12*/0x2, EXCEPINFO*/0x2, vt23*/0x2) ["Invoke", "dispidMember", "riid", "lcid", "wFlags", "pdispparams", "pvarResult", "pexcepinfo", "puArgErr"]
+    Some("Invoke") None 0 None
+    0x0 None 0 None
+    índice 0x8002802b 0, mops 0x0 None,
+    entrada 0x800288bd None None 0
+  función 7: 0x1 [4, 1, 4] 2/0 56 0 0x0 vt3 (vt3/0x1, vt3/0x31=3:«5») ["Sumar", "a", "b"]
+    Some("Sumar") Some("Suma dos números") 78 None
+    0x0 Some("Suma dos números") 0 None
+    índice 0x8002802b 0, mops 0x0 None, [7e570067-4d49-4f53-8000001122334455=8:«de la función»] [7e570068-4d49-4f53-8000001122334455=3:«2147483647»]
+    entrada 0x800288bd None None 0
+  función 8: 0x0 [4, 2, 4] 0/0 64 0 0x0 vt8 () ["nombre"]
+    Some("nombre") None 0 None
+    0x0 None 0 None
+    índice 0x8002802b 0, mops 0x0 None,
+    entrada 0x800288bd None None 0
+  función 9: 0x0 [4, 4, 4] 1/0 72 0 0x0 vt24 (vt8/0x1) ["nombre"]
+    Some("nombre") None 0 None
+    0x0 None 0 None
+    índice 0x8002802b 0, mops 0x0 None,
+    entrada 0x800288bd None None 0
+  función 10: 0x3 [4, 1, 4] 3/0 80 0 0x40 vt24 (Color/0x1, SAFEARRAY(vt12)*/0x3, vt8/0x31=8:«hola») ["Pintar", "Color", "resto", "saludo"]
+    Some("Pintar") None 0 None
+    0x0 None 0 None
+    índice 0x8002802b 0, mops 0x0 None,
+    entrada 0x800288bd None None 0
+  función 11: 0x4 [4, 1, 4] 1/0 88 0 0x0 vt12 (vt12/0x11) ["Quizas", "valor"]
+    Some("Quizas") None 0 None
+    0x0 None 0 None
+    índice 0x8002802b 0, mops 0x0 None,
+    entrada 0x800288bd None None 0
+  función 12: 0x14 [4, 1, 4] 1/0 96 0 0x0 vt2 (vt2/0x1) ["Mover", "lugar"]
+    Some("Mover") None 0 None
+    0x0 None 0 None
+    índice 0x0 0, mops 0x0 None,
+    entrada 0x800288bd None None 0
+  función 13: 0x15 [4, 1, 4] 2/65535 104 0 0x0 vt24 (vt8/0x1, SAFEARRAY(vt12)/0x1) ["Muchos", "saludo", "resto"]
+    Some("Muchos") None 0 None
+    0x0 None 0 None
+    índice 0x0 1, mops 0x0 None,
+    entrada 0x800288bd None None 0
+  tras la última: 0x8002802b 0x8002802b
+ la otra cara: 0x0
+tipo 7: 4 Some("IPrueba2") None 0 None
+  7e570009-4d49-4f53-8000001122334455 0x409 0xffffffff 0xffffffff 8 3 [2, 0, 1, 112, 4, 4416, 0, 0]
+  0x0 None 0 None
+  3 0x1140 0x0 true 7
+  base 0: 0x0 IPrueba 0x0 0x0 datos 0x8002802b
+  otra cara: 0x0 IPrueba2
+  función 0: 0x14 [1, 1, 4] 3/0 96 0 0x0 vt25 (vt2/0x1, vt3/0x5, vt2*/0xa) ["Mover", "lugar", "idioma", "hecho"]
+    Some("Mover") None 0 None
+    0x0 None 0 None
+    índice 0x0 0, mops 0x0 None,
+    entrada 0x800288bd None None 0
+  función 1: 0x15 [1, 1, 4] 2/65535 104 0 0x0 vt25 (vt8/0x1, SAFEARRAY(vt12)/0x1) ["Muchos", "saludo", "resto"]
+    Some("Muchos") None 0 None
+    0x0 None 0 None
+    índice 0x0 1, mops 0x0 None,
+    entrada 0x800288bd None None 0
+  tras la última: 0x8002802b 0x8002802b
+tipo 8: 4 Some("DSucesos") None 0 None
+  7e570006-4d49-4f53-8000001122334455 0x409 0xffffffff 0xffffffff 8 4 [1, 1, 1, 56, 4, 4096, 0, 0]
+  0x0 None 0 None
+  4 0x1000 0x0 true 8
+  base 0: 0x0 IDispatch 0x0 0x0 datos 0x8002802b
+  otra cara: 0x8002802b 
+  función 0: 0xa [4, 1, 4] 1/0 0 0 0x0 vt24 (vt2/0x1) ["AlPulsar", "tecla"]
+    Some("AlPulsar") None 0 None
+    0x0 None 0 None
+    índice 0x0 0, mops 0x0 None,
+    entrada 0x800288bd None None 0
+  variable 0: 0xb 3 0x1 vt3/0x0 0 ["Ancho"] índice 0x0 0
+    Some("Ancho") None 0 None,
+  tras la última: 0x8002802b 0x8002802b
+tipo 9: 5 Some("Prueba") None 0 None
+  7e570007-4d49-4f53-8000001122334455 0x409 0xffffffff 0xffffffff 8 5 [0, 0, 2, 0, 4, 2, 0, 0]
+  0x0 None 0 None
+  5 0x2 0x0 true 9
+  base 0: 0x0 IPrueba 0x0 0x1
+  base 1: 0x0 DSucesos 0x0 0x3
+  otra cara: 0x8002802b 
+  tras la última: 0x8002802b 0x8002802b
+tipo 10: 2 Some("Funciones") None 0 None
+  7e570008-4d49-4f53-8000001122334455 0x409 0xffffffff 0xffffffff 2 2 [2, 2, 0, 0, 1, 0, 0, 0]
+  0x0 None 0 None
+  2 0x0 0x0 true 10
+  otra cara: 0x8002802b 
+  función 0: 0x60000000 [3, 1, 4] 2/0 0 0 0x0 vt3 (vt3/0x1, vt3/0x1) ["Pitar", "tono", "tiempo"]
+    Some("Pitar") None 0 None
+    0x0 None 0 None
+    índice 0x0 0, mops 0x0 None,
+    entrada 0x0 Some("kernel32.dll") Some("Beep") 0
+  función 1: 0x60000001 [3, 1, 4] 0/0 0 0 0x0 vt24 () ["PorNumero"]
+    Some("PorNumero") None 0 None
+    0x0 None 0 None
+    índice 0x0 1, mops 0x0 None,
+    entrada 0x0 Some("oleaut32.dll") None 161
+  variable 0: 0x40000000 2 0x0 vt5/0x0 5:«1.5» ["Mitad"] índice 0x0 0
+    Some("Mitad") None 0 None,
+  variable 1: 0x40000001 2 0x0 vt8/0x0 8:«¿qué tal?» ["saludo"] índice 0x0 1
+    Some("saludo") None 0 None,
+  tras la última: 0x8002802b 0x8002802b
+de más: 0x8002802b
+nombre iprueba: 0x0 1 IPrueba, 0x0 ["IPrueba"] [ffffffff]
+  enlazado: 0x0 0 false
+  como tipo: 0x0 true
+nombre medir: 0x0 1 Medir, 0x0 ["IBasica"] [60010000]
+  enlazado: 0x0 0 false
+  como tipo: 0x0 false
+nombre pitar: 0x0 1 Pitar, 0x0 ["Funciones"] [60000000]
+  enlazado: 0x0 1 true
+  como tipo: 0x0 false
+nombre mitad: 0x0 1 Mitad, 0x0 ["Funciones"] [40000000]
+  enlazado: 0x0 2 true
+  como tipo: 0x0 false
+nombre prueba: 0x0 1 Prueba, 0x0 ["Prueba"] [ffffffff]
+  enlazado: 0x0 0 false
+  como tipo: 0x0 true
+nombre ancho: 0x0 1 Ancho, 0x0 ["DSucesos"] [b]
+  enlazado: 0x0 0 false
+  como tipo: 0x0 false
+nombre alpulsar: 0x0 1 AlPulsar, 0x0 ["DSucesos"] [a]
+  enlazado: 0x0 0 false
+  como tipo: 0x0 false
+nombre mover: 0x0 1 Mover, 0x0 ["IPrueba2"] [14]
+  enlazado: 0x0 0 false
+  como tipo: 0x0 false
+nombre Name: 0x0 0 Name, 0x0 [] []
+  enlazado: 0x0 0 false
+  como tipo: 0x0 false
+nombre Font: 0x0 0 Font, 0x0 [] []
+  enlazado: 0x0 0 false
+  como tipo: 0x0 false
+nombre volume: 0x0 0 volume, 0x0 [] []
+  enlazado: 0x0 0 false
+  como tipo: 0x0 false
+nombre Bold: 0x0 0 Bold, 0x0 [] []
+  enlazado: 0x0 0 false
+  como tipo: 0x0 false
+nombre SUMAR: 0x0 1 Sumar, 0x0 ["IPrueba"] [1]
+  enlazado: 0x0 0 false
+  como tipo: 0x0 false
+nombre rojo: 0x0 1 Rojo, 0x0 ["Color"] [40000000]
+  enlazado: 0x0 2 true
+  como tipo: 0x0 false
+nombre Punto: 0x0 1 Punto, 0x0 ["Punto"] [ffffffff]
+  enlazado: 0x0 0 false
+  como tipo: 0x0 true
+nombre noexiste: 0x0 0 noexiste, 0x0 [] []
+  enlazado: 0x0 0 false
+  como tipo: 0x0 false
+nombre IDispatch: 0x0 0 IDispatch, 0x0 [] []
+  enlazado: 0x0 0 false
+  como tipo: 0x0 false
+nombre a: 0x0 0 a, 0x0 [] []
+  enlazado: 0x0 0 false
+  como tipo: 0x0 false
+LoadTypeLibEx: 0x0
+IPrueba2, con ITypeInfo::Invoke
+  números de ["Sumar"]: 0x0 [1]
+  números de ["sumar", "B", "a"]: 0x0 [1, 1, 0]
+  números de ["Sumar", "c", "b"]: 0x80020006 [1, -1, -1]
+  números de ["NOMBRE"]: 0x0 [0]
+  números de ["Nada", "a"]: 0x80020006 [-1, -1]
+  números de ["AddRef"]: 0x0 [1610612737]
+  sumar
+    Sumar(2, 3)
+    = 0x0 i4 5, argumento 99
+  con textos
+    Sumar(20, 1)
+    = 0x0 i4 21, argumento 99
+  sin el segundo
+    Sumar(2, 5)
+    = 0x0 i4 7, argumento 99
+  dejando el segundo
+    Sumar(2, 5)
+    = 0x0 i4 7, argumento 99
+  dejando el primero
+    = 0x8002000f vacío, argumento 1
+  sin ninguno
+    = 0x8002000e vacío, argumento 99
+  con uno de más
+    = 0x8002000e vacío, argumento 99
+  con otro tipo
+    = 0x80020005 vacío, argumento 0
+  sin que quepa
+    = 0x8002000a vacío, argumento 1
+  por nombre
+    Sumar(8, 7)
+    = 0x0 i4 15, argumento 99
+  uno por nombre
+    Sumar(7, 8)
+    = 0x0 i4 15, argumento 99
+  un nombre que no está
+    = 0x80020004 vacío, argumento 99
+  por dirección
+    Sumar(40, 2)
+    = 0x0 i4 42, argumento 99
+  por otro valor
+    Sumar(41, 1)
+    = 0x0 i4 42, argumento 99
+  falla
+    Sumar(13, 3)
+    = 0x80020009 vacío, argumento 99
+    excepción 0x0 [Some("prueba"), Some("No me gusta el trece"), Some("ayuda.chm")] 13 0x80041234
+  sumar o leer
+    Sumar(2, 3)
+    = 0x0 i4 5, argumento 99
+  leer lo que no se lee
+    = 0x80020003 vacío, argumento 99
+  nombre
+    = 0x0 texto «el de antes», argumento 99
+  poner nombre
+    = 0x0 vacío, argumento 99
+  nombre
+    = 0x0 texto «nuevo», argumento 99
+  poner un número
+    = 0x0 vacío, argumento 99
+  nombre
+    = 0x0 texto «12», argumento 99
+  poner sin decirlo
+    = 0x80020004 vacío, argumento 99
+  nombre con argumento
+    = 0x80020011 vacío, argumento 99
+  pintar
+    = 0x8002000e vacío, argumento 99
+  quizás
+    Quizas(error 0x80020004)
+    = 0x0 error 0x80020004, argumento 99
+  quizás con algo
+    Quizas(texto «algo»)
+    = 0x0 texto «algo», argumento 99
+  quizás lógico
+    Quizas(lógico -1)
+    = 0x0 lógico -1, argumento 99
+  no está
+    = 0x80020003 vacío, argumento 99
+  mover
+    Mover(6, 0x409)
+    = 0x0 i2 7, argumento 99
+  muchos
+    Muchos(«a», 3 más)
+      i4 5
+      texto «z»
+      lógico -1
+    = 0x0 vacío, argumento 99
+  muchos, sin más
+    Muchos(«2», 0 más)
+    = 0x0 vacío, argumento 99
+  muchos, sin ninguno
+    = 0x8002000e vacío, argumento 99
+IPrueba2, con CreateStdDispatch
+  0x0
+  sumar
+    Sumar(2, 3)
+    = 0x0 i4 5, argumento 99
+  nombre
+    = 0x0 texto «12», argumento 99
+IPrueba, con ITypeInfo::Invoke
+  números de ["Sumar"]: 0x0 [1]
+  números de ["sumar", "B", "a"]: 0x0 [1, 1, 0]
+  números de ["Sumar", "c", "b"]: 0x80020006 [1, -1, -1]
+  números de ["NOMBRE"]: 0x0 [0]
+  números de ["Nada", "a"]: 0x80020006 [-1, -1]
+  números de ["AddRef"]: 0x0 [1610612737]
+  sumar
+    Sumar(2, 3)
+    = 0x0 i4 5, argumento 99
+  con textos
+    Sumar(20, 1)
+    = 0x0 i4 21, argumento 99
+  sin el segundo
+    Sumar(2, 5)
+    = 0x0 i4 7, argumento 99
+  dejando el segundo
+    Sumar(2, 5)
+    = 0x0 i4 7, argumento 99
+  dejando el primero
+    = 0x8002000f vacío, argumento 1
+  sin ninguno
+    = 0x8002000e vacío, argumento 99
+  con uno de más
+    = 0x8002000e vacío, argumento 99
+  con otro tipo
+    = 0x80020005 vacío, argumento 0
+  sin que quepa
+    = 0x8002000a vacío, argumento 1
+  por nombre
+    Sumar(8, 7)
+    = 0x0 i4 15, argumento 99
+  uno por nombre
+    Sumar(7, 8)
+    = 0x0 i4 15, argumento 99
+  un nombre que no está
+    = 0x80020004 vacío, argumento 99
+  por dirección
+    Sumar(40, 2)
+    = 0x0 i4 42, argumento 99
+  por otro valor
+    Sumar(41, 1)
+    = 0x0 i4 42, argumento 99
+  falla
+    Sumar(13, 3)
+    = 0x80020009 vacío, argumento 99
+    excepción 0x0 [Some("prueba"), Some("No me gusta el trece"), Some("ayuda.chm")] 13 0x80041234
+  sumar o leer
+    Sumar(2, 3)
+    = 0x0 i4 5, argumento 99
+  leer lo que no se lee
+    = 0x80020003 vacío, argumento 99
+  nombre
+    = 0x0 texto «el de antes», argumento 99
+  poner nombre
+    = 0x0 vacío, argumento 99
+  nombre
+    = 0x0 texto «nuevo», argumento 99
+  poner un número
+    = 0x0 vacío, argumento 99
+  nombre
+    = 0x0 texto «12», argumento 99
+  poner sin decirlo
+    = 0x80020004 vacío, argumento 99
+  nombre con argumento
+    = 0x80020011 vacío, argumento 99
+  pintar
+    = 0x8002000e vacío, argumento 99
+  quizás
+    Quizas(error 0x80020004)
+    = 0x0 error 0x80020004, argumento 99
+  quizás con algo
+    Quizas(texto «algo»)
+    = 0x0 texto «algo», argumento 99
+  quizás lógico
+    Quizas(lógico -1)
+    = 0x0 lógico -1, argumento 99
+  no está
+    = 0x80020003 vacío, argumento 99
+  mover
+    = 0x80020003 vacío, argumento 99
+  muchos
+    = 0x80020003 vacío, argumento 99
+  muchos, sin más
+    = 0x80020003 vacío, argumento 99
+  muchos, sin ninguno
+    = 0x80020003 vacío, argumento 99
+IPrueba, con CreateStdDispatch
+  0x0
+  sumar
+    Sumar(2, 3)
+    = 0x0 i4 5, argumento 99
+  nombre
+    = 0x0 texto «12», argumento 99
+CreateDispTypeInfo: 0x0
+CreateStdDispatch: 0x0
+IDispatch: 0x0
+  doble
+    Doble(4, 0.5)
+    = 0x0 r8 8.5, argumento 99
+  doble al revés
+    Doble(4, 0.5)
+    = 0x0 r8 8.5, argumento 99
+  saludar
+    Saludar(mundo)
+    = 0x0 vacío, argumento 99
+GetRecordInfoFromTypeInfo: 0x0
+  Some("Punto"): 36 bytes, [Some("x"), Some("y"), Some("nombre"), Some("tabla"), Some("Color")]
+  empieza: 0x0
+  poner x: 0x0
+  poner Y: 0x0
+  poner nombre: 0x0
+  poner nombre: 0x0
+  poner color: 0x0
+  poner nada: 0x80028017
+  poner x: 0x80020005
+  x: 0x0 i2 7
+  y: 0x0 r8 2.5
+  nombre: 0x0 texto «el segundo»
+  color: 0x0 i4 2
+  nada: 0x80028017 vacío
+  en su sitio: 7 2.5 «el segundo»
+  copiar: 0x0
+  otro texto: true
+  vaciar: 0x0
+  x: 0x0 i2 7
+  y: 0x0 r8 2.5
+  nombre: 0x0 texto «»
+  color: 0x0 i4 2
+  nada: 0x80028017 vacío
+  x: 0x0 i2 7
+  y: 0x0 r8 2.5
+  nombre: 0x0 texto «el segundo»
+  color: 0x0 i4 2
+  nada: 0x80028017 vacío
+  copiar el valor: 0x0
+  es otro: true
+  soltarlo: 0x0
+  nombre: 0x0 texto «el segundo»
+  lista: true 0x0 36
+  poner en la lista: 0x0
+  leer: 0x0
+  nombre: 0x0 texto «el segundo»
+  copiar la lista: 0x0
+  soltarla: 0x0
+  leer: 0x0
+  nombre: 0x0 texto «el segundo»
+  soltarla: 0x0
+  soltarlo: 0x0
+  es la misma: 1
+bmp 24: 0
+  tipo 1, 106 x 79, atributos 0, original true, dibujo true
+  dibujar: 0
+    B6AFA8 B6AFA8 CBC4BD E0D9D2 E0D9D2 F5EEE7
+    B6AFA8 B6AFA8 CBC4BD E0D9D2 E0D9D2 F5EEE7
+    625B54 625B54 777069 8C857E 8C857E A19A93
+    0E0700 0E0700 231C15 38312A 38312A 4D463F
+    0E0700 0E0700 231C15 38312A 38312A 4D463F
+  sin ancho: 800A017C
+  guardar: 0, 90 bytes, [42, 4D, 5A, 00, 00, 00, 00, 00]
+  volver a leer: 0
+  tipo 1, 106 x 79, atributos 0, original true, dibujo true
+  en un documento: 0, 98 bytes, [6C, 74, 00, 00, 5A, 00, 00, 00]
+bmp 32 al revés: 0
+  tipo 1, 106 x 79, atributos 0, original true, dibujo true
+  dibujar: 0
+    0E0700 0E0700 2A231C 463F38 463F38 625B54
+    0E0700 0E0700 2A231C 463F38 463F38 625B54
+    7E7770 7E7770 9A938C B6AFA8 B6AFA8 D2CBC4
+    EEE7E0 EEE7E0 0A03FC 261F18 261F18 423B34
+    EEE7E0 EEE7E0 0A03FC 261F18 261F18 423B34
+  sin ancho: 800A017C
+  guardar: 0, 90 bytes, [42, 4D, 5A, 00, 00, 00, 00, 00]
+  volver a leer: 0
+  tipo 1, 106 x 79, atributos 0, original true, dibujo true
+  en un documento: 0, 110 bytes, [6C, 74, 00, 00, 66, 00, 00, 00]
+bmp 8: 0
+  tipo 1, 106 x 79, atributos 0, original true, dibujo true
+  dibujar: 0
+    FF0000 FF0000 FF0000 00FF00 00FF00 00FF00
+    FF0000 FF0000 FF0000 00FF00 00FF00 00FF00
+    0000FF 0000FF 00FF00 FF0000 FF0000 102030
+    102030 102030 FF0000 00FF00 00FF00 0000FF
+    102030 102030 FF0000 00FF00 00FF00 0000FF
+  sin ancho: 800A017C
+  guardar: 0, 1090 bytes, [42, 4D, 42, 04, 00, 00, 00, 00]
+  volver a leer: 0
+  tipo 1, 106 x 79, atributos 0, original true, dibujo true
+  en un documento: 0, 90 bytes, [6C, 74, 00, 00, 52, 00, 00, 00]
+bmp 4: 0
+  tipo 1, 106 x 79, atributos 0, original true, dibujo true
+  dibujar: 0
+    FF0000 FF0000 FF0000 00FF00 00FF00 00FF00
+    FF0000 FF0000 FF0000 00FF00 00FF00 00FF00
+    0000FF 0000FF 00FF00 FF0000 FF0000 102030
+    102030 102030 FF0000 00FF00 00FF00 0000FF
+    102030 102030 FF0000 00FF00 00FF00 0000FF
+  sin ancho: 800A017C
+  guardar: 0, 130 bytes, [42, 4D, 82, 00, 00, 00, 00, 00]
+  volver a leer: 0
+  tipo 1, 106 x 79, atributos 0, original true, dibujo true
+  en un documento: 0, 90 bytes, [6C, 74, 00, 00, 52, 00, 00, 00]
+bmp 1: 0
+  tipo 1, 106 x 79, atributos 0, original true, dibujo true
+  dibujar: 0
+    102030 102030 FF0000 FF0000 FF0000 102030
+    102030 102030 FF0000 FF0000 FF0000 102030
+    102030 102030 FF0000 102030 102030 FF0000
+    FF0000 FF0000 102030 FF0000 FF0000 102030
+    FF0000 FF0000 102030 FF0000 FF0000 102030
+  sin ancho: 800A017C
+  guardar: 0, 74 bytes, [42, 4D, 4A, 00, 00, 00, 00, 00]
+  volver a leer: 0
+  tipo 1, 106 x 79, atributos 0, original true, dibujo true
+  en un documento: 0, 82 bytes, [6C, 74, 00, 00, 4A, 00, 00, 00]
+bmp 565: 0
+  tipo 1, 106 x 79, atributos 0, original true, dibujo true
+  dibujar: 0
+    FFFF00 FFFF00 000000 000000 000000 0000FF
+    FFFF00 FFFF00 000000 000000 000000 0000FF
+    FFFFFF FFFFFF 000000 0000FF 0000FF 00FFFF
+    000000 000000 0000FF 00FF00 00FF00 FF0000
+    000000 000000 0000FF 00FF00 00FF00 FF0000
+  sin ancho: 800A017C
+  guardar: 0, 90 bytes, [42, 4D, 5A, 00, 00, 00, 00, 00]
+  volver a leer: 0
+  tipo 1, 106 x 79, atributos 0, original true, dibujo true
+  en un documento: 0, 98 bytes, [6C, 74, 00, 00, 5A, 00, 00, 00]
+bmp repetido: 0
+  tipo 1, 106 x 79, atributos 0, original true, dibujo true
+  dibujar: 0
+    0000FF 0000FF 0000FF FF0000 FF0000 FF0000
+    0000FF 0000FF 0000FF FF0000 FF0000 FF0000
+    00FF00 00FF00 0000FF FF0000 FF0000 00FF00
+    FF0000 FF0000 FF0000 FF0000 FF0000 FF0000
+    FF0000 FF0000 FF0000 FF0000 FF0000 FF0000
+  sin ancho: 800A017C
+  guardar: 0, 1090 bytes, [42, 4D, 42, 04, 00, 00, 00, 00]
+  volver a leer: 0
+  tipo 1, 106 x 79, atributos 0, original true, dibujo true
+  en un documento: 0, 98 bytes, [6C, 74, 00, 00, 5A, 00, 00, 00]
+jpeg: 0
+  tipo 1, 423 x 423, atributos 0, original true, dibujo true
+  dibujar: 0
+    C82828 C82828 C82828 2850C9 2850C9 2850C9
+    C82828 C82828 C82828 2850C9 2850C9 2850C9
+    C82828 C82828 C82828 2850C9 2850C9 2850C9
+    C82828 C82828 C82828 2850C9 2850C9 2850C9
+    C82828 C82828 C82828 2850C9 2850C9 2850C9
+  sin ancho: 800A017C
+  guardar: 0, 822 bytes, [42, 4D, 36, 03, 00, 00, 00, 00]
+  volver a leer: 0
+  tipo 1, 423 x 423, atributos 0, original true, dibujo true
+  en un documento: 0, 660 bytes, [6C, 74, 00, 00, 8C, 02, 00, 00]
+gif: 0
+  tipo 1, 318 x 238, atributos 2, original true, dibujo true
+  dibujar: 0
+    FF0000 FF0000 00FF00 00FF00 0000FF 0000FF
+    FF0000 FF0000 00FF00 00FF00 0000FF 0000FF
+    00FF00 00FF00 0000FF 0000FF 808080 808080
+    0000FF 0000FF 808080 808080 FF0000 FF0000
+    0000FF 0000FF 808080 808080 FF0000 FF0000
+  sin ancho: 800A017C
+  guardar: 0, 190 bytes, [42, 4D, BE, 00, 00, 00, 00, 00]
+  volver a leer: 0
+  tipo 1, 318 x 238, atributos 0, original true, dibujo true
+  en un documento: 0, 102 bytes, [6C, 74, 00, 00, 5E, 00, 00, 00]
+icono: 0
+  tipo 3, 423 x 423, atributos 2, original true, dibujo true
+  dibujar: 0
+    FFC000 FFC000 000000 808080 808080 808080
+    FFC000 FFC000 000000 808080 808080 808080
+    FFC000 FFC000 000000 808080 808080 808080
+    FFC000 FFC000 000000 808080 808080 808080
+    FFC000 FFC000 000000 808080 808080 808080
+  sin ancho: 800A017C
+  guardar: 0, [00, 00]
+  volver a leer: 0
+  tipo 3, 423 x 423, atributos 2, original true, dibujo true
+  en un documento: 0, 206 bytes, [6C, 74, 00, 00, C6, 00, 00, 00]
+puntero: 0
+  tipo 3, 423 x 423, atributos 2, original true, dibujo true
+  guardar: 0, [00, 00]
+  volver a leer: 0
+  tipo 3, 423 x 423, atributos 2, original true, dibujo true
+  en un documento: 0, 206 bytes, [6C, 74, 00, 00, C6, 00, 00, 00]
+metarchivo: 0
+  tipo 2, 1764 x 882, atributos 3, original true, dibujo true
+  dibujar: 0
+    808080 808080 808080 808080 808080 808080
+    808080 00C800 00C800 00C800 00C800 000000
+    808080 00C800 00C800 00C800 00C800 000000
+    808080 00C800 00C800 00C800 00C800 000000
+    808080 808080 808080 808080 808080 808080
+  sin ancho: 800A017C
+  guardar: 0, [D7, CD]
+  volver a leer: 0
+  tipo 2, 1764 x 882, atributos 3, original true, dibujo true
+  en un documento: 0, 110 bytes, [6C, 74, 00, 00, 66, 00, 00, 00]
+roto: 80070057
+texto: 800A01E1
+por su nombre: 0
+  Handle: 0 0, 0 3 1
+  hPal: 0 2, 0 3 0
+  type: 0 3, 0 2 1
+  WIDTH: 0 4, 0 3 106
+  Height: 0 5, 0 3 79
+  Render: 0 6, 0 0 0
+  Color: 80020006 -1, 0 0 0
+  descripciones: 1
+a un archivo: 0
+de un archivo: 0
+  tipo 1, 106 x 79, atributos 0, original false, dibujo true
+de uno que no está: 800A0035
+vacía: 0
+  tipo -1, 0 x 0, atributos 0, original false, dibujo false
+vacía: 0
+  tipo 0, 0 x 0, atributos 0, original false, dibujo false
+: «0» «5» «-5» «1234567» «0» «0.5» «-0.5» «1234.5678» «-1234.5678» «1E+20» «0.00000015» «12.345» «2.5» «0.045»
+0: «0» «5» «-5» «1234567» «0» «1» «-1» «1235» «-1235» «100000000000000000000» «0» «12» «3» «0»
+#: «» «5» «-5» «1234567» «» «1» «-1» «1235» «-1235» «100000000000000000000» «» «12» «3» «»
+0.00: «0.00» «5.00» «-5.00» «1234567.00» «0.00» «0.50» «-0.50» «1234.57» «-1234.57» «100000000000000000000.00» «0.00» «12.35» «2.50» «0.05»
+#.##: «.» «5.» «-5.» «1234567.» «.» «.5» «-.5» «1234.57» «-1234.57» «100000000000000000000.» «.» «12.35» «2.5» «.05»
+#,##0: «0» «5» «-5» «1,234,567» «0» «1» «-1» «1,235» «-1,235» «100,000,000,000,000,000,000» «0» «12» «3» «0»
+#,##0.00: «0.00» «5.00» «-5.00» «1,234,567.00» «0.00» «0.50» «-0.50» «1,234.57» «-1,234.57» «100,000,000,000,000,000,000.00» «0.00» «12.35» «2.50» «0.05»
+#,##0.00;(#,##0.00): «0.00» «5.00» «(5.00)» «1,234,567.00» «0.00» «0.50» «(0.50)» «1,234.57» «(1,234.57)» «100,000,000,000,000,000,000.00» «0.00» «12.35» «2.50» «0.05»
+0;-0;cero: «cero» «5» «-5» «1234567» «cero» «1» «-1» «1235» «-1235» «100000000000000000000» «cero» «12» «3» «cero»
+0;-0;cero;nulo: «cero» «5» «-5» «1234567» «cero» «1» «-1» «1235» «-1235» «100000000000000000000» «cero» «12» «3» «cero»
+0;;z: «z» «5» «-5» «1234567» «z» «1» «-1» «1235» «-1235» «100000000000000000000» «z» «12» «3» «z»
+0%: «0%» «500%» «-500%» «123456700%» «0%» «50%» «-50%» «123457%» «-123457%» «10000000000000000000000%» «0%» «1235%» «250%» «5%»
+0.0%: «0.0%» «500.0%» «-500.0%» «123456700.0%» «0.0%» «50.0%» «-50.0%» «123456.8%» «-123456.8%» «10000000000000000000000.0%» «0.0%» «1234.5%» «250.0%» «4.5%»
+0.00E+00: «0.00E+00» «5.00E+00» «-5.00E+00» «1.23E+06» «0.00E+00» «5.00E-01» «-5.00E-01» «1.23E+03» «-1.23E+03» «1.00E+20» «1.50E-07» «1.23E+01» «2.50E+00» «4.50E-02»
+0.00E-00: «0.00E00» «5.00E00» «-5.00E00» «1.23E06» «0.00E00» «5.00E-01» «-5.00E-01» «1.23E03» «-1.23E03» «1.00E20» «1.50E-07» «1.23E01» «2.50E00» «4.50E-02»
+0.##e+0: «0.e+0» «5.e+0» «-5.e+0» «1.23e+6» «0.e+0» «5.e-1» «-5.e-1» «1.23e+3» «-1.23e+3» «1.e+20» «1.5e-7» «1.23e+1» «2.5e+0» «4.5e-2»
+##0.0E+0: «000.0E+0» «500.0E-2» «-500.0E-2» «123.5E+4» «000.0E+0» «500.0E-3» «-500.0E-3» «123.5E+1» «-123.5E+1» «100.0E+18» «150.0E-9» «123.5E-1» «250.0E-2» «450.0E-4»
+0,: «0» «0» «0» «1235» «0» «0» «0» «1» «-1» «100000000000000000» «0» «0» «0» «0»
+0,,.00: «0.00» «0.00» «0.00» «1.23» «0.00» «0.00» «0.00» «0.00» «0.00» «100000000000000.00» «0.00» «0.00» «0.00» «0.00»
+$#,##0.00: «$0.00» «$5.00» «-$5.00» «$1,234,567.00» «$0.00» «$0.50» «-$0.50» «$1,234.57» «-$1,234.57» «$100,000,000,000,000,000,000.00» «$0.00» «$12.35» «$2.50» «$0.05»
+000000.000: «000000.000» «000005.000» «-000005.000» «1234567.000» «000000.000» «000000.500» «-000000.500» «001234.568» «-001234.568» «100000000000000000000.000» «000000.000» «000012.345» «000002.500» «000000.045»
+0 kg: «0 kg» «5 kg» «-5 kg» «1234567 kg» «0 kg» «1 kg» «-1 kg» «1235 kg» «-1235 kg» «100000000000000000000 kg» «0 kg» «12 kg» «3 kg» «0 kg»
+0" uds": «0 uds» «5 uds» «-5 uds» «1234567 uds» «0 uds» «1 uds» «-1 uds» «1235 uds» «-1235 uds» «100000000000000000000 uds» «0 uds» «12 uds» «3 uds» «0 uds»
+\x0\y: «x0y» «x5y» «-x5y» «x1234567y» «x0y» «x1y» «-x1y» «x1235y» «-x1235y» «x100000000000000000000y» «x0y» «x12y» «x3y» «x0y»
+(0): «(0)» «(5)» «-(5)» «(1234567)» «(0)» «(1)» «-(1)» «(1235)» «-(1235)» «(100000000000000000000)» «(0)» «(12)» «(3)» «(0)»
+0.: «0.» «5.» «-5.» «1234567.» «0.» «1.» «-1.» «1235.» «-1235.» «100000000000000000000.» «0.» «12.» «3.» «0.»
+.00: «.00» «5.00» «-5.00» «1234567.00» «.00» «.50» «-.50» «1234.57» «-1234.57» «100000000000000000000.00» «.00» «12.35» «2.50» «.05»
+#,#: «» «5» «-5» «1,234,567» «» «1» «-1» «1,235» «-1,235» «100,000,000,000,000,000,000» «» «12» «3» «»
+0-00-00: «0-00-00» «0-00-05» «-0-00-05» «123-45-67» «0-00-00» «0-00-01» «-0-00-01» «0-12-35» «-0-12-35» «10000000000000000-00-00» «0-00-00» «0-00-12» «0-00-03» «0-00-00»
++0: «+0» «+5» «-+5» «+1234567» «+0» «+1» «-+1» «+1235» «-+1235» «+100000000000000000000» «+0» «+12» «+3» «+0»
+a0b: «a0b» «a5b» «-a5b» «a1234567b» «a0b» «a1b» «-a1b» «a1235b» «-a1235b» «a100000000000000000000b» «a0b» «a12b» «a3b» «a0b»
+0 days: «0 days» «5 days» «-5 days» «1234567 days» «0 days» «1 days» «-1 days» «1235 days» «-1235 days» «100000000000000000000 days» «0 days» «12 days» «3 days» «0 days»
+0:00: «0:00» «0:05» «-0:05» «12345:67» «0:00» «0:01» «-0:01» «12:35» «-12:35» «1000000000000000000:00» «0:00» «0:12» «0:03» «0:00»
+0/0: «0/0» «0/5» «-0/5» «123456/7» «0/0» «0/1» «-0/1» «123/5» «-123/5» «10000000000000000000/0» «0/0» «1/2» «0/3» «0/0»
+#%: «%» «500%» «-500%» «123456700%» «%» «50%» «-50%» «123457%» «-123457%» «10000000000000000000000%» «%» «1235%» «250%» «5%»
+%0: «%0» «%5» «-%5» «%1234567» «%0» «%1» «-%1» «%1235» «-%1235» «%100000000000000000000» «%0» «%12» «%3» «%0»
+"x": «x» «x» «-x» «x» «x» «x» «-x» «x» «-x» «x» «x» «x» «x» «x»
+x: «x» «x» «-x» «x» «x» «x» «-x» «x» «-x» «x» «x» «x» «x» «x»
+;: «» «» «» «» «» «» «» «» «» «» «» «» «» «»
+0;: «0» «5» «-5» «1234567» «0» «1» «-1» «1235» «-1235» «100000000000000000000» «0» «12» «3» «0»
+#;#;: «» «5» «5» «1234567» «» «1» «1» «1235» «1235» «100000000000000000000» «» «12» «3» «»
+0.0.0: «0.0.0» «5.0.0» «-5.0.0» «1234567.0.0» «0.0.0» «0.5.0» «-0.5.0» «1234.5.7» «-1234.5.7» «100000000000000000000.0.0» «0.0.0» «12.3.5» «2.5.0» «0.0.5»
+1.0: «1.0» «15.0» «-15.0» «11234567.0» «1.0» «1.5» «-1.5» «11234.6» «-11234.6» «1100000000000000000000.0» «1.0» «112.3» «12.5» «1.0»
+<0: «00» «05» «0-5» «01234567» «00» «00.5» «0-0.5» «01234.5678» «0-1234.5678» «01e+20» «00.00000015» «012.345» «02.5» «00.045»
+*0: «» «» «» «» «» «» «» «» «» «» «» «» «» «»
+0*: «0» «5» «-5» «1234567» «0» «1» «-1» «1235» «-1235» «100000000000000000000» «0» «12» «3» «0»
+_0: «_0» «_5» «-_5» «_1234567» «_0» «_1» «-_1» «_1235» «-_1235» «_100000000000000000000» «_0» «_12» «_3» «_0»
+0_): «0_)» «5_)» «-5_)» «1234567_)» «0_)» «1_)» «-1_)» «1235_)» «-1235_)» «100000000000000000000_)» «0_)» «12_)» «3_)» «0_)»
+\: «» «» «» «» «» «» «» «» «» «» «» «» «» «»
+"abc: «abc» «abc» «-abc» «abc» «abc» «abc» «-abc» «abc» «-abc» «abc» «abc» «abc» «abc» «abc»
+0\: «0» «5» «-5» «1234567» «0» «1» «-1» «1235» «-1235» «100000000000000000000» «0» «12» «3» «0»
+0,0,0: «000» «005» «-005» «1,234,567» «000» «001» «-001» «1,235» «-1,235» «100,000,000,000,000,000,000» «000» «012» «003» «000»
+0000,0000: «00,000,000» «00,000,005» «-00,000,005» «01,234,567» «00,000,000» «00,000,001» «-00,000,001» «00,001,235» «-00,001,235» «100,000,000,000,000,000,000» «00,000,000» «00,000,012» «00,000,003» «00,000,000»
+#,##0,: «0» «0» «0» «1,235» «0» «0» «0» «1» «-1» «100,000,000,000,000,000» «0» «0» «0» «0»
+0.00,: «0.00» «5.00» «-5.00» «1234567.00» «0.00» «0.50» «-0.50» «1234.57» «-1234.57» «100000000000000000000.00» «0.00» «12.35» «2.50» «0.05»
+0,.0: «0.0» «0.0» «0.0» «1234.6» «0.0» «0.0» «0.0» «1.2» «-1.2» «100000000000000000.0» «0.0» «0.0» «0.0» «0.0»
+E+0: «E+0» «E+5» «-E+5» «E+1234567» «E+0» «E+1» «-E+1» «E+1235» «-E+1235» «E+100000000000000000000» «E+0» «E+12» «E+3» «E+0»
+0E+0: «0E+0» «5E+0» «-5E+0» «1E+6» «0E+0» «5E-1» «-5E-1» «1E+3» «-1E+3» «1E+20» «2E-7» «1E+1» «3E+0» «5E-2»
+0E0: «0E0» «0E5» «-0E5» «123456E7» «0E0» «0E1» «-0E1» «123E5» «-123E5» «10000000000000000000E0» «0E0» «1E2» «0E3» «0E0»
+0E: «0» «5» «-5» «1234567» «0» «1» «-1» «1235» «-1235» «100000000000000000000» «0» «12» «3» «0»
+0e+00: «0e+00» «5e+00» «-5e+00» «1e+06» «0e+00» «5e-01» «-5e-01» «1e+03» «-1e+03» «1e+20» «2e-07» «1e+01» «3e+00» «5e-02»
+€0: «€0» «€5» «-€5» «€1234567» «€0» «€1» «-€1» «€1235» «-€1235» «€100000000000000000000» «€0» «€12» «€3» «€0»
+ñ0: «ñ0» «ñ5» «-ñ5» «ñ1234567» «ñ0» «ñ1» «-ñ1» «ñ1235» «-ñ1235» «ñ100000000000000000000» «ñ0» «ñ12» «ñ3» «ñ0»
+: nada nada «True» «12» «abc» nada «12/29/2026 2:05:09 PM» «-0.004» «0.5»
+0: nada nada «-1» «12» «abc» nada «46386» «0» «1»
+#: nada nada «-1» «12» «abc» nada «46386» «» «1»
+0.00: nada nada «-1.00» «12.00» «abc» nada «46385.59» «0.00» «0.50»
+#.##: nada nada «-1.» «12.» «abc» nada «46385.59» «.» «.5»
+#,##0: nada nada «-1» «12» «abc» nada «46,386» «0» «1»
+#,##0.00: nada nada «-1.00» «12.00» «abc» nada «46,385.59» «0.00» «0.50»
+#,##0.00;(#,##0.00): nada nada «(1.00)» «12.00» «abc» nada «46,385.59» «0.00» «0.50»
+0;-0;cero: nada nada «-1» «12» «abc» nada «46386» «cero» «1»
+0;-0;cero;nulo: «nulo» nada «-1» «12» «abc» nada «46386» «cero» «1»
+0;;z: nada nada «-1» «12» «abc» nada «46386» «z» «1»
+0%: nada nada «-100%» «1200%» «abc» nada «4638559%» «0%» «50%»
+General Number: nada nada «-1» «12» «abc» nada «46385.5869097222» «-0.004» «0.5» «0» «5» «-5» «1234567» «0» «0.5» «-0.5» «1234.5678» «-1234.5678» «1E+20» «0.00000015» «12.345» «2.5» «0.045»
+Currency: nada nada «($1.00)» «$12.00» «abc» nada «$46,385.59» «$0.00» «$0.50» «$0.00» «$5.00» «($5.00)» «$1,234,567.00» «$0.00» «$0.50» «($0.50)» «$1,234.57» «($1,234.57)» «$100,000,000,000,000,000,000.00» «$0.00» «$12.35» «$2.50» «$0.05»
+Fixed: nada nada «-1.00» «12.00» «abc» nada «46385.59» «0.00» «0.50» «0.00» «5.00» «-5.00» «1234567.00» «0.00» «0.50» «-0.50» «1234.57» «-1234.57» «100000000000000000000.00» «0.00» «12.35» «2.50» «0.05»
+Standard: nada nada «-1.00» «12.00» «abc» nada «46,385.59» «0.00» «0.50» «0.00» «5.00» «-5.00» «1,234,567.00» «0.00» «0.50» «-0.50» «1,234.57» «-1,234.57» «100,000,000,000,000,000,000.00» «0.00» «12.35» «2.50» «0.05»
+Percent: nada nada «-100.00%» «1200.00%» «abc» nada «4638558.69%» «-0.40%» «50.00%» «0.00%» «500.00%» «-500.00%» «123456700.00%» «0.00%» «50.00%» «-50.00%» «123456.78%» «-123456.78%» «10000000000000000000000.00%» «0.00%» «1234.50%» «250.00%» «4.50%»
+Scientific: nada nada «-1.00E+00» «1.20E+01» «abc» nada «4.64E+04» «-4.00E-03» «5.00E-01» «0.00E+00» «5.00E+00» «-5.00E+00» «1.23E+06» «0.00E+00» «5.00E-01» «-5.00E-01» «1.23E+03» «-1.23E+03» «1.00E+20» «1.50E-07» «1.23E+01» «2.50E+00» «4.50E-02»
+Yes/No: nada nada «Yes» «Yes» «abc» nada «Yes» «Yes» «Yes» «No» «Yes» «Yes» «Yes» «No» «Yes» «Yes» «Yes» «Yes» «Yes» «Yes» «Yes» «Yes» «Yes»
+True/False: nada nada «True» «True» «abc» nada «True» «True» «True» «False» «True» «True» «True» «False» «True» «True» «True» «True» «True» «True» «True» «True» «True»
+On/Off: nada nada «On» «On» «abc» nada «On» «On» «On» «Off» «On» «On» «On» «Off» «On» «On» «On» «On» «On» «On» «On» «On» «On»
+General Date: nada «12:00:00 AM» «12/29/1899» «1/11/1900» «abc» nada «12/29/2026 2:05:09 PM» «12:05:46 AM» «12:00:00 PM» «12:00:00 AM» «1/4/1900» «12/25/1899» «2/15/5280» «12:00:00 AM» «12:00:00 PM» «12:00:00 PM» «5/18/1903 1:37:38 PM» «8/13/1896 1:37:38 PM» error 8002000A «12:00:00 AM» «1/11/1900 8:16:48 AM» «1/1/1900 12:00:00 PM» «1:04:48 AM»
+Long Date: nada «Saturday, December 30, 1899» «Friday, December 29, 1899» «Thursday, January 11, 1900» «abc» nada «Tuesday, December 29, 2026» «Saturday, December 30, 1899» «Saturday, December 30, 1899» «Saturday, December 30, 1899» «Thursday, January 4, 1900» «Monday, December 25, 1899» «Thursday, February 15, 5280» «Saturday, December 30, 1899» «Saturday, December 30, 1899» «Saturday, December 30, 1899» «Monday, May 18, 1903» «Thursday, August 13, 1896» error 8002000A «Saturday, December 30, 1899» «Thursday, January 11, 1900» «Monday, January 1, 1900» «Saturday, December 30, 1899»
+Medium Date: nada «30-Dec-99» «29-Dec-99» «11-Jan-00» «abc» nada «29-Dec-26» «30-Dec-99» «30-Dec-99» «30-Dec-99» «04-Jan-00» «25-Dec-99» «15-Feb-80» «30-Dec-99» «30-Dec-99» «30-Dec-99» «18-May-03» «13-Aug-96» error 8002000A «30-Dec-99» «11-Jan-00» «01-Jan-00» «30-Dec-99»
+Short Date: nada «12/30/1899» «12/29/1899» «1/11/1900» «abc» nada «12/29/2026» «12/30/1899» «12/30/1899» «12/30/1899» «1/4/1900» «12/25/1899» «2/15/5280» «12/30/1899» «12/30/1899» «12/30/1899» «5/18/1903» «8/13/1896» error 8002000A «12/30/1899» «1/11/1900» «1/1/1900» «12/30/1899»
+Long Time: nada «12:00:00 AM» «12:00:00 AM» «12:00:00 AM» «abc» nada «2:05:09 PM» «12:05:46 AM» «12:00:00 PM» «12:00:00 AM» «12:00:00 AM» «12:00:00 AM» «12:00:00 AM» «12:00:00 AM» «12:00:00 PM» «12:00:00 PM» «1:37:38 PM» «1:37:38 PM» error 8002000A «12:00:00 AM» «8:16:48 AM» «12:00:00 PM» «1:04:48 AM»
+Medium Time: nada «12:00 AM» «12:00 AM» «12:00 AM» «abc» nada «02:05 PM» «12:05 AM» «12:00 PM» «12:00 AM» «12:00 AM» «12:00 AM» «12:00 AM» «12:00 AM» «12:00 PM» «12:00 PM» «01:37 PM» «01:37 PM» error 8002000A «12:00 AM» «08:16 AM» «12:00 PM» «01:04 AM»
+Short Time: nada «00:00» «00:00» «00:00» «abc» nada «14:05» «00:05» «12:00» «00:00» «00:00» «00:00» «00:00» «00:00» «12:00» «12:00» «13:37» «13:37» error 8002000A «00:00» «08:16» «12:00» «01:04»
+general number: nada nada «-1» «12» «abc» nada «46385.5869097222» «-0.004» «0.5» «0» «5» «-5» «1234567» «0» «0.5» «-0.5» «1234.5678» «-1234.5678» «1E+20» «0.00000015» «12.345» «2.5» «0.045»
+FIXED: nada nada «-1.00» «12.00» «abc» nada «46385.59» «0.00» «0.50» «0.00» «5.00» «-5.00» «1234567.00» «0.00» «0.50» «-0.50» «1234.57» «-1234.57» «100000000000000000000.00» «0.00» «12.35» «2.50» «0.05»
+c: «12/29/2026 2:05:09 PM» «1/1/2000» «6:00:00 AM» «12/29/1899 6:00:00 AM» «12/31/1899 12:00:00 PM» «abc» «2/3/2004 5:06:00 AM»
+d: «29» «1» «30» «29» «31» «abc» «3»
+dd: «29» «01» «30» «29» «31» «abc» «03»
+ddd: «Tue» «Sat» «Sat» «Fri» «Sun» «abc» «Tue»
+dddd: «Tuesday» «Saturday» «Saturday» «Friday» «Sunday» «abc» «Tuesday»
+ddddd: «12/29/2026» «1/1/2000» «12/30/1899» «12/29/1899» «12/31/1899» «abc» «2/3/2004»
+dddddd: «Tuesday, December 29, 2026» «Saturday, January 1, 2000» «Saturday, December 30, 1899» «Friday, December 29, 1899» «Sunday, December 31, 1899» «abc» «Tuesday, February 3, 2004»
+w: «3» «7» «7» «6» «1» «abc» «3»
+ww: «53» «1» «52» «52» «53» «abc» «6»
+m: «12» «1» «12» «12» «12» «abc» «2»
+mm: «12» «01» «12» «12» «12» «abc» «02»
+mmm: «Dec» «Jan» «Dec» «Dec» «Dec» «abc» «Feb»
+mmmm: «December» «January» «December» «December» «December» «abc» «February»
+mmmmm: «December12» «January1» «December12» «December12» «December12» «abc» «February2»
+q: «4» «1» «4» «4» «4» «abc» «1»
+y: «363» «1» «364» «363» «365» «abc» «34»
+yy: «26» «00» «99» «99» «99» «abc» «04»
+yyy: «26363» «001» «99364» «99363» «99365» «abc» «0434»
+yyyy: «2026» «2000» «1899» «1899» «1899» «abc» «2004»
+h: «14» «0» «6» «6» «12» «abc» «5»
+hh: «14» «00» «06» «06» «12» «abc» «05»
+n: «5» «0» «0» «0» «0» «abc» «6»
+nn: «05» «00» «00» «00» «00» «abc» «06»
+s: «9» «0» «0» «0» «0» «abc» «0»
+ss: «09» «00» «00» «00» «00» «abc» «00»
+t: «t» «t» «t» «-t» «t» «abc» «t»
+tt: «tt» «tt» «tt» «-tt» «tt» «abc» «tt»
+ttttt: «2:05:09 PM» «12:00:00 AM» «6:00:00 AM» «6:00:00 AM» «12:00:00 PM» «abc» «5:06:00 AM»
+h AM/PM: «2 PM» «12 AM» «6 AM» «6 AM» «12 PM» «abc» «5 AM»
+hh:nn am/pm: «02:05 pm» «12:00 am» «06:00 am» «06:00 am» «12:00 pm» «abc» «05:06 am»
+h A/P: «2 P» «12 A» «6 A» «6 A» «12 P» «abc» «5 A»
+h a/p: «2 p» «12 a» «6 a» «6 a» «12 p» «abc» «5 a»
+h AMPM: «2 PM» «12 AM» «6 AM» «6 AM» «12 PM» «abc» «5 AM»
+hh:mm:ss: «14:05:09» «00:00:00» «06:00:00» «06:00:00» «12:00:00» «abc» «05:06:00»
+h:m: «14:5» «0:0» «6:0» «6:0» «12:0» «abc» «5:6»
+m/d/yyyy: «12/29/2026» «1/1/2000» «12/30/1899» «12/29/1899» «12/31/1899» «abc» «2/3/2004»
+dd-mmm-yy: «29-Dec-26» «01-Jan-00» «30-Dec-99» «29-Dec-99» «31-Dec-99» «abc» «03-Feb-04»
+yyyy-mm-dd hh:nn:ss: «2026-12-29 14:05:09» «2000-01-01 00:00:00» «1899-12-30 06:00:00» «1899-12-29 06:00:00» «1899-12-31 12:00:00» «abc» «2004-02-03 05:06:00»
+"d"d: «d29» «d1» «d30» «d29» «d31» «abc» «d3»
+\dd: «d29» «d1» «d30» «d29» «d31» «abc» «d3»
+d "de" mmmm: «29 de December» «1 de January» «30 de December» «29 de December» «31 de December» «abc» «3 de February»
+m h: «12 14» «1 0» «12 6» «12 6» «12 12» «abc» «2 5»
+hm: «145» «00» «60» «60» «120» «abc» «56»
+h:mm:ss AM/PM: «2:05:09 PM» «12:00:00 AM» «6:00:00 AM» «6:00:00 AM» «12:00:00 PM» «abc» «5:06:00 AM»
+n:m: «5:12» «0:1» «0:12» «0:12» «0:12» «abc» «6:2»
+ss.00: «09.00» «00.00» «00.00» «00.00» «00.00» «abc» «00.00»
+dd.mm: «29.12» «01.01» «30.12» «29.12» «31.12» «abc» «03.02»
+aaaa: «aaaa» «aaaa» «aaaa» «-aaaa» «aaaa» «abc» «aaaa»
+oooo: «oooo» «oooo» «oooo» «-oooo» «oooo» «abc» «oooo»
+e: «e» «e» «e» «-e» «e» «abc» «e»
+g: «g» «g» «g» «-g» «g» «abc» «g»
+b: «b» «b» «b» «-b» «b» «abc» «b»
+d;m: «29» «1» «30» «29» «31» «abc» «3»
+D: «29» «1» «30» «29» «31» «abc» «3»
+MMMM: «December» «January» «December» «December» «December» «abc» «February»
+YYYY: «2026» «2000» «1899» «1899» «1899» «abc» «2004»
+H: «14» «0» «6» «6» «12» «abc» «5»
+N: «5» «0» «0» «0» «0» «abc» «6»
+S: «9» «0» «0» «0» «0» «abc» «0»
+Q: «4» «1» «4» «4» «4» «abc» «1»
+W: «3» «7» «7» «6» «1» «abc» «3»
+yyyymmdd: «20261229» «20000101» «18991230» «18991229» «18991231» «abc» «20040203»
+hhnnss: «140509» «000000» «060000» «060000» «120000» «abc» «050600»
+mm/dd: «12/29» «01/01» «12/30» «12/29» «12/31» «abc» «02/03»
+hh.mm: «14.05» «00.00» «06.00» «06.00» «12.00» «abc» «05.06»
+d,m: «29,12» «1,1» «30,12» «29,12» «31,12» «abc» «3,2»
+z d: «z 29» «z 1» «z 30» «z 29» «z 31» «abc» «z 3»
+dx: «29x» «1x» «30x» «29x» «31x» «abc» «3x»
+@d: «1d2/29/2026 2:05:09 PM» «1d/1/2000» «6d:00:00 AM» «1d2/29/1899 6:00:00 AM» «1d.5» «adbc» «2d/3/2004 5:06»
+d@: «29@» «1@» «30@» «29@» «31@» «abc» «3@»
+d0: «290» «10» «300» «290» «310» «abc» «30»
+@: «Hola» «a» nada «larguísimo texto» «12.5» «12/29/2026 2:05:09 PM» nada nada «True»
+@@@@@: « Hola» «    a» nada «larguísimo texto» « 12.5» «12/29/2026 2:05:09 PM» nada nada « True»
+!@@@@@: «Hola » «a    » nada «texto» «12.5 » «09 PM» nada nada «True »
+&: «Hola» «a» nada «larguísimo texto» «12.5» «12/29/2026 2:05:09 PM» nada nada «True»
+&&&&&: «Hola» «a» nada «larguísimo texto» «12.5» «12/29/2026 2:05:09 PM» nada nada «True»
+!&&&&&: «Hola» «a» nada «texto» «12.5» «09 PM» nada nada «True»
+<: «hola» «a» nada «larguísimo texto» «12.5» «12/29/2026 2:05:09 pm» nada nada «true»
+>: «HOLA» «A» nada «LARGUÍSIMO TEXTO» «12.5» «12/29/2026 2:05:09 PM» nada nada «TRUE»
+<@@: «hola» « a» nada «larguísimo texto» «12.5» «12/29/2026 2:05:09 pm» nada nada «true»
+>@@@@@@: «  HOLA» «     A» nada «LARGUÍSIMO TEXTO» «  12.5» «12/29/2026 2:05:09 PM» nada nada «  TRUE»
+@-@: «H-ola» « -a» nada «l-arguísimo texto» «1-2.5» «1-2/29/2026 2:05:09 PM» nada nada «T-rue»
+@;vacío: «Hola» «a» «vacío» «larguísimo texto» «12.5» «12/29/2026 2:05:09 PM» «vacío» «vacío» «True»
+@@;z: «Hola» « a» «z» «larguísimo texto» «12.5» «12/29/2026 2:05:09 PM» «z» «z» «True»
+(@@@) @@@: «(  H) ola» «(   )   a» nada «(lar) guísimo texto» «(  1) 2.5» «(12/) 29/2026 2:05:09 PM» nada nada «(  T) rue»
+!(@@@) @@@: «(Hol) a  » «(a  )    » nada «( te) xto» «(12.) 5  » «(:09)  PM» nada nada «(Tru) e  »
+x@: «xHola» «xa» nada «xlarguísimo texto» «x12.5» «x12/29/2026 2:05:09 PM» nada nada «xTrue»
+&-&: «H-ola» «-a» nada «l-arguísimo texto» «1-2.5» «1-2/29/2026 2:05:09 PM» nada nada «T-rue»
+a>: «aHOLA» «aA» nada «aLARGUÍSIMO TEXTO» «a12.5» «a12/29/2026 2:05:09 PM» nada nada «aTRUE»
+<>: «Hola» «a» nada «larguísimo texto» «12.5» «12/29/2026 2:05:09 PM» nada nada «True»
+@ d: «H dola» «a d» nada «l darguísimo texto» «1 d2.5» «1 d2/29/2026 2:05:09 PM» nada nada «T drue»
+!@: «a» «a» nada «o» «5» «M» nada nada «e»
+!: «» «» nada «» «» «» nada nada «»
+@@@!: «ola» «a  » nada «xto» «2.5» « PM» nada nada «rue»
+semanas 0 0: «7 1» «1 2» «2 2» «6 2» «6 53» «7 53» «1 54»
+semanas 0 1: «7 1» «1 2» «2 2» «6 2» «6 53» «7 53» «1 54»
+semanas 0 2: «7 52» «1 1» «2 1» «6 1» «6 52» «7 52» «1 1»
+semanas 0 3: «7 52» «1 1» «2 1» «6 1» «6 52» «7 52» «1 53»
+semanas 1 0: «7 1» «1 2» «2 2» «6 2» «6 53» «7 53» «1 54»
+semanas 1 1: «7 1» «1 2» «2 2» «6 2» «6 53» «7 53» «1 54»
+semanas 1 2: «7 52» «1 1» «2 1» «6 1» «6 52» «7 52» «1 1»
+semanas 1 3: «7 52» «1 1» «2 1» «6 1» «6 52» «7 52» «1 53»
+semanas 2 0: «6 1» «7 1» «1 2» «5 2» «5 53» «6 53» «7 53»
+semanas 2 1: «6 1» «7 1» «1 2» «5 2» «5 53» «6 53» «7 53»
+semanas 2 2: «6 52» «7 52» «1 1» «5 1» «5 52» «6 52» «7 52»
+semanas 2 3: «6 52» «7 52» «1 1» «5 1» «5 52» «6 52» «7 52»
+semanas 3 0: «5 1» «6 1» «7 1» «4 2» «4 53» «5 53» «6 53»
+semanas 3 1: «5 1» «6 1» «7 1» «4 2» «4 53» «5 53» «6 53»
+semanas 3 2: «5 53» «6 53» «7 53» «4 1» «4 52» «5 52» «6 52»
+semanas 3 3: «5 52» «6 52» «7 52» «4 1» «4 52» «5 52» «6 52»
+semanas 4 0: «4 1» «5 1» «6 1» «3 2» «3 53» «4 53» «5 53»
+semanas 4 1: «4 1» «5 1» «6 1» «3 2» «3 53» «4 53» «5 53»
+semanas 4 2: «4 1» «5 1» «6 1» «3 2» «3 53» «4 53» «5 53»
+semanas 4 3: «4 52» «5 52» «6 52» «3 1» «3 52» «4 52» «5 52»
+semanas 5 0: «3 1» «4 1» «5 1» «2 2» «2 53» «3 53» «4 53»
+semanas 5 1: «3 1» «4 1» «5 1» «2 2» «2 53» «3 53» «4 53»
+semanas 5 2: «3 1» «4 1» «5 1» «2 2» «2 53» «3 53» «4 53»
+semanas 5 3: «3 52» «4 52» «5 52» «2 1» «2 52» «3 52» «4 52»
+semanas 6 0: «2 1» «3 1» «4 1» «1 2» «1 53» «2 53» «3 53»
+semanas 6 1: «2 1» «3 1» «4 1» «1 2» «1 53» «2 53» «3 53»
+semanas 6 2: «2 1» «3 1» «4 1» «1 2» «1 1» «2 1» «3 1»
+semanas 6 3: «2 53» «3 53» «4 53» «1 1» «1 52» «2 52» «3 52»
+semanas 7 0: «1 1» «2 1» «3 1» «7 1» «7 52» «1 53» «2 53»
+semanas 7 1: «1 1» «2 1» «3 1» «7 1» «7 52» «1 53» «2 53»
+semanas 7 2: «1 1» «2 1» «3 1» «7 1» «7 52» «1 1» «2 1»
+semanas 7 3: «1 1» «2 1» «3 1» «7 1» «7 52» «1 53» «2 53»
+semanas 8 0: error 80070057 error 80070057 error 80070057 error 80070057 error 80070057 error 80070057 error 80070057
+semanas 8 1: error 80070057 error 80070057 error 80070057 error 80070057 error 80070057 error 80070057 error 80070057
+semanas 8 2: error 80070057 error 80070057 error 80070057 error 80070057 error 80070057 error 80070057 error 80070057
+semanas 8 3: error 80070057 error 80070057 error 80070057 error 80070057 error 80070057 error 80070057 error 80070057
+UI1 de I1: 0 1 8002000A 127 8002000A 8002000A 0 8002000A 0 8002000A 0 8002000A 0 8002000A 0 8002000A 0
+I2 de I1: 0 1 -1 127 -128 -1 0 -1 0 -1 0 -1 0 -1 0 -1 0
+UI2 de I1: 0 1 8002000A 127 8002000A 8002000A 0 8002000A 0 8002000A 0 8002000A 0 8002000A 0 8002000A 0
+I4 de I1: 0 1 -1 127 -128 -1 0 -1 0 -1 0 -1 0 -1 0 -1 0
+UI4 de I1: 0 1 8002000A 127 8002000A 8002000A 0 8002000A 0 8002000A 0 8002000A 0 8002000A 0 8002000A 0
+I8 de I1: 0 1 -1 127 -128 -1 0 -1 0 -1 0 -1 0 -1 0 -1 0
+UI8 de I1: 0 1 8002000A 127 8002000A 8002000A 0 8002000A 0 8002000A 0 8002000A 0 8002000A 0 8002000A 0
+R4 de I1: 0 1 -1 127 -128 -1 0 -1 0 -1 0 -1 0 -1 0 -1 0
+R8 de I1: 0 1 -1 127 -128 -1 0 -1 0 -1 0 -1 0 -1 0 -1 0
+Cy de I1: 0 10000 -10000 1270000 -1280000 -10000 0 -10000 0 -10000 0 -10000 0 -10000 0 -10000 0
+Date de I1: 0 1 -1 127 -128 -1 0 -1 0 -1 0 -1 0 -1 0 -1 0
+Bool de I1: 0 -1 -1 -1 -1 -1 0 -1 0 -1 0 -1 0 -1 0 -1 0
+Dec de I1: 0/0/0 1/0/0 1/0/8000 127/0/0 128/0/8000 1/0/8000 0/0/0 1/0/8000 0/0/0 1/0/8000 0/0/0 1/0/8000 0/0/0 1/0/8000 0/0/0 1/0/8000 0/0/0
+I1 de UI1: 0 1 8002000A 127 8002000A 8002000A 0 8002000A 0 8002000A 0 8002000A 0 8002000A 0 8002000A 0
+I2 de UI1: 0 1 255 127 128 255 0 255 0 255 0 255 0 255 0 255 0
+UI2 de UI1: 0 1 255 127 128 255 0 255 0 255 0 255 0 255 0 255 0
+I4 de UI1: 0 1 255 127 128 255 0 255 0 255 0 255 0 255 0 255 0
+UI4 de UI1: 0 1 255 127 128 255 0 255 0 255 0 255 0 255 0 255 0
+I8 de UI1: 0 1 255 127 128 255 0 255 0 255 0 255 0 255 0 255 0
+UI8 de UI1: 0 1 255 127 128 255 0 255 0 255 0 255 0 255 0 255 0
+R4 de UI1: 0 1 255 127 128 255 0 255 0 255 0 255 0 255 0 255 0
+R8 de UI1: 0 1 255 127 128 255 0 255 0 255 0 255 0 255 0 255 0
+Cy de UI1: 0 10000 2550000 1270000 1280000 2550000 0 2550000 0 2550000 0 2550000 0 2550000 0 2550000 0
+Date de UI1: 0 1 255 127 128 255 0 255 0 255 0 255 0 255 0 255 0
+Bool de UI1: 0 -1 -1 -1 -1 -1 0 -1 0 -1 0 -1 0 -1 0 -1 0
+Dec de UI1: 0/0/0 1/0/0 255/0/0 127/0/0 128/0/0 255/0/0 0/0/0 255/0/0 0/0/0 255/0/0 0/0/0 255/0/0 0/0/0 255/0/0 0/0/0 255/0/0 0/0/0
+I1 de I2: 0 1 -1 127 8002000A 8002000A 8002000A 8002000A 8002000A -1 0 -1 0 -1 0 -1 0
+UI1 de I2: 0 1 8002000A 127 128 255 8002000A 8002000A 8002000A 8002000A 0 8002000A 0 8002000A 0 8002000A 0
+UI2 de I2: 0 1 8002000A 127 128 255 256 32767 8002000A 8002000A 0 8002000A 0 8002000A 0 8002000A 0
+I4 de I2: 0 1 -1 127 128 255 256 32767 -32768 -1 0 -1 0 -1 0 -1 0
+UI4 de I2: 0 1 8002000A 127 128 255 256 32767 8002000A 8002000A 0 8002000A 0 8002000A 0 8002000A 0
+I8 de I2: 0 1 -1 127 128 255 256 32767 -32768 -1 0 -1 0 -1 0 -1 0
+UI8 de I2: 0 1 8002000A 127 128 255 256 32767 8002000A 8002000A 0 8002000A 0 8002000A 0 8002000A 0
+R4 de I2: 0 1 -1 127 128 255 256 32767 -32768 -1 0 -1 0 -1 0 -1 0
+R8 de I2: 0 1 -1 127 128 255 256 32767 -32768 -1 0 -1 0 -1 0 -1 0
+Cy de I2: 0 10000 -10000 1270000 1280000 2550000 2560000 327670000 -327680000 -10000 0 -10000 0 -10000 0 -10000 0
+Date de I2: 0 1 -1 127 128 255 256 32767 -32768 -1 0 -1 0 -1 0 -1 0
+Bool de I2: 0 -1 -1 -1 -1 -1 -1 -1 -1 -1 0 -1 0 -1 0 -1 0
+Dec de I2: 0/0/0 1/0/0 1/0/8000 127/0/0 128/0/0 255/0/0 256/0/0 32767/0/0 32768/0/8000 1/0/8000 0/0/0 1/0/8000 0/0/0 1/0/8000 0/0/0 1/0/8000 0/0/0
+I1 de UI2: 0 1 8002000A 127 8002000A 8002000A 8002000A 8002000A 8002000A 8002000A 0 8002000A 0 8002000A 0 8002000A 0
+UI1 de UI2: 0 1 8002000A 127 128 255 8002000A 8002000A 8002000A 8002000A 0 8002000A 0 8002000A 0 8002000A 0
+I2 de UI2: 0 1 8002000A 127 128 255 256 32767 8002000A 8002000A 0 8002000A 0 8002000A 0 8002000A 0
+I4 de UI2: 0 1 65535 127 128 255 256 32767 32768 65535 0 65535 0 65535 0 65535 0
+UI4 de UI2: 0 1 65535 127 128 255 256 32767 32768 65535 0 65535 0 65535 0 65535 0
+I8 de UI2: 0 1 65535 127 128 255 256 32767 32768 65535 0 65535 0 65535 0 65535 0
+UI8 de UI2: 0 1 65535 127 128 255 256 32767 32768 65535 0 65535 0 65535 0 65535 0
+R4 de UI2: 0 1 65535 127 128 255 256 32767 32768 65535 0 65535 0 65535 0 65535 0
+R8 de UI2: 0 1 65535 127 128 255 256 32767 32768 65535 0 65535 0 65535 0 65535 0
+Cy de UI2: 0 10000 655350000 1270000 1280000 2550000 2560000 327670000 327680000 655350000 0 655350000 0 655350000 0 655350000 0
+Date de UI2: 0 1 65535 127 128 255 256 32767 32768 65535 0 65535 0 65535 0 65535 0
+Bool de UI2: 0 -1 -1 -1 -1 -1 -1 -1 -1 -1 0 -1 0 -1 0 -1 0
+Dec de UI2: 0/0/0 1/0/0 65535/0/0 127/0/0 128/0/0 255/0/0 256/0/0 32767/0/0 32768/0/0 65535/0/0 0/0/0 65535/0/0 0/0/0 65535/0/0 0/0/0 65535/0/0 0/0/0
+I1 de I4: 0 1 -1 127 8002000A 8002000A 8002000A 8002000A 8002000A 8002000A 8002000A 8002000A 8002000A -1 0 -1 0
+UI1 de I4: 0 1 8002000A 127 128 255 8002000A 8002000A 8002000A 8002000A 8002000A 8002000A 8002000A 8002000A 0 8002000A 0
+I2 de I4: 0 1 -1 127 128 255 256 32767 8002000A 8002000A 8002000A 8002000A 8002000A -1 0 -1 0
+UI2 de I4: 0 1 8002000A 127 128 255 256 32767 32768 65535 8002000A 8002000A 8002000A 8002000A 0 8002000A 0
+UI4 de I4: 0 1 8002000A 127 128 255 256 32767 32768 65535 65536 2147483647 8002000A 8002000A 0 8002000A 0
+R4 de I4: 0 1 -1 127 128 255 256 32767 32768 65535 65536 2147483600 -2147483600 -1 0 -1 0
+R8 de I4: 0 1 -1 127 128 255 256 32767 32768 65535 65536 2147483647 -2147483648 -1 0 -1 0
+Cy de I4: 0 10000 -10000 1270000 1280000 2550000 2560000 327670000 327680000 655350000 655360000 21474836470000 -21474836480000 -10000 0 -10000 0
+Date de I4: 0 1 -1 127 128 255 256 32767 32768 65535 65536 8002000A 8002000A -1 0 -1 0
+Bool de I4: 0 -1 -1 -1 -1 -1 -1 -1 -1 -1 -1 -1 -1 -1 0 -1 0
+Dec de I4: 0/0/0 1/0/0 1/0/8000 127/0/0 128/0/0 255/0/0 256/0/0 32767/0/0 32768/0/0 65535/0/0 65536/0/0 2147483647/0/0 2147483648/0/8000 1/0/8000 0/0/0 1/0/8000 0/0/0
+I1 de UI4: 0 1 8002000A 127 8002000A 8002000A 8002000A 8002000A 8002000A 8002000A 8002000A 8002000A 8002000A 8002000A 0 8002000A 0
+UI1 de UI4: 0 1 8002000A 127 128 255 8002000A 8002000A 8002000A 8002000A 8002000A 8002000A 8002000A 8002000A 0 8002000A 0
+I2 de UI4: 0 1 8002000A 127 128 255 256 32767 8002000A 8002000A 8002000A 8002000A 8002000A 8002000A 0 8002000A 0
+UI2 de UI4: 0 1 8002000A 127 128 255 256 32767 32768 65535 8002000A 8002000A 8002000A 8002000A 0 8002000A 0
+I4 de UI4: 0 1 8002000A 127 128 255 256 32767 32768 65535 65536 2147483647 8002000A 8002000A 0 8002000A 0
+I8 de UI4: 0 1 4294967295 127 128 255 256 32767 32768 65535 65536 2147483647 2147483648 4294967295 0 4294967295 0
+UI8 de UI4: 0 1 4294967295 127 128 255 256 32767 32768 65535 65536 2147483647 2147483648 4294967295 0 4294967295 0
+R4 de UI4: 0 1 4294967300 127 128 255 256 32767 32768 65535 65536 2147483600 2147483600 4294967300 0 4294967300 0
+R8 de UI4: 0 1 4294967295 127 128 255 256 32767 32768 65535 65536 2147483647 2147483648 4294967295 0 4294967295 0
+Cy de UI4: 0 10000 42949672950000 1270000 1280000 2550000 2560000 327670000 327680000 655350000 655360000 21474836470000 21474836480000 42949672950000 0 42949672950000 0
+Date de UI4: 0 1 8002000A 127 128 255 256 32767 32768 65535 65536 8002000A 8002000A 8002000A 0 8002000A 0
+Bool de UI4: 0 -1 -1 -1 -1 -1 -1 -1 -1 -1 -1 -1 -1 -1 0 -1 0
+Dec de UI4: 0/0/0 1/0/0 4294967295/0/0 127/0/0 128/0/0 255/0/0 256/0/0 32767/0/0 32768/0/0 65535/0/0 65536/0/0 2147483647/0/0 2147483648/0/0 4294967295/0/0 0/0/0 4294967295/0/0 0/0/0
+I1 de I8: 0 1 -1 127 8002000A 8002000A 8002000A 8002000A 8002000A 8002000A 8002000A 8002000A 8002000A 8002000A 8002000A 8002000A 8002000A
+UI1 de I8: 0 1 8002000A 127 128 255 8002000A 8002000A 8002000A 8002000A 8002000A 8002000A 8002000A 8002000A 8002000A 8002000A 8002000A
+I2 de I8: 0 1 -1 127 128 255 256 32767 8002000A 8002000A 8002000A 8002000A 8002000A 8002000A 8002000A 8002000A 8002000A
+UI2 de I8: 0 1 8002000A 127 128 255 256 32767 32768 65535 8002000A 8002000A 8002000A 8002000A 8002000A 8002000A 8002000A
+I4 de I8: 0 1 -1 127 128 255 256 32767 32768 65535 65536 2147483647 8002000A 8002000A 8002000A 8002000A 8002000A
+UI4 de I8: 0 1 8002000A 127 128 255 256 32767 32768 65535 65536 2147483647 2147483648 4294967295 8002000A 8002000A 8002000A
+UI8 de I8: 0 1 8002000A 127 128 255 256 32767 32768 65535 65536 2147483647 2147483648 4294967295 4294967296 9223372036854775807 8002000A
+R4 de I8: 0 1 -1 127 128 255 256 32767 32768 65535 65536 2147483600 2147483600 4294967300 4294967300 9223372000000000000 -9223372000000000000
+R8 de I8: 0 1 -1 127 128 255 256 32767 32768 65535 65536 2147483647 2147483648 4294967295 4294967296 9223372036854776000 -9223372036854776000
+Cy de I8: 0 10000 -10000 1270000 1280000 2550000 2560000 327670000 327680000 655350000 655360000 21474836470000 21474836480000 42949672950000 42949672960000 8002000A 8002000A
+Date de I8: 0 1 -1 127 128 255 256 32767 32768 65535 65536 8002000A 8002000A 8002000A 8002000A 8002000A 8002000A
+Bool de I8: 0 -1 -1 -1 -1 -1 -1 -1 -1 -1 -1 -1 -1 -1 -1 -1 -1
+Dec de I8: 0/0/0 1/0/0 1/0/8000 127/0/0 128/0/0 255/0/0 256/0/0 32767/0/0 32768/0/0 65535/0/0 65536/0/0 2147483647/0/0 2147483648/0/0 4294967295/0/0 4294967296/0/0 9223372036854775807/0/0 9223372036854775808/0/8000
+I1 de UI8: 0 1 8002000A 127 8002000A 8002000A 8002000A 8002000A 8002000A 8002000A 8002000A 8002000A 8002000A 8002000A 8002000A 8002000A 8002000A
+UI1 de UI8: 0 1 8002000A 127 128 255 8002000A 8002000A 8002000A 8002000A 8002000A 8002000A 8002000A 8002000A 8002000A 8002000A 8002000A
+I2 de UI8: 0 1 8002000A 127 128 255 256 32767 8002000A 8002000A 8002000A 8002000A 8002000A 8002000A 8002000A 8002000A 8002000A
+UI2 de UI8: 0 1 8002000A 127 128 255 256 32767 32768 65535 8002000A 8002000A 8002000A 8002000A 8002000A 8002000A 8002000A
+I4 de UI8: 0 1 8002000A 127 128 255 256 32767 32768 65535 65536 2147483647 8002000A 8002000A 8002000A 8002000A 8002000A
+UI4 de UI8: 0 1 8002000A 127 128 255 256 32767 32768 65535 65536 2147483647 2147483648 4294967295 8002000A 8002000A 8002000A
+I8 de UI8: 0 1 8002000A 127 128 255 256 32767 32768 65535 65536 2147483647 2147483648 4294967295 4294967296 9223372036854775807 8002000A
+R4 de UI8: 0 1 18446744000000000000 127 128 255 256 32767 32768 65535 65536 2147483600 2147483600 4294967300 4294967300 9223372000000000000 9223372000000000000
+R8 de UI8: 0 1 18446744073709552000 127 128 255 256 32767 32768 65535 65536 2147483647 2147483648 4294967295 4294967296 9223372036854776000 9223372036854776000
+Cy de UI8: 0 10000 8002000A 1270000 1280000 2550000 2560000 327670000 327680000 655350000 655360000 21474836470000 21474836480000 42949672950000 42949672960000 8002000A 8002000A
+Date de UI8: 0 1 8002000A 127 128 255 256 32767 32768 65535 65536 8002000A 8002000A 8002000A 8002000A 8002000A 8002000A
+Bool de UI8: 0 -1 -1 -1 -1 -1 -1 -1 -1 -1 -1 -1 -1 -1 -1 -1 -1
+Dec de UI8: 0/0/0 1/0/0 18446744073709551615/0/0 127/0/0 128/0/0 255/0/0 256/0/0 32767/0/0 32768/0/0 65535/0/0 65536/0/0 2147483647/0/0 2147483648/0/0 4294967295/0/0 4294967296/0/0 9223372036854775807/0/0 9223372036854775808/0/0
+I1 de R4: 0 0 2 2 0 -2 8002000A 8002000A 8002000A 8002000A 8002000A 8002000A 8002000A 8002000A -2
+UI1 de R4: 0 0 2 2 0 8002000A 128 255 8002000A 8002000A 8002000A 8002000A 8002000A 8002000A 8002000A
+I2 de R4: 0 0 2 2 0 -2 128 255 8002000A 8002000A 8002000A 8002000A 8002000A 8002000A -2
+UI2 de R4: 0 0 2 2 0 8002000A 128 255 40000 8002000A 8002000A 8002000A 8002000A 36527 8002000A
+I4 de R4: 0 0 2 2 0 -2 128 255 40000 8002000A 8002000A 8002000A 8002000A 36527 -2
+UI4 de R4: 0 0 2 2 0 8002000A 128 255 40000 3000000000 8002000A 8002000A 8002000A 36527 8002000A
+I8 de R4: 0 0 2 2 0 -2 128 255 40000 3000000000 5000000000 8002000A 8002000A 36527 -2
+UI8 de R4: 0 0 2 2 0 8002000A 128 255 40000 3000000000 5000000000 9999999980506447872 8002000A 36527 8002000A
+R8 de R4: 0 0.5 1.5 2.5 -0.5 -1.5 127.5 255.39999389648438 40000 3000000000 5000000000 9999999980506448000 1000000015047466200000000000000 36526.75 -2.25
+Cy de R4: 0 5000 15000 25000 -5000 -15000 1275000 2554000 400000000 30000000000000 50000000000000 8002000A 8002000A 365267500 -22500
+Date de R4: 0 0.5 1.5 2.5 -0.5 -1.5 127.5 255.39999389648438 40000 8002000A 8002000A 8002000A 8002000A 36526.75 -2.25
+Bool de R4: 0 -1 -1 -1 -1 -1 -1 -1 -1 -1 -1 -1 -1 -1 -1
+Dec de R4: 0/0/0 5/0/1 15/0/1 25/0/1 5/0/8001 15/0/8001 1275/0/1 2554/0/1 40000/0/0 3000000000/0/0 5000000000/0/0 10000000000000000000/0/0 8002000A 3652675/0/2 225/0/8002
+I1 de R8: 0 0 2 2 0 -2 8002000A 8002000A 8002000A 8002000A 8002000A 8002000A 8002000A 8002000A -2
+UI1 de R8: 0 0 2 2 0 8002000A 128 255 8002000A 8002000A 8002000A 8002000A 8002000A 8002000A 8002000A
+I2 de R8: 0 0 2 2 0 -2 128 255 8002000A 8002000A 8002000A 8002000A 8002000A 8002000A -2
+UI2 de R8: 0 0 2 2 0 8002000A 128 255 40000 8002000A 8002000A 8002000A 8002000A 36527 8002000A
+I4 de R8: 0 0 2 2 0 -2 128 255 40000 8002000A 8002000A 8002000A 8002000A 36527 -2
+UI4 de R8: 0 0 2 2 0 8002000A 128 255 40000 3000000000 8002000A 8002000A 8002000A 36527 8002000A
+I8 de R8: 0 0 2 2 0 -2 128 255 40000 3000000000 5000000000 8002000A 8002000A 36527 -2
+UI8 de R8: 0 0 2 2 0 8002000A 128 255 40000 3000000000 5000000000 10000000000000000000 8002000A 36527 8002000A
+R4 de R8: 0 0.5 1.5 2.5 -0.5 -1.5 127.5 255.4 40000 3000000000 5000000000 10000000000000000000 1000000000000000000000000000000 36526.75 -2.25
+Cy de R8: 0 5000 15000 25000 -5000 -15000 1275000 2554000 400000000 30000000000000 50000000000000 8002000A 8002000A 365267500 -22500
+Date de R8: 0 0.5 1.5 2.5 -0.5 -1.5 127.5 255.4 40000 8002000A 8002000A 8002000A 8002000A 36526.75 -2.25
+Bool de R8: 0 -1 -1 -1 -1 -1 -1 -1 -1 -1 -1 -1 -1 -1 -1
+Dec de R8: 0/0/0 5/0/1 15/0/1 25/0/1 5/0/8001 15/0/8001 1275/0/1 2554/0/1 40000/0/0 3000000000/0/0 5000000000/0/0 10000000000000000000/0/0 8002000A 3652675/0/2 225/0/8002
+I1 de Cy: 0 0 0 0 0 0 3 3 7 7 8002000A 8002000A 8002000A 8002000A 8002000A 8002000A
+UI1 de Cy: 0 0 0 0 0 0 3 3 7 7 8002000A 8002000A 8002000A 8002000A 8002000A 8002000A
+I2 de Cy: 0 0 0 0 0 0 3 3 7 7 8002000A 8002000A 8002000A 8002000A 8002000A 8002000A
+UI2 de Cy: 0 0 0 0 0 0 3 3 7 7 8002000A 8002000A 8002000A 8002000A 8002000A 8002000A
+I4 de Cy: 0 0 0 0 0 0 3 3 7 7 214748 214748 429497 429497 8002000A 8002000A
+UI4 de Cy: 0 0 0 0 0 0 3 3 7 7 214748 214748 429497 429497 8002000A 8002000A
+I8 de Cy: 0 0 0 0 0 0 3 3 7 7 214748 214748 429497 429497 922337203685478 -922337203685478
+UI8 de Cy: 0 0 0 0 0 0 3 3 7 7 214748 214748 429497 429497 922337203685478 8002000A
+R4 de Cy: 0 0.0001 0.0127 0.0128 0.0255 0.0256 3.2767 3.2768 6.5535 6.5536 214748.36 214748.36 429496.72 429496.72 922337200000000 -922337200000000
+R8 de Cy: 0 0.0001 0.0127 0.0128 0.0255 0.0256 3.2767 3.2768 6.5535 6.5536 214748.3647 214748.3648 429496.7295 429496.7296 922337203685477.6 -922337203685477.6
+Date de Cy: 0 0.0001 0.0127 0.0128 0.0255 0.0256 3.2767 3.2768 6.5535 6.5536 214748.3647 214748.3648 429496.7295 429496.7296 8002000A 8002000A
+Bool de Cy: 0 -1 -1 -1 -1 -1 -1 -1 -1 -1 -1 -1 -1 -1 -1 -1
+Dec de Cy: 0/0/4 1/0/4 127/0/4 128/0/4 255/0/4 256/0/4 32767/0/4 32768/0/4 65535/0/4 65536/0/4 2147483647/0/4 2147483648/0/4 4294967295/0/4 4294967296/0/4 9223372036854775807/0/4 9223372036854775808/0/8004
+I1 de Date: 0 0 2 2 0 -2 8002000A 8002000A 8002000A 8002000A 8002000A 8002000A 8002000A 8002000A -2
+UI1 de Date: 0 0 2 2 0 8002000A 128 255 8002000A 8002000A 8002000A 8002000A 8002000A 8002000A 8002000A
+I2 de Date: 0 0 2 2 0 -2 128 255 8002000A 8002000A 8002000A 8002000A 8002000A 8002000A -2
+UI2 de Date: 0 0 2 2 0 8002000A 128 255 40000 8002000A 8002000A 8002000A 8002000A 36527 8002000A
+I4 de Date: 0 0 2 2 0 -2 128 255 40000 8002000A 8002000A 8002000A 8002000A 36527 -2
+UI4 de Date: 0 0 2 2 0 8002000A 128 255 40000 3000000000 8002000A 8002000A 8002000A 36527 8002000A
+I8 de Date: 0 0 2 2 0 -2 128 255 40000 3000000000 5000000000 8002000A 8002000A 36527 -2
+UI8 de Date: 0 0 2 2 0 8002000A 128 255 40000 3000000000 5000000000 10000000000000000000 8002000A 36527 8002000A
+R4 de Date: 0 0.5 1.5 2.5 -0.5 -1.5 127.5 255.4 40000 3000000000 5000000000 10000000000000000000 1000000000000000000000000000000 36526.75 -2.25
+R8 de Date: 0 0.5 1.5 2.5 -0.5 -1.5 127.5 255.4 40000 3000000000 5000000000 10000000000000000000 1000000000000000000000000000000 36526.75 -2.25
+Cy de Date: 0 5000 15000 25000 -5000 -15000 1275000 2554000 400000000 30000000000000 50000000000000 8002000A 8002000A 365267500 -22500
+Bool de Date: 0 -1 -1 -1 -1 -1 -1 -1 -1 -1 -1 -1 -1 -1 -1
+Dec de Date: 0/0/0 5/0/1 15/0/1 25/0/1 5/0/8001 15/0/8001 1275/0/1 2554/0/1 40000/0/0 3000000000/0/0 5000000000/0/0 10000000000000000000/0/0 8002000A 3652675/0/2 225/0/8002
+I1 de Bool: 0 -1 -1 -1 0 -1 0 -1 0 -1 0 -1 0 -1 0 -1 0
+UI1 de Bool: 0 255 255 255 0 255 0 255 0 255 0 255 0 255 0 255 0
+I2 de Bool: 0 -1 -1 -1 0 -1 0 -1 0 -1 0 -1 0 -1 0 -1 0
+UI2 de Bool: 0 65535 65535 65535 0 65535 0 65535 0 65535 0 65535 0 65535 0 65535 0
+I4 de Bool: 0 -1 -1 -1 0 -1 0 -1 0 -1 0 -1 0 -1 0 -1 0
+UI4 de Bool: 0 4294967295 4294967295 4294967295 0 4294967295 0 4294967295 0 4294967295 0 4294967295 0 4294967295 0 4294967295 0
+I8 de Bool: 0 -1 -1 -1 0 -1 0 -1 0 -1 0 -1 0 -1 0 -1 0
+UI8 de Bool: 0 18446744073709551615 18446744073709551615 18446744073709551615 0 18446744073709551615 0 18446744073709551615 0 18446744073709551615 0 18446744073709551615 0 18446744073709551615 0 18446744073709551615 0
+R4 de Bool: 0 -1 -1 -1 0 -1 0 -1 0 -1 0 -1 0 -1 0 -1 0
+R8 de Bool: 0 -1 -1 -1 0 -1 0 -1 0 -1 0 -1 0 -1 0 -1 0
+Cy de Bool: 0 -10000 -10000 -10000 0 -10000 0 -10000 0 -10000 0 -10000 0 -10000 0 -10000 0
+Date de Bool: 0 -1 -1 -1 0 -1 0 -1 0 -1 0 -1 0 -1 0 -1 0
+Dec de Bool: 0/0/0 1/0/8000 1/0/8000 1/0/8000 0/0/0 1/0/8000 0/0/0 1/0/8000 0/0/0 1/0/8000 0/0/0 1/0/8000 0/0/0 1/0/8000 0/0/0 1/0/8000 0/0/0
+I1 de Dec: 0 0 2 2 0 -2 8002000A 8002000A 8002000A 8002000A 8002000A 8002000A 8002000A -2
+UI1 de Dec: 0 0 2 2 0 8002000A 128 255 8002000A 8002000A 8002000A 8002000A 8002000A 8002000A
+I2 de Dec: 0 0 2 2 0 -2 128 255 8002000A 8002000A 8002000A 8002000A 8002000A -2
+UI2 de Dec: 0 0 2 2 0 8002000A 128 255 40000 8002000A 8002000A 8002000A 36527 8002000A
+I4 de Dec: 0 0 2 2 0 -2 128 255 40000 8002000A 8002000A 8002000A 36527 -2
+UI4 de Dec: 0 0 2 2 0 8002000A 128 255 40000 3000000000 8002000A 8002000A 36527 8002000A
+I8 de Dec: 0 0 2 2 0 -2 128 255 40000 3000000000 5000000000 8002000A 36527 -2
+UI8 de Dec: 0 0 2 2 0 8002000A 128 255 40000 3000000000 5000000000 10000000000000000000 36527 8002000A
+R4 de Dec: 0 0.5 1.5 2.5 -0.5 -1.5 127.5 255.4 40000 3000000000 5000000000 10000000000000000000 36526.75 -2.25
+R8 de Dec: 0 0.5 1.5 2.5 -0.5 -1.5 127.5 255.4 40000 3000000000 5000000000 10000000000000000000 36526.75 -2.25
+Cy de Dec: 0 5000 15000 25000 -5000 -15000 1275000 2554000 400000000 30000000000000 50000000000000 8002000A 365267500 -22500
+Date de Dec: 0 0.5 1.5 2.5 -0.5 -1.5 127.5 255.4 40000 8002000A 8002000A 8002000A 36526.75 -2.25
+Bool de Dec: 0 -1 -1 -1 -1 -1 -1 -1 -1 -1 -1 -1 -1 -1
+por tres: 0 45000
+sin decimales: 0 10000
+hacia abajo: 0 10000
+redondeo: 0 20000
+redondeo: 0 15000
+redondeo: 0 15000
+redondeo: 0 15000
+redondeo: 0 15000
+comparar: 1
+por tres: 0 -45000
+sin decimales: 0 -10000
+hacia abajo: 0 -20000
+redondeo: 0 -20000
+redondeo: 0 -15000
+redondeo: 0 -15000
+redondeo: 0 -15000
+redondeo: 0 -15000
+comparar: 0
+por tres: 0 37035
+sin decimales: 0 10000
+hacia abajo: 0 10000
+redondeo: 0 10000
+redondeo: 0 12000
+redondeo: 0 12300
+redondeo: 0 12340
+redondeo: 0 12345
+comparar: 0
+por tres: 0 -37065
+sin decimales: 0 -10000
+hacia abajo: 0 -20000
+redondeo: 0 -10000
+redondeo: 0 -12000
+redondeo: 0 -12400
+redondeo: 0 -12360
+redondeo: 0 -12355
+comparar: 0
+por tres: 8002000A 
+sin decimales: 0 9223372036854770000
+hacia abajo: 0 9223372036854770000
+redondeo: 8002000A 
+redondeo: 8002000A 
+redondeo: 0 9223372036854775800
+redondeo: 8002000A 
+redondeo: 0 9223372036854775807
+comparar: 2
+potencia: 0 1024
+potencia: 0 0.5
+potencia: 80070057 
+potencia: 8002000A 
+potencia: 0 1
+redondeo: 0 2
+redondeo: 0 4
+redondeo: 0 -2
+redondeo: 0 1
+redondeo: 0 1234.57
+redondeo: 80070057 0
+redondeo: 0 0.12
+comparar: 1 0 2

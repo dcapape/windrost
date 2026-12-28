@@ -4,7 +4,7 @@
 //! de la ventana, y `user32` los recoge y llama a su función.
 
 use crate::console::Shared;
-use crate::desktop::{self, Canvas};
+use crate::desktop::{self, Canvas, Pointer};
 use crate::process::UserThread;
 use crate::scheduler;
 use crate::sync::Mutex;
@@ -18,7 +18,7 @@ use comun::nt::console::{
 };
 use comun::window::{
     ACTIVATED, CAPTURE_LOST, DEACTIVATED, InputState, LOW_KEY, LOW_MOUSE, Message, Placement, Rect,
-    Retrieved, WindowInfo, cursor, message, operation, style,
+    Retrieved, WindowInfo, cursor, message, operation, style, with_key,
 };
 use core::mem::take;
 use core::sync::atomic::{AtomicBool, AtomicU64, Ordering::Relaxed};
@@ -98,6 +98,8 @@ struct Window {
     /// La consola que se ve en su zona de dibujo.
     console: Option<Shared>,
     layer: Layer,
+    /// Los trozos que se ven, respecto a su esquina. Si no hay, es un rectángulo.
+    region: Option<Vec<Rect>>,
     margin: i32,
     /// Respecto a la zona de dibujo.
     update: Rect,
@@ -111,6 +113,17 @@ struct Layer {
     flags: u32,
     alpha: u32,
     key: u32,
+}
+
+/// Un atajo para todo el sistema.
+struct HotKey {
+    thread: u64,
+    /// Cero si es para el hilo.
+    window: u32,
+    id: u32,
+    /// Las teclas que lo acompañan.
+    with: u32,
+    key: u16,
 }
 
 #[derive(Clone, Copy)]
@@ -200,7 +213,10 @@ struct Desktop {
     /// Última ventana en la que ha estado el ratón.
     hovered: u32,
     pointer: (i32, i32),
-    shape: u32,
+    shape: Pointer,
+    /// Por qué paso va, si se mueve, y el tic en el que pasa al siguiente.
+    step: usize,
+    next_step: u64,
     keys: [u8; 256],
     /// Orden de las ventanas al empezar a pulsar Alt+Tab, y por cuál va.
     switching: Option<(Vec<u32>, usize)>,
@@ -210,6 +226,7 @@ struct Desktop {
     clipboard_viewer: u32,
     /// Los últimos en ponerse, al final: son los primeros en enterarse.
     low_hooks: Vec<LowHook>,
+    hot_keys: Vec<HotKey>,
     /// Lo que dejan libre las barras, y el proceso que lo ha dicho.
     work: Option<(Rect, u64)>,
 }
@@ -226,18 +243,24 @@ static DESKTOP: Mutex<Desktop> = Mutex::new(Desktop {
     capture: 0,
     hovered: 0,
     pointer: (0, 0),
-    shape: cursor::NONE,
+    shape: Pointer::Shape(cursor::NONE),
+    step: 0,
+    next_step: u64::MAX,
     keys: [0; 256],
     switching: None,
     clipboard: Vec::new(),
     clipboard_changes: 0,
     clipboard_viewer: 0,
     low_hooks: Vec::new(),
+    hot_keys: Vec::new(),
     work: None,
 });
 
 /// Hay algún gancho de los que ven la entrada de todos.
 static HOOKED: AtomicBool = AtomicBool::new(false);
+
+/// Hay algún atajo, que vale también sin ventanas.
+static HAS_HOT_KEYS: AtomicBool = AtomicBool::new(false);
 
 /// Hay alguna ventana: si no, las teclas van derechas a la consola.
 static IN_USE: AtomicBool = AtomicBool::new(false);
@@ -407,6 +430,17 @@ impl Desktop {
         self.siblings(parent).insert(at, handle);
     }
 
+    /// Si un punto de la pantalla es de una ventana, según su forma.
+    fn has_point(&self, window: &Window, x: i32, y: i32) -> bool {
+        let frame = self.frame(window);
+        let is_in = |part: &Rect| part.contains(x - frame.left, y - frame.top);
+        frame.contains(x, y)
+            && window
+                .region
+                .as_ref()
+                .is_none_or(|parts| parts.iter().any(is_in))
+    }
+
     /// La ventana más interior que hay en un punto de la pantalla.
     fn at(&self, x: i32, y: i32) -> u32 {
         if self.console_on_top {
@@ -422,7 +456,7 @@ impl Desktop {
                 if window.style & style::VISIBLE != 0
                     && window.style & style::MINIMIZED == 0
                     && window.ex_style & style::EX_TRANSPARENT == 0
-                    && self.frame(window).contains(x, y)
+                    && self.has_point(window, x, y)
                     && (window.style & style::DISABLED == 0 || found == 0)
                 {
                     found = handle;
@@ -439,9 +473,8 @@ impl Desktop {
 
     fn compose(&mut self, area: &Rect) {
         let mut canvas = core::mem::replace(&mut self.canvas, Canvas::EMPTY);
-        let pointer = (self.pointer.0, self.pointer.1);
-        let shape = (self.shape != cursor::NONE).then_some((self.shape, pointer.0, pointer.1));
-        desktop::compose(&mut canvas, area, shape, |canvas, area| {
+        let pointer = (&self.shape, self.pointer, self.step);
+        desktop::compose(&mut canvas, area, pointer, |canvas, area| {
             Shared::MAIN.copy_to(canvas, (0, 0), area);
             if !self.console_on_top {
                 for &handle in self.top.iter().rev() {
@@ -459,6 +492,19 @@ impl Desktop {
         if window.style & style::VISIBLE == 0 || window.style & style::MINIMIZED != 0 {
             return;
         }
+        let Some(parts) = &window.region else {
+            return self.draw_part(canvas, window, (x, y), area);
+        };
+        let (left, top) = (window.frame.left + x, window.frame.top + y);
+        for part in parts {
+            let area = part.offset(left, top).intersect(area);
+            if !area.is_empty() {
+                self.draw_part(canvas, window, (x, y), &area);
+            }
+        }
+    }
+
+    fn draw_part(&self, canvas: &mut Canvas, window: &Window, (x, y): (i32, i32), area: &Rect) {
         let frame = window.frame.offset(x, y);
         let (width, height) = window.size;
         let shown = frame
@@ -483,13 +529,7 @@ impl Desktop {
                     return under;
                 }
                 if flags & operation::LAYER_PIXELS != 0 {
-                    // El color ya viene multiplicado por la opacidad.
-                    let rest = 255 - (over >> 24) * alpha / 255;
-                    let part = |shift: u32| {
-                        let over = (over >> shift & 0xFF) * alpha / 255;
-                        (over + (under >> shift & 0xFF) * rest / 255).min(255) << shift
-                    };
-                    return part(16) | part(8) | part(0);
+                    return desktop::over_with_alpha(over, under, alpha);
                 }
                 desktop::mix(over, under, alpha)
             });
@@ -590,6 +630,7 @@ impl Desktop {
         desktop::damage(self.visible_area(window));
         let (parent, thread) = (window.parent, window.thread);
         let children = window.children.clone();
+        self.remove_hot_keys(|hot_key| hot_key.window == handle);
         let owned = self.top.iter().copied();
         let owned = owned.filter(|&other| self.find(other).is_some_and(|w| w.owner == handle));
         let owned: Vec<u32> = owned.collect();
@@ -641,7 +682,7 @@ impl Desktop {
             }
         }
         if self.top.is_empty() {
-            self.shape = cursor::NONE;
+            self.shape = Pointer::Shape(cursor::NONE);
             self.console_on_top = false;
             IN_USE.store(false, Relaxed);
             desktop::damage(self.canvas.bounds());
@@ -709,6 +750,9 @@ impl Desktop {
             }
             return None;
         }
+        if down && self.is_hot_key(record.key, was_down) {
+            return None;
+        }
         let Some(window) = self.find(self.foreground) else {
             return Some(Shared::MAIN);
         };
@@ -751,6 +795,35 @@ impl Desktop {
             }
         }
         None
+    }
+
+    /// Si es un atajo de un programa, le avisa.
+    fn is_hot_key(&mut self, key: u16, was_down: bool) -> bool {
+        const KEYS: [(usize, u32); 5] = [
+            (key::MENU as usize, with_key::ALT),
+            (key::CONTROL as usize, with_key::CONTROL),
+            (key::SHIFT as usize, with_key::SHIFT),
+            (0x5B, with_key::WINDOWS),
+            (0x5C, with_key::WINDOWS),
+        ];
+        let pressed = KEYS.iter().filter(|(key, _)| self.keys[*key] & 0x80 != 0);
+        let with = pressed.fold(0, |all, (_, with)| all | with);
+        let is_wanted = |one: &&HotKey| one.key == key && one.with & with_key::ALL == with;
+        let Some(found) = self.hot_keys.iter().find(is_wanted) else {
+            return false;
+        };
+        if !was_down || found.with & with_key::NO_REPEAT == 0 {
+            let lparam = (key as u64) << 16 | with as u64;
+            let (thread, window) = (found.thread, found.window);
+            let message = self.message(window, message::HOT_KEY, found.id as u64, lparam);
+            let _ = self.post_to(thread, message);
+        }
+        true
+    }
+
+    fn remove_hot_keys(&mut self, is_gone: impl Fn(&HotKey) -> bool) {
+        self.hot_keys.retain(|hot_key| !is_gone(hot_key));
+        HAS_HOT_KEYS.store(!self.hot_keys.is_empty(), Relaxed);
     }
 
     #[allow(clippy::too_many_arguments)]
@@ -806,7 +879,7 @@ impl Desktop {
         if (x, y) == self.pointer {
             return;
         }
-        let area = |x, y| desktop::cursor_area(self.shape, x, y);
+        let area = |x, y| self.shape.area(x, y);
         desktop::damage(area(self.pointer.0, self.pointer.1));
         desktop::damage(area(x, y));
         self.pointer = (x, y);
@@ -828,7 +901,7 @@ impl Desktop {
                 queue.signal.set();
             }
             if under == 0 {
-                self.set_shape(cursor::ARROW);
+                self.set_shape(Pointer::Shape(cursor::ARROW));
             }
         }
         let target = if self.capture != 0 {
@@ -842,12 +915,33 @@ impl Desktop {
         }
     }
 
-    fn set_shape(&mut self, shape: u32) {
+    fn set_shape(&mut self, shape: Pointer) {
         if self.shape != shape {
             let (x, y) = self.pointer;
-            desktop::damage(desktop::cursor_area(self.shape, x, y));
-            desktop::damage(desktop::cursor_area(shape, x, y));
+            desktop::damage(self.shape.area(x, y));
+            desktop::damage(shape.area(x, y));
             self.shape = shape;
+            self.step = 0;
+            self.next_step = self.end_of_step();
+            self.schedule();
+        }
+    }
+
+    /// Cuándo hay que cambiar la imagen del puntero.
+    fn end_of_step(&self) -> u64 {
+        let time = self.shape.time(self.step);
+        time.map_or(u64::MAX, |ms| {
+            scheduler::ticks() + (ms as u64).div_ceil(TICK_MS).max(1)
+        })
+    }
+
+    /// Pasa a la siguiente imagen, si ya le toca.
+    fn move_shape(&mut self, now: u64) {
+        if self.next_step <= now {
+            self.step += 1;
+            self.next_step = self.end_of_step();
+            let (x, y) = self.pointer;
+            desktop::damage(self.shape.area(x, y));
         }
     }
 
@@ -1037,7 +1131,7 @@ impl Desktop {
     fn schedule(&self) {
         let timers = self.queues.values().flat_map(|queue| &queue.timers);
         let next = timers.filter(|timer| !timer.due).map(|timer| timer.next);
-        desktop::set_alarm(next.min().unwrap_or(u64::MAX));
+        desktop::set_alarm(next.min().unwrap_or(u64::MAX).min(self.next_step));
     }
 }
 
@@ -1099,7 +1193,7 @@ impl Queue {
 /// Atiende una tecla. Devuelve la consola que la tiene que recibir, si no era para una
 /// ventana. `by` es el hilo que la finge, o cero.
 pub fn key(record: &InputRecord, by: u64) -> Option<Shared> {
-    if !IN_USE.load(Relaxed) {
+    if !IN_USE.load(Relaxed) && !HAS_HOT_KEYS.load(Relaxed) {
         return Some(Shared::MAIN);
     }
     if HOOKED.load(Relaxed) && ask_about_key(record, by) {
@@ -1302,8 +1396,8 @@ pub fn mouse(dx: i32, dy: i32, buttons: u8, wheel: i32) {
     }
     if (dx, dy) != (0, 0) {
         let mut desktop = DESKTOP.lock();
-        if desktop.shape == cursor::NONE && desktop.hovered == 0 {
-            desktop.set_shape(cursor::ARROW);
+        if desktop.shape == Pointer::Shape(cursor::NONE) && desktop.hovered == 0 {
+            desktop.set_shape(Pointer::Shape(cursor::ARROW));
         }
         let (x, y) = desktop.pointer;
         desktop.move_pointer(x + dx, y + dy);
@@ -1394,6 +1488,7 @@ pub fn compose(areas: &[Rect]) {
 pub fn ring() {
     let mut desktop = DESKTOP.lock();
     let now = scheduler::ticks();
+    desktop.move_shape(now);
     for queue in desktop.queues.values_mut() {
         let mut any = false;
         for timer in &mut queue.timers {
@@ -1413,6 +1508,7 @@ pub fn ring() {
 /// Destruye lo que tuviera un hilo que termina.
 pub fn thread_ended(thread: &UserThread) {
     let mut desktop = DESKTOP.lock();
+    desktop.remove_hot_keys(|hot_key| hot_key.thread == thread.id);
     if !desktop.queues.contains_key(&thread.id) {
         return;
     }
@@ -1500,6 +1596,7 @@ pub fn create(thread: &UserThread, new: Creation) -> Result<u32> {
         pixels: alloc::vec![0; (size.0 * size.1) as usize],
         size,
         console: None,
+        region: None,
         layer: Layer {
             flags: 0,
             alpha: 255,
@@ -1972,7 +2069,68 @@ pub fn keys(thread: &UserThread, now: bool) -> [u8; 256] {
 }
 
 pub fn set_cursor(shape: u32) {
-    DESKTOP.lock().set_shape(shape.min(cursor::LAST));
+    let shape = Pointer::Shape(shape.min(cursor::LAST));
+    DESKTOP.lock().set_shape(shape);
+}
+
+/// Lo más grande que puede ser un puntero dibujado por un programa.
+pub const LARGEST_CURSOR: i32 = 256;
+
+pub fn set_cursor_image(pixels: Vec<u32>, size: (i32, i32), hot: (i32, i32), steps: Vec<[u32; 2]>) {
+    let hot = (hot.0.clamp(0, size.0 - 1), hot.1.clamp(0, size.1 - 1));
+    DESKTOP.lock().set_shape(Pointer::Picture {
+        pixels,
+        size,
+        hot,
+        steps,
+    });
+}
+
+/// Da forma a una ventana, o se la quita.
+pub fn set_region(thread: &UserThread, handle: u32, region: Option<Vec<Rect>>) -> Result {
+    let mut desktop = DESKTOP.lock();
+    desktop.redraw(handle);
+    desktop.owned(thread, handle)?.region = region;
+    desktop.redraw(handle);
+    Ok(())
+}
+
+/// Un atajo para todo el sistema. Dos programas no pueden tener el mismo.
+pub fn add_hot_key(thread: &UserThread, window: u32, id: u32, with: u32, key: u16) -> Result {
+    let mut desktop = DESKTOP.lock();
+    let mut owner = thread.id;
+    if window != 0 {
+        owner = desktop.owned(thread, window)?.thread;
+    }
+    let same = |one: &HotKey| one.key == key && (one.with ^ with) & with_key::ALL == 0;
+    if desktop.hot_keys.iter().any(same) {
+        return Err(Status::OBJECT_NAME_COLLISION);
+    }
+    desktop.queue(owner);
+    desktop.hot_keys.push(HotKey {
+        thread: owner,
+        window,
+        id,
+        with,
+        key,
+    });
+    HAS_HOT_KEYS.store(true, Relaxed);
+    Ok(())
+}
+
+pub fn remove_hot_key(thread: &UserThread, window: u32, id: u32) -> Result {
+    let mut desktop = DESKTOP.lock();
+    if window != 0 {
+        desktop.owned(thread, window)?;
+    }
+    let is_it = |one: &HotKey| {
+        one.window == window && one.id == id && (window != 0 || one.thread == thread.id)
+    };
+    if !desktop.hot_keys.iter().any(is_it) {
+        return Err(Status::NOT_FOUND);
+    }
+    desktop.remove_hot_keys(is_it);
+    Ok(())
 }
 
 pub fn move_cursor(x: i32, y: i32) {

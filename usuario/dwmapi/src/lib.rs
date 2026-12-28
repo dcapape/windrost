@@ -165,3 +165,32 @@ pub extern "system" fn DwmDefWindowProc(
 ) -> i32 {
     0
 }
+
+no_composition! {
+    DwmGetTransportAttributes(u64, u64, u64);
+    DwmGetGraphicsStreamClient(u32, u64);
+    DwmGetGraphicsStreamTransformHint(u32, u64);
+    DwmModifyPreviousDxFrameDuration(u64, i32, i32);
+    DwmSetDxFrameDuration(u64, i32);
+    DwmSetPresentParameters(u64, u64);
+    DwmAttachMilContent(u64);
+    DwmDetachMilContent(u64);
+    DwmRenderGesture(u32, u32, u64, u64);
+    DwmTetherContact(u32, i32, u64);
+    DwmTransitionOwnedWindow(u64, u32);
+}
+
+/// Las ventanas no se juntan en pestañas: no hay nada que hacer antes de moverlas.
+#[unsafe(no_mangle)]
+pub unsafe extern "system" fn DwmGetUnmetTabRequirements(_window: u64, unmet: *mut u32) -> i32 {
+    // SAFETY: lo garantiza quien llama.
+    unsafe {
+        match unmet.is_null() {
+            true => E_INVALIDARG,
+            false => {
+                *unmet = 0;
+                S_OK
+            }
+        }
+    }
+}

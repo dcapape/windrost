@@ -256,13 +256,14 @@ fn power(first: &Raw, second: &Raw) -> Result {
         if kind_of(a) == kind::NULL || kind_of(b) == kind::NULL {
             return Ok(NULL);
         }
-        let (a, b) = (read(a)?.real()?, read(b)?.real()?);
-        let value = pow(a, b);
-        match value.is_finite() {
-            true => Ok(real(value)),
-            false => Err(OVERFLOW),
-        }
+        raised(read(a)?.real()?, read(b)?.real()?).map(real)
     }
+}
+
+pub fn raised(base: f64, power: f64) -> Result<f64> {
+    // SAFETY: solo hace cuentas.
+    let value = unsafe { pow(base, power) };
+    value.is_finite().then_some(value).ok_or(OVERFLOW)
 }
 
 // --- Operaciones de bits ---
@@ -593,34 +594,58 @@ pub unsafe extern "system" fn VarNumFromParseNum(
 
 // --- Nombres ---
 
-/// Un número para cada nombre, sin mirar mayúsculas. En Windows depende también del idioma;
-/// aquí no hay bibliotecas de tipos hechas con los suyos con las que tenga que coincidir.
-fn hash(name: impl Iterator<Item = u16>) -> u32 {
-    let step = |hash: u32, unit: u16| {
-        let unit =
-            char::from_u32(unit as u32).map_or(unit as u32, |c| c.to_ascii_lowercase() as u32);
-        hash.wrapping_mul(37).wrapping_add(unit)
-    };
+/// Un número para cada nombre, sin mirar mayúsculas ni acentos. Es el mismo de Windows en los
+/// idiomas de Europa occidental, porque va dentro de los archivos de las bibliotecas de tipos.
+fn hash(system: u32, name: impl Iterator<Item = u16>) -> u32 {
+    const MACINTOSH: u32 = 2;
+    const LATIN: u32 = 0x10;
+    let step = |hash: u32, unit: u16| hash.wrapping_mul(37).wrapping_add(folded(unit) as u32);
     let hash = name.fold(0x0DEA_DBEE, step);
-    // Arriba va para qué sistema es: Windows de 64 bits.
-    const SYSTEM: u32 = 3;
-    SYSTEM << 16 | ((hash % 65_599) & 0xFFFF)
+    (LATIN | (system == MACINTOSH) as u32) << 16 | ((hash % 65_599) & 0xFFFF)
+}
+
+/// La letra que cuenta en lugar de otra: sin acento y en mayúscula. La W vale como la V y la Y
+/// como la U.
+fn folded(unit: u16) -> u8 {
+    let Ok(byte) = u8::try_from(unit) else {
+        return b'?';
+    };
+    match byte {
+        b'/' => 0,
+        b'w' | b'W' => b'V',
+        b'y' | b'Y' => b'U',
+        0x80..=0x9F => b'?',
+        0xAA | 0xC0..=0xC6 | 0xE0..=0xE6 => b'A',
+        0xAD => 0x96,
+        0xB2 => b'2',
+        0xB3 => b'3',
+        0xB9 => b'1',
+        0xC7 | 0xE7 => b'C',
+        0xC8..=0xCB | 0xE8..=0xEB => b'E',
+        0xCC..=0xCF | 0xEC..=0xEF => b'I',
+        0xD0 | 0xF0 => b'D',
+        0xD1 | 0xF1 => b'N',
+        0xBA | 0xD2..=0xD6 | 0xD8 | 0xF2..=0xF6 | 0xF8 => b'O',
+        0xD9..=0xDD | 0xF9..=0xFD | 0xFF => b'U',
+        0xFE => 0xDE,
+        _ => byte.to_ascii_uppercase(),
+    }
 }
 
 pub unsafe extern "system" fn LHashValOfNameSys(
-    _system: u32,
+    system: u32,
     _language: u32,
     name: *const u16,
 ) -> u32 {
     match name.is_null() {
         true => 0,
         // SAFETY: lo garantiza quien llama.
-        false => hash(unsafe { crate::text(name) }.iter().copied()),
+        false => hash(system, unsafe { crate::text(name) }.iter().copied()),
     }
 }
 
 pub unsafe extern "system" fn LHashValOfNameSysA(
-    _system: u32,
+    system: u32,
     _language: u32,
     name: *const u8,
 ) -> u32 {
@@ -629,7 +654,7 @@ pub unsafe extern "system" fn LHashValOfNameSysA(
     }
     // SAFETY: lo garantiza quien llama.
     let name = unsafe { core::ffi::CStr::from_ptr(name.cast()) }.to_string_lossy();
-    hash(name.encode_utf16())
+    hash(system, name.encode_utf16())
 }
 
 pub extern "system" fn OaBuildVersion() -> u32 {

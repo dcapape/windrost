@@ -7,7 +7,9 @@
 mod control;
 mod formats;
 mod keys;
+mod model;
 mod places;
+mod services;
 mod streams;
 mod texts;
 mod undoing;
@@ -24,10 +26,12 @@ fn main() {
     }
     let arguments: Vec<String> = std::env::args().skip(1).collect();
     let only = arguments.get(1).map(String::as_str);
+    register("madre", listener);
     if arguments.first().map(String::as_str) != Some("comparar") {
+        model::clipboard();
+        model::second::own();
         return window::interactive();
     }
-    register("madre", listener);
     for (name, test) in [
         ("texto", texts::compare as fn()),
         ("formato", formats::compare),
@@ -35,6 +39,9 @@ fn main() {
         ("teclado", keys::compare),
         ("sitios", places::compare),
         ("archivos", streams::compare),
+        ("modelo", model::compare),
+        ("modelo2", model::compare_second),
+        ("servicios", services::compare),
     ] {
         if only.is_none_or(|only| only == name) {
             println!("== {name}");

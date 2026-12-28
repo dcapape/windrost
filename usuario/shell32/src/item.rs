@@ -2,10 +2,13 @@
 //! que dan y reciben los cuadros nuevos de abrir y guardar.
 
 use crate::items::{Place, content, elements, from_path, give, resolve};
-use crate::object::{Object, Table, method, query, release};
+use crate::object::{Object, Table, guid, method, query, release};
+use crate::owned::{Owned, Part, part_query};
 use crate::text::*;
 use crate::{E_FAIL, E_INVALIDARG, E_NOTIMPL, E_OUTOFMEMORY, FILE_NOT_FOUND, S_FALSE, S_OK};
-use crate::{FOLDERS, info, logical, object, paths, urls};
+use crate::{
+    FOLDERS, bin, contents, info, logical, object, paths, properties, system_images, urls,
+};
 use alloc::vec::Vec;
 use core::ptr;
 use core::sync::atomic::{AtomicUsize, Ordering::Relaxed};
@@ -13,6 +16,8 @@ use core::sync::atomic::{AtomicUsize, Ordering::Relaxed};
 const E_NOINTERFACE: i32 = 0x8000_4002_u32 as i32;
 
 const ITEM: u128 = 0x43826D1E_E718_42EE_BC55_A1E261C37BFE;
+const ITEM_2: u128 = 0x7E9FB0D3_919F_4307_AB2E_9B1860310C93;
+const IMAGE_FACTORY: u128 = 0xBCC18B79_BA16_442F_80C4_8A59C30C463B;
 const ITEM_ARRAY: u128 = 0xB63EA76D_1F85_456F_A19C_48159EFA858B;
 const ITEM_LIST: u128 = 0x70629033_E363_4A28_A567_0DB78006E6D7;
 /// Solo la tienen los de aquí: así se sabe que un objeto que da el programa es de estos.
@@ -23,7 +28,7 @@ type Query = unsafe extern "system" fn(u64, *const u8, *mut u64) -> i32;
 /// Una cosa, con su lista de identificadores.
 type Item = Object<Vec<u8>>;
 
-static ITEM_TABLE: Table<8> = Table([
+static ITEM_TABLE: Table<21> = Table([
     item_query as *const (),
     Item::add_reference as *const (),
     Item::release as *const (),
@@ -32,7 +37,134 @@ static ITEM_TABLE: Table<8> = Table([
     item_name as *const (),
     item_attributes as *const (),
     item_compare as *const (),
+    // Lo de `IShellItem2`.
+    item_store as *const (),
+    item_store_with as *const (),
+    item_store_for as *const (),
+    item_descriptions as *const (),
+    item_update as *const (),
+    item_value as *const (),
+    item_class as *const (),
+    item_time as *const (),
+    item_number::<i32> as *const (),
+    item_text as *const (),
+    item_number::<u32> as *const (),
+    item_number::<u64> as *const (),
+    item_bool as *const (),
 ]);
+
+unsafe extern "system" fn item_store(this: u64, how: u32, id: *const u8, target: *mut u64) -> i32 {
+    unsafe {
+        match place_of(this) {
+            Some(place) => properties::give_store(&place, how, id, target),
+            None => E_FAIL,
+        }
+    }
+}
+
+unsafe extern "system" fn item_store_with(
+    this: u64,
+    how: u32,
+    _creator: u64,
+    id: *const u8,
+    target: *mut u64,
+) -> i32 {
+    unsafe { item_store(this, how, id, target) }
+}
+
+/// Da todas: las que se piden están entre ellas.
+unsafe extern "system" fn item_store_for(
+    this: u64,
+    _keys: u64,
+    _count: u32,
+    how: u32,
+    id: *const u8,
+    target: *mut u64,
+) -> i32 {
+    unsafe { item_store(this, how, id, target) }
+}
+
+/// No hay propiedades descritas.
+unsafe extern "system" fn item_descriptions(_: u64, _key: u64, _id: u64, target: *mut u64) -> i32 {
+    if !target.is_null() {
+        unsafe { *target = 0 };
+    }
+    E_NOTIMPL
+}
+
+/// Siempre se mira lo que hay ahora.
+extern "system" fn item_update(_: u64, _context: u64) -> i32 {
+    S_OK
+}
+
+unsafe extern "system" fn item_value(this: u64, key: *const u8, target: *mut [u64; 3]) -> i32 {
+    unsafe { properties::value(place_of(this), key, target) }
+}
+
+/// Ninguna propiedad es una clase.
+extern "system" fn item_class(_: u64, _key: u64, _target: u64) -> i32 {
+    const NOT_FOUND: i32 = 0x8007_0490_u32 as i32;
+    NOT_FOUND
+}
+
+unsafe extern "system" fn item_time(this: u64, key: *const u8, target: *mut u64) -> i32 {
+    unsafe { properties::time(place_of(this), key, target) }
+}
+
+unsafe extern "system" fn item_number<T: TryFrom<u64>>(
+    this: u64,
+    key: *const u8,
+    target: *mut T,
+) -> i32 {
+    unsafe { properties::number(place_of(this), key, target) }
+}
+
+unsafe extern "system" fn item_text(this: u64, key: *const u8, target: *mut *mut u16) -> i32 {
+    unsafe { properties::text(place_of(this), key, target) }
+}
+
+unsafe extern "system" fn item_bool(this: u64, key: *const u8, target: *mut i32) -> i32 {
+    if target.is_null() {
+        return E_INVALIDARG;
+    }
+    unsafe {
+        let mut number = 0u64;
+        let status = properties::number(place_of(this), key, &mut number);
+        *target = (number != 0) as i32;
+        status
+    }
+}
+
+/// Lo que da la imagen de algo (`IShellItemImageFactory`). Guarda la cosa.
+static IMAGE_TABLE: Table<4> = Table([
+    part_query as *const (),
+    Part::add_reference as *const (),
+    Part::release as *const (),
+    item_image as *const (),
+]);
+
+/// Un mapa de bits con el icono en el centro. No hay miniaturas de lo que lleva dentro.
+unsafe extern "system" fn item_image(this: u64, size: u64, how: u32, target: *mut u64) -> i32 {
+    /// `SIIGBF_THUMBNAILONLY` e `SIIGBF_INCACHEONLY`.
+    const ONLY_THUMBNAIL: u32 = 8;
+    const NO_THUMBNAIL: i32 = 0x8004_B200_u32 as i32;
+    let (width, height) = (size as i32, (size >> 32) as i32);
+    if target.is_null() || width <= 0 || height <= 0 {
+        return E_INVALIDARG;
+    }
+    unsafe {
+        *target = 0;
+        if how & ONLY_THUMBNAIL != 0 {
+            return NO_THUMBNAIL;
+        }
+        let Some(place) = place_of(Part::at(this).data.0) else {
+            return E_FAIL;
+        };
+        let index = info::image_of(&place);
+        *target = system_images::bitmap(index, width, height);
+        if *target == 0 { E_FAIL } else { S_OK }
+    }
+}
 
 pub fn from_list(list: &[u8]) -> u64 {
     Item::create(&ITEM_TABLE, [list, &[0, 0]].concat())
@@ -68,10 +200,16 @@ pub unsafe fn hand_over(made: u64, id: *const u8, target: *mut u64) -> i32 {
 }
 
 unsafe extern "system" fn item_query(this: u64, id: *const u8, target: *mut u64) -> i32 {
-    unsafe { query(this, id, target, &[ITEM, OWN_ITEM]) }
+    unsafe {
+        if !target.is_null() && guid(id) == IMAGE_FACTORY {
+            *target = Part::create(&IMAGE_TABLE, Owned::new(this));
+            return S_OK;
+        }
+        query(this, id, target, &[ITEM, ITEM_2, OWN_ITEM])
+    }
 }
 
-/// La cosa como otro objeto. Solo como datos.
+/// La cosa como otro objeto: datos, o la carpeta que es.
 unsafe extern "system" fn item_as(
     this: u64,
     _context: u64,
@@ -79,7 +217,64 @@ unsafe extern "system" fn item_as(
     id: *const u8,
     target: *mut u64,
 ) -> i32 {
-    unsafe { as_data(&[this], kind, id, target) }
+    /// `BHID_SFObject`: si es una carpeta, la carpeta.
+    const FOLDER: u128 = 0x3981E224_F559_11D3_8E3A_00C04F6837D5;
+    /// `BHID_SFViewObject`: lo que da la carpeta para verse.
+    const FOR_VIEW: u128 = 0x3981E226_F559_11D3_8E3A_00C04F6837D5;
+    /// `BHID_EnumItems` y `BHID_PropertyStore`.
+    const CONTENTS: u128 = 0x94F60519_2850_4924_AA5A_D15E84868039;
+    const PROPERTIES: u128 = 0x0384E1A4_1523_439C_A4C8_AB911052F586;
+    type View = unsafe extern "system" fn(u64, u64, *const u8, *mut u64) -> i32;
+    if target.is_null() || kind.is_null() {
+        return E_INVALIDARG;
+    }
+    unsafe {
+        let which = object::guid(kind);
+        match which {
+            FOLDER | FOR_VIEW => {}
+            CONTENTS => return inside(this, id, target),
+            PROPERTIES => return item_store(this, 0, id, target),
+            _ => return as_data(&[this], kind, id, target),
+        }
+        *target = 0;
+        let list = content(Item::at(this).data.as_ptr());
+        match place_of(this) {
+            Some(Place::Path(path)) if !paths::is_folder(&path) => return E_NOINTERFACE,
+            None => return E_FAIL,
+            _ => {}
+        }
+        let folder = crate::folder::of_list(list);
+        if which == FOLDER {
+            return hand_over(folder, id, target);
+        }
+        let status = method::<View>(folder, 8)(folder, 0, id, target);
+        release(folder);
+        status
+    }
+}
+
+/// Lo que hay dentro, como `IEnumShellItems`.
+unsafe fn inside(this: u64, id: *const u8, target: *mut u64) -> i32 {
+    const FOLDERS_AND_FILES: u32 = 0x20 | 0x40;
+    const EVERYTHING: u32 = FOLDERS_AND_FILES | 0x80;
+    unsafe {
+        *target = 0;
+        let place = match place_of(this) {
+            Some(Place::Path(path)) if !paths::is_folder(&path) => return E_NOINTERFACE,
+            Some(place) => place,
+            None => return E_FAIL,
+        };
+        let own = content(Item::at(this).data.as_ptr());
+        let children = match contents::elements(&place, EVERYTHING) {
+            Ok(children) => children,
+            Err(status) => return status,
+        };
+        let items = children
+            .iter()
+            .map(|child| from_list(&[own, child].concat()));
+        let items = Several::new(items.collect(), 0);
+        hand_over(Array::create(&LIST_TABLE, items), id, target)
+    }
 }
 
 unsafe fn as_data(items: &[u64], kind: *const u8, id: *const u8, target: *mut u64) -> i32 {
@@ -126,7 +321,7 @@ unsafe extern "system" fn item_parent(this: u64, target: *mut u64) -> i32 {
 }
 
 /// Formas de decir el nombre (`SIGDN`).
-mod form {
+pub mod form {
     pub const SHOWN: u32 = 0;
     pub const NAME: u32 = 0x8001_8001;
     pub const WHOLE: u32 = 0x8002_8000;
@@ -139,7 +334,7 @@ mod form {
     pub const FOR_SCREEN: u32 = 0x8009_4001;
 }
 
-fn name(place: &Place, form: u32) -> Result<Vec<u16>, i32> {
+pub fn name(place: &Place, form: u32) -> Result<Vec<u16>, i32> {
     let is_shown = matches!(
         form,
         form::SHOWN | form::EDITED | form::ADDRESS_BAR | form::RELATIVE | form::FOR_SCREEN
@@ -157,6 +352,14 @@ fn name(place: &Place, form: u32) -> Result<Vec<u16>, i32> {
                 _ => Ok(wide("Este equipo")),
             };
         }
+        Place::Bin => {
+            return match form {
+                form::PATH => Err(E_INVALIDARG),
+                form::URL => Err(E_NOTIMPL),
+                form::NAME | form::WHOLE => Ok(wide(bin::PARSING_NAME)),
+                _ => Ok(wide(bin::NAME)),
+            };
+        }
     };
     let last = match path[..] {
         // El de una unidad es ella, sin la barra.
@@ -164,7 +367,10 @@ fn name(place: &Place, form: u32) -> Result<Vec<u16>, i32> {
         _ => &path[paths::name_start(path)..],
     };
     match form {
-        _ if is_shown => Ok(info::shown_name(path)),
+        _ if is_shown => Ok(match bin::about(path) {
+            Some(deleted) => deleted.name().to_vec(),
+            None => info::shown_name(path),
+        }),
         form::NAME => Ok(last.to_vec()),
         form::WHOLE | form::WHOLE_EDITED | form::PATH => Ok(path.clone()),
         form::URL => Ok(wide(&urls::from_path(path))),
@@ -547,6 +753,32 @@ pub unsafe extern "system" fn SHCreateShellItemArrayFromIDLists(
     S_OK
 }
 
+/// Los archivos que llevan unos datos.
+#[unsafe(no_mangle)]
+pub unsafe extern "system" fn SHCreateShellItemArrayFromDataObject(
+    data: u64,
+    id: *const u8,
+    target: *mut u64,
+) -> i32 {
+    if data == 0 || id.is_null() || target.is_null() {
+        return E_INVALIDARG;
+    }
+    unsafe {
+        *target = 0;
+        let files = crate::data::files_in(data);
+        let items = files.iter().map(|path| from_whole_path(path));
+        match items.collect::<Result<Vec<_>, _>>() {
+            Ok(items) if items.is_empty() => E_FAIL,
+            Ok(items) => hand_over(
+                Array::create(&ARRAY_TABLE, Several::new(items, 0)),
+                id,
+                target,
+            ),
+            Err(status) => status,
+        }
+    }
+}
+
 /// Una lista con una sola cosa.
 #[unsafe(no_mangle)]
 pub unsafe extern "system" fn SHCreateShellItemArrayFromShellItem(
@@ -579,7 +811,20 @@ pub unsafe extern "system" fn SHGetIDListFromObject(thing: u64, target: *mut *mu
         let mut own = 0;
         let id = own_id();
         if method::<Query>(thing, 0)(thing, id.as_ptr(), &mut own) != S_OK {
-            return E_NOINTERFACE;
+            // También una carpeta, o datos con un solo archivo.
+            if let Some(list) = crate::folder::list_of(thing) {
+                return give(target, &list);
+            }
+            let Some(data) = crate::owned::ask(thing, crate::data::DATA_OBJECT) else {
+                return E_NOINTERFACE;
+            };
+            return match &crate::data::files_in(data.0)[..] {
+                [path] => match from_path(path) {
+                    Ok(list) => give(target, &list),
+                    Err(status) => status,
+                },
+                _ => E_NOINTERFACE,
+            };
         }
         let status = give(target, content(Item::at(own).data.as_ptr()));
         release(own);
@@ -618,6 +863,9 @@ pub unsafe extern "system" fn SHGetKnownFolderItem(
     unsafe {
         *target = 0;
         let wanted = object::guid(folder);
+        if wanted == bin::KNOWN_ID {
+            return hand_over(from_list(&bin::ELEMENT), id, target);
+        }
         let Some(folder) = FOLDERS.iter().find(|folder| folder.id == wanted) else {
             return FILE_NOT_FOUND;
         };

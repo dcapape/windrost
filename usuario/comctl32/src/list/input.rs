@@ -1,8 +1,9 @@
 //! Ratón y teclado de la lista.
 
 use super::{
-    Column, List, change_state, deselect_all, edit, ensure_visible, extended, find, form, is, list,
-    lvn, scroll_by, select_only, select_range, style, tell_item, toggle_check, unfocus, view,
+    Column, List, change_state, deselect_all, edit, ensure_visible, extended, find, form, groups,
+    is, list, lvn, scroll_by, select_only, select_range, style, tell_item, toggle_check, unfocus,
+    view,
 };
 use crate::base::{
     Header as Notice, client, contains, drags, from_screen, nm, notify, notify_with, pointer_in,
@@ -47,10 +48,12 @@ impl List {
     pub fn hit(&self, window: u64, x: i32, y: i32) -> (i32, u32) {
         let area = client(window);
         let is_inside = contains(&area, x, y);
-        let nothing = (-1, hit::NOWHERE);
+        let nothing = match self.hit_group(x, y) {
+            Some((_, part)) => (-1, part),
+            None => (-1, hit::NOWHERE),
+        };
         if self.view == view::REPORT {
-            let row = self.place.row.max(1);
-            let at = (y - self.place.top).div_euclid(row) + self.scroll.y / row;
+            let at = self.row_at(y);
             if !is_inside || !self.has(at) {
                 return nothing;
             }
@@ -75,6 +78,11 @@ impl List {
         }
         let (first, last) = self.visible();
         for at in first..last {
+            // Medir el nombre cuesta: solo los de esa altura.
+            let top = self.cell_at(at).y - self.scroll.y;
+            if self.layout.is_some() && (top > y || top + 2 * self.place.cell.y < y) {
+                continue;
+            }
             let Some(parts) = self.parts(window, at) else {
                 continue;
             };
@@ -118,8 +126,7 @@ impl List {
         if self.view != view::REPORT {
             return found;
         }
-        let row = self.place.row.max(1);
-        let at = (y - self.place.top).div_euclid(row) + self.scroll.y / row;
+        let at = self.row_at(y);
         let right = self.columns.iter().map(|column| column.left + column.width);
         let is_past = x >= right.max().unwrap_or(0) - self.scroll.x;
         let area = client(window);
@@ -212,7 +219,7 @@ fn choose(window: u64, item: i32, keys: u64) {
     }
 }
 
-fn set_mark(window: u64, at: i32) {
+pub fn set_mark(window: u64, at: i32) {
     if let Some(found) = list(window) {
         found.mark = at;
     }
@@ -239,6 +246,12 @@ pub fn left_down(window: u64, w: u64, l: u64) {
         && style_of(window) & style::EDIT_LABELS != 0;
     let is_dragging = drags(window, at.x, at.y);
     notify(window, nm::RELEASED);
+    if item < 0 && !is_dragging && groups::left_down(window, at, w) {
+        take_focus(window);
+        tell_click(window, nm::CLICK, at, w);
+        return;
+    }
+    groups::set_focus(window, None);
     if is_dragging && item < 0 && style_of(window) & style::SINGLE == 0 {
         take_focus(window);
         rubber_band(window, at, w);
@@ -310,6 +323,9 @@ pub fn double_click(window: u64, w: u64, l: u64) {
         return;
     };
     let (item, part) = found.hit(window, at.x, at.y);
+    if item < 0 && groups::double_click(window, at) {
+        return;
+    }
     if item >= 0 && part == hit::STATE {
         toggle_check(window, item);
     } else if item >= 0 && !found.has_extended(extended::ONE_CLICK) {
@@ -508,7 +524,7 @@ pub fn key_down(window: u64, w: u64) {
         }
         _ => {}
     }
-    if count == 0 {
+    if count == 0 || groups::key_down(window, w) {
         return;
     }
     let page = (found.per_page() - 1).max(1);
@@ -521,8 +537,11 @@ pub fn key_down(window: u64, w: u64) {
     let to = match w {
         key::UP | key::DOWN | key::LEFT | key::RIGHT if focus < 0 => 0,
         key::UP | key::DOWN | key::LEFT | key::RIGHT => found.neighbour(focus, w),
-        key::HOME => 0,
-        key::END => count - 1,
+        key::HOME => found.at_position(0),
+        key::END => found.at_position(count - 1),
+        // Con grupos, de página en página por el orden en que se ven.
+        key::PAGE_DOWN if found.layout.is_some() => found.at_position(found.position(focus) + page),
+        key::PAGE_UP if found.layout.is_some() => found.at_position(found.position(focus) - page),
         // Primero al borde de lo que se ve, y luego de página en página.
         key::PAGE_DOWN if focus < top + page => (top + page).min(count - 1),
         key::PAGE_DOWN => (focus + page).min(count - 1),
@@ -615,7 +634,10 @@ pub fn scroll(window: u64, w: u64, vertical: bool) {
     const LAST: i32 = 7;
     let (step_x, step_y) = found.steps();
     let (line, page, now) = match (vertical, found.view) {
-        (true, view::REPORT) => (step_y, found.place.rows * step_y, found.scroll.y),
+        (true, view::REPORT) => {
+            let row = found.place.row.max(1);
+            (row, found.place.rows * row, found.scroll.y)
+        }
         (true, _) => (16, found.place.height, found.scroll.y),
         (false, view::LIST) => (step_x, found.place.width / step_x * step_x, found.scroll.x),
         (false, _) => (8, found.place.width, found.scroll.x),

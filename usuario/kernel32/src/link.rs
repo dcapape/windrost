@@ -1,4 +1,4 @@
-//! Enlaces simbólicos a archivos. Los sigue el núcleo; aquí se crean y se leen.
+//! Enlaces simbólicos a archivos y a carpetas. Los sigue el núcleo; aquí se crean y se leen.
 
 use crate::file::{Request, open};
 use crate::native::*;
@@ -88,23 +88,26 @@ fn control(handle: u64, order: u32, input: &[u8]) -> Result<(), Status> {
     .map(drop)
 }
 
-unsafe fn create(path: *const u16, target: &[u16]) -> Result<(), Status> {
+unsafe fn create(path: *const u16, target: &[u16], to_folder: bool) -> Result<(), Status> {
     let contents = contents(target)?;
+    let kind = match to_folder {
+        true => file::DIRECTORY_FILE,
+        false => file::NON_DIRECTORY_FILE,
+    };
     let request = Request {
         access: file::WRITE_ATTRIBUTES | file::DELETE,
         attributes: file::ATTRIBUTE_NORMAL,
         share: 0,
         disposition: file::CREATE,
-        options: file::NON_DIRECTORY_FILE | file::OPEN_REPARSE_POINT,
+        options: kind | file::OPEN_REPARSE_POINT,
     };
     let (handle, _) = unsafe { open(path, &request) }?;
     control(handle.0, link::SET, &contents).inspect_err(|_| {
-        // No se deja un archivo vacío en su lugar.
+        // No se deja algo vacío en su lugar.
         let _ = crate::file::set(handle.0, file::DISPOSITION_INFORMATION, 1_u8);
     })
 }
 
-/// Solo a archivos: los enlaces a carpetas no se admiten.
 #[unsafe(no_mangle)]
 pub unsafe extern "system" fn CreateSymbolicLinkW(
     path: *const u16,
@@ -115,10 +118,7 @@ pub unsafe extern "system" fn CreateSymbolicLinkW(
     if path.is_null() || target.is_null() || unsafe { *target } == 0 {
         return fail(error::INVALID_PARAMETER) as u8;
     }
-    if flags & DIRECTORY != 0 {
-        return fail(error::NOT_SUPPORTED) as u8;
-    }
-    finish(unsafe { create(path, wide(target)) }) as u8
+    finish(unsafe { create(path, wide(target), flags & DIRECTORY != 0) }) as u8
 }
 
 #[unsafe(no_mangle)]

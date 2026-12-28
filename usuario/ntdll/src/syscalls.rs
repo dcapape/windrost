@@ -1,6 +1,7 @@
 use comun::nt::{
     ClientId, CompletionPacket, Context, Endpoint, ExceptionRecord, IoStatus, NetworkInformation,
-    NewProcess, ObjectAttributes, SocketInformation, Status, UnicodeString, file, syscall,
+    NewProcess, ObjectAttributes, SocketInformation, SocketRequest, Status, UnicodeString, file,
+    syscall,
 };
 use core::arch::naked_asm;
 
@@ -55,6 +56,8 @@ system_calls! {
         commit: u64, offset: *mut i64, size: *mut u64, inherit: u32, kind: u32,
         protection: u32) = MAP_VIEW_OF_SECTION;
     #[unsafe(no_mangle)] NtUnmapViewOfSection(process: u64, base: u64) = UNMAP_VIEW_OF_SECTION;
+    #[unsafe(no_mangle)] NtFlushVirtualMemory(process: u64, base: *mut u64, size: *mut u64, io: *mut IoStatus)
+        = FLUSH_VIRTUAL_MEMORY;
     #[unsafe(no_mangle)] NtYieldExecution() = YIELD_EXECUTION;
     #[unsafe(no_mangle)] NtQuerySystemTime(time: *mut i64) = QUERY_SYSTEM_TIME;
     #[unsafe(no_mangle)] NtQueryPerformanceCounter(counter: *mut i64, frequency: *mut i64)
@@ -140,7 +143,7 @@ system_calls! {
     #[unsafe(no_mangle)] NtQueryNetwork(information: *mut NetworkInformation, timeout: *const i64)
         = NETWORK_INFORMATION;
     #[unsafe(no_mangle)] NtCreateSocket(socket: *mut u64, kind: u32, inherit: u32) = CREATE_SOCKET;
-    #[unsafe(no_mangle)] NtBindSocket(socket: u64, port: u16) = BIND_SOCKET;
+    #[unsafe(no_mangle)] NtBindSocket(socket: u64, local: *const Endpoint) = BIND_SOCKET;
     #[unsafe(no_mangle)] NtConnectSocket(socket: u64, to: *const Endpoint, timeout: *const i64) = CONNECT_SOCKET;
     #[unsafe(no_mangle)] NtSendSocket(socket: u64, data: *const u8, size: u32, to: *const Endpoint, sent: *mut u32,
         timeout: *const i64) = SEND_SOCKET;
@@ -148,6 +151,23 @@ system_calls! {
         received: *mut u32, timeout: *const i64) = RECEIVE_SOCKET;
     #[unsafe(no_mangle)] NtFinishSocket(socket: u64) = FINISH_SOCKET;
     #[unsafe(no_mangle)] NtQuerySocket(socket: u64, information: *mut SocketInformation) = QUERY_SOCKET;
+    #[unsafe(no_mangle)] NtCreateJobObject(job: *mut u64, access: u32, attributes: *const ObjectAttributes)
+        = CREATE_JOB_OBJECT;
+    #[unsafe(no_mangle)] NtAssignProcessToJobObject(job: u64, process: u64) = ASSIGN_PROCESS_TO_JOB_OBJECT;
+    #[unsafe(no_mangle)] NtSetInformationJobObject(job: u64, class: u32, buffer: *const u8, length: u32)
+        = SET_INFORMATION_JOB_OBJECT;
+    #[unsafe(no_mangle)] NtQueryInformationJobObject(job: u64, class: u32, buffer: *mut u8, length: u32,
+        written: *mut u32) = QUERY_INFORMATION_JOB_OBJECT;
+    #[unsafe(no_mangle)] NtTerminateJobObject(job: u64, status: u32) = TERMINATE_JOB_OBJECT;
+    #[unsafe(no_mangle)] NtIsProcessInJob(process: u64, job: u64) = IS_PROCESS_IN_JOB;
+    #[unsafe(no_mangle)] NtSetSocket(socket: u64, option: u32, value: u64) = SET_SOCKET;
+    #[unsafe(no_mangle)] NtListenSocket(socket: u64, most: u32) = LISTEN_SOCKET;
+    #[unsafe(no_mangle)] NtAcceptSocket(socket: u64, accepted: *mut u64, inherit: u32, peer: *mut Endpoint,
+        timeout: *const i64) = ACCEPT_SOCKET;
+    #[unsafe(no_mangle)] NtStartSocket(socket: u64, event: u64, routine: u64, context: u64, io: *mut IoStatus,
+        kind: u32, request: *const SocketRequest) = START_SOCKET;
+    #[unsafe(no_mangle)] NtCancelSynchronousIoFile(thread: u64, request: *const IoStatus, io: *mut IoStatus)
+        = CANCEL_THREAD_IO;
 }
 
 // Estas esperas pueden terminar para atender llamadas pendientes: las de más abajo

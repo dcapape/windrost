@@ -1,4 +1,4 @@
-//! El dibujo con la tarjeta gráfica, que mi-os no tiene: `opengl32` y `d2d1`.
+//! El dibujo con la tarjeta gráfica, que mi-os no tiene: `opengl32`.
 //!
 //! OpenGL lo pone quien quiera con su `opengl32.dll`, como la de Mesa, que dibuja con la
 //! CPU. Como en Windows, el formato de los píxeles y el cambio de imagen se piden aquí, y

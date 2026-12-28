@@ -70,10 +70,23 @@ pub fn draw(window: u64, context: u64, whole: &Rect, update: &Rect) {
     if asked & answer::SKIP != 0 {
         return;
     }
+    if found.layout.is_some() {
+        // Las filas pueden quedar a medias detrás de la cabecera.
+        let top = found.place.top;
+        // SAFETY: el contexto es de quien dibuja, que lo deja como estaba.
+        unsafe { IntersectClipRect(context, whole.left, top, whole.right, whole.bottom) };
+        super::groups::draw(window, context);
+    }
     for at in first..last {
         let Some(found) = list(window) else {
             return;
         };
+        if found.layout.is_some() {
+            let top = found.cell_at(at).y - found.scroll.y;
+            if top >= update.bottom || top + 2 * found.place.cell.y <= update.top {
+                continue;
+            }
+        }
         if found.view == view::REPORT {
             let row = found.cell_area(at, 0);
             if row.bottom <= update.top || row.top >= update.bottom {
@@ -106,6 +119,17 @@ fn draw_grid(found: &List, context: u64, whole: &Rect) {
             &Rect::new(x, place.top, x + 1, whole.bottom),
             theme::LINE,
         );
+    }
+    if found.layout.is_some() {
+        // Solo debajo de cada fila: entre los grupos no hay.
+        for at in 0..found.count() {
+            let row = found.cell_area(at, 0);
+            if row.bottom > place.top && row.top < whole.bottom {
+                let line = Rect::new(0, row.bottom - 1, whole.right, row.bottom);
+                fill(context, &line, theme::LINE);
+            }
+        }
+        return;
     }
     let mut y = place.top + place.row - 1;
     while place.row > 0 && y < whole.bottom {

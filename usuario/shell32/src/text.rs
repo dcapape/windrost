@@ -1,6 +1,7 @@
 //! Textos UTF-16 acabados en nulo.
 
 use alloc::vec::Vec;
+use core::cmp::Ordering;
 use core::{ptr, slice};
 
 pub const BACKSLASH: u16 = b'\\' as u16;
@@ -57,11 +58,17 @@ pub fn terminated(text: &[u16]) -> Vec<u16> {
     [text, &[0]].concat()
 }
 
-pub fn same(a: &[u16], b: &[u16]) -> bool {
+/// Cuál va antes, sin mirar si son mayúsculas.
+pub fn order(a: &[u16], b: &[u16]) -> Ordering {
     const EQUAL: i32 = 2;
     let (a_length, b_length) = (a.len() as i32, b.len() as i32);
     // SAFETY: se dice cuánto mide cada uno.
-    unsafe { CompareStringOrdinal(a.as_ptr(), a_length, b.as_ptr(), b_length, 1) == EQUAL }
+    let order = unsafe { CompareStringOrdinal(a.as_ptr(), a_length, b.as_ptr(), b_length, 1) };
+    order.cmp(&EQUAL)
+}
+
+pub fn same(a: &[u16], b: &[u16]) -> bool {
+    order(a, b) == Ordering::Equal
 }
 
 pub fn starts_with(text: &[u16], start: &str) -> bool {

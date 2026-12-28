@@ -37,8 +37,40 @@ pub mod kind {
     pub const UI8: u16 = 21;
     pub const INT: u16 = 22;
     pub const UINT: u16 = 23;
+    pub const RECORD: u16 = 36;
     pub const ARRAY: u16 = 0x2000;
     pub const BY_REFERENCE: u16 = 0x4000;
+}
+
+/// Las estructuras las suelta y las copia el objeto que las describe (`IRecordInfo`).
+pub mod record_function {
+    use super::method;
+
+    type Clear = unsafe extern "system" fn(u64, *mut u8) -> i32;
+    type Copy = unsafe extern "system" fn(u64, *const u8, *mut u8) -> i32;
+    type Again = unsafe extern "system" fn(u64, *const u8, *mut *mut u8) -> i32;
+
+    pub unsafe fn clear(information: u64, record: *mut u8) {
+        if information != 0 {
+            unsafe { method::<Clear>(information, 4)(information, record) };
+        }
+    }
+
+    pub unsafe fn copy(information: u64, from: *const u8, target: *mut u8) -> i32 {
+        if information == 0 {
+            return crate::E_INVALIDARG;
+        }
+        unsafe { method::<Copy>(information, 5)(information, from, target) }
+    }
+
+    /// Una nueva, igual a otra.
+    pub unsafe fn again(information: u64, from: *const u8, target: *mut *mut u8) -> i32 {
+        unsafe { method::<Again>(information, 17)(information, from, target) }
+    }
+
+    pub unsafe fn destroy(information: u64, record: *mut u8) {
+        unsafe { method::<Clear>(information, 18)(information, record) };
+    }
 }
 
 pub unsafe fn kind_of(variant: *const u8) -> u16 {
@@ -57,7 +89,7 @@ fn is_valid(kind: u16) -> bool {
         kind::EMPTY | kind::NULL => kind == simple,
         kind::VARIANT => kind != simple,
         15 => false,
-        _ => simple <= kind::UINT,
+        _ => simple <= kind::UINT || simple == kind::RECORD,
     }
 }
 
@@ -81,6 +113,14 @@ pub unsafe extern "system" fn VariantClear(variant: *mut u8) -> i32 {
                 SysFreeString(content(variant));
             } else if matches!(kind, kind::UNKNOWN | kind::DISPATCH) {
                 release(content(variant));
+            } else if kind == kind::RECORD {
+                let [_, record, information] = variant.cast::<[u64; 3]>().read();
+                if information != 0 {
+                    if record != 0 {
+                        record_function::destroy(information, record as *mut u8);
+                    }
+                    release(information);
+                }
             }
         }
         variant.cast::<u16>().write(kind::EMPTY);
@@ -112,6 +152,17 @@ unsafe fn duplicate(source: *const u8, target: *mut u8) -> i32 {
                 }
             } else if matches!(kind, kind::UNKNOWN | kind::DISPATCH) && copy[1] != 0 {
                 add_reference(copy[1]);
+            } else if kind == kind::RECORD && copy[2] != 0 {
+                if copy[1] != 0 {
+                    let mut new = ptr::null_mut();
+                    let from = copy[1] as *const u8;
+                    let status = record_function::again(copy[2], from, &mut new);
+                    if status != S_OK {
+                        return status;
+                    }
+                    copy[1] = new as u64;
+                }
+                add_reference(copy[2]);
             }
         }
         target.cast::<[u64; SIZE / 8]>().write(copy);
@@ -151,7 +202,7 @@ pub unsafe extern "system" fn VariantCopy(target: *mut u8, source: *const u8) ->
 }
 
 /// Lo que ocupa un valor al que se apunta.
-fn size_of_kind(kind: u16) -> Option<usize> {
+pub fn size_of_kind(kind: u16) -> Option<usize> {
     Some(match kind {
         kind::I1 | kind::UI1 => 1,
         kind::I2 | kind::UI2 | kind::BOOL => 2,
@@ -189,6 +240,8 @@ pub unsafe fn follow(source: *const u8) -> Result<[u64; SIZE / 8], i32> {
             }
             // Ocupa el sitio del tipo, que se escribe después.
             kind::DECIMAL => start.copy_from_nonoverlapping(inside, 16),
+            // Con lo que la describe detrás.
+            kind::RECORD => found = source.cast::<[u64; SIZE / 8]>().read(),
             simple if simple & kind::ARRAY != 0 => found[1] = inside.cast::<u64>().read(),
             simple => {
                 let size = size_of_kind(simple).ok_or(BAD_KIND)?;
@@ -251,6 +304,38 @@ pub unsafe fn text<'a>(text: *const u16) -> &'a [u16] {
 /// Escribe `true` como «True» y no como «-1».
 const ALPHA_BOOL: u16 = 2;
 
+/// Lo que vale un objeto: su propiedad principal. No se sigue si es otro objeto.
+unsafe fn main_value(object: u64) -> Result<[u64; SIZE / 8], i32> {
+    type Invoke = unsafe extern "system" fn(
+        u64,
+        i32,
+        *const [u64; 2],
+        u32,
+        u16,
+        *mut [u64; 3],
+        *mut [u64; SIZE / 8],
+        u64,
+        u64,
+    ) -> i32;
+    const MAIN: i32 = 0;
+    const GET: u16 = 2;
+    if object == 0 {
+        return Err(TYPE_MISMATCH);
+    }
+    let mut value = [0; SIZE / 8];
+    // SAFETY: lo garantiza quien llama: es un `IDispatch`. No se le pasa ningún argumento.
+    unsafe {
+        let none = &mut [0; 3];
+        let done =
+            method::<Invoke>(object, 6)(object, MAIN, &[0; 2], 0, GET, none, &mut value, 0, 0);
+        if done < 0 || value[0] as u16 == kind::DISPATCH {
+            VariantClear((&raw mut value).cast());
+            return Err(TYPE_MISMATCH);
+        }
+    }
+    Ok(value)
+}
+
 pub unsafe fn convert(source: *const u8, wanted: u16, flags: u16) -> Result<[u64; SIZE / 8], i32> {
     const NO_VALUE: u32 = 0x8002_0004;
     unsafe {
@@ -279,6 +364,12 @@ pub unsafe fn convert(source: *const u8, wanted: u16, flags: u16) -> Result<[u64
             new[1] = found;
             target.cast::<u16>().write(wanted);
             return Ok(new);
+        }
+        if kind == kind::DISPATCH && wanted != kind::EMPTY && wanted != kind::NULL {
+            let own = main_value(content(source))?;
+            let result = convert((&raw const own).cast(), wanted, flags);
+            VariantClear((&raw const own).cast_mut().cast());
+            return result;
         }
         if kind == kind::ERROR && content::<u32>(source) == NO_VALUE {
             // El hueco de un argumento que no se ha dado.

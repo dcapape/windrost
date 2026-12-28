@@ -4,7 +4,7 @@
 use crate::items::SHParseDisplayName;
 use crate::object::{UNKNOWN, add_reference, guid, method, release};
 use crate::text::{MAX_PATH, free, put, units};
-use crate::{E_FAIL, E_INVALIDARG, E_NOTIMPL, S_OK};
+use crate::{E_FAIL, S_OK};
 use alloc::vec::Vec;
 use core::ptr;
 
@@ -25,7 +25,6 @@ comun::numbered! {
     IStream_Reset: IStream_Reset = 213;
     IStream_Size: IStream_Size = 214;
     QISearch: QISearch = 219;
-    SHCreateShellFolderView: SHCreateShellFolderView = 256;
 }
 
 /// Una interfaz de un objeto y a qué distancia de su principio está.
@@ -230,7 +229,7 @@ unsafe extern "system" fn IStream_Reset(stream: u64) -> i32 {
     unsafe { method::<Seek>(stream, 5)(stream, 0, 0, ptr::null_mut()) }
 }
 
-unsafe extern "system" fn IStream_Size(stream: u64, target: *mut u64) -> i32 {
+pub unsafe extern "system" fn IStream_Size(stream: u64, target: *mut u64) -> i32 {
     type Describe = unsafe extern "system" fn(u64, *mut [u64; 10], u32) -> i32;
     const WITHOUT_NAME: u32 = 1;
     // `STATSTG`: el nombre, el tipo y el tamaño.
@@ -337,13 +336,4 @@ unsafe extern "system" fn PathCleanupSpec(folder: *const u16, name: *mut u16) ->
         }
         done as i32
     }
-}
-
-/// El Explorador metido en la ventana de otro programa.
-unsafe extern "system" fn SHCreateShellFolderView(_request: u64, target: *mut u64) -> i32 {
-    if target.is_null() {
-        return E_INVALIDARG;
-    }
-    unsafe { *target = 0 };
-    E_NOTIMPL
 }

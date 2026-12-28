@@ -129,6 +129,8 @@ struct State {
     own_places: Vec<(Vec<u16>, bool)>,
     /// La extensión la ha puesto el programa con el cuadro abierto, y manda sobre la del tipo.
     is_extension_fixed: bool,
+    client: u128,
+    cancel_label: Vec<u16>,
 }
 
 /// Lo que pide un objeto `IFileDialog`.
@@ -148,10 +150,30 @@ pub struct Setup {
     pub folder: Option<Vec<u16>>,
     pub default_folder: Option<Vec<u16>>,
     pub places: Vec<(Vec<u16>, bool)>,
+    /// Para que cada cuadro del programa recuerde su carpeta. Cero es el de todos.
+    pub client: u128,
+    pub cancel_label: Vec<u16>,
+    /// De donde no se puede salir.
+    pub root: Option<Vec<u16>>,
 }
 
-/// La última carpeta en la que se eligió algo en este programa.
-static LAST: Lock<Option<Vec<u16>>> = Lock::new(None);
+/// La última carpeta en la que se eligió algo en este programa, según para qué era el cuadro.
+static LAST: Lock<Vec<(u128, Vec<u16>)>> = Lock::new(Vec::new());
+
+fn last_folder(client: u128) -> Option<Vec<u16>> {
+    let last = LAST.lock();
+    let found = last.iter().find(|(known, _)| *known == client);
+    found.map(|(_, folder)| folder.clone())
+}
+
+fn remember_folder(client: u128, folder: Vec<u16>) {
+    forget_folder(client);
+    LAST.lock().push((client, folder));
+}
+
+pub fn forget_folder(client: u128) {
+    LAST.lock().retain(|(known, _)| *known != client);
+}
 
 const WIDTH: i32 = 680;
 const HEIGHT: i32 = 440;
@@ -211,7 +233,7 @@ pub fn open(given: *mut Asked, saves: bool, narrow: bool, file: &[u16]) -> Optio
         asked: given,
         narrow,
         saves,
-        folder: first_folder(&file[..start], &wanted_folder),
+        folder: first_folder(&file[..start], &wanted_folder, 0),
         entries: Vec::new(),
         kinds: Kinds::new(),
         column: column::NAME,
@@ -237,6 +259,8 @@ pub fn open(given: *mut Asked, saves: bool, narrow: bool, file: &[u16]) -> Optio
         picks_folders: false,
         own_places: Vec::new(),
         is_extension_fixed: false,
+        client: 0,
+        cancel_label: Vec::new(),
     };
     launch(state, asked.owner)
 }
@@ -250,8 +274,14 @@ pub fn open_modern(setup: Setup) -> Option<bool> {
     asked.flags = setup.options & option::COMMON | flag::HIDE_READ_ONLY | flag::EXPLORER;
     let folder = match (&setup.folder, &setup.default_folder) {
         (Some(folder), _) if folder.is_empty() || names::is_folder(folder) => folder.clone(),
-        (_, Some(folder)) if LAST.lock().is_none() => first_folder(&[], folder),
-        _ => first_folder(&[], &[]),
+        (_, Some(folder)) if last_folder(setup.client).is_none() => {
+            first_folder(&[], folder, setup.client)
+        }
+        _ => first_folder(&[], &[], setup.client),
+    };
+    let folder = match setup.root {
+        Some(root) if !names::is_within(&folder, &root) => root,
+        _ => folder,
     };
     let last = setup.types.len().saturating_sub(1);
     let state = State {
@@ -287,6 +317,8 @@ pub fn open_modern(setup: Setup) -> Option<bool> {
         name_label: setup.name_label,
         own_places: setup.places,
         is_extension_fixed: false,
+        client: setup.client,
+        cancel_label: setup.cancel_label,
     };
     launch(state, setup.owner)
 }
@@ -299,7 +331,7 @@ fn launch(mut state: State, owner: u64) -> Option<bool> {
     let result = run(owner, style, procedure, &raw mut state as u64);
     match result {
         1 => {
-            *LAST.lock() = Some(state.folder);
+            remember_folder(state.client, state.folder);
             Some(true)
         }
         -1 => None,
@@ -309,7 +341,7 @@ fn launch(mut state: State, owner: u64) -> Option<bool> {
 
 /// Dónde se empieza: la carpeta del nombre dado, la que pide el programa, la última en que se
 /// eligió algo, o los documentos.
-fn first_folder(of_name: &[u16], wanted: &[u16]) -> Vec<u16> {
+fn first_folder(of_name: &[u16], wanted: &[u16], client: u128) -> Vec<u16> {
     const DOCUMENTS: i32 = 5;
     let current = super::current_folder();
     let usable = |path: &[u16]| {
@@ -326,7 +358,7 @@ fn first_folder(of_name: &[u16], wanted: &[u16]) -> Vec<u16> {
     {
         return path;
     }
-    let last = LAST.lock().clone().filter(|path| names::is_folder(path));
+    let last = last_folder(client).filter(|path| names::is_folder(path));
     last.or_else(|| known_folder(DOCUMENTS).filter(|path| names::is_folder(path)))
         .unwrap_or(current)
 }
@@ -660,7 +692,10 @@ fn add_controls(dialog: u64) {
     }
     let accept = button(dialog, "", none, OK);
     set_text(accept, &state.accept_label);
-    button(dialog, "Cancelar", none, CANCEL);
+    let cancel = button(dialog, "Cancelar", none, CANCEL);
+    if !state.cancel_label.is_empty() {
+        set_text(cancel, &state.cancel_label);
+    }
 }
 
 /// Los sitios de la izquierda: las carpetas del usuario y las unidades.
@@ -1586,6 +1621,10 @@ pub fn set_labels(dialog: u64, accept: Option<&[u16]>, name: Option<&[u16]>) {
         set_text(item(dialog, id::NAME_LABEL), label);
     }
     rearrange(dialog);
+}
+
+pub fn set_cancel_label(dialog: u64, label: &[u16]) {
+    set_text(item(dialog, CANCEL), label);
 }
 
 // Mensajes.

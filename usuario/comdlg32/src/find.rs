@@ -33,6 +33,8 @@ mod flag {
     pub const CLOSED: u32 = 0x40;
     pub const SHOW_HELP: u32 = 0x80;
     pub const HOOK: u32 = 0x100;
+    pub const TEMPLATE: u32 = 0x200;
+    pub const TEMPLATE_HANDLE: u32 = 0x2000;
     pub const NO_UP_DOWN: u32 = 0x400;
     pub const NO_MATCH_CASE: u32 = 0x800;
     pub const NO_WHOLE_WORD: u32 = 0x1000;
@@ -59,6 +61,7 @@ struct State {
     hook: Option<Procedure>,
     narrow: bool,
     replaces: bool,
+    is_foreign: bool,
 }
 
 unsafe fn open(asked: *mut Asked, narrow: bool, replaces: bool) -> u64 {
@@ -73,24 +76,27 @@ unsafe fn open(asked: *mut Asked, narrow: bool, replaces: bool) -> u64 {
         return fail(NO_BUFFER) as u64;
     }
     set(0);
+    let templates = (flag::TEMPLATE, flag::TEMPLATE_HANDLE);
+    // SAFETY: es lo que ha dado el programa.
+    let source = unsafe {
+        Source::read(
+            given.flags,
+            templates,
+            given.instance,
+            given.template,
+            narrow,
+        )
+    };
     let state = Box::new(State {
+        is_foreign: source.is_foreign(),
         asked,
         hook: given.hook.filter(|_| given.flags & flag::HOOK != 0),
         narrow,
         replaces,
     });
-    let template = template(PLAIN, ws::EX_DIALOG_FRAME);
     let parameter = Box::into_raw(state) as u64;
-    // SAFETY: el estado lo suelta el diálogo al destruirse.
-    let dialog = unsafe {
-        CreateDialogIndirectParamW(
-            crate::module(),
-            template.as_ptr(),
-            given.owner,
-            Some(procedure),
-            parameter,
-        )
-    };
+    // El estado lo suelta el diálogo al destruirse.
+    let dialog = source.open(given.owner, PLAIN, procedure, parameter, false) as u64;
     if dialog == 0 {
         return fail(DIALOG_FAILURE) as u64;
     }
@@ -122,8 +128,10 @@ fn start(dialog: u64, given: u64) {
     // SAFETY: el programa la conserva mientras el cuadro esté abierto.
     let given = unsafe { &*state.asked };
     let replaces = state.replaces;
-    let title = if replaces { "Reemplazar" } else { "Buscar" };
-    set_text(dialog, &units(title));
+    if state.is_foreign {
+        mark_foreign(dialog);
+    }
+    set_title(dialog, if replaces { "Reemplazar" } else { "Buscar" });
     let field = |text: &str, y: i32, id: u64, start: u64| {
         label(dialog, text, at(12, y + 3, 84, 18));
         let field = edit(dialog, at(98, y, 200, 23), id, 0);

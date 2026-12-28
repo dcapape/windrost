@@ -1,0 +1,133 @@
+--- lo básico
+(0, 0, 0)
+dentro: false bien
+dentro: true true
+otra vez: bien
+lista: 1 1 true
+no cabe: true 24
+(1, 1, 0)
+acabar: bien
+0x21
+(1, 0, 0)
+0x7
+vacío: 0
+sin el trabajo sigue: 0x7
+clase rara: error 87
+tamaño raro: error 24
+límite raro: error 87
+no es un trabajo: error 6
+--- al cerrarlo
+bien
+bien
+abierto: true true
+ya existe: 183 true
+queda otro: (1, 1, 0)
+0x0
+ya no está: 0 2
+--- avisos
+bien
+puerto: bien
+  aviso 6 clave 77 de Some(0)
+bien
+bien error 1816
+no acaba
+  aviso 6 clave 77 de Some(1)
+  aviso 3 clave 77 de None
+0x7
+  aviso 7 clave 77 de Some(1)
+(2, 1, 0)
+0x5
+  aviso 4 clave 77 de None
+bien
+0xc0000005
+  aviso 6 clave 77 de Some(0)
+  aviso 8 clave 77 de Some(0)
+  aviso 4 clave 77 de None
+bien
+bien
+  sin hijo: Some(1816)
+0x0
+  aviso 6 clave 77 de Some(0)
+  aviso 3 clave 77 de None
+  aviso 7 clave 77 de Some(0)
+  aviso 4 clave 77 de None
+--- límites
+bien
+bien
+1 0x4000
+cambiarla: bien
+0x4000
+0x30 1 0x4000
+clase mala: bien
+ninguna CPU: error 87
+puerto: bien
+bien
+bien
+  caben 7: error 1455
+0x0
+  aviso 6 clave 77 de Some(0)
+  aviso 9 clave 77 de Some(0)
+  aviso 7 clave 77 de Some(0)
+  aviso 4 clave 77 de None
+0x100 67108864
+máximos: true true
+puerto: bien
+bien
+bien
+  caben 7: error 1455
+0x0
+  aviso 6 clave 77 de Some(0)
+  aviso 10 clave 77 de Some(0)
+  aviso 7 clave 77 de Some(0)
+  aviso 4 clave 77 de None
+0x200 67108864
+máximos: true true
+puerto: bien
+bien
+bien
+0xc0000044
+  aviso 6 clave 77 de Some(0)
+  aviso 2 clave 77 de Some(0)
+  aviso 4 clave 77 de None
+true (1, 0, 1)
+activo: 258
+puerto: bien
+bien
+bien
+0xc0000044
+  aviso 6 clave 77 de Some(0)
+  aviso 1 clave 77 de None
+  aviso 4 clave 77 de None
+true (1, 0, 1)
+activo: 0
+bien
+bien
+frenado: true
+--- unos dentro de otros
+bien bien
+true true
+bien true true
+otro ajeno: bien true
+(2, 2, 0) (2, 2, 0) (1, 1, 0)
+bien
+con uno que ya tiene otros: error 5
+0x9 0x9 
+(2, 0, 0) (2, 0, 0)
+con 0x0 y 0: bien
+  0x7
+0x0 (2, 0, 0)
+con 0x0 y 1: bien
+  sin hijo: Some(5)
+0x0 (1, 0, 0)
+con 0x800 y 0: bien
+  0x7
+0x0 (2, 0, 0)
+con 0x800 y 1: bien
+  0x7
+0x0 (1, 0, 0)
+con 0x1000 y 0: bien
+  0x7
+0x0 (1, 0, 0)
+con 0x1000 y 1: bien
+  0x7
+0x0 (1, 0, 0)

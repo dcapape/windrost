@@ -1,6 +1,8 @@
 //! Constantes y estructuras de la API nativa de Windows, según la documentación
 //! pública de Microsoft (Windows SDK, `winternl.h`).
 
+use core::net::{IpAddr, Ipv4Addr, Ipv6Addr, SocketAddr, SocketAddrV6};
+
 /// Números de las llamadas al sistema. En Windows cambian de una versión a otra
 /// y solo los conoce `ntdll`, así que estos son propios de mi-os.
 pub mod syscall {
@@ -86,6 +88,21 @@ pub mod syscall {
     pub const CANCEL_TIMER: u32 = 77;
     pub const WRITE_VIRTUAL_MEMORY: u32 = 78;
     pub const NOTIFY_CHANGE_DIRECTORY_FILE: u32 = 79;
+    pub const LISTEN_SOCKET: u32 = 80;
+    pub const ACCEPT_SOCKET: u32 = 81;
+    pub const START_SOCKET: u32 = 82;
+    pub const CANCEL_THREAD_IO: u32 = 83;
+    pub const SET_SOCKET: u32 = 84;
+
+    // Trabajos.
+    pub const CREATE_JOB_OBJECT: u32 = 85;
+    pub const ASSIGN_PROCESS_TO_JOB_OBJECT: u32 = 86;
+    pub const SET_INFORMATION_JOB_OBJECT: u32 = 87;
+    pub const QUERY_INFORMATION_JOB_OBJECT: u32 = 88;
+    pub const TERMINATE_JOB_OBJECT: u32 = 89;
+    pub const IS_PROCESS_IN_JOB: u32 = 90;
+
+    pub const FLUSH_VIRTUAL_MEMORY: u32 = 91;
 
     // Ventanas.
     pub const WINDOW_CONTROL: u32 = 70;
@@ -126,12 +143,26 @@ impl Status {
     pub const NO_SUCH_FILE: Self = Self(0xC000_000F);
     pub const END_OF_FILE: Self = Self(0xC000_0011);
     pub const NO_MEMORY: Self = Self(0xC000_0017);
+    pub const NOT_MAPPED_VIEW: Self = Self(0xC000_0019);
+    /// No se puede ver un trozo así de una sección.
+    pub const INVALID_VIEW_SIZE: Self = Self(0xC000_001F);
+    pub const SECTION_TOO_BIG: Self = Self(0xC000_0040);
+    /// La sección no admite esos permisos.
+    pub const SECTION_PROTECTION: Self = Self(0xC000_004E);
+    pub const MAPPED_FILE_SIZE_ZERO: Self = Self(0xC000_011E);
+    pub const MAPPED_ALIGNMENT: Self = Self(0xC000_0220);
+    /// Hay un programa que lo tiene en su memoria.
+    pub const USER_MAPPED_FILE: Self = Self(0xC000_0243);
     pub const IN_PAGE_ERROR: Self = Self(0xC000_0006);
     pub const CONFLICTING_ADDRESSES: Self = Self(0xC000_0018);
     pub const INVALID_SYSTEM_SERVICE: Self = Self(0xC000_001C);
     pub const INVALID_DEVICE_REQUEST: Self = Self(0xC000_0010);
     pub const ILLEGAL_INSTRUCTION: Self = Self(0xC000_001D);
     pub const ACCESS_DENIED: Self = Self(0xC000_0022);
+    pub const QUOTA_EXCEEDED: Self = Self(0xC000_0044);
+    pub const COMMITMENT_LIMIT: Self = Self(0xC000_012D);
+    pub const PROCESS_NOT_IN_JOB: Self = Self(0x0000_0123);
+    pub const PROCESS_IN_JOB: Self = Self(0x0000_0124);
     pub const OBJECT_TYPE_MISMATCH: Self = Self(0xC000_0024);
     pub const NOT_COMMITTED: Self = Self(0xC000_002D);
     pub const OBJECT_NAME_INVALID: Self = Self(0xC000_0033);
@@ -184,6 +215,7 @@ impl Status {
     pub const IO_DEVICE_ERROR: Self = Self(0xC000_0185);
     pub const IO_TIMEOUT: Self = Self(0xC000_00B5);
     pub const INVALID_BUFFER_SIZE: Self = Self(0xC000_0206);
+    pub const INVALID_ADDRESS_COMPONENT: Self = Self(0xC000_0207);
     pub const ADDRESS_ALREADY_EXISTS: Self = Self(0xC000_020A);
     pub const CONNECTION_DISCONNECTED: Self = Self(0xC000_020C);
     pub const CONNECTION_RESET: Self = Self(0xC000_020D);
@@ -191,8 +223,10 @@ impl Status {
     pub const CONNECTION_INVALID: Self = Self(0xC000_023A);
     pub const CONNECTION_ACTIVE: Self = Self(0xC000_023B);
     pub const NETWORK_UNREACHABLE: Self = Self(0xC000_023C);
+    pub const PORT_UNREACHABLE: Self = Self(0xC000_023F);
     pub const CONNECTION_ABORTED: Self = Self(0xC000_0241);
     pub const STACK_BUFFER_OVERRUN: Self = Self(0xC000_0409);
+    pub const HOPLIMIT_EXCEEDED: Self = Self(0xC000_A012);
 
     /// Éxito o información; los avisos y errores tienen el bit alto a uno.
     pub fn is_success(self) -> bool {
@@ -227,8 +261,113 @@ pub mod object {
     pub const MUTANT: u32 = 1;
     pub const SEMAPHORE: u32 = 2;
     pub const TIMER: u32 = 3;
+    pub const JOB: u32 = 4;
+    pub const SECTION: u32 = 5;
     /// Atributo de `ObjectAttributes`: lo reciben los procesos hijos.
     pub const INHERIT: u32 = 2;
+}
+
+/// Trabajos: grupos de procesos con límites comunes.
+pub mod job {
+    use super::IoCounters;
+
+    // Clases de información.
+    pub const ACCOUNTING: u32 = 1;
+    pub const BASIC_LIMITS: u32 = 2;
+    pub const PROCESSES: u32 = 3;
+    pub const INTERFACE: u32 = 4;
+    pub const END_OF_TIME: u32 = 6;
+    pub const PORT: u32 = 7;
+    pub const ACCOUNTING_AND_IO: u32 = 8;
+    pub const EXTENDED_LIMITS: u32 = 9;
+    pub const PROCESSOR_RATE: u32 = 15;
+
+    // Límites.
+    pub const PROCESS_TIME: u32 = 0x2;
+    pub const JOB_TIME: u32 = 0x4;
+    pub const ACTIVE: u32 = 0x8;
+    pub const AFFINITY: u32 = 0x10;
+    pub const PRIORITY: u32 = 0x20;
+    pub const PROCESS_MEMORY: u32 = 0x100;
+    pub const JOB_MEMORY: u32 = 0x200;
+    pub const BREAKAWAY: u32 = 0x800;
+    pub const SILENT_BREAKAWAY: u32 = 0x1000;
+    pub const KILL_ON_CLOSE: u32 = 0x2000;
+    /// Los que admite cada una de las dos formas de darlos.
+    pub const BASIC_FLAGS: u32 = 0xFF;
+    pub const EXTENDED_FLAGS: u32 = 0x7FFF;
+
+    // Lo que no deja hacer a sus procesos.
+    pub const NO_READ_CLIPBOARD: u32 = 0x2;
+    pub const NO_WRITE_CLIPBOARD: u32 = 0x4;
+    pub const NO_EXIT_WINDOWS: u32 = 0x80;
+    pub const INTERFACE_FLAGS: u32 = 0xFF;
+
+    // El reparto de la CPU.
+    pub const RATE_ENABLED: u32 = 0x1;
+    pub const RATE_WEIGHT: u32 = 0x2;
+    pub const RATE_HARD: u32 = 0x4;
+    pub const RATE_TELLS: u32 = 0x8;
+    pub const RATE_RANGE: u32 = 0x10;
+
+    // Avisos en el puerto.
+    pub const MESSAGE_JOB_TIME: u32 = 1;
+    pub const MESSAGE_PROCESS_TIME: u32 = 2;
+    pub const MESSAGE_ACTIVE_LIMIT: u32 = 3;
+    pub const MESSAGE_EMPTY: u32 = 4;
+    pub const MESSAGE_NEW: u32 = 6;
+    pub const MESSAGE_ENDED: u32 = 7;
+    pub const MESSAGE_FAILED: u32 = 8;
+    pub const MESSAGE_PROCESS_MEMORY: u32 = 9;
+    pub const MESSAGE_JOB_MEMORY: u32 = 10;
+
+    /// `JOBOBJECT_BASIC_AND_IO_ACCOUNTING_INFORMATION`. Sin lo de E/S es la otra.
+    #[repr(C)]
+    #[derive(Clone, Copy, Default)]
+    pub struct Accounting {
+        pub user: i64,
+        pub kernel: i64,
+        pub period_user: i64,
+        pub period_kernel: i64,
+        pub faults: u32,
+        pub total: u32,
+        pub active: u32,
+        pub terminated: u32,
+        pub io: IoCounters,
+    }
+
+    pub const ACCOUNTING_SIZE: usize = 48;
+
+    /// `JOBOBJECT_EXTENDED_LIMIT_INFORMATION`, que empieza como la básica.
+    #[repr(C)]
+    #[derive(Clone, Copy, Default)]
+    pub struct Limits {
+        /// En unidades de 100 ns.
+        pub process_time: i64,
+        pub job_time: i64,
+        pub flags: u32,
+        pub padding: u32,
+        pub minimum_working_set: u64,
+        pub maximum_working_set: u64,
+        pub active: u32,
+        pub padding2: u32,
+        pub affinity: u64,
+        /// Una de `priority`. En Win32 son otros números.
+        pub priority: u32,
+        pub scheduling: u32,
+        pub io: IoCounters,
+        pub process_memory: u64,
+        pub job_memory: u64,
+        pub peak_process: u64,
+        pub peak_job: u64,
+    }
+
+    pub const BASIC_LIMITS_SIZE: usize = 64;
+
+    const _: () = {
+        assert!(size_of::<Accounting>() == 96);
+        assert!(size_of::<Limits>() == 144);
+    };
 }
 
 /// Lo que comparten `ws2_32` y el núcleo.
@@ -240,13 +379,109 @@ pub mod network {
     /// recibir, el tipo, el código y por cuántos le quedaban a la respuesta.
     pub const ECHO: u32 = 3;
     pub const ECHO_HEADER: usize = 4;
+    /// Los paquetes de un protocolo, que va detrás de la clase; con cero, los de todos.
+    pub const RAW: u32 = 4;
+    pub const PROTOCOL_SHIFT: u32 = 16;
 
     /// Estado de un socket: se puede leer, o enviar, sin esperar.
     pub const READABLE: u32 = 1;
     pub const WRITABLE: u32 = 2;
 
+    /// Se añade a la clase de socket para que sea de IPv6.
+    pub const LONG: u32 = 0x100;
+
+    // Lo que se cambia con `NtSetSocket`.
+    /// Con un cero, uno de IPv6 vale también para IPv4.
+    pub const ONLY_LONG: u32 = 1;
+    /// Recibir lo que se mande a un grupo, o dejar de hacerlo.
+    pub const JOIN: u32 = 2;
+    pub const LEAVE: u32 = 3;
+    /// Por cuántos equipos puede pasar lo que se envíe, a uno y a un grupo.
+    pub const HOPS: u32 = 4;
+    pub const GROUP_HOPS: u32 = 5;
+    /// Lo que se manda a un grupo llega también a los de este equipo.
+    pub const GROUP_RETURNS: u32 = 6;
+    /// Por el camino no se puede partir.
+    pub const WHOLE: u32 = 7;
+    /// En uno `RAW`, la cabecera de IP la pone el programa.
+    pub const OWN_HEADER: u32 = 8;
+    /// En uno `RAW`, recibe todo lo que pase por la tarjeta.
+    pub const WATCH: u32 = 9;
+    /// Al leer, da error si a lo que se envió han contestado que allí no atiende nadie, o que
+    /// ha caducado por el camino.
+    pub const NOBODY_FAILS: u32 = 10;
+    pub const FAR_FAILS: u32 = 11;
+    /// Con cada mensaje dice a qué dirección iba, y por cuántos equipos más podía pasar.
+    pub const TELLS_PLACE: u32 = 12;
+    pub const TELLS_HOPS: u32 = 13;
+    /// Deja la conexión que tuviera, y puede hacer otra.
+    pub const REUSE: u32 = 14;
+
+    /// El número de la tarjeta, que acompaña a las direcciones que solo valen en su red.
+    pub const CARD: u32 = 2;
+
     /// Opción de lectura: deja los datos donde están.
     pub const PEEK: u32 = 1;
+    /// Y que en vez de un `Endpoint` se da un `Arrival`.
+    pub const DETAILS: u32 = 2;
+
+    // Lo que se puede dejar pendiente en un socket.
+    pub const RECEIVE: u32 = 1;
+    pub const SEND: u32 = 2;
+    pub const ACCEPT: u32 = 3;
+    pub const CONNECT: u32 = 4;
+    /// Ya la ha hecho el programa por su cuenta: solo se anuncia su final. En `data_length`
+    /// va lo que ha movido, y en `local_length` cómo ha acabado.
+    pub const FINISHED: u32 = 5;
+}
+
+/// Una operación que puede quedar pendiente en un socket.
+#[repr(C)]
+#[derive(Clone, Copy, Default)]
+pub struct SocketRequest {
+    /// Los trozos, como los `WSABUF`: su tamaño y dónde están. Al aceptar es uno, donde van
+    /// los primeros datos y, detrás, las dos direcciones.
+    pub buffers: u64,
+    pub count: u32,
+    /// `PEEK`.
+    pub options: u32,
+    /// Con quién, al enviar un datagrama y al conectar; o cero.
+    pub to: u64,
+    /// Al recibir, dónde dejar quién lo envía, como `sockaddr_in`, y su tamaño; o cero.
+    pub from: u64,
+    pub from_length: u64,
+    /// Al aceptar, el socket que se queda con la conexión, cuántos de sus datos se esperan y
+    /// cuánto se reserva para la primera dirección.
+    pub socket: u64,
+    pub data_length: u32,
+    pub local_length: u32,
+    /// Al recibir, dónde dejar los datos de control, como en `WSAMSG`; o cero.
+    pub control: u64,
+}
+
+/// De quién viene un mensaje, y lo que el socket ha pedido saber de él.
+#[repr(C)]
+#[derive(Clone, Copy)]
+pub struct Arrival {
+    pub from: Endpoint,
+    /// Cuántos bytes de `control` valen.
+    pub length: u32,
+    /// Varios `WSACMSGHDR`.
+    pub control: [u8; Self::MOST],
+}
+
+impl Arrival {
+    pub const MOST: usize = 64;
+}
+
+impl Default for Arrival {
+    fn default() -> Self {
+        Self {
+            from: Endpoint::default(),
+            length: 0,
+            control: [0; Self::MOST],
+        }
+    }
 }
 
 #[repr(C)]
@@ -259,6 +494,30 @@ pub struct NetworkInformation {
     pub mac: [u8; 6],
     pub reserved: u16,
     pub traffic: Traffic,
+    pub long: LongInformation,
+}
+
+/// Lo de IPv6, que se averigua aparte y puede faltar: entonces va a cero.
+#[repr(C)]
+#[derive(Clone, Copy, Default)]
+pub struct LongInformation {
+    /// La que solo vale en esta red (`fe80::`).
+    pub local: [u8; 16],
+    pub addresses: [LongAddress; 4],
+    pub gateway: [u8; 16],
+    pub dns: [u8; 16],
+}
+
+/// Una de las que ha dado el encaminador.
+#[repr(C)]
+#[derive(Clone, Copy, Default)]
+pub struct LongAddress {
+    pub address: [u8; 16],
+    /// Cuántos bits son de la red. Con cero no hay dirección.
+    pub length: u32,
+    /// Segundos que le quedan, y los que se puede empezar a usar.
+    pub valid: u32,
+    pub preferred: u32,
 }
 
 /// Lo que ha pasado por la tarjeta desde el arranque.
@@ -274,13 +533,15 @@ pub struct Traffic {
 #[repr(C)]
 #[derive(Clone, Copy, Default)]
 pub struct SocketInformation {
-    pub address: [u8; 4],
-    pub peer_address: [u8; 4],
-    pub port: u16,
-    pub peer_port: u16,
+    pub local: Endpoint,
+    pub peer: Endpoint,
     pub state: u32,
     /// `NTSTATUS` por el que ha dejado de servir, o cero.
     pub error: u32,
+    /// Cuántos bytes hay por leer.
+    pub available: u32,
+    /// Lo que cabe en un paquete hasta el otro extremo.
+    pub largest: u32,
 }
 
 /// Lo que se le pide a `\Device\Afd` para esperar por sockets. No está en la
@@ -293,6 +554,8 @@ pub mod afd {
     pub const SEND: u32 = 0x04;
     /// El otro lado no enviará nada más.
     pub const DISCONNECT: u32 = 0x08;
+    /// Hay una conexión nueva que aceptar.
+    pub const ACCEPT: u32 = 0x80;
     /// La conexión se ha cortado.
     pub const ABORT: u32 = 0x10;
     /// Se ha cerrado el propio socket.
@@ -317,11 +580,59 @@ pub struct AfdPollInfo {
 
 /// Extremo de una conexión, con el puerto en el orden de la máquina.
 #[repr(C)]
-#[derive(Clone, Copy, Default)]
+#[derive(Clone, Copy, Default, PartialEq, Eq)]
 pub struct Endpoint {
-    pub address: [u8; 4],
+    /// Una de IPv4 ocupa las cuatro primeras y deja las demás a cero.
+    pub address: [u8; 16],
+    /// La tarjeta, en las de IPv6 que solo valen en su red.
+    pub scope: u32,
     pub port: u16,
-    pub reserved: u16,
+    /// `V4` o `V6`.
+    pub family: u16,
+}
+
+impl Endpoint {
+    pub const V4: u16 = 2;
+    pub const V6: u16 = 23;
+
+    pub fn ip(&self) -> IpAddr {
+        match self.family {
+            Self::V6 => Ipv6Addr::from(self.address).into(),
+            _ => {
+                let [a, b, c, d, ..] = self.address;
+                Ipv4Addr::new(a, b, c, d).into()
+            }
+        }
+    }
+
+    pub fn socket(&self) -> SocketAddr {
+        match self.ip() {
+            IpAddr::V6(ip) => SocketAddrV6::new(ip, self.port, 0, self.scope).into(),
+            ip => SocketAddr::new(ip, self.port),
+        }
+    }
+}
+
+impl From<SocketAddr> for Endpoint {
+    fn from(from: SocketAddr) -> Self {
+        let mut address = [0; 16];
+        let (family, scope) = match from {
+            SocketAddr::V4(from) => {
+                address[..4].copy_from_slice(&from.ip().octets());
+                (Self::V4, 0)
+            }
+            SocketAddr::V6(from) => {
+                address = from.ip().octets();
+                (Self::V6, from.scope_id())
+            }
+        };
+        Self {
+            address,
+            scope,
+            port: from.port(),
+            family,
+        }
+    }
 }
 
 /// Seudoidentificador del proceso actual.
@@ -349,10 +660,13 @@ pub mod memory {
 
     pub const FREE: u32 = 0x1_0000;
     pub const PRIVATE: u32 = 0x2_0000;
+    pub const MAPPED: u32 = 0x4_0000;
     pub const IMAGE: u32 = 0x100_0000;
 
     /// Atributo de sección: imagen ejecutable.
     pub const SEC_IMAGE: u32 = 0x0100_0000;
+    /// La memoria se pide aparte, según haga falta.
+    pub const SEC_RESERVE: u32 = 0x0400_0000;
 }
 
 pub mod notify {
@@ -462,12 +776,15 @@ pub mod link {
 
     /// `IO_REPARSE_TAG_SYMLINK`.
     pub const TAG: u32 = 0xA000_000C;
+    /// `IO_REPARSE_TAG_MOUNT_POINT`: el de `mklink /J`, a una carpeta y con la ruta entera.
+    pub const MOUNT_TAG: u32 = 0xA000_0003;
     /// El destino es relativo a la carpeta del enlace.
     pub const RELATIVE: u16 = 1;
     /// Lo que hay antes de los textos. De `REPARSE_DATA_BUFFER`, en números de 16 bits: la
     /// etiqueta (dos), la longitud, un hueco, dónde está el destino y cuánto ocupa, lo mismo
     /// del que se enseña a la gente, y las opciones (dos).
     pub const HEADER: usize = 20;
+    pub const MOUNT_HEADER: usize = 16;
     /// El principio, que no cuenta en su longitud.
     pub const START: usize = 8;
     pub const MAX_SIZE: usize = 16 << 10;
@@ -746,11 +1063,8 @@ pub struct ConnectionInformation {
     pub kind: u32,
     /// El de `MIB_TCP_STATE`; cero en UDP.
     pub state: u32,
-    pub address: [u8; 4],
-    pub peer_address: [u8; 4],
-    pub port: u16,
-    pub peer_port: u16,
-    pub reserved: u32,
+    pub local: Endpoint,
+    pub peer: Endpoint,
 }
 
 /// Clases de `NtQueryInformationProcess`.
@@ -1138,6 +1452,16 @@ pub struct NewProcess {
     pub thread_id: u64,
     /// La consola nueva a la que le falta su ventana, o cero.
     pub console: u64,
+    /// La consola virtual en la que se abre, o cero.
+    pub pseudo_console: u64,
+    /// El proceso del que hereda, o cero si es de quien lo crea.
+    pub parent: u64,
+    /// Los únicos identificadores que hereda, si se dicen.
+    pub handles: *const u64,
+    pub handle_count: u64,
+    /// Los trabajos en los que nace, además de los de quien lo crea.
+    pub jobs: *const u64,
+    pub job_count: u64,
 }
 
 impl NewProcess {
@@ -1147,6 +1471,8 @@ impl NewProcess {
     pub const NO_CONSOLE: u64 = 2;
     /// Con una consola nueva, en su propia ventana.
     pub const NEW_CONSOLE: u64 = 4;
+    /// Fuera de los trabajos de quien lo crea, si lo permiten.
+    pub const LEAVES_JOBS: u64 = 8;
     /// Bit en el que empieza la clase de prioridad.
     pub const PRIORITY: u32 = 8;
 }
@@ -1205,6 +1531,14 @@ pub mod console {
     pub const CLOSE: u32 = 25;
     /// La ventana en la que se ve la consola de este proceso, o cero: (*ventana)
     pub const WINDOW: u32 = 26;
+    /// Una consola virtual, que otro programa enseña a su manera: (columnas, filas,
+    /// *identificador)
+    pub const NEW_PSEUDO: u32 = 27;
+    /// Lo que hay que mandar al terminal que la enseña: (destino, máximo, *cuánto). Espera a
+    /// que haya algo, y no da nada cuando ya no va a haber más.
+    pub const READ_PSEUDO: u32 = 28;
+    /// Acaba con ella. Con un uno, no hasta que salgan todos sus programas: (esperar)
+    pub const CLOSE_PSEUDO: u32 = 29;
 
     // De `ATTACH`. A la de otro proceso, que con `PARENT` es el que ha creado este.
     pub const DETACH: u32 = 0;

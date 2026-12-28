@@ -161,6 +161,13 @@ unsafe extern "system" {
         procedure: Option<Procedure>,
         parameter: u64,
     ) -> i64;
+    pub fn DialogBoxParamW(
+        instance: u64,
+        name: u64,
+        owner: u64,
+        procedure: Option<Procedure>,
+        parameter: u64,
+    ) -> i64;
     pub fn EndDialog(dialog: u64, result: i64) -> i32;
     pub fn DestroyWindow(window: u64) -> i32;
     pub fn IsWindow(window: u64) -> i32;

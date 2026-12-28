@@ -3,7 +3,7 @@
 
 use crate::memory::{VirtualAlloc, VirtualProtect};
 use crate::sync::{CreateEventW, WaitForSingleObject};
-use crate::{Bool, FALSE, TRUE, error, fail};
+use crate::{Bool, TRUE, error, fail};
 use comun::user::Lock;
 use core::ptr;
 
@@ -152,10 +152,12 @@ pub extern "system" fn FlushProcessWriteBuffers() {
     core::sync::atomic::fence(core::sync::atomic::Ordering::SeqCst);
 }
 
-/// Solo se puede interrumpir a un hilo que esté esperando al disco, y aquí la espera es del
-/// núcleo entero: nunca hay nada que interrumpir.
+/// Hace que otro hilo deje de esperar a una tubería o a una consola. Las del disco no esperan.
 #[unsafe(no_mangle)]
-pub extern "system" fn CancelSynchronousIo(_thread: u64) -> Bool {
-    fail(error::NOT_FOUND);
-    FALSE
+pub extern "system" fn CancelSynchronousIo(thread: u64) -> Bool {
+    let mut io = comun::nt::IoStatus::default();
+    // SAFETY: si el identificador no es válido, el núcleo lo rechaza.
+    crate::check(unsafe {
+        crate::native::NtCancelSynchronousIoFile(thread, core::ptr::null(), &mut io)
+    })
 }

@@ -1,6 +1,7 @@
 //! Copiar, mover, renombrar y borrar archivos y carpetas (`SHFileOperationW`), con las
 //! preguntas que haga falta hacer, y crear carpetas.
 
+use crate::bin;
 use crate::items::Found;
 use crate::lazy::lazy;
 use crate::paths;
@@ -119,7 +120,7 @@ pub fn split(path: &[u16]) -> (&[u16], &[u16]) {
 }
 
 /// Ruta completa, sin barra al final.
-fn full(path: &[u16]) -> Done<Vec<u16>> {
+pub fn full(path: &[u16]) -> Done<Vec<u16>> {
     let path = terminated(path);
     // SAFETY: se dice cuánto cabe.
     unsafe {
@@ -194,7 +195,7 @@ pub fn children(folder: &[u16]) -> Done<Vec<(Vec<u16>, u32)>> {
 }
 
 /// Crea una carpeta y las que le falten por encima.
-fn create_folders(path: &[u16]) -> Done {
+pub fn create_folders(path: &[u16]) -> Done {
     if path.is_empty() || is_root(path) || is_folder(path) {
         return Ok(());
     }
@@ -262,7 +263,14 @@ pub struct Operation<'a> {
 }
 
 impl Operation<'static> {
-    pub fn new(window: u64, flags: u16) -> Self {
+    /// Con las opciones de `SHFILEOPSTRUCTW`, y las de `IFileOperation` por encima.
+    pub fn new(window: u64, flags: u32) -> Self {
+        const RECYCLE: u32 = 0x8_0000;
+        let undoes = match flags & RECYCLE {
+            0 => 0,
+            _ => Self::ALLOW_UNDO,
+        };
+        let flags = flags as u16 | undoes;
         Self {
             window,
             title: &[],
@@ -275,6 +283,7 @@ impl Operation<'static> {
 impl Operation<'_> {
     const RENAME: u16 = 8;
     const NO_QUESTIONS: u16 = 0x10;
+    pub const ALLOW_UNDO: u16 = 0x40;
     const FILES_ONLY: u16 = 0x80;
     const NO_ERRORS: u16 = 0x400;
     const WARN_IF_LOST: u16 = 0x4000;
@@ -396,6 +405,7 @@ impl Operation<'_> {
             target = other_name(&target);
         }
         let whole = self.transfer(source, &target, false)?;
+        bin::forget(source);
         Ok(whole.then_some(target))
     }
 
@@ -472,7 +482,9 @@ impl Operation<'_> {
             return Err(INSIDE_ITSELF);
         }
         create_folders(split(&target).0)?;
-        self.transfer(source, &target, keep_source).map(|_| ())
+        self.transfer(source, &target, keep_source)?;
+        bin::forget(source);
+        Ok(())
     }
 
     /// Lo que dice el programa, con los modelos cambiados por lo que hay. Dice también si
@@ -497,7 +509,7 @@ impl Operation<'_> {
         Ok((all, patterns))
     }
 
-    fn copy_or_move(&mut self, from: &[Vec<u16>], to: &[Vec<u16>], keep_source: bool) -> Done {
+    pub fn copy_or_move(&mut self, from: &[Vec<u16>], to: &[Vec<u16>], keep_source: bool) -> Done {
         let (sources, patterns) = self.sources(from)?;
         if self.has(Self::MANY_TARGETS) && !patterns && to.len() == sources.len() {
             for (source, target) in sources.iter().zip(to) {
@@ -512,7 +524,7 @@ impl Operation<'_> {
         let into = patterns || sources.len() > 1 || is_folder(&target);
         for source in &sources {
             let target = match into {
-                true => within(&target, split(source).1),
+                true => within(&target, &bin::shown_name(source)),
                 false => target.clone(),
             };
             self.put(source, target, keep_source)?;
@@ -532,8 +544,12 @@ impl Operation<'_> {
         self.put(source, target, false)
     }
 
-    /// Pregunta antes de borrar, si hay que preguntar. No hay papelera, así que no se puede
-    /// deshacer aunque lo pida el programa.
+    /// Si algo va a la papelera en lugar de borrarse del todo.
+    pub fn recycles(&self, path: &[u16]) -> bool {
+        self.has(Self::ALLOW_UNDO) && bin::accepts(path)
+    }
+
+    /// Pregunta antes de borrar, si hay que preguntar. De lo que va a la papelera, no.
     pub fn may_delete(&mut self, paths: &[&[u16]]) -> bool {
         const YES_NO: u32 = 4;
         const WARNING: u32 = 0x30;
@@ -541,8 +557,11 @@ impl Operation<'_> {
         if self.has(Self::NO_QUESTIONS) && !self.has(Self::WARN_IF_LOST) {
             return true;
         }
+        if paths.iter().all(|path| self.recycles(path)) {
+            return true;
+        }
         let what = match paths {
-            [one] => [&wide("«")[..], split(one).1, &wide("»")].concat(),
+            [one] => [&wide("«")[..], &bin::shown_name(one), &wide("»")].concat(),
             many => wide(&format!("estos {} elementos", many.len())),
         };
         let text = [
@@ -563,7 +582,7 @@ impl Operation<'_> {
         }
     }
 
-    fn delete(&mut self, from: &[Vec<u16>]) -> Done {
+    pub fn delete(&mut self, from: &[Vec<u16>]) -> Done {
         let (sources, _) = self.sources(from)?;
         if sources.iter().any(|path| is_root(path)) {
             return Err(ROOT);
@@ -578,14 +597,24 @@ impl Operation<'_> {
         for path in &sources {
             // Puede haberse ido ya con una carpeta de las anteriores.
             if let Some(found) = attributes(path) {
-                remove(path, found)?;
+                match self.recycles(path) {
+                    true => _ = bin::put(path)?,
+                    false => remove(path, found)?,
+                }
             }
         }
         Ok(())
     }
 }
 
+/// Borra del todo algo, con lo que tenga dentro.
 pub fn remove(path: &[u16], found: u32) -> Done {
+    remove_all(path, found)?;
+    bin::forget(path);
+    Ok(())
+}
+
+fn remove_all(path: &[u16], found: u32) -> Done {
     allow_changes(path, found);
     let name = terminated(path);
     if found & DIRECTORY == 0 {
@@ -594,7 +623,7 @@ pub fn remove(path: &[u16], found: u32) -> Done {
     }
     if found & REPARSE == 0 {
         for (name, found) in children(path)? {
-            remove(&within(path, &name), found)?;
+            remove_all(&within(path, &name), found)?;
         }
     }
     // SAFETY: el texto acaba en nulo.

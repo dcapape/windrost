@@ -467,9 +467,7 @@ unsafe fn others() {
     }
 }
 
-/// Direct2D no está, pero sus cuentas sí. Se piden por su número. A `d2d1.dll` solo la
-/// encuentran los programas que dicen en su archivo que la usan; aquí se va a la que la
-/// sustituye.
+/// Las cuentas de Direct2D, que se piden por su número. Lo demás lo prueba `direct2d.exe`.
 unsafe fn numbered() {
     type Matrix = [f32; 6];
     type Factory = extern "system" fn(u32, *const [u64; 2], u64, *mut u64) -> i32;
@@ -477,10 +475,10 @@ unsafe fn numbered() {
     type Invert = extern "system" fn(*mut Matrix) -> i32;
     type Color = extern "system" fn(*mut [f32; 4], u32, u32, *const [f32; 4]) -> u64;
     unsafe {
-        let library = LoadLibraryA(c"gdi32.dll".as_ptr().cast());
+        let library = LoadLibraryA(c"d2d1.dll".as_ptr().cast());
         let find = |number: u64| GetProcAddress(library, number as *const u8);
         let all = (1..=12).all(|number| find(number) != 0);
-        check("d2d1 por número", (all, find(13)), (true, 0));
+        check("d2d1 por número", all, true);
         if !all {
             return;
         }
@@ -488,9 +486,9 @@ unsafe fn numbered() {
         let mut factory = 1;
         let status = create(0, &[0; 2], 0, &mut factory);
         check(
-            "sin Direct2D",
+            "Direct2D, una interfaz que no hay",
             (status, factory),
-            (0x8000_4001_u32 as i32, 0),
+            (0x8000_4002_u32 as i32, 0),
         );
         let round = |matrix: Matrix| matrix.map(|part| (part * 1000.0).round() as i32);
         let rotate: Rotate = std::mem::transmute(find(2));

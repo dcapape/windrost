@@ -342,8 +342,8 @@ pub unsafe extern "system" fn GetNumberOfConsoleMouseButtons(count: *mut u32) ->
 #[repr(C)]
 #[derive(Clone, Copy, Default)]
 pub struct Coordinates {
-    x: i16,
-    y: i16,
+    pub x: i16,
+    pub y: i16,
 }
 
 #[repr(C)]

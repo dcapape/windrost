@@ -158,7 +158,7 @@ pub fn run() {
         check("abrir un documento con su programa", document == Ok(6));
     }
 
-    let strange = ["cosa.prueba", place, "https://example.com"];
+    let strange = ["cosa.prueba", "https://example.com"];
     let strange = strange.map(|name| open("", name, "", place));
     println!("sin programa: {strange:?}");
     let refused = strange.iter().all(|one| *one == Err(NO_ASSOCIATION));

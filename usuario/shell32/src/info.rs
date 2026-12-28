@@ -2,8 +2,9 @@
 
 use crate::icons::{self, Picture};
 use crate::items::{Place, resolve};
+use crate::system_images::{self, Source, side};
 use crate::text::*;
-use crate::{E_FAIL, E_INVALIDARG, S_OK, paths};
+use crate::{E_FAIL, E_INVALIDARG, S_OK, bin, paths};
 use alloc::vec::Vec;
 
 #[path = "../../gestor/src/shortcut.rs"]
@@ -86,7 +87,8 @@ fn has_own_icon(path: &[u16]) -> bool {
     is_program(path) || same(extension(path), &wide("ico"))
 }
 
-fn place_attributes(path: &[u16]) -> u32 {
+/// Los atributos de una ruta.
+pub fn attributes(path: &[u16]) -> u32 {
     // SAFETY: el texto acaba en nulo.
     unsafe { GetFileAttributesW(terminated(path).as_ptr()) }
 }
@@ -121,9 +123,16 @@ fn attributes_of(path: &[u16], attributes: u32) -> u32 {
 pub fn shell_attributes(place: &Place) -> u32 {
     /// Carpeta, con carpetas del disco dentro.
     const VIRTUAL: u32 = 0x2000_0000 | 0x1000_0000 | 0x8000_0000;
+    /// No se le puede cambiar el nombre ni hacer un acceso directo a lo borrado.
+    const NOT_WHEN_DELETED: u32 = 0x10 | 0x4;
+    const FOLDER: u32 = 0x2000_0000;
     match place {
-        Place::Path(path) => attributes_of(path, place_attributes(path)),
+        Place::Path(path) if bin::holds(path) => {
+            attributes_of(path, attributes(path)) & !NOT_WHEN_DELETED
+        }
+        Place::Path(path) => attributes_of(path, attributes(path)),
         Place::Desktop | Place::Computer => VIRTUAL,
+        Place::Bin => FOLDER,
     }
 }
 
@@ -149,7 +158,7 @@ pub fn shown_name(path: &[u16]) -> Vec<u16> {
 
 /// No hay programas asociados a los tipos de archivo: se dice lo que Windows de uno que
 /// no conoce.
-fn kind_name(path: &[u16], attributes: u32) -> Vec<u16> {
+pub fn kind_name(path: &[u16], attributes: u32) -> Vec<u16> {
     if is_drive(path) {
         return wide("Disco local");
     }
@@ -183,6 +192,30 @@ fn picture(path: &[u16], attributes: u32) -> Picture {
         Picture::Program
     } else {
         Picture::Document
+    }
+}
+
+/// El número del icono de algo en las listas del sistema.
+pub fn image(path: &[u16], attributes: u32, exists: bool) -> i32 {
+    let picture = picture(path, attributes);
+    system_images::index(match exists && has_own_icon(path) {
+        true => Source::Own(
+            match icons::own(path, true) {
+                0 => launched(path).unwrap_or_else(|| path.to_vec()),
+                _ => path.to_vec(),
+            },
+            picture,
+        ),
+        false => Source::Drawn(picture),
+    })
+}
+
+/// Lo mismo, de cualquier sitio.
+pub fn image_of(place: &Place) -> i32 {
+    match place {
+        Place::Path(path) => image(path, attributes(path), true),
+        Place::Bin => system_images::index(Source::Drawn(Picture::Bin)),
+        _ => system_images::index(Source::Drawn(Picture::Folder)),
     }
 }
 
@@ -303,6 +336,7 @@ pub unsafe extern "system" fn SHGetFileInfoW(
         Place::Path(path) => (path.clone(), None),
         Place::Desktop => (Vec::new(), Some("Escritorio")),
         Place::Computer => (Vec::new(), Some("Este equipo")),
+        Place::Bin => (Vec::new(), Some(bin::NAME)),
     };
     if flags & PROGRAM != 0 {
         return program_kind(&path);
@@ -317,7 +351,7 @@ pub unsafe extern "system" fn SHGetFileInfoW(
             0 => NORMAL,
             attributes => attributes,
         },
-        None => place_attributes(&path),
+        None => self::attributes(&path),
     };
     if found == INVALID_ATTRIBUTES {
         return 0;
@@ -354,14 +388,30 @@ pub unsafe extern "system" fn SHGetFileInfoW(
             _ => 0,
         };
         if target.icon == 0 {
-            target.icon = icons::create(picture(&path, found), small);
+            let picture = match place {
+                Place::Bin => Picture::Bin,
+                _ => picture(&path, found),
+            };
+            target.icon = icons::create(picture, small);
         }
         if target.icon == 0 {
             return 0;
         }
     }
-    // No hay lista de iconos del sistema, ni archivos de los que sacarlos.
-    (flags & (SYSTEM_INDEX | ICON_LOCATION) == 0) as u64
+    if flags & SYSTEM_INDEX != 0 {
+        let exists = name.is_none() && flags & PRETEND == 0;
+        target.index = match place {
+            Place::Bin => image_of(&place),
+            _ => image(&path, found, exists),
+        };
+        // En vez de un sí, la lista.
+        return system_images::list(match flags & SMALL {
+            0 => side::LARGE,
+            _ => side::SMALL,
+        });
+    }
+    // Los dibujos no están en ningún archivo.
+    (flags & ICON_LOCATION == 0) as u64
 }
 
 /// `SHSTOCKICONINFO`.
@@ -402,15 +452,23 @@ pub unsafe extern "system" fn SHGetStockIconInfo(
         2 => Picture::Program,
         3 | 4 => Picture::Folder,
         7 | 8 => Picture::Drive,
+        31 | 32 => Picture::Bin,
         23 => Picture::Question,
         78 => Picture::Warning,
         79 => Picture::Information,
         80 => Picture::Error,
         _ => return E_FAIL,
     };
-    // Tampoco están en ningún archivo, que es lo que se pide sin opciones.
-    if flags & ICON == 0 || flags & SYSTEM_INDEX != 0 {
-        return E_FAIL;
+    if flags & SYSTEM_INDEX != 0 {
+        target.system_index = system_images::index(Source::Drawn(picture));
+    }
+    if flags & ICON == 0 {
+        // Tampoco están en ningún archivo, que es lo que se pide sin opciones.
+        return if flags & SYSTEM_INDEX != 0 {
+            S_OK
+        } else {
+            E_FAIL
+        };
     }
     target.icon = icons::create(picture, flags & SMALL != 0);
     if target.icon == 0 { E_FAIL } else { S_OK }

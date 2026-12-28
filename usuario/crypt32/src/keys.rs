@@ -12,8 +12,8 @@ use alloc::vec::Vec;
 /// `CERT_PUBLIC_KEY_INFO`.
 #[repr(C)]
 pub struct PublicKey {
-    algorithm: Algorithm,
-    key: Bits,
+    pub algorithm: Algorithm,
+    pub key: Bits,
 }
 
 const RSA: &str = "1.2.840.113549.1.1.1";
@@ -91,7 +91,7 @@ fn pair(id: &str, parameters: &[u8], key: &[u8]) -> Result<Pair> {
     let Exported { kind, blob, .. } = export(id, parameters, key)?;
     let pair = match id {
         RSA => Pair::import_rsa(&units(kind), &blob, false),
-        _ => Pair::import_curve(&units(kind), &blob, 0),
+        _ => Pair::import_curve(&units(kind), &blob, 0, false),
     };
     pair.map_err(|_| error::BAD_TAG)
 }

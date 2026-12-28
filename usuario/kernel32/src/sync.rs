@@ -83,7 +83,7 @@ pub unsafe extern "system" fn WaitForMultipleObjects(
 }
 
 /// Crea o abre un objeto que puede tener nombre y anota si ya existía.
-unsafe fn named(
+pub unsafe fn named(
     name: *const u16,
     inherit: bool,
     create: impl FnOnce(*mut u64, *const ObjectAttributes) -> Status,
@@ -258,7 +258,7 @@ pub unsafe extern "system" fn ReleaseSemaphore(
     check(unsafe { NtReleaseSemaphore(semaphore, count, before) })
 }
 
-unsafe fn open(name: *const u16, inherit: Bool, kind: u32) -> u64 {
+pub unsafe fn open(name: *const u16, inherit: Bool, kind: u32) -> u64 {
     if unsafe { wide(name) }.is_empty() {
         fail(error::INVALID_PARAMETER);
         return 0;
@@ -477,8 +477,8 @@ pub unsafe extern "system" fn OpenWaitableTimerW(
     unsafe { open(name, inherit, object::TIMER) }
 }
 
-/// La hora es como la de `FILETIME` o, si es negativa, lo que falta. Solo sirve para
-/// esperar: no llama a ninguna función.
+/// La hora es como la de `FILETIME` o, si es negativa, lo que falta. Si se da una función, la
+/// llama este hilo cuando espera avisado, como con `SleepEx`.
 #[unsafe(no_mangle)]
 pub unsafe extern "system" fn SetWaitableTimer(
     timer: u64,
@@ -488,8 +488,14 @@ pub unsafe extern "system" fn SetWaitableTimer(
     argument: u64,
     resume: Bool,
 ) -> Bool {
-    let before = ptr::null_mut();
-    check(unsafe { NtSetTimer(timer, due, routine, argument, resume as u8, period, before) })
+    unsafe {
+        let before = ptr::null_mut();
+        let status = NtSetTimer(timer, due, 0, 0, resume as u8, period, before);
+        if check(status) == FALSE {
+            return FALSE;
+        }
+        crate::pool::call_at(timer, due, period as u32, routine, argument)
+    }
 }
 
 /// Lo que se puede retrasar no se aprovecha para nada.
@@ -508,6 +514,7 @@ pub unsafe extern "system" fn SetWaitableTimerEx(
 
 #[unsafe(no_mangle)]
 pub extern "system" fn CancelWaitableTimer(timer: u64) -> Bool {
+    crate::pool::closed(timer);
     // SAFETY: si el identificador no es válido, el núcleo lo rechaza.
     check(unsafe { NtCancelTimer(timer, ptr::null_mut()) })
 }

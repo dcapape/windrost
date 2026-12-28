@@ -82,7 +82,7 @@ pub extern "system" fn GetThreadErrorMode() -> u32 {
 
 /// Las clases de prioridad de Win32, que sirven también para `CreateProcessW`, y las del
 /// núcleo.
-const PRIORITY_CLASSES: [(u32, u8); 6] = [
+pub const PRIORITY_CLASSES: [(u32, u8); 6] = [
     (0x20, nt::priority::NORMAL),
     (0x40, nt::priority::IDLE),
     (0x80, nt::priority::HIGH),
@@ -361,6 +361,8 @@ pub unsafe extern "system" fn CreateProcessW(
     /// `DETACHED_PROCESS` y `CREATE_NO_WINDOW`: el proceso se queda sin consola.
     const NO_CONSOLE: u32 = 0x8 | 0x0800_0000;
     const NEW_CONSOLE: u32 = 0x10;
+    const EXTENDED_STARTUP: u32 = 0x8_0000;
+    const LEAVES_JOBS: u32 = 0x0100_0000;
     let line = unsafe { wide(line) };
     let path = if program.is_null() {
         program_of(line)
@@ -414,8 +416,15 @@ pub unsafe extern "system" fn CreateProcessW(
     }
 
     let own = unsafe { &*parameters() };
+    // `STARTUPINFOEX` lleva la lista detrás.
+    let wanted = match flags & EXTENDED_STARTUP {
+        0 => Default::default(),
+        _ => unsafe { crate::pseudo::wanted(*startup.add(1).cast()) },
+    };
     let standard = match unsafe { startup.as_ref() } {
         Some(startup) if startup.flags & USE_STANDARD != 0 => startup.standard,
+        // Los tres son los de la consola virtual.
+        _ if wanted.console != 0 => [0; 3],
         _ => [own.standard_input, own.standard_output, own.standard_error],
     };
     let mut request = NewProcess {
@@ -440,13 +449,30 @@ pub unsafe extern "system" fn CreateProcessW(
         } | {
             let class = PRIORITY_CLASSES.iter().find(|(own, _)| flags & own != 0);
             class.map_or(0, |&(_, native)| (native as u64) << NewProcess::PRIORITY)
+        } | if flags & LEAVES_JOBS != 0 {
+            NewProcess::LEAVES_JOBS
+        } else {
+            0
         },
         process: 0,
         thread: 0,
         process_id: 0,
         thread_id: 0,
         console: 0,
+        pseudo_console: 0,
+        parent: 0,
+        handles: ptr::null(),
+        handle_count: 0,
+        jobs: ptr::null(),
+        job_count: 0,
     };
+    if let Some((jobs, count)) = wanted.jobs {
+        (request.jobs, request.job_count) = (jobs, count);
+    }
+    (request.pseudo_console, request.parent) = (wanted.console, wanted.parent);
+    if let Some((handles, count)) = wanted.handles {
+        (request.handles, request.handle_count) = (handles, count);
+    }
     if check(unsafe { NtCreateProcessFromRequest(&mut request) }) == FALSE {
         return FALSE;
     }
@@ -486,6 +512,12 @@ pub fn show_console(console: u32) {
         process_id: 0,
         thread_id: 0,
         console: 0,
+        pseudo_console: 0,
+        parent: 0,
+        handles: ptr::null(),
+        handle_count: 0,
+        jobs: ptr::null(),
+        job_count: 0,
     };
     // SAFETY: los textos duran lo que la llamada, y los identificadores son de este proceso.
     unsafe {
@@ -526,39 +558,6 @@ pub unsafe extern "system" fn CreateProcessA(
         )
     }
 }
-
-// Los atributos adicionales de un proceso nuevo se aceptan y no se usan.
-#[unsafe(no_mangle)]
-pub unsafe extern "system" fn InitializeProcThreadAttributeList(
-    list: *mut u8,
-    _count: u32,
-    _flags: u32,
-    size: *mut usize,
-) -> Bool {
-    let enough = !list.is_null();
-    unsafe { *size = 64 };
-    if enough {
-        TRUE
-    } else {
-        fail(error::INSUFFICIENT_BUFFER)
-    }
-}
-
-#[unsafe(no_mangle)]
-pub extern "system" fn UpdateProcThreadAttribute(
-    _list: u64,
-    _flags: u32,
-    _attribute: u64,
-    _value: u64,
-    _size: u64,
-    _previous: u64,
-    _returned: u64,
-) -> Bool {
-    TRUE
-}
-
-#[unsafe(no_mangle)]
-pub extern "system" fn DeleteProcThreadAttributeList(_list: u64) {}
 
 #[unsafe(no_mangle)]
 pub unsafe extern "system" fn DuplicateHandle(
@@ -625,43 +624,4 @@ pub extern "system" fn SetThreadExecutionState(_state: u32) -> u32 {
 pub extern "system" fn CompareObjectHandles(a: u64, b: u64) -> Bool {
     const NOT_SAME_OBJECT: u32 = 1656;
     if a == b { TRUE } else { fail(NOT_SAME_OBJECT) }
-}
-
-// --- Trabajos ---
-//
-// Un trabajo agrupa procesos para limitarlos o acabar con todos a la vez. Aquí se
-// pueden crear, pero los límites no se aplican.
-
-#[unsafe(no_mangle)]
-pub unsafe extern "system" fn CreateJobObjectW(
-    security: *const crate::sync::Security,
-    name: *const u16,
-) -> u64 {
-    unsafe { crate::sync::CreateEventW(security, TRUE, FALSE, name) }
-}
-
-#[unsafe(no_mangle)]
-pub extern "system" fn AssignProcessToJobObject(_job: u64, _process: u64) -> Bool {
-    TRUE
-}
-
-#[unsafe(no_mangle)]
-pub extern "system" fn SetInformationJobObject(_: u64, _: u32, _: u64, _: u32) -> Bool {
-    TRUE
-}
-
-#[unsafe(no_mangle)]
-pub extern "system" fn QueryInformationJobObject(_: u64, _: u32, _: u64, _: u32, _: u64) -> Bool {
-    fail(error::NOT_SUPPORTED)
-}
-
-#[unsafe(no_mangle)]
-pub extern "system" fn TerminateJobObject(_job: u64, _code: u32) -> Bool {
-    fail(error::NOT_SUPPORTED)
-}
-
-#[unsafe(no_mangle)]
-pub unsafe extern "system" fn IsProcessInJob(_process: u64, _job: u64, result: *mut Bool) -> Bool {
-    unsafe { *result = FALSE };
-    TRUE
 }

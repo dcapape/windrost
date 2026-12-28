@@ -3,6 +3,7 @@
 
 use crate::base::read_text;
 use crate::draw::{DEFAULT_COLOR, NO_COLOR, theme};
+use crate::image_list::{new_handle, release};
 use crate::native::*;
 use crate::{Bool, FALSE, TRUE};
 use alloc::collections::BTreeMap;
@@ -23,22 +24,15 @@ pub struct List {
     strips: Option<(u64, u64)>,
 }
 
-struct Lists {
-    all: BTreeMap<u64, List>,
-    next: u64,
-}
-
-static LISTS: Lock<Lists> = Lock::new(Lists {
-    all: BTreeMap::new(),
-    next: 0x5_0000,
-});
+/// Cada una por la dirección de su objeto.
+static LISTS: Lock<BTreeMap<u64, List>> = Lock::new(BTreeMap::new());
 
 mod ilc {
     pub const MASK: u32 = 1;
 }
 
 fn with<T>(list: u64, action: impl FnOnce(&mut List) -> T) -> Option<T> {
-    LISTS.lock().all.get_mut(&list).map(action)
+    LISTS.lock().get_mut(&list).map(action)
 }
 
 /// Como `with`, para lo que cambia las imágenes.
@@ -50,22 +44,20 @@ fn change<T>(list: u64, action: impl FnOnce(&mut List) -> T) -> Option<T> {
 }
 
 fn add_list(list: List) -> u64 {
-    let mut lists = LISTS.lock();
-    lists.next += 0x10;
-    let handle = lists.next;
-    lists.all.insert(handle, list);
+    let handle = new_handle();
+    LISTS.lock().insert(handle, list);
     handle
 }
 
 /// Multiplica los colores por la opacidad.
-fn multiplied(color: u32) -> u32 {
+pub fn multiplied(color: u32) -> u32 {
     let alpha = color >> 24;
     let part = |shift: u32| (((color >> shift & 0xFF) * alpha + 127) / 255) << shift;
     alpha << 24 | part(16) | part(8) | part(0)
 }
 
 /// Tamaño y píxeles de un mapa de bits, de arriba abajo, con el rojo en medio.
-fn read_bitmap(bitmap: u64) -> Option<(i32, i32, Vec<u32>, u16)> {
+pub fn read_bitmap(bitmap: u64) -> Option<(i32, i32, Vec<u32>, u16)> {
     // `BITMAP`: tipo, ancho, alto, bytes por fila, planos y bits por píxel.
     let mut data = [0i32; 8];
     // SAFETY: caben los 32 bytes que se dicen.
@@ -254,14 +246,29 @@ pub extern "system" fn ImageList_Create(w: i32, h: i32, flags: u32, _: i32, _: i
 
 #[unsafe(no_mangle)]
 pub extern "system" fn ImageList_Destroy(list: u64) -> Bool {
-    let removed = LISTS.lock().all.remove(&list);
-    match removed {
-        Some(mut list) => {
-            list.forget_strips();
-            TRUE
-        }
-        None => FALSE,
+    let exists = LISTS.lock().contains_key(&list);
+    if exists {
+        // SAFETY: es una lista, que tiene al menos esta referencia.
+        unsafe { release(list) };
     }
+    exists as Bool
+}
+
+/// Borra las imágenes de una lista de la que ya no queda ninguna referencia.
+pub fn forget(list: u64) {
+    let removed = LISTS.lock().remove(&list);
+    if let Some(mut list) = removed {
+        list.forget_strips();
+    }
+}
+
+/// La imagen que se pone encima con un número, o -1. `None` si no puede haber tantas.
+pub fn overlay_of(list: u64, overlay: i32) -> Option<i32> {
+    with(list, |list| {
+        let overlays = list.overlays.get(usize::try_from(overlay).ok()?);
+        overlays.copied().filter(|_| overlay > 0)
+    })
+    .flatten()
 }
 
 #[unsafe(no_mangle)]
@@ -357,7 +364,7 @@ pub extern "system" fn ImageList_Add(list: u64, image: u64, mask: u64) -> i32 {
 }
 
 /// Un color de Windows, con el azul en los bits altos, como lo guarda un mapa de bits.
-const fn swapped(color: u32) -> u32 {
+pub const fn swapped(color: u32) -> u32 {
     (color & 0xFF) << 16 | color & 0xFF00 | color >> 16 & 0xFF
 }
 
@@ -816,12 +823,19 @@ pub extern "system" fn ImageList_DrawEx(
 
 #[unsafe(no_mangle)]
 pub unsafe extern "system" fn ImageList_DrawIndirect(asked: *const Drawing) -> Bool {
+    if asked.is_null() {
+        return FALSE;
+    }
+    unsafe { draw_from((*asked).list, asked) }
+}
+
+pub unsafe fn draw_from(list: u64, asked: *const Drawing) -> Bool {
     // Los programas de antes dan la estructura sin sus tres últimos campos.
     const OLD_SIZE: usize = core::mem::offset_of!(Drawing, state);
     let mut own = Drawing::default();
     // SAFETY: empieza por su tamaño, y solo se copia lo que dice que mide.
     unsafe {
-        if asked.is_null() || ((*asked).size as usize) < OLD_SIZE {
+        if ((*asked).size as usize) < OLD_SIZE {
             return FALSE;
         }
         let size = ((*asked).size as usize).min(size_of::<Drawing>());
@@ -829,6 +843,7 @@ pub unsafe extern "system" fn ImageList_DrawIndirect(asked: *const Drawing) -> B
             .cast::<u8>()
             .copy_from_nonoverlapping(asked.cast(), size);
     }
+    own.list = list;
     draw(&own)
 }
 
@@ -972,6 +987,11 @@ pub unsafe extern "system" fn ImageList_LoadImageA(
         name.push(0);
         ImageList_LoadImageW(module, name.as_ptr() as u64, width, grow, mask, kind, flags)
     }
+}
+
+/// Añade una imagen con sus píxeles ya multiplicados por la opacidad.
+pub fn append(list: u64, image: Vec<u32>) {
+    change(list, |list| list.images.push(image));
 }
 
 /// Los píxeles de una imagen, para arrastrarla.

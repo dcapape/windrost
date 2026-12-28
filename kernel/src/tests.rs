@@ -59,7 +59,7 @@ pub fn run(command: &str) {
 pub type Test = (&'static str, fn());
 
 // Grupos independientes: cada uno se prueba en una máquina distinta, a la vez.
-const KERNEL: [Test; 11] = [
+const KERNEL: [Test; 14] = [
     ("excepciones", exceptions),
     ("marcos", physical_frames),
     ("paginación", page_tables),
@@ -71,6 +71,9 @@ const KERNEL: [Test; 11] = [
     ("prioridades", || on_first_processor(priorities)),
     ("exclusión mutua", mutual_exclusion),
     ("fin de hilos", thread_cleanup),
+    ("IPv6", crate::net::tests::long_addresses),
+    ("DHCPv6", crate::net::tests::long_dhcp),
+    ("paquetes partidos", crate::net::tests::pieces),
 ];
 const USER: [Test; 5] = [
     ("modo usuario", user_mode),
@@ -1151,11 +1154,40 @@ fn links() {
     }
     drop(empty);
 
+    // A una carpeta: los programas la ven como tal, y borrar el enlace no toca lo de dentro.
+    let as_folder = itself | file::DIRECTORY_FILE;
+    let folder = open("puente", access, SHARE_ALL, file::CREATE, as_folder).unwrap();
+    folder.set_link(&link_to("sitio")).unwrap();
+    let entry = folder.entry().unwrap();
+    assert!(entry.is_folder() && entry.is_link() && !entry.is_directory());
+    drop(folder);
+    fs::remount().unwrap();
+    assert_eq!(read(r"puente\real.txt").unwrap(), b"contenido");
+    let seen = open(
+        "puente",
+        READ_WRITE,
+        SHARE_ALL,
+        file::OPEN,
+        file::DIRECTORY_FILE,
+    )
+    .unwrap();
+    assert_eq!(seen.path().unwrap(), r"\sitio");
+    drop(seen);
+    let as_file = itself | file::NON_DIRECTORY_FILE;
+    let wrong = open("puente", access, SHARE_ALL, file::OPEN, as_file).map(drop);
+    assert_eq!(wrong, Err(Status::FILE_IS_A_DIRECTORY));
+    let full = open("sitio", access, SHARE_ALL, file::OPEN, as_folder).unwrap();
+    let not_empty = full.set_link(&link_to("x"));
+    assert_eq!(not_empty, Err(Status::DIRECTORY_NOT_EMPTY));
+    drop(full);
+
     let remove = |name: &str| {
         let opened = open(name, file::DELETE, SHARE_ALL, file::OPEN, itself).unwrap();
         opened.set_delete(true).unwrap();
     };
-    for name in ["otro", "raiz", "carpeta", "futuro", "bucle", "vacio"] {
+    for name in [
+        "puente", "otro", "raiz", "carpeta", "futuro", "bucle", "vacio",
+    ] {
         remove(name);
     }
     assert_eq!(read(r"sitio\real.txt").unwrap(), b"contenido");

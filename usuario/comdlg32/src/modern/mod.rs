@@ -34,6 +34,8 @@ const MODAL_WINDOW: u128 = 0xB4DB1657_70D7_485E_8E3E_6FCB5A5C1802;
 const DIALOG: u128 = 0x42F85136_DB7E_439C_85F1_E4075D135FC8;
 const OPEN_DIALOG: u128 = 0xD57C7288_D4AD_4768_BE02_9D969532D960;
 const SAVE_DIALOG: u128 = 0x84BCCD23_5FDE_4CDB_AEA4_AF64B83D78AB;
+/// `IFileDialog2`.
+const SECOND_DIALOG: u128 = 0x61744FC7_85B5_4791_A9B0_272276309B13;
 const CUSTOMIZE: u128 = 0xE6FDD21A_163F_4975_9C8C_A69F1BA37034;
 /// `IFileDialogControlEvents`, como la espera `QueryInterface`.
 const CONTROL_EVENTS: [u8; 16] = [
@@ -78,6 +80,9 @@ pub struct Data {
     closing: Option<i32>,
     controls: Vec<custom::Control>,
     group: Option<u32>,
+    client: u128,
+    cancel_label: Vec<u16>,
+    root: Option<Vec<u16>>,
 }
 
 impl Drop for Data {
@@ -92,12 +97,13 @@ impl Drop for Data {
     }
 }
 
-/// Tras lo común a todos los objetos van las tablas de las otras dos interfaces. Un puntero a
+/// Tras lo común a todos los objetos van las tablas de las otras interfaces. Un puntero a
 /// una de ellas es la dirección de su tabla.
 #[repr(C)]
 struct Dialog {
     customize: *const (),
     ole_window: *const (),
+    second: *const (),
     data: UnsafeCell<Data>,
 }
 
@@ -105,6 +111,8 @@ type Shared = Object<Dialog>;
 
 const CUSTOMIZE_AT: u64 = (offset_of!(Shared, data) + offset_of!(Dialog, customize)) as u64;
 const OLE_WINDOW_AT: u64 = (offset_of!(Shared, data) + offset_of!(Dialog, ole_window)) as u64;
+
+const SECOND_AT: u64 = (offset_of!(Shared, data) + offset_of!(Dialog, second)) as u64;
 
 /// Lo que se sabe de un cuadro. Como el estado de los diálogos, no se puede conservar al
 /// llamar al programa, que puede volver a usar el objeto.
@@ -147,10 +155,14 @@ fn create(saves: bool) -> u64 {
         closing: None,
         controls: Vec::new(),
         group: None,
+        client: 0,
+        cancel_label: Vec::new(),
+        root: None,
     };
     let dialog = Dialog {
         customize: (&raw const custom::TABLE).cast(),
         ole_window: (&raw const WINDOW_TABLE).cast(),
+        second: (&raw const SECOND_TABLE).cast(),
         data: UnsafeCell::new(data),
     };
     match saves {
@@ -216,6 +228,7 @@ unsafe extern "system" fn query(this: u64, id: *const u8, target: *mut u64) -> i
             id if id == own => this,
             CUSTOMIZE => this + CUSTOMIZE_AT,
             OLE_WINDOW => this + OLE_WINDOW_AT,
+            SECOND_DIALOG => this + SECOND_AT,
             _ => {
                 *target = 0;
                 return E_NOINTERFACE;
@@ -264,6 +277,80 @@ unsafe extern "system" fn get_window(this: u64, target: *mut u64) -> i32 {
 
 extern "system" fn context_help(_: u64, _enter: i32) -> i32 {
     E_NOTIMPL
+}
+
+/// `IFileDialog2`: lo mismo que `IFileDialog`, y dos funciones más.
+macro_rules! second_dialog {
+    ($($name:ident($($value:ident: $kind:ty),*);)*) => {
+        mod second {
+            use super::*;
+            $(
+                pub unsafe extern "system" fn $name(this: u64, $($value: $kind),*) -> i32 {
+                    #[allow(unused_unsafe)]
+                    unsafe { super::$name(this - SECOND_AT, $($value),*) }
+                }
+            )*
+        }
+
+        static SECOND_TABLE: Table<29> = Table([
+            second_query as *const (),
+            second_keep as *const (),
+            second_release as *const (),
+            $(second::$name as *const (),)*
+            set_cancel_label as *const (),
+            set_root as *const (),
+        ]);
+    };
+}
+
+other_interface! { SECOND_AT; second_query, second_keep, second_release }
+
+second_dialog! {
+    show(owner: u64);
+    set_types(count: u32, types: *const [u64; 2]);
+    set_index(index: u32);
+    get_index(target: *mut u32);
+    advise(listener: u64, cookie: *mut u32);
+    unadvise(cookie: u32);
+    set_options(options: u32);
+    get_options(target: *mut u32);
+    set_default_folder(item: u64);
+    set_folder(item: u64);
+    get_folder(target: *mut u64);
+    get_selection(target: *mut u64);
+    set_name(name: u64);
+    get_name(target: *mut *mut u16);
+    set_title(title: u64);
+    set_accept_label(label: u64);
+    set_name_label(label: u64);
+    get_result(target: *mut u64);
+    add_place(item: u64, side: i32);
+    set_extension(extension: u64);
+    close(status: i32);
+    set_client(client: *const u8);
+    clear_client();
+    set_filter(filter: u64);
+}
+
+unsafe extern "system" fn set_cancel_label(this: u64, label: u64) -> i32 {
+    let data = data(this - SECOND_AT);
+    data.cancel_label = unsafe { read(label, false) };
+    if data.window != 0 {
+        crate::files::set_cancel_label(data.window, &data.cancel_label);
+    }
+    S_OK
+}
+
+/// La carpeta de la que no se puede salir.
+unsafe extern "system" fn set_root(this: u64, item: u64) -> i32 {
+    if item == 0 {
+        return E_INVALIDARG;
+    }
+    let Some(path) = (unsafe { shell::path(item) }) else {
+        return E_INVALIDARG;
+    };
+    data(this - SECOND_AT).root = Some(path);
+    S_OK
 }
 
 // Lo que se da al programa.
@@ -338,6 +425,9 @@ unsafe extern "system" fn show(this: u64, owner: u64) -> i32 {
         folder: data.folder.clone(),
         default_folder: data.default_folder.clone(),
         places: data.places.clone(),
+        client: data.client,
+        cancel_label: data.cancel_label.clone(),
+        root: data.root.clone(),
     };
     // Puede que el programa suelte el objeto en un aviso.
     unsafe { add_reference(this) };
@@ -601,16 +691,27 @@ extern "system" fn close(this: u64, status: i32) -> i32 {
     S_OK
 }
 
-/// Con esto cada cuadro del programa recuerda lo suyo. Aquí todos recuerdan la misma carpeta.
-extern "system" fn set_client(_: u64, _client: *const u8) -> i32 {
+/// Con esto cada cuadro del programa recuerda su carpeta.
+unsafe extern "system" fn set_client(this: u64, client: *const u8) -> i32 {
+    if client.is_null() {
+        return E_INVALIDARG;
+    }
+    data(this).client = unsafe { guid(client) };
     S_OK
 }
 
-extern "system" fn clear_client(_: u64) -> i32 {
-    E_FAIL
+/// Olvida lo que recordaba con ese identificador.
+extern "system" fn clear_client(this: u64) -> i32 {
+    match data(this).client {
+        0 => E_FAIL,
+        client => {
+            crate::files::forget_folder(client);
+            S_OK
+        }
+    }
 }
 
-/// Ya no se usa desde Windows 7.
+/// Windows no la atiende desde la versión 7.
 extern "system" fn set_filter(_: u64, _filter: u64) -> i32 {
     E_NOTIMPL
 }
@@ -714,6 +815,10 @@ pub fn opened(this: u64, window: u64) {
 
 /// Si el programa deja ir a esa carpeta.
 pub fn may_go(this: u64, path: &[u16]) -> bool {
+    let is_outside = |root: &Vec<u16>| !crate::files::is_within(path, root);
+    if data(this).root.as_ref().is_some_and(is_outside) {
+        return false;
+    }
     let item = shell::item(path);
     // SAFETY: el objeto que escucha vive durante la llamada.
     let status = tell(this, false, |listener| unsafe {

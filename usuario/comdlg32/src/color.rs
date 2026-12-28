@@ -27,6 +27,8 @@ mod flag {
     pub const NEVER_OPEN: u32 = 0x4;
     pub const SHOW_HELP: u32 = 0x8;
     pub const HOOK: u32 = 0x10;
+    pub const TEMPLATE: u32 = 0x20;
+    pub const TEMPLATE_HANDLE: u32 = 0x40;
 }
 
 mod id {
@@ -73,6 +75,7 @@ struct State {
     slot: usize,
     is_quiet: bool,
     is_open: bool,
+    is_foreign: bool,
     /// El cuadrado marcado de cada rejilla.
     marks: [i32; 2],
     /// El espectro, dibujado una vez.
@@ -168,6 +171,10 @@ pub fn register() {
 }
 
 pub unsafe extern "system" fn ChooseColorW(asked: *mut Asked) -> i32 {
+    unsafe { choose(asked, false) }
+}
+
+unsafe fn choose(asked: *mut Asked, narrow: bool) -> i32 {
     let Some(given) = (unsafe { asked.as_mut() }) else {
         return fail(STRUCT_SIZE);
     };
@@ -180,8 +187,19 @@ pub unsafe extern "system" fn ChooseColorW(asked: *mut Asked) -> i32 {
         _ => given.result & 0xFF_FFFF,
     };
     let basic = BASIC.iter().position(|&basic| swapped(basic) == color);
+    let templates = (flag::TEMPLATE, flag::TEMPLATE_HANDLE);
+    let source = unsafe {
+        Source::read(
+            given.flags,
+            templates,
+            given.instance,
+            given.template,
+            narrow,
+        )
+    };
     let mut state = State {
         asked,
+        is_foreign: source.is_foreign(),
         color,
         tone: tone_of(color),
         custom: match given.custom.is_null() {
@@ -194,7 +212,8 @@ pub unsafe extern "system" fn ChooseColorW(asked: *mut Asked) -> i32 {
         marks: [basic.map_or(-1, |at| at as i32), -1],
         spectrum: Vec::new(),
     };
-    let result = run(given.owner, PLAIN, procedure, &raw mut state as u64);
+    let parameter = &raw mut state as u64;
+    let result = source.open(given.owner, PLAIN, procedure, parameter, true);
     if !given.custom.is_null() {
         unsafe { *given.custom = state.custom };
     }
@@ -209,7 +228,7 @@ pub unsafe extern "system" fn ChooseColorW(asked: *mut Asked) -> i32 {
 }
 
 pub unsafe extern "system" fn ChooseColorA(asked: *mut Asked) -> i32 {
-    unsafe { ChooseColorW(asked) }
+    unsafe { choose(asked, true) }
 }
 
 const CLOSED: i32 = 12 * 2 + CELL.x * COLUMNS;
@@ -222,10 +241,13 @@ fn start(dialog: u64, given: u64) {
         return;
     };
     let flags = unsafe { (*state.asked).flags };
-    set_text(dialog, &units("Color"));
+    if state.is_foreign {
+        mark_foreign(dialog);
+    }
+    set_title(dialog, "Color");
     let grid = |id: u64, y: i32, rows: i32| {
         let area = at(12, y, CELL.x * COLUMNS, CELL.y * rows);
-        add(dialog, AREA, "", ws::TAB_STOP, area, id)
+        add_area(dialog, ws::TAB_STOP, area, id)
     };
     label(dialog, "Colores básicos:", at(12, 10, 200, 18));
     let basic = grid(id::BASIC, 30, 6);
@@ -248,23 +270,11 @@ fn start(dialog: u64, given: u64) {
     if flags & flag::SHOW_HELP != 0 {
         button(dialog, "Ay&uda", at(12, HEIGHT - 72, 88, 26), HELP);
     }
-    add(
-        dialog,
-        AREA,
-        "",
-        0,
-        at(x, 30, SPECTRUM.x, SPECTRUM.y),
-        id::SPECTRUM,
-    );
-    add(
-        dialog,
-        AREA,
-        "",
-        0,
-        at(x + SPECTRUM.x + 10, 30, LIGHTS.x, LIGHTS.y),
-        id::LIGHTS,
-    );
-    add(dialog, AREA, "", 0, at(x, 222, 56, 40), id::PREVIEW);
+    let area = at(x, 30, SPECTRUM.x, SPECTRUM.y);
+    add_area(dialog, 0, area, id::SPECTRUM);
+    let area = at(x + SPECTRUM.x + 10, 30, LIGHTS.x, LIGHTS.y);
+    add_area(dialog, 0, area, id::LIGHTS);
+    add_area(dialog, 0, at(x, 222, 56, 40), id::PREVIEW);
     label(dialog, "Color", at(x, 264, 56, 18));
     const NUMBERS: u32 = 0x2000;
     let fields = [
@@ -292,6 +302,41 @@ fn start(dialog: u64, given: u64) {
     unsafe { SetFocus(basic) };
 }
 
+/// Pone una zona de colores. Una plantilla del programa solo dice dónde va cada una.
+fn add_area(dialog: u64, style: u32, area: Rect, id: u64) -> u64 {
+    if !is_foreign(dialog) {
+        return add(dialog, AREA, "", style, area, id);
+    }
+    let mark = item(dialog, id);
+    if mark == 0 {
+        return 0;
+    }
+    let area = place_of(dialog, mark);
+    let name = wide(AREA);
+    // SAFETY: el nombre es válido durante la llamada, y la señal es un control del diálogo.
+    unsafe {
+        let window = CreateWindowExW(
+            0,
+            name.as_ptr(),
+            null(),
+            ws::CHILD | ws::VISIBLE | ws::CLIP_SIBLINGS | style,
+            area.left,
+            area.top,
+            area.right - area.left,
+            area.bottom - area.top,
+            dialog,
+            id,
+            crate::module(),
+            0,
+        );
+        // Donde estaba, para que el tabulador siga el mismo orden.
+        const ONLY_ORDER: u32 = swp::NO_ACTIVATE | 1 | 2;
+        SetWindowPos(window, mark, 0, 0, 0, 0, ONLY_ORDER);
+        DestroyWindow(mark);
+        window
+    }
+}
+
 /// Lo de la derecha solo se puede usar cuando se ve.
 fn resize(dialog: u64) {
     const FIRST_CHILD: u32 = 5;
@@ -299,6 +344,9 @@ fn resize(dialog: u64) {
     let Some(state) = state::<State>(dialog) else {
         return;
     };
+    if state.is_foreign {
+        return;
+    }
     fit(dialog, if state.is_open { OPENED } else { CLOSED }, HEIGHT);
     // SAFETY: solo lee números.
     let mut control = unsafe { GetWindow(dialog, FIRST_CHILD) };
@@ -492,10 +540,19 @@ fn fill(context: u64, area: &Rect, color: u32) {
 const DARK: u32 = 0x7A_7A7A;
 const ACCENT: u32 = 0xD7_7800;
 
-fn draw_grid(context: u64, colors: &[u32], mark: i32, has_focus: bool) {
+/// Lo que mide cada cuadrado de una rejilla, con su hueco.
+fn cell_of(size: &Rect, count: usize) -> Point {
+    Point {
+        x: (size.right / COLUMNS).max(1),
+        y: (size.bottom / (count as i32 / COLUMNS)).max(1),
+    }
+}
+
+fn draw_grid(context: u64, size: &Rect, colors: &[u32], mark: i32, has_focus: bool) {
+    let side = cell_of(size, colors.len());
     for (at_, color) in colors.iter().enumerate() {
         let (column, row) = (at_ as i32 % COLUMNS, at_ as i32 / COLUMNS);
-        let cell = at(column * CELL.x, row * CELL.y, CELL.x - 5, CELL.y - 5);
+        let cell = at(column * side.x, row * side.y, side.x - 5, side.y - 5);
         let grown = |by: i32| Rect {
             left: cell.left + by,
             top: cell.top + by,
@@ -514,35 +571,34 @@ fn draw_grid(context: u64, colors: &[u32], mark: i32, has_focus: bool) {
 }
 
 /// El tono hacia la derecha y la saturación hacia arriba, a media luz.
-fn draw_spectrum(context: u64, state: &mut State) {
+fn draw_spectrum(context: u64, state: &mut State, size: &Rect) {
+    let (width, height) = (size.right.max(2), size.bottom.max(2));
     if state.spectrum.is_empty() {
-        let hue = |x: i32| x * (FULL - 1) / (SPECTRUM.x - 1);
-        for y in 0..SPECTRUM.y {
-            let saturation = FULL - y * FULL / (SPECTRUM.y - 1);
-            let row = (0..SPECTRUM.x).map(|x| swapped(color_of([hue(x), saturation, FULL / 2])));
+        let hue = |x: i32| x * (FULL - 1) / (width - 1);
+        for y in 0..height {
+            let saturation = FULL - y * FULL / (height - 1);
+            let row = (0..width).map(|x| swapped(color_of([hue(x), saturation, FULL / 2])));
             state.spectrum.extend(row);
         }
     }
     let header = BitmapHeader {
         size: size_of::<BitmapHeader>() as u32,
-        width: SPECTRUM.x,
+        width,
         // Negativo: la primera fila es la de arriba.
-        height: -SPECTRUM.y,
+        height: -height,
         planes: 1,
         depth: 32,
         rest: [0; 6],
     };
-    let (width, height) = (SPECTRUM.x as u32, SPECTRUM.y as u32);
+    let (across, down) = (width as u32, height as u32);
     let bits = state.spectrum.as_ptr();
     // SAFETY: hay tantos píxeles como dice la cabecera.
     unsafe {
-        SetDIBitsToDevice(
-            context, 0, 0, width, height, 0, 0, 0, height, bits, &header, 0,
-        );
+        SetDIBitsToDevice(context, 0, 0, across, down, 0, 0, 0, down, bits, &header, 0);
     }
     let [hue, saturation, _] = state.tone;
-    let x = hue * (SPECTRUM.x - 1) / (FULL - 1);
-    let y = (FULL - saturation) * (SPECTRUM.y - 1) / FULL;
+    let x = hue * (width - 1) / (FULL - 1);
+    let y = (FULL - saturation) * (height - 1) / FULL;
     for (x, y, width, height) in [
         (x - 8, y, 5, 2),
         (x + 4, y, 5, 2),
@@ -561,8 +617,9 @@ fn draw_lights(context: u64, state: &State, back: &Rect) {
     }
     let [hue, saturation, light] = state.tone;
     const STEP: i32 = 2;
-    for y in (0..LIGHTS.y).step_by(STEP as usize) {
-        let light = FULL - y * FULL / (LIGHTS.y - STEP);
+    let height = back.bottom.max(STEP + 1);
+    for y in (0..height).step_by(STEP as usize) {
+        let light = FULL - y * FULL / (height - STEP);
         fill(
             context,
             &at(0, y, BAR, STEP),
@@ -570,7 +627,7 @@ fn draw_lights(context: u64, state: &State, back: &Rect) {
         );
     }
     // Una flecha a la altura de la luz que tiene.
-    let y = (FULL - light) * (LIGHTS.y - 1) / FULL;
+    let y = (FULL - light) * (height - 1) / FULL;
     for step in 0..6 {
         fill(context, &at(BAR + 2 + step, y - step, 1, 2 * step + 1), 0);
     }
@@ -588,13 +645,19 @@ fn paint(window: u64, dialog: u64, id: u64) {
             match id {
                 id::BASIC => {
                     FillRect(context, &size, GetSysColorBrush(FACE));
-                    draw_grid(context, &BASIC.map(swapped), state.marks[0], has_focus);
+                    draw_grid(
+                        context,
+                        &size,
+                        &BASIC.map(swapped),
+                        state.marks[0],
+                        has_focus,
+                    );
                 }
                 id::CUSTOM => {
                     FillRect(context, &size, GetSysColorBrush(FACE));
-                    draw_grid(context, &state.custom, state.marks[1], has_focus);
+                    draw_grid(context, &size, &state.custom, state.marks[1], has_focus);
                 }
-                id::SPECTRUM => draw_spectrum(context, state),
+                id::SPECTRUM => draw_spectrum(context, state, &size),
                 id::LIGHTS => draw_lights(context, state, &size),
                 _ => {
                     fill(context, &size, DARK);
@@ -635,21 +698,28 @@ fn mark(dialog: u64, id: u64, cell: i32) {
 }
 
 /// El ratón pulsa o arrastra sobre una zona.
-fn pointed(dialog: u64, id: u64, x: i32, y: i32) {
+fn pointed(dialog: u64, id: u64, size: Rect, x: i32, y: i32) {
     let Some(state) = state::<State>(dialog) else {
         return;
     };
-    let across = |at: i32, size: i32, most: i32| at.clamp(0, size - 1) * most / (size - 1);
+    let across = |at: i32, size: i32, most: i32| {
+        let size = size.max(2);
+        at.clamp(0, size - 1) * most / (size - 1)
+    };
     match id {
         id::BASIC | id::CUSTOM => {
-            let is_inside = (0..COLUMNS * CELL.x).contains(&x) && y >= 0;
-            if is_inside {
-                mark(dialog, id, y / CELL.y * COLUMNS + x / CELL.x);
+            let count = match id {
+                id::BASIC => BASIC.len(),
+                _ => state.custom.len(),
+            };
+            let cell = cell_of(&size, count);
+            if (0..COLUMNS * cell.x).contains(&x) && y >= 0 {
+                mark(dialog, id, y / cell.y * COLUMNS + x / cell.x);
             }
         }
         id::SPECTRUM => {
-            let hue = across(x, SPECTRUM.x, FULL - 1);
-            let saturation = FULL - across(y, SPECTRUM.y, FULL);
+            let hue = across(x, size.right, FULL - 1);
+            let saturation = FULL - across(y, size.bottom, FULL);
             // Con la luz en un extremo todo sería blanco o negro.
             let light = match state.tone[2] {
                 0 | FULL => FULL / 2,
@@ -659,7 +729,10 @@ fn pointed(dialog: u64, id: u64, x: i32, y: i32) {
         }
         id::LIGHTS => {
             let [hue, saturation, _] = state.tone;
-            pick_tone(dialog, [hue, saturation, FULL - across(y, LIGHTS.y, FULL)]);
+            pick_tone(
+                dialog,
+                [hue, saturation, FULL - across(y, size.bottom, FULL)],
+            );
         }
         _ => {}
     }
@@ -681,9 +754,11 @@ unsafe extern "system" fn area(window: u64, message: u32, w: u64, l: u64) -> u64
                     SetFocus(window);
                 }
                 SetCapture(window);
-                pointed(dialog, id, low(l), high(l));
+                pointed(dialog, id, client(window), low(l), high(l));
             }
-            wm::MOUSE_MOVE if GetCapture() == window => pointed(dialog, id, low(l), high(l)),
+            wm::MOUSE_MOVE if GetCapture() == window => {
+                pointed(dialog, id, client(window), low(l), high(l));
+            }
             wm::LEFT_UP => _ = ReleaseCapture(),
             wm::LEFT_DOUBLE if is_grid => _ = PostMessageW(dialog, wm::COMMAND, OK, 0),
             wm::KEY_DOWN if is_grid => {

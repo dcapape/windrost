@@ -14,6 +14,10 @@ use core::sync::atomic::{AtomicUsize, Ordering::Relaxed};
 
 /// Qué ve cada uno.
 mod kind {
+    /// Lo que pasa por el bucle de un cuadro, un menú o una barra.
+    pub const FILTER: i32 = -1;
+    /// Lo mismo, y antes. Es de todos los programas, pero aquí solo del que lo pone.
+    pub const SYSTEM_FILTER: i32 = 6;
     pub const KEYBOARD: i32 = 2;
     pub const GET_MESSAGE: i32 = 3;
     /// Lo que se manda a las ventanas, antes de que lo atiendan.
@@ -30,7 +34,7 @@ mod kind {
 const ACTION: i32 = 0;
 const NO_REMOVE: i32 = 3;
 
-type Procedure = unsafe extern "system" fn(i32, u64, u64) -> u64;
+pub type Procedure = unsafe extern "system" fn(i32, u64, u64) -> u64;
 
 #[derive(Clone, Copy)]
 struct Hook {
@@ -70,6 +74,10 @@ pub extern "system" fn SetWindowsHookExW(
         kind::KEYBOARD | kind::GET_MESSAGE | kind::SENT | kind::MOUSE | kind::ANSWERED => {
             (thread != 0, thread)
         }
+        kind::FILTER | kind::SYSTEM_FILTER => match thread {
+            0 => (true, own),
+            _ => (true, thread),
+        },
         kind::LOW_KEYBOARD | kind::LOW_MOUSE => (thread == 0, own),
         _ => (false, thread),
     };
@@ -180,6 +188,32 @@ unsafe fn call(kind: i32, before: u64, code: i32, wparam: u64, lparam: u64) -> u
         }
     }
     result
+}
+
+/// Enseña un mensaje a los dos que filtran. Si alguno contesta que sí, no hay que atenderlo.
+///
+/// # Safety
+///
+/// `message` tiene que ser un mensaje que se pueda cambiar.
+pub unsafe fn filter(message: *mut Message, code: i32) -> bool {
+    [kind::SYSTEM_FILTER, kind::FILTER]
+        .into_iter()
+        // SAFETY: es lo que esperan.
+        .any(|kind| unsafe { call(kind, u64::MAX, code, 0, message as u64) } != 0)
+}
+
+/// Quita el que tenga esa función.
+#[unsafe(no_mangle)]
+pub extern "system" fn UnhookWindowsHook(kind: i32, procedure: Option<Procedure>) -> Bool {
+    let handle = {
+        let hooks = HOOKS.lock();
+        let is_it = |hook: &&Hook| {
+            let same = procedure.is_some_and(|own| own as usize == hook.procedure as usize);
+            hook.kind == kind && same
+        };
+        hooks.all.iter().rev().find(is_it).map(|hook| hook.handle)
+    };
+    UnhookWindowsHookEx(handle.unwrap_or(0))
 }
 
 /// `KBDLLHOOKSTRUCT`.

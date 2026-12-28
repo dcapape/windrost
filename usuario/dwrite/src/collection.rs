@@ -1,10 +1,10 @@
 //! Conjuntos de letras: colecciones por familias, listas sueltas y cómo hacerlos.
 
-use crate::face::{self, NORMAL_WIDTH, style_name, style_of};
-use crate::fonts::{self, Family, File, Font};
+use crate::fonts::{self, Alias, Family, Font};
 use crate::object::{Object, Table, query};
-use crate::{E_INVALIDARG, NO_FONT, S_OK, not_done, nothing, strings, text};
-use alloc::string::ToString;
+use crate::strings::{self, Named};
+use crate::{E_INVALIDARG, NO_FONT, Reference, S_OK, face, files, text};
+use alloc::string::{String, ToString};
 use alloc::vec::Vec;
 use comun::user::Lock;
 
@@ -13,20 +13,24 @@ const COLLECTIONS: [u128; 2] = [
     0x53585141_D9F8_4095_8321_D73CF6BD116C,
 ];
 const SET: u128 = 0x53585141_D9F8_4095_8321_D73CF6BD116B;
-const FAMILIES: [u128; 2] = [
+const FAMILIES: [u128; 3] = [
     0x1A0D8438_1D97_4EC1_AEF9_A2FB86ED6ACB,
     0xDA20D8EF_812A_4C43_9802_62EC4ABD7ADD,
+    0xDA20D8EF_812A_4C43_9802_62EC4ABD7ADF,
 ];
-const FONT: u128 = 0xACD16696_8C14_4F5D_877E_FE3FC1D32737;
+const LISTS: [u128; 2] = [
+    0x1A0D8438_1D97_4EC1_AEF9_A2FB86ED6ACB,
+    0xDA20D8EF_812A_4C43_9802_62EC4ABD7ADE,
+];
+const FONTS: [u128; 3] = [
+    0xACD16696_8C14_4F5D_877E_FE3FC1D32737,
+    0xACD16696_8C14_4F5D_877E_FE3FC1D32738,
+    0x29748ED6_8C9C_4A6A_BE0B_D912E8538944,
+];
 const BUILDERS: [u128; 2] = [
     0x2F642AFE_9C68_4F40_B8BE_457401AFCB3D,
     0x3FF7715F_3CDC_4DC6_9B72_EC5621DCCAFD,
 ];
-const LOADERS: [u128; 2] = [
-    0x727CAD4E_D6AF_4C9E_8A08_D695B11CAA49,
-    0xDC102F47_A12D_4B1C_822D_9E117E33043F,
-];
-
 type Fonts = Vec<&'static Font>;
 
 // --- Colección ---
@@ -59,6 +63,25 @@ pub fn collection(fonts: &[&'static Font]) -> u64 {
     Collection::create(&COLLECTION, data)
 }
 
+/// La de las letras del sistema. Siempre es la misma.
+pub fn system() -> Reference {
+    static SYSTEM: Lock<u64> = Lock::new(0);
+    let mut own = SYSTEM.lock();
+    if *own == 0 {
+        *own = collection(fonts::system());
+    }
+    // SAFETY: esa no se suelta nunca.
+    unsafe { Reference::new(*own) }
+}
+
+/// La que dice el programa, o la del sistema.
+unsafe fn whole(collection: u64) -> Reference {
+    match collection {
+        0 => system(),
+        _ => unsafe { Reference::new(collection) },
+    }
+}
+
 /// Las letras de una colección. Sin colección, las del sistema.
 pub unsafe fn fonts_of<'a>(collection: u64) -> &'a [&'static Font] {
     match collection {
@@ -79,7 +102,10 @@ unsafe extern "system" fn family(this: u64, index: u32, target: *mut u64) -> i32
     unsafe {
         let families = &Collection::at(this).data.families;
         let found = families.get(index as usize);
-        *target = found.map_or(0, |family| List::create(&LIST, family.clone()));
+        *target = found.map_or(0, |family| {
+            let collection = Reference::new(this);
+            ListData::create(&FAMILY, family.clone(), collection)
+        });
         if found.is_some() { S_OK } else { E_INVALIDARG }
     }
 }
@@ -102,13 +128,22 @@ unsafe extern "system" fn find_family(
 
 unsafe extern "system" fn font_from_face(this: u64, face: u64, target: *mut u64) -> i32 {
     unsafe {
+        *target = 0;
+        if face == 0 {
+            return E_INVALIDARG;
+        }
         let font = face::font_of(face);
         let families = &Collection::at(this).data.families;
-        let is_it = |other: &&Font| core::ptr::eq(*other, font);
-        let found = families.iter().find(|f| f.fonts.iter().any(is_it));
-        *target = found.map_or(0, |family| member(font, family));
-        if found.is_some() { S_OK } else { NO_FONT }
+        let all = || families.iter().flat_map(|family| &family.fonts).copied();
+        // La misma letra puede estar con dos nombres: antes, la que tiene el suyo.
+        let same = all().find(|other| core::ptr::eq(*other, font));
+        let found = same.or_else(|| all().find(|other| face::is_like(other, font)));
+        match found {
+            Some(font) => *target = member_of(font, this),
+            None => return NO_FONT,
+        }
     }
+    S_OK
 }
 
 unsafe extern "system" fn set_of(this: u64, target: *mut u64) -> i32 {
@@ -116,12 +151,29 @@ unsafe extern "system" fn set_of(this: u64, target: *mut u64) -> i32 {
     S_OK
 }
 
-// --- Familia, que vale también como lista ---
+// --- Familias y listas sueltas ---
 
-type List = Object<Family>;
+#[derive(Clone)]
+struct ListData {
+    family: Family,
+    /// De dónde sale.
+    collection: Reference,
+}
 
-static LIST: Table<9> = Table([
-    query_list as *const (),
+type List = Object<ListData>;
+
+impl ListData {
+    fn create<const N: usize>(
+        table: &'static Table<N>,
+        family: Family,
+        collection: Reference,
+    ) -> u64 {
+        List::create(table, Self { family, collection })
+    }
+}
+
+static FAMILY: Table<12> = Table([
+    query_family as *const (),
     List::add_reference as *const (),
     List::release as *const (),
     list_collection as *const (),
@@ -131,73 +183,120 @@ static LIST: Table<9> = Table([
     list_names as *const (),
     first_matching as *const (),
     all_matching as *const (),
+    // IDWriteFontFamily1
+    list_locality as *const (),
+    list_font as *const (),
+    list_reference as *const (),
 ]);
 
-unsafe extern "system" fn query_list(this: u64, id: *const u8, target: *mut u64) -> i32 {
+static LIST: Table<9> = Table([
+    query_list as *const (),
+    List::add_reference as *const (),
+    List::release as *const (),
+    list_collection as *const (),
+    list_count as *const (),
+    list_font as *const (),
+    // IDWriteFontList1
+    list_locality as *const (),
+    list_font as *const (),
+    list_reference as *const (),
+]);
+
+unsafe extern "system" fn query_family(this: u64, id: *const u8, target: *mut u64) -> i32 {
     unsafe { query(this, id, target, &FAMILIES) }
 }
 
+unsafe extern "system" fn query_list(this: u64, id: *const u8, target: *mut u64) -> i32 {
+    unsafe { query(this, id, target, &LISTS) }
+}
+
 unsafe extern "system" fn list_collection(this: u64, target: *mut u64) -> i32 {
-    unsafe { *target = collection(&List::at(this).data.fonts) };
+    unsafe { List::at(this).data.collection.give(target) };
     S_OK
 }
 
 unsafe extern "system" fn list_count(this: u64) -> u32 {
-    unsafe { List::at(this) }.data.fonts.len() as u32
+    unsafe { List::at(this) }.data.family.fonts.len() as u32
 }
 
 unsafe extern "system" fn list_font(this: u64, index: u32, target: *mut u64) -> i32 {
     unsafe {
-        let family = &List::at(this).data;
-        let found = family.fonts.get(index as usize);
-        *target = found.map_or(0, |font| member(font, family));
+        let list = &List::at(this).data;
+        let found = list.family.fonts.get(index as usize);
+        give_member(found.copied(), *list.collection, target)
+    }
+}
+
+unsafe extern "system" fn list_locality(this: u64, index: u32) -> u32 {
+    let fonts = unsafe { &List::at(this).data.family.fonts };
+    let found = fonts.get(index as usize);
+    found.map_or(0, |font| face::place_of(font))
+}
+
+unsafe extern "system" fn list_reference(this: u64, index: u32, target: *mut u64) -> i32 {
+    unsafe {
+        let found = List::at(this).data.family.fonts.get(index as usize);
+        *target = found.map_or(0, |font| face::reference(font));
         if found.is_some() { S_OK } else { E_INVALIDARG }
     }
 }
 
 unsafe extern "system" fn list_names(this: u64, target: *mut u64) -> i32 {
-    unsafe { *target = strings::create(List::at(this).data.name.clone()) };
+    unsafe {
+        let family = &List::at(this).data.family;
+        let names = family.fonts.first().map(|font| values(font, 1));
+        *target = strings::create(names.unwrap_or_else(|| strings::english(&family.name)));
+    }
     S_OK
 }
 
-unsafe fn best(this: u64, weight: u32, style: u32) -> Family {
-    let family = unsafe { &List::at(this).data };
-    Family {
-        name: family.name.clone(),
-        fonts: fonts::matching(&family.fonts, &family.name, weight, style != 0),
-    }
+/// Las suyas, con las más parecidas delante. Ya están también las que hay que fingir.
+unsafe fn best(this: u64, look: [u32; 2], style: u32) -> Family {
+    let mut family = unsafe { &List::at(this).data.family }.clone();
+    fonts::sort(&mut family.fonts, look, style != 0);
+    family
 }
 
 unsafe extern "system" fn first_matching(
     this: u64,
     weight: u32,
-    _stretch: u32,
+    stretch: u32,
     style: u32,
     target: *mut u64,
 ) -> i32 {
     unsafe {
-        let family = best(this, weight, style);
-        *target = family.fonts.first().map_or(0, |font| member(font, &family));
-        if *target != 0 { S_OK } else { NO_FONT }
+        let family = best(this, [weight, stretch], style);
+        let collection = *List::at(this).data.collection;
+        let how = [fonts::is_bold_weight(weight), style != 0];
+        let first = family.fonts.first().map(|font| font.alike(how));
+        *target = 0;
+        match first {
+            Some(font) => give_member(Some(font), collection, target),
+            None => NO_FONT,
+        }
     }
 }
 
 unsafe extern "system" fn all_matching(
     this: u64,
     weight: u32,
-    _stretch: u32,
+    stretch: u32,
     style: u32,
     target: *mut u64,
 ) -> i32 {
-    unsafe { *target = List::create(&LIST, best(this, weight, style)) };
+    unsafe {
+        let collection = List::at(this).data.collection.clone();
+        let family = best(this, [weight, stretch], style);
+        *target = ListData::create(&LIST, family, collection);
+    }
     S_OK
 }
 
 // --- Letra de una familia ---
 
-type Member = Object<(&'static Font, Family)>;
+type Member = Object<(&'static Font, Reference)>;
 
-static MEMBER: Table<14> = Table([
+static MEMBER: Table<24> = Table([
     query_member as *const (),
     Member::add_reference as *const (),
     Member::release as *const (),
@@ -205,29 +304,70 @@ static MEMBER: Table<14> = Table([
     member_weight as *const (),
     member_stretch as *const (),
     member_style as *const (),
-    nothing as *const (), // IsSymbolFont
+    member_is_symbol as *const (),
     member_names as *const (),
-    face::no_strings as *const (),
+    member_told as *const (),
     member_simulations as *const (),
     member_metrics as *const (),
     member_has as *const (),
     member_face as *const (),
+    // IDWriteFont1
+    member_more_metrics as *const (),
+    member_panose as *const (),
+    member_ranges as *const (),
+    member_is_monospaced as *const (),
+    // IDWriteFont2
+    crate::colors::is_member_colored as *const (),
+    // IDWriteFont3
+    member_face as *const (),
+    member_is_equal as *const (),
+    member_reference as *const (),
+    member_has_character as *const (),
+    member_locality as *const (),
 ]);
 
-fn member(font: &'static Font, family: &Family) -> u64 {
-    Member::create(&MEMBER, (font, family.clone()))
+unsafe extern "system" fn member_locality(this: u64) -> u32 {
+    face::place_of(unsafe { member_font(this) })
 }
 
-unsafe fn member_font(this: u64) -> &'static Font {
+/// La letra dentro de su colección, si no hay que bajarla antes.
+unsafe fn give_member(font: Option<&'static Font>, collection: u64, target: *mut u64) -> i32 {
+    unsafe {
+        *target = 0;
+        match font.map(Font::now) {
+            Some(Ok(font)) => *target = member_of(font, collection),
+            Some(Err(status)) => return status,
+            None => return E_INVALIDARG,
+        }
+    }
+    S_OK
+}
+
+/// La letra dentro de su colección. Sin colección, en la del sistema.
+pub unsafe fn member_of(font: &'static Font, collection: u64) -> u64 {
+    let font = font.arrived().unwrap_or(font);
+    Member::create(&MEMBER, (font, unsafe { whole(collection) }))
+}
+
+pub unsafe fn member_font(this: u64) -> &'static Font {
     unsafe { Member::at(this).data.0 }
 }
 
 unsafe extern "system" fn query_member(this: u64, id: *const u8, target: *mut u64) -> i32 {
-    unsafe { query(this, id, target, &[FONT]) }
+    unsafe { query(this, id, target, &FONTS) }
 }
 
 unsafe extern "system" fn member_family(this: u64, target: *mut u64) -> i32 {
-    unsafe { *target = List::create(&LIST, Member::at(this).data.1.clone()) };
+    unsafe {
+        let (font, own) = &Member::at(this).data;
+        let families = &Collection::at(**own).data.families;
+        let found = families.iter().find(|family| family.name == font.family);
+        let family = found.cloned().unwrap_or_else(|| Family {
+            name: font.family.clone(),
+            fonts: alloc::vec![*font],
+        });
+        *target = ListData::create(&FAMILY, family, own.clone());
+    }
     S_OK
 }
 
@@ -235,17 +375,30 @@ unsafe extern "system" fn member_weight(this: u64) -> u32 {
     unsafe { member_font(this) }.weight
 }
 
-extern "system" fn member_stretch(_: u64) -> u32 {
-    NORMAL_WIDTH
+unsafe extern "system" fn member_stretch(this: u64) -> u32 {
+    unsafe { member_font(this) }.width
 }
 
 unsafe extern "system" fn member_style(this: u64) -> u32 {
-    style_of(unsafe { member_font(this) })
+    face::style_of(unsafe { member_font(this) })
+}
+
+unsafe extern "system" fn member_is_symbol(this: u64) -> i32 {
+    unsafe { member_font(this) }.is_symbol() as i32
 }
 
 unsafe extern "system" fn member_names(this: u64, target: *mut u64) -> i32 {
-    unsafe { *target = strings::create(style_name(member_font(this)).to_string()) };
+    unsafe { *target = strings::create(face::face_names_of(member_font(this))) };
     S_OK
+}
+
+unsafe extern "system" fn member_told(
+    this: u64,
+    which: u32,
+    target: *mut u64,
+    exists: *mut i32,
+) -> i32 {
+    unsafe { face::told_of(member_font(this), which, target, exists) }
 }
 
 unsafe extern "system" fn member_simulations(this: u64) -> u32 {
@@ -256,13 +409,46 @@ unsafe extern "system" fn member_metrics(this: u64, target: *mut face::Metrics) 
     unsafe { target.write(face::metrics(member_font(this))) }
 }
 
+unsafe extern "system" fn member_more_metrics(this: u64, target: *mut face::MoreMetrics) {
+    unsafe { face::more_metrics_of(member_font(this), target) }
+}
+
+unsafe extern "system" fn member_panose(this: u64, target: *mut [u8; 10]) {
+    unsafe { *target = face::panose_of(member_font(this)) };
+}
+
+unsafe extern "system" fn member_ranges(
+    this: u64,
+    room: u32,
+    target: *mut [u32; 2],
+    count: *mut u32,
+) -> i32 {
+    unsafe { face::ranges_of(member_font(this), room, target, count) }
+}
+
+unsafe extern "system" fn member_is_monospaced(this: u64) -> i32 {
+    unsafe { member_font(this) }.face.is_monospaced() as i32
+}
+
 unsafe extern "system" fn member_has(this: u64, c: u32, target: *mut i32) -> i32 {
-    unsafe { *target = (member_font(this).glyph(c) != 0) as i32 };
+    unsafe { *target = member_has_character(this, c) };
     S_OK
 }
 
+unsafe extern "system" fn member_has_character(this: u64, c: u32) -> i32 {
+    (unsafe { member_font(this) }.glyph(c) != 0) as i32
+}
+
 unsafe extern "system" fn member_face(this: u64, target: *mut u64) -> i32 {
-    unsafe { *target = face::face(member_font(this)) };
+    unsafe { face::give(member_font(this).now(), target) }
+}
+
+unsafe extern "system" fn member_is_equal(this: u64, other: u64) -> i32 {
+    unsafe { (other != 0 && face::is_like(member_font(this), member_font(other))) as i32 }
+}
+
+unsafe extern "system" fn member_reference(this: u64, target: *mut u64) -> i32 {
+    unsafe { *target = face::reference(member_font(this)) };
     S_OK
 }
 
@@ -276,18 +462,22 @@ static FONT_SET: Table<13> = Table([
     Set::release as *const (),
     set_count as *const (),
     set_reference as *const (),
-    not_done as *const (),
-    not_done as *const (),
-    not_done as *const (),
-    not_done as *const (),
-    not_done as *const (),
-    not_done as *const (),
+    find_reference as *const (),
+    find_face as *const (),
+    all_values as *const (),
+    values_in as *const (),
+    values_of as *const (),
+    occurrences as *const (),
     set_matching as *const (),
-    not_done as *const (),
+    set_filtered as *const (),
 ]);
 
 pub fn set(fonts: Fonts) -> u64 {
     Set::create(&FONT_SET, fonts)
+}
+
+pub unsafe fn set_fonts<'a>(set: u64) -> &'a [&'static Font] {
+    unsafe { &Set::at(set).data }
 }
 
 pub unsafe fn collection_of_set(set: u64) -> u64 {
@@ -310,22 +500,200 @@ unsafe extern "system" fn set_reference(this: u64, index: u32, target: *mut u64)
     }
 }
 
+unsafe fn found(this: u64, font: &Font, index: *mut u32, exists: *mut i32) -> i32 {
+    unsafe {
+        let mut fonts = Set::at(this).data.iter();
+        let at = fonts.position(|own| face::is_like(own, font));
+        *index = at.map_or(u32::MAX, |at| at as u32);
+        *exists = at.is_some() as i32;
+    }
+    S_OK
+}
+
+unsafe extern "system" fn find_reference(
+    this: u64,
+    reference: u64,
+    index: *mut u32,
+    exists: *mut i32,
+) -> i32 {
+    match reference {
+        0 => E_INVALIDARG,
+        _ => unsafe { found(this, face::referred(reference), index, exists) },
+    }
+}
+
+unsafe extern "system" fn find_face(
+    this: u64,
+    face: u64,
+    index: *mut u32,
+    exists: *mut i32,
+) -> i32 {
+    match face {
+        0 => E_INVALIDARG,
+        _ => unsafe { found(this, face::font_of(face), index, exists) },
+    }
+}
+
+/// `DWRITE_FONT_PROPERTY`.
+#[repr(C)]
+struct Property {
+    id: u32,
+    value: *const u16,
+    locale: *const u16,
+}
+
+/// El último de `DWRITE_FONT_PROPERTY_ID`.
+const LAST_PROPERTY: u32 = 14;
+
+/// Lo que se puede saber de una letra para buscarla.
+fn values(font: &Font, id: u32) -> Vec<Named> {
+    const FULL_NAME: u32 = 16;
+    const POSTSCRIPT: u32 = 17;
+    if let Some(given) = font.given {
+        return fonts::given_values(given, id);
+    }
+    let number = |value: u32| alloc::vec![(String::new(), value.to_string())];
+    match id {
+        1 | 2 | 5 => face::family_names_of(font),
+        3 | 13 => face::face_names_of(font),
+        4 => font.told(FULL_NAME),
+        6 => font.told(POSTSCRIPT),
+        10 => number(font.weight),
+        11 => number(font.width),
+        12 => number(face::style_of(font)),
+        _ => Vec::new(),
+    }
+}
+
+/// Todos los distintos, en el orden de las letras.
+unsafe fn distinct(this: u64, id: u32, is_wanted: impl Fn(&str) -> bool) -> Vec<Named> {
+    let fonts = unsafe { &Set::at(this).data };
+    let all = fonts.iter().flat_map(|font| values(font, id));
+    let mut found = Vec::new();
+    for named in all.filter(|(locale, _)| is_wanted(locale)) {
+        if !found.contains(&named) {
+            found.push(named);
+        }
+    }
+    found
+}
+
+unsafe extern "system" fn all_values(this: u64, id: u32, target: *mut u64) -> i32 {
+    unsafe {
+        *target = 0;
+        if id > LAST_PROPERTY {
+            return E_INVALIDARG;
+        }
+        *target = strings::list(distinct(this, id, |_| true));
+    }
+    S_OK
+}
+
+/// Solo en los idiomas que se pidan, separados con `;`. Si no hay ninguno, en inglés.
+unsafe extern "system" fn values_in(
+    this: u64,
+    id: u32,
+    locales: *const u16,
+    target: *mut u64,
+) -> i32 {
+    unsafe {
+        *target = 0;
+        if id > LAST_PROPERTY {
+            return E_INVALIDARG;
+        }
+        let locales = text::read(locales);
+        let is_asked = |own: &str| {
+            own.is_empty()
+                || locales
+                    .split(';')
+                    .any(|asked| text::same(asked.trim(), own))
+        };
+        let mut found = distinct(this, id, is_asked);
+        if found.is_empty() {
+            found = distinct(this, id, |own| text::same(own, strings::ENGLISH));
+        }
+        *target = strings::list(found);
+    }
+    S_OK
+}
+
+unsafe extern "system" fn values_of(
+    this: u64,
+    index: u32,
+    id: u32,
+    exists: *mut i32,
+    target: *mut u64,
+) -> i32 {
+    unsafe {
+        (*exists, *target) = (0, 0);
+        let fonts = &Set::at(this).data;
+        let Some(font) = fonts.get(index as usize).filter(|_| id <= LAST_PROPERTY) else {
+            return E_INVALIDARG;
+        };
+        let values = values(font, id);
+        if !values.is_empty() {
+            (*exists, *target) = (1, strings::create(values));
+        }
+    }
+    S_OK
+}
+
+/// Si la letra tiene ese nombre, en cualquier idioma. Por lo gruesa, lo ancha o lo inclinada
+/// que sea no se encuentra ninguna, como en Windows.
+unsafe fn has(font: &Font, property: &Property) -> bool {
+    let value = unsafe { text::read(property.value) };
+    let is_name = !matches!(property.id, 10..=12);
+    let values = values(font, property.id);
+    is_name && values.iter().any(|(_, own)| text::same(own, &value))
+}
+
+unsafe extern "system" fn occurrences(
+    this: u64,
+    property: *const Property,
+    target: *mut u32,
+) -> i32 {
+    unsafe {
+        *target = 0;
+        let Some(property) = property.as_ref() else {
+            return E_INVALIDARG;
+        };
+        let fonts = Set::at(this).data.iter();
+        *target = fonts.filter(|font| has(font, property)).count() as u32;
+    }
+    S_OK
+}
+
+/// Las que cumplan todo.
+unsafe extern "system" fn set_filtered(
+    this: u64,
+    properties: *const Property,
+    count: u32,
+    target: *mut u64,
+) -> i32 {
+    unsafe {
+        *target = 0;
+        if properties.is_null() || count == 0 {
+            return E_INVALIDARG;
+        }
+        let properties = core::slice::from_raw_parts(properties, count as usize);
+        let fits = |font: &&&'static Font| properties.iter().all(|own| has(font, own));
+        *target = set(Set::at(this).data.iter().filter(fits).copied().collect());
+    }
+    S_OK
+}
+
 unsafe extern "system" fn set_matching(
     this: u64,
     name: *const u16,
     weight: u32,
-    _stretch: u32,
+    stretch: u32,
     style: u32,
     target: *mut u64,
 ) -> i32 {
     unsafe {
-        let fonts = &Set::at(this).data;
-        *target = set(fonts::matching(
-            fonts,
-            &text::read(name),
-            weight,
-            style != 0,
-        ));
+        let name = text::read(name);
+        let look = [weight, stretch];
+        *target = set(fonts::matching(set_fonts(this), &name, look, style != 0));
     }
     S_OK
 }
@@ -353,22 +721,44 @@ unsafe extern "system" fn query_builder(this: u64, id: *const u8, target: *mut u
     unsafe { query(this, id, target, &BUILDERS) }
 }
 
+/// Con lo que diga de ella el programa, y nada de lo que lleva su archivo.
 unsafe extern "system" fn add_with_properties(
     this: u64,
     reference: u64,
-    _properties: u64,
-    _count: u32,
+    properties: *const Property,
+    count: u32,
 ) -> i32 {
-    unsafe { add_reference(this, reference) }
+    unsafe {
+        if reference == 0 || properties.is_null() && count != 0 {
+            return E_INVALIDARG;
+        }
+        let font = face::referred(reference);
+        let properties = match count {
+            0 => &[],
+            _ => core::slice::from_raw_parts(properties, count as usize),
+        };
+        let given = |one: &Property| {
+            let locale = text::read(one.locale).to_ascii_lowercase();
+            (one.id, (locale, text::read(one.value)))
+        };
+        let mut given: Vec<_> = properties.iter().map(given).collect();
+        // Cada dato, con sus idiomas por orden.
+        given.sort_by(|(a, (locale_a, _)), (b, (locale_b, _))| (a, locale_a).cmp(&(b, locale_b)));
+        let how = [font.is_bold_simulated, font.is_simulated];
+        let made = Font::one(font.file, font.index, how, Alias::Given(&given));
+        Builder::at(this).data.lock().push(made.unwrap_or(font));
+    }
+    S_OK
 }
 
 unsafe extern "system" fn add_reference(this: u64, reference: u64) -> i32 {
+    if reference == 0 {
+        return E_INVALIDARG;
+    }
     unsafe {
-        Builder::at(this)
-            .data
-            .lock()
-            .push(face::referred(reference))
-    };
+        let font = face::referred(reference);
+        Builder::at(this).data.lock().push(font);
+    }
     S_OK
 }
 
@@ -381,57 +771,36 @@ unsafe extern "system" fn add_set(this: u64, set: u64) -> i32 {
 }
 
 unsafe extern "system" fn build(this: u64, target: *mut u64) -> i32 {
-    unsafe { *target = set(Builder::at(this).data.lock().clone()) };
+    // De las que no están aquí solo se sabe lo que diga el programa.
+    let told = |&font: &&'static Font| match font.given {
+        Some(_) => Ok(font),
+        None => font.arrived(),
+    };
+    let fonts: Result<Fonts, i32> = unsafe { Builder::at(this) }
+        .data
+        .lock()
+        .iter()
+        .map(told)
+        .collect();
+    unsafe { *target = 0 };
+    match fonts {
+        Ok(fonts) => unsafe { *target = set(fonts) },
+        Err(status) => return status,
+    }
     S_OK
 }
 
 unsafe extern "system" fn add_file(this: u64, file: u64) -> i32 {
-    let fonts = Font::all(unsafe { face::file_of(file) });
+    if file == 0 {
+        return E_INVALIDARG;
+    }
+    let fonts = match unsafe { files::file_of(file) } {
+        Ok(file) => Font::all(file),
+        Err(status) => return status,
+    };
     if fonts.is_empty() {
         return crate::BAD_FILE;
     }
     unsafe { Builder::at(this).data.lock().extend(fonts) };
     S_OK
-}
-
-// --- Archivos que el programa tiene en memoria ---
-
-type Loader = Object<Lock<u32>>;
-
-static LOADER: Table<6> = Table([
-    query_loader as *const (),
-    Loader::add_reference as *const (),
-    Loader::release as *const (),
-    not_done as *const (), // CreateStreamFromKey
-    load as *const (),
-    loaded as *const (),
-]);
-
-pub fn loader() -> u64 {
-    Loader::create(&LOADER, Lock::new(0))
-}
-
-unsafe extern "system" fn query_loader(this: u64, id: *const u8, target: *mut u64) -> i32 {
-    unsafe { query(this, id, target, &LOADERS) }
-}
-
-/// Se queda una copia, así que da igual de quién sean los datos.
-unsafe extern "system" fn load(
-    this: u64,
-    _factory: u64,
-    data: *const u8,
-    size: u32,
-    _owner: u64,
-    target: *mut u64,
-) -> i32 {
-    unsafe {
-        let file = File::new(face::bytes(data, size).to_vec());
-        *Loader::at(this).data.lock() += 1;
-        *target = face::file(file);
-    }
-    S_OK
-}
-
-unsafe extern "system" fn loaded(this: u64) -> u32 {
-    *unsafe { Loader::at(this) }.data.lock()
 }

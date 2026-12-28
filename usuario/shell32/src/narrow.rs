@@ -14,16 +14,16 @@ use core::ptr;
 type Bool = i32;
 
 /// El texto acabado en nulo, o nada si el puntero es nulo.
-unsafe fn given(text: *const u8) -> Option<Vec<u16>> {
+pub unsafe fn given(text: *const u8) -> Option<Vec<u16>> {
     (!text.is_null()).then(|| terminated(&unsafe { from_narrow(text) }))
 }
 
-fn pointer(text: &Option<Vec<u16>>) -> *const u16 {
+pub fn pointer(text: &Option<Vec<u16>>) -> *const u16 {
     text.as_ref().map_or(ptr::null(), |text| text.as_ptr())
 }
 
 /// Lo escribe si cabe, con su nulo.
-unsafe fn write(target: *mut u8, room: usize, text: &[u16]) -> bool {
+pub unsafe fn write(target: *mut u8, room: usize, text: &[u16]) -> bool {
     let text = String::from_utf16_lossy(text);
     if target.is_null() || text.len() >= room {
         return false;
@@ -36,7 +36,7 @@ unsafe fn write(target: *mut u8, room: usize, text: &[u16]) -> bool {
 }
 
 /// Dónde cae en los bytes una letra del texto ancho.
-unsafe fn place(text: *const u8, wide: &[u16], at: *const u16) -> *mut u8 {
+pub unsafe fn place(text: *const u8, wide: &[u16], at: *const u16) -> *mut u8 {
     if at.is_null() {
         return ptr::null_mut();
     }
@@ -47,7 +47,7 @@ unsafe fn place(text: *const u8, wide: &[u16], at: *const u16) -> *mut u8 {
 }
 
 /// Llama a la ancha con un hueco del tamaño de una ruta y guarda el resultado.
-unsafe fn in_place<T>(path: *mut u8, change: impl FnOnce(*mut u16) -> T) -> T {
+pub unsafe fn in_place<T>(path: *mut u8, change: impl FnOnce(*mut u16) -> T) -> T {
     let mut buffer = [0u16; MAX_PATH];
     let text = unsafe { from_narrow(path) };
     let count = text.len().min(MAX_PATH - 1);
@@ -193,7 +193,7 @@ pub unsafe extern "system" fn PathRenameExtensionA(path: *mut u8, extension: *co
 }
 
 /// Para las que escriben una ruta en otro sitio.
-unsafe fn made<T>(target: *mut u8, make: impl FnOnce(*mut u16) -> T) -> T {
+pub unsafe fn made<T>(target: *mut u8, make: impl FnOnce(*mut u16) -> T) -> T {
     let mut buffer = [0u16; MAX_PATH];
     let result = make(buffer.as_mut_ptr());
     unsafe { write(target, MAX_PATH, units(buffer.as_ptr())) };
@@ -282,7 +282,7 @@ pub unsafe extern "system" fn PathCompactPathExA(
 }
 
 /// Las que miden el sitio con un número que entra y sale.
-unsafe fn sized(
+pub unsafe fn sized(
     target: *mut u8,
     size: *mut u32,
     make: impl FnOnce(*mut u16, *mut u32) -> i32,

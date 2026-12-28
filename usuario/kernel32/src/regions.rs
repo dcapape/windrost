@@ -83,6 +83,11 @@ pub extern "system" fn GetUserGeoID(class: u32) -> i32 {
     }
 }
 
+/// Los nombres de dos letras.
+pub fn names() -> impl Iterator<Item = &'static str> {
+    NATIONS.iter().map(|nation| nation.data[2])
+}
+
 #[unsafe(no_mangle)]
 pub extern "system" fn SetUserGeoID(_nation: i32) -> Bool {
     fail(error::ACCESS_DENIED)

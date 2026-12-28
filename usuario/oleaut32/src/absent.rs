@@ -1,5 +1,5 @@
-//! Lo que depende de algo que mi-os no tiene, como los tipos descritos en un archivo, y los
-//! objetos que un programa deja para que otro los encuentre.
+//! Lo que depende de algo que mi-os no tiene, los objetos que un programa deja para que otro
+//! los encuentre y otras funciones sueltas.
 
 use crate::object::{add_reference, guid, release};
 use crate::variant::{VariantChangeType, kind};
@@ -7,9 +7,6 @@ use crate::{E_INVALIDARG, S_OK, lazy::lazy};
 use alloc::vec::Vec;
 use comun::user::Lock;
 use core::sync::atomic::{AtomicU32, Ordering::Relaxed};
-
-const E_NOTIMPL: i32 = 0x8000_4001_u32 as i32;
-const NOT_REGISTERED: i32 = 0x8002_801D_u32 as i32;
 
 lazy! { c"user32.dll":
     fn GetSysColor(which: i32) -> u32;
@@ -24,103 +21,6 @@ pub unsafe extern "system" fn GetAltMonthNames(_language: u32, target: *mut u64)
     // SAFETY: lo garantiza quien llama.
     unsafe { *target = 0 };
     S_OK
-}
-
-pub unsafe extern "system" fn GetRecordInfoFromTypeInfo(information: u64, target: *mut u64) -> i32 {
-    if information == 0 || target.is_null() {
-        return E_INVALIDARG;
-    }
-    // SAFETY: lo garantiza quien llama.
-    unsafe { *target = 0 };
-    E_NOTIMPL
-}
-
-/// Escribir valores con un formato como el de `Format` de Visual Basic no está.
-pub extern "system" fn VarTokenizeFormatString(
-    _format: u64,
-    _tokens: u64,
-    _size: i32,
-    _first_day: i32,
-    _first_week: i32,
-    _language: u32,
-    _needed: u64,
-) -> i32 {
-    E_NOTIMPL
-}
-
-pub unsafe extern "system" fn VarFormatFromTokens(
-    _value: u64,
-    _format: u64,
-    _tokens: u64,
-    _flags: u32,
-    target: *mut u64,
-    _language: u32,
-) -> i32 {
-    if target.is_null() {
-        return E_INVALIDARG;
-    }
-    // SAFETY: lo garantiza quien llama.
-    unsafe { *target = 0 };
-    E_NOTIMPL
-}
-
-pub unsafe extern "system" fn QueryPathOfRegTypeLib(
-    _id: u64,
-    _major: u16,
-    _minor: u16,
-    _language: u32,
-    target: *mut u64,
-) -> i32 {
-    // SAFETY: lo garantiza quien llama.
-    unsafe { *target = 0 };
-    NOT_REGISTERED
-}
-
-pub unsafe extern "system" fn CreateDispTypeInfo(_: u64, _language: u32, target: *mut u64) -> i32 {
-    // SAFETY: lo garantiza quien llama.
-    unsafe { *target = 0 };
-    E_NOTIMPL
-}
-
-pub unsafe extern "system" fn CreateStdDispatch(
-    _outer: u64,
-    _object: u64,
-    _information: u64,
-    target: *mut u64,
-) -> i32 {
-    // SAFETY: lo garantiza quien llama.
-    unsafe { *target = 0 };
-    E_NOTIMPL
-}
-
-pub unsafe extern "system" fn CreateTypeLib2(_system: u32, _file: u64, target: *mut u64) -> i32 {
-    // SAFETY: lo garantiza quien llama.
-    unsafe { *target = 0 };
-    E_NOTIMPL
-}
-
-/// Las dibujaría la biblioteca de imágenes de COM, que no está.
-pub unsafe extern "system" fn OleLoadPicture(
-    _stream: u64,
-    _size: i32,
-    _runs: i32,
-    _id: u64,
-    target: *mut u64,
-) -> i32 {
-    // SAFETY: lo garantiza quien llama.
-    unsafe { *target = 0 };
-    E_NOTIMPL
-}
-
-pub unsafe extern "system" fn OleCreatePictureIndirect(
-    _description: u64,
-    _id: u64,
-    _owned: i32,
-    target: *mut u64,
-) -> i32 {
-    // SAFETY: lo garantiza quien llama.
-    unsafe { *target = 0 };
-    E_NOTIMPL
 }
 
 /// Las hojas de propiedades de un control: ninguna está registrada.
@@ -251,4 +151,56 @@ pub unsafe extern "system" fn DispGetParam(
         }
         done
     }
+}
+
+// --- Ajustes ---
+
+/// Los textos no se guardan para reutilizarlos, así que no hay nada que dejar de guardar.
+pub extern "system" fn SetOaNoCache() {}
+
+/// Lo que no cambia nada aquí: cada programa tiene ya sus propias clases y bibliotecas.
+pub extern "system" fn OaEnablePerUserTLibRegistration() {}
+
+pub extern "system" fn OACleanup() {}
+
+/// Sus objetos viven aunque nadie los tenga, así que la biblioteca no se puede soltar.
+pub extern "system" fn DllCanUnloadNow() -> i32 {
+    crate::S_FALSE
+}
+
+/// Las clases de aquí se hacen con sus funciones, no con una fábrica.
+pub unsafe extern "system" fn DllGetClassObject(
+    _class: *const u8,
+    _id: *const u8,
+    target: *mut u64,
+) -> i32 {
+    const NOT_AVAILABLE: i32 = 0x8004_0111_u32 as i32;
+    if target.is_null() {
+        return E_INVALIDARG;
+    }
+    // SAFETY: lo garantiza quien llama.
+    unsafe { *target = 0 };
+    NOT_AVAILABLE
+}
+
+/// Ya está todo apuntado.
+pub extern "system" fn DllRegisterServer() -> i32 {
+    S_OK
+}
+
+static CONVERSION: AtomicU32 = AtomicU32::new(0);
+
+/// Con qué idioma se cambian unos valores en otros: aquí, siempre con el único que hay.
+pub extern "system" fn SetVarConversionLocaleSetting(setting: u32) -> i32 {
+    CONVERSION.store(setting, Relaxed);
+    S_OK
+}
+
+pub unsafe extern "system" fn GetVarConversionLocaleSetting(target: *mut u32) -> i32 {
+    if target.is_null() {
+        return E_INVALIDARG;
+    }
+    // SAFETY: lo garantiza quien llama.
+    unsafe { *target = CONVERSION.load(Relaxed) };
+    S_OK
 }

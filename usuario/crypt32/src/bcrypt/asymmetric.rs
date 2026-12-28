@@ -8,6 +8,7 @@ use crate::ansi_wide::same;
 use alloc::vec::Vec;
 use core::convert::Infallible;
 use p256::ecdsa::signature::hazmat::{PrehashSigner, PrehashVerifier};
+use p256::elliptic_curve::point::AffineCoordinates;
 use rsa::rand_core::{TryCryptoRng, TryRng};
 use rsa::traits::{PrivateKeyParts, PublicKeyParts};
 use rsa::{BoxedUint, Oaep, Pkcs1v15Encrypt, Pkcs1v15Sign, PrivateKey, Pss, PublicKey};
@@ -56,7 +57,11 @@ enum Keys {
 }
 
 #[derive(Clone)]
-pub struct Pair(Keys);
+pub struct Pair(
+    Keys,
+    /// Sirve para acordar claves, no para firmar.
+    bool,
+);
 
 /// Cómo se completa lo que se firma o se cifra con RSA.
 pub enum Padding {
@@ -167,6 +172,8 @@ const RSA_PRIVATE: u32 = u32::from_le_bytes(*b"RSA2");
 const RSA_FULL: u32 = u32::from_le_bytes(*b"RSA3");
 const P256_PUBLIC: u32 = u32::from_le_bytes(*b"ECS1");
 const P384_PUBLIC: u32 = u32::from_le_bytes(*b"ECS3");
+/// Las de acordar claves dicen «ECK» en vez de «ECS».
+const EXCHANGE: u32 = P256_PUBLIC - u32::from_le_bytes(*b"ECK1");
 
 impl Pair {
     pub fn import_rsa(kind: &[u16], blob: &[u8], can_encrypt: bool) -> Result<Self> {
@@ -202,22 +209,27 @@ impl Pair {
         if is_private && private.is_none() {
             return Err(INVALID_PARAMETER);
         }
-        Ok(Self(Keys::Rsa {
-            public,
-            private,
-            can_encrypt,
-        }))
+        Ok(Self(
+            Keys::Rsa {
+                public,
+                private,
+                can_encrypt,
+            },
+            false,
+        ))
     }
 
     /// `expected` son los bytes de cada coordenada, o cero si vale cualquiera.
-    pub fn import_curve(kind: &[u16], blob: &[u8], expected: u32) -> Result<Self> {
+    pub fn import_curve(kind: &[u16], blob: &[u8], expected: u32, exchanges: bool) -> Result<Self> {
         let is_private = same(kind, "ECCPRIVATEBLOB");
         if !is_private && !same(kind, "ECCPUBLICBLOB") {
             return Err(NOT_SUPPORTED);
         }
         let mut fields = Fields(blob);
         // Las claves enteras llevan el número siguiente.
-        let magic = fields.number()?;
+        let magic = fields
+            .number()?
+            .wrapping_add(if exchanges { EXCHANGE } else { 0 });
         let curve = magic.wrapping_sub((is_private as u32) << 24);
         let size = fields.number()?;
         if expected != 0 && size != expected {
@@ -242,12 +254,80 @@ impl Pair {
                     }
                     private = Some(key);
                 }
-                Ok(Self(Keys::$variant { public, private }))
+                Ok(Self(Keys::$variant { public, private }, exchanges))
             }};
         }
         match (curve, size) {
             (P256_PUBLIC, 32) => read!(p256, P256),
             (P384_PUBLIC, 48) => read!(p384, P384),
+            _ => Err(INVALID_PARAMETER),
+        }
+    }
+
+    /// De 512 a 16384 bits, de 64 en 64. Las largas tardan.
+    pub fn new_rsa(bits: u32, can_encrypt: bool) -> Result<Self> {
+        if !(512..=16384).contains(&bits) || !bits.is_multiple_of(64) {
+            return Err(INVALID_PARAMETER);
+        }
+        let key = PrivateKey::new(&mut Random, bits as usize).map_err(|_| INVALID_PARAMETER)?;
+        let keys = Keys::Rsa {
+            public: key.to_public_key(),
+            private: Some(key),
+            can_encrypt,
+        };
+        Ok(Self(keys, false))
+    }
+
+    /// `size` son los bytes de cada coordenada, o cero si los dicen los bits.
+    pub fn new_curve(size: u32, bits: u32, exchanges: bool) -> Result<Self> {
+        let expected = if size == 0 { bits } else { size * 8 };
+        if bits != 0 && bits != expected {
+            return Err(INVALID_PARAMETER);
+        }
+        macro_rules! make {
+            ($curve:ident, $variant:ident, $size:literal) => {{
+                // Casi cualquier número vale: si no, se prueba con otro.
+                let key = loop {
+                    let mut secret = [0; $size];
+                    super::random(&mut secret);
+                    if let Ok(key) = $curve::ecdsa::SigningKey::from_slice(&secret) {
+                        break key;
+                    }
+                };
+                Keys::$variant {
+                    public: *key.verifying_key(),
+                    private: Some(key),
+                }
+            }};
+        }
+        let keys = match expected {
+            256 => make!(p256, P256, 32),
+            384 => make!(p384, P384, 48),
+            _ => return Err(NOT_SUPPORTED),
+        };
+        Ok(Self(keys, exchanges))
+    }
+
+    /// Lo que acuerdan una clave privada y la pública del otro: la coordenada del punto.
+    pub fn agree(&self, other: &Self) -> Result<Vec<u8>> {
+        if !self.1 || !other.1 {
+            return Err(NOT_SUPPORTED);
+        }
+        macro_rules! multiply {
+            ($curve:ident, $private:expr, $public:expr) => {{
+                let key = $private.as_ref().ok_or(INVALID_PARAMETER)?;
+                let point = $curve::ProjectivePoint::from(*$public.as_affine());
+                let shared = point * **key.as_nonzero_scalar();
+                shared.to_affine().x().to_vec()
+            }};
+        }
+        match (&self.0, &other.0) {
+            (Keys::P256 { private, .. }, Keys::P256 { public, .. }) => {
+                Ok(multiply!(p256, private, public))
+            }
+            (Keys::P384 { private, .. }, Keys::P384 { public, .. }) => {
+                Ok(multiply!(p384, private, public))
+            }
             _ => Err(INVALID_PARAMETER),
         }
     }
@@ -263,7 +343,7 @@ impl Pair {
             } else {
                 Vec::new()
             };
-            let magic = magic + ((is_private as u32) << 24);
+            let magic = magic + ((is_private as u32) << 24) - if self.1 { EXCHANGE } else { 0 };
             let head = numbers(&[magic, point.len() as u32 / 2]);
             // El punto lleva delante un cuatro: va sin comprimir.
             Ok([&head, &point[1..], &secret].concat())
@@ -332,6 +412,8 @@ impl Pair {
     pub fn property(&self, name: &[u16]) -> Option<Vec<u8>> {
         let (algorithm, bits) = match &self.0 {
             Keys::Rsa { public, .. } => ("RSA", public.n().bit_width()),
+            Keys::P256 { .. } if self.1 => ("ECDH_P256", 256),
+            Keys::P384 { .. } if self.1 => ("ECDH_P384", 384),
             Keys::P256 { .. } => ("ECDSA_P256", 256),
             Keys::P384 { .. } => ("ECDSA_P384", 384),
         };

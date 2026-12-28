@@ -3,6 +3,7 @@
 use crate::arch::processor;
 use crate::console::{self, Shared};
 use crate::fs::{self, OpenOptions};
+use crate::job::{self, Job};
 use crate::memory::user::AddressSpace;
 use crate::object::HandleTable;
 use crate::pe::Image;
@@ -20,7 +21,7 @@ use comun::nt::{
 };
 use core::mem::size_of;
 use core::sync::atomic::{
-    AtomicBool, AtomicI32, AtomicI64, AtomicU8, AtomicU32, AtomicU64, Ordering,
+    AtomicBool, AtomicI32, AtomicI64, AtomicU8, AtomicU32, AtomicU64, AtomicUsize, Ordering,
 };
 
 pub struct Process {
@@ -54,6 +55,12 @@ pub struct Process {
     /// Hilos que aún no han terminado.
     live: AtomicU32,
     ended: AtomicBool,
+    /// Los trabajos en los que está, desde el que contiene a los demás.
+    pub jobs: Mutex<Vec<Arc<Job>>>,
+    /// Es uno de ellos el que ha acabado con él.
+    pub ended_by_job: AtomicBool,
+    /// Parado un momento por gastar más CPU de la que le toca.
+    frozen: AtomicBool,
 }
 
 /// Si algo debe terminar, y con qué código. Van juntos: así nadie ve lo primero sin lo
@@ -196,6 +203,10 @@ pub struct UserThread {
     relative_priority: AtomicI32,
     ending: Ending,
     exited: AtomicBool,
+    /// Dónde espera una lectura o una escritura, o cero.
+    io_key: AtomicUsize,
+    /// Le han pedido que la deje.
+    io_cancelled: AtomicBool,
 }
 
 /// Los identificadores de procesos y de hilos salen de la misma serie. El primero
@@ -230,7 +241,16 @@ impl Process {
             closing: AtomicBool::new(false),
             live: AtomicU32::new(0),
             ended: AtomicBool::new(false),
+            jobs: Mutex::new(Vec::new()),
+            ended_by_job: AtomicBool::new(false),
+            frozen: AtomicBool::new(false),
         }
+    }
+
+    /// Para todos sus hilos, también los que cree, hasta que se le deje seguir.
+    pub fn freeze(&self, frozen: bool) {
+        self.frozen.store(frozen, Ordering::Release);
+        scheduler::interrupt(self);
     }
 
     /// Pone en marcha los hilos parados, si no se han parado más veces.
@@ -261,14 +281,24 @@ impl Process {
     /// Cambia la clase de prioridad. Ningún programa puede estar por encima del teclado, así
     /// que la de tiempo real se queda en alta, como en Windows sin permiso para ella.
     pub fn set_priority_class(&self, class: u8) -> Result<(), Status> {
+        if !(priority::IDLE..=priority::ABOVE_NORMAL).contains(&class) {
+            return Err(Status::INVALID_PARAMETER);
+        }
+        // Si la decide un trabajo no se cambia, y no se dice, como en Windows.
+        if !job::has_fixed_priority(self) {
+            self.force_priority_class(class);
+        }
+        Ok(())
+    }
+
+    /// La que manda el trabajo en el que está.
+    pub fn force_priority_class(&self, class: u8) {
         let class = match class {
             priority::REAL_TIME => priority::HIGH,
-            priority::IDLE..=priority::ABOVE_NORMAL => class,
-            _ => return Err(Status::INVALID_PARAMETER),
+            class => class,
         };
         self.priority_class.store(class, Ordering::Relaxed);
         scheduler::update_priority(self, |_| true);
-        Ok(())
     }
 
     /// Añade un hilo, que podrá correr desde ese momento salvo que se pida parado.
@@ -294,6 +324,8 @@ impl Process {
             relative_priority: AtomicI32::new(0),
             ending: Ending::new(),
             exited: AtomicBool::new(false),
+            io_key: AtomicUsize::new(0),
+            io_cancelled: AtomicBool::new(false),
         });
         self.live.fetch_add(1, Ordering::Relaxed);
         scheduler::spawn_user(thread.clone(), entry, suspended).map_err(|_| {
@@ -349,8 +381,9 @@ impl Process {
         if !self.ending.decide(status) {
             return;
         }
-        self.handles.lock().close_all();
+        let open = self.handles.lock().close_all();
         scheduler::interrupt(self);
+        drop(open);
     }
 
     /// Termina todos los hilos menos uno, y espera a que lo hagan.
@@ -443,7 +476,41 @@ impl Process {
     }
 }
 
+/// Un hilo que espera al final de una lectura o de una escritura.
+pub struct IoWait<'a>(&'a UserThread);
+
+impl IoWait<'_> {
+    /// ¿Le han pedido que la deje?
+    pub fn is_cancelled(&self) -> bool {
+        self.0.io_cancelled.load(Ordering::Acquire)
+    }
+}
+
+impl Drop for IoWait<'_> {
+    fn drop(&mut self) {
+        self.0.io_key.store(0, Ordering::Release);
+    }
+}
+
 impl UserThread {
+    /// Empieza a esperar en una clave por algo que otro hilo puede cancelar.
+    pub fn wait_io(&self, key: usize) -> IoWait<'_> {
+        self.io_cancelled.store(false, Ordering::Release);
+        self.io_key.store(key, Ordering::Release);
+        IoWait(self)
+    }
+
+    /// Hace que deje la lectura o la escritura en la que esté esperando, si hay alguna.
+    pub fn cancel_io(&self) -> bool {
+        let key = self.io_key.load(Ordering::Acquire);
+        if key == 0 {
+            return false;
+        }
+        self.io_cancelled.store(true, Ordering::Release);
+        scheduler::wake(key);
+        true
+    }
+
     /// ¿Debe terminar en cuanto salga del núcleo?
     pub fn is_doomed(&self) -> bool {
         self.ending.is_decided() || self.process.is_finished()
@@ -497,7 +564,8 @@ impl UserThread {
 
     /// Si no debe volver al programa hasta que lo pongan en marcha.
     pub fn is_held(&self) -> bool {
-        self.is_suspended() && !self.is_doomed()
+        let is_frozen = self.process.frozen.load(Ordering::Acquire);
+        (self.is_suspended() || is_frozen) && !self.is_doomed()
     }
 
     /// Apunta que debe parar. Devuelve cuántas veces estaba ya parado.
@@ -639,6 +707,7 @@ pub fn exit_thread() -> ! {
             // Un proceso sin hilos termina con el código del último.
             process.finish(thread.exit_status());
             process.usage.finish();
+            job::process_ended(process);
             // Suelta ya su memoria, y con ella los archivos de su programa y sus DLL.
             process.space.lock().clear();
             process.ended.store(true, Ordering::Release);
@@ -744,6 +813,10 @@ pub struct Creation<'a> {
     pub parent: Option<&'a Process>,
     /// Los de `NewProcess::flags`.
     pub flags: u64,
+    /// La consola en la que se abre, si se ha elegido una.
+    pub console: Option<Shared>,
+    /// Los trabajos en los que nace.
+    pub jobs: Vec<Arc<Job>>,
 }
 
 /// Ejecuta un `.exe` en la consola y espera a que termine.
@@ -765,6 +838,8 @@ pub fn run(path: &str, arguments: &str, interactive: bool) -> Result<Status, Sta
         suspended: false,
         parent: None,
         flags: 0,
+        console: None,
+        jobs: Vec::new(),
     })?;
     Ok(wait(&process))
 }
@@ -772,6 +847,10 @@ pub fn run(path: &str, arguments: &str, interactive: bool) -> Result<Status, Sta
 /// La consola de un programa de los que la usan: la de quien lo abre, si tiene, o una nueva
 /// en su propia ventana.
 fn choose_console(new: &mut Creation) -> Option<Shared> {
+    if let Some(console) = new.console.take() {
+        new.handles.use_console(&mut new.standard, &console);
+        return Some(console);
+    }
     let wants_new = new.flags & NewProcess::NEW_CONSOLE != 0;
     let inherited = match new.parent {
         Some(parent) => parent.console(),
@@ -918,21 +997,28 @@ pub fn create(mut new: Creation) -> Result<(Arc<Process>, Arc<UserThread>), Stat
         all.retain(|process| process.strong_count() > 0);
         all.push(Arc::downgrade(&process));
     }
-    let id = next_id();
-    let teb = create_teb(
-        &mut process.space.lock(),
-        Some(peb + TEB_OFFSET),
-        process.id,
-        id,
-        peb,
-        (stack, stack_top),
-    )?;
-    let entry = UserEntry {
-        rip: library.base + start,
-        rsp: stack_top - ENTRY_FRAME,
-        rcx: program.entry,
-        rdx: peb,
+    let start_first = || {
+        new.jobs
+            .iter()
+            .try_for_each(|one| job::assign(one, &process))?;
+        let id = next_id();
+        let teb = create_teb(
+            &mut process.space.lock(),
+            Some(peb + TEB_OFFSET),
+            process.id,
+            id,
+            peb,
+            (stack, stack_top),
+        )?;
+        let entry = UserEntry {
+            rip: library.base + start,
+            rsp: stack_top - ENTRY_FRAME,
+            rcx: program.entry,
+            rdx: peb,
+        };
+        process.start(entry, id, teb, [Some(stack), None], new.suspended)
     };
-    let thread = process.start(entry, id, teb, [Some(stack), None], new.suspended)?;
+    // Si no llega a empezar, tampoco sigue en ningún trabajo.
+    let thread = start_first().inspect_err(|_| job::process_ended(&process))?;
     Ok((process, thread))
 }

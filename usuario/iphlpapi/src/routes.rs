@@ -2,55 +2,50 @@
 //! Windows Vista.
 
 use crate::{
-    AF_INET, AF_INET6, AF_UNSPEC, Card, NO_WAIT, PATIENT, TYPE_LOOPBACK, cards, error, find,
-    give_table, new_table,
+    AF_INET, AF_INET6, AF_UNSPEC, Address, Card, NO_WAIT, Own, PATIENT, TYPE_LOOPBACK, cards,
+    endpoint, error, find, give_table, new_table,
 };
 use alloc::vec::Vec;
+use comun::nt::Endpoint;
 use core::mem::offset_of;
+use core::net::{IpAddr, Ipv4Addr, Ipv6Addr};
 
-/// `SOCKADDR_INET`: caben las dos versiones.
-#[repr(C)]
-#[derive(Clone, Copy, Default)]
-pub struct Address {
-    family: u16,
-    port: u16,
-    address: [u8; 4],
-    rest: [u32; 5],
-}
-
-impl Address {
-    fn new(address: [u8; 4]) -> Self {
-        Self {
-            family: AF_INET,
-            address,
-            ..Self::default()
-        }
-    }
-}
-
-struct Route {
+pub struct Route {
     card: u32,
     id: u64,
-    to: [u8; 4],
-    /// Cuántos unos tiene la máscara.
+    pub to: IpAddr,
+    /// Cuántos bits tienen que ser iguales.
     length: u8,
-    next: [u8; 4],
+    next: IpAddr,
     metric: u32,
     loopback: bool,
 }
 
-impl Route {
-    fn mask(&self) -> u32 {
-        u32::MAX.checked_shl(32 - self.length as u32).unwrap_or(0)
+/// Los bits a la izquierda, sean de la versión que sean.
+fn bits(address: IpAddr) -> u128 {
+    match address {
+        IpAddr::V4(address) => (address.to_bits() as u128) << 96,
+        IpAddr::V6(address) => address.to_bits(),
     }
+}
 
-    fn matches(&self, to: [u8; 4]) -> bool {
-        (u32::from_be_bytes(to) ^ u32::from_be_bytes(self.to)) & self.mask() == 0
+fn mask(length: u8) -> u128 {
+    u128::MAX.checked_shl(128 - length as u32).unwrap_or(0)
+}
+
+/// La red de una dirección.
+fn network(address: Ipv6Addr, length: u8) -> Ipv6Addr {
+    Ipv6Addr::from_bits(address.to_bits() & mask(length))
+}
+
+impl Route {
+    fn matches(&self, to: IpAddr) -> bool {
+        self.to.is_ipv4() == to.is_ipv4() && (bits(to) ^ bits(self.to)) & mask(self.length) == 0
     }
 
     /// Hay que pasar por otro equipo.
     fn is_indirect(&self) -> bool {
-        self.next != [0; 4]
+        !self.next.is_unspecified()
     }
 }
 
@@ -58,9 +53,7 @@ impl Route {
 fn routes_of(card: &Card) -> Vec<Route> {
     const METRIC: u32 = 25;
     const LINK: u32 = 256;
-    let length = u32::from_be_bytes(card.mask).count_ones() as u8;
-    let network = u32::from_be_bytes(card.address) & u32::from_be_bytes(card.mask);
-    let route = |to, length, next, metric| Route {
+    let route = |to: IpAddr, length, next, metric| Route {
         card: card.index,
         id: card.luid(),
         to,
@@ -69,27 +62,47 @@ fn routes_of(card: &Card) -> Vec<Route> {
         metric,
         loopback: card.kind == TYPE_LOOPBACK,
     };
-    let direct = |to, length| route(to, length, [0; 4], LINK);
-    let broadcast = network | !u32::from_be_bytes(card.mask);
     let mut routes = Vec::new();
+    let nowhere = Ipv4Addr::UNSPECIFIED.into();
     if let Some(gateway) = card.gateway {
-        routes.push(route([0; 4], 0, gateway, METRIC));
+        routes.push(route(nowhere, 0, gateway.into(), METRIC));
     }
-    routes.extend([
-        direct(network.to_be_bytes(), length),
-        direct(card.address, 32),
-        direct(broadcast.to_be_bytes(), 32),
-        direct([255; 4], 32),
-    ]);
+    if let Some(own) = card.short() {
+        let (address, mask) = (Ipv4Addr::from(card.address), Ipv4Addr::from(card.mask));
+        let direct = |to: Ipv4Addr, length| route(to.into(), length, nowhere, LINK);
+        routes.extend([
+            direct(address & mask, own.length),
+            direct(address, 32),
+            direct(address | !mask, 32),
+            direct(Ipv4Addr::BROADCAST, 32),
+        ]);
+    }
+    let nowhere = Ipv6Addr::UNSPECIFIED.into();
+    if let Some(gateway) = card.long_gateway {
+        routes.push(route(nowhere, 0, gateway.into(), METRIC));
+    }
+    let direct = |to: Ipv6Addr, length| route(to.into(), length, nowhere, LINK);
+    for own in &card.long {
+        if let IpAddr::V6(address) = own.address {
+            if own.length < 128 {
+                routes.push(direct(network(address, own.length), own.length));
+            }
+            routes.push(direct(address, 128));
+        }
+    }
+    if !card.long.is_empty() {
+        let groups = Ipv6Addr::new(0xFF00, 0, 0, 0, 0, 0, 0, 0);
+        routes.push(direct(groups, 8));
+    }
     routes
 }
 
-fn routes(limit: i64) -> Vec<Route> {
+pub fn routes(limit: i64) -> Vec<Route> {
     cards(limit).iter().flat_map(routes_of).collect()
 }
 
 /// La más concreta de las que valen y, si empatan, la primera.
-fn best(to: [u8; 4]) -> Option<Route> {
+fn best(to: IpAddr) -> Option<Route> {
     let fitting = routes(PATIENT)
         .into_iter()
         .filter(|route| route.matches(to));
@@ -114,10 +127,11 @@ fn old_row(route: &Route) -> Vec<u8> {
         true => [INDIRECT, BY_USER],
         false => [DIRECT, LOCAL],
     };
-    let mut row = route.to.to_vec();
-    row.extend(route.mask().to_be_bytes());
+    let octets = |address| (bits(address) >> 96) as u32;
+    let mut row = octets(route.to).to_be_bytes().to_vec();
+    row.extend(((mask(route.length) >> 96) as u32).to_be_bytes());
     row.extend([0; 4]);
-    row.extend(route.next);
+    row.extend(octets(route.next).to_be_bytes());
     row.extend(route.card.to_le_bytes());
     how.iter()
         .for_each(|number| row.extend(number.to_le_bytes()));
@@ -137,7 +151,9 @@ pub unsafe extern "system" fn GetIpForwardTable(
     if size.is_null() {
         return error::INVALID_PARAMETER;
     }
-    let rows: Vec<Vec<u8>> = routes(NO_WAIT).iter().map(old_row).collect();
+    let routes = routes(NO_WAIT);
+    let short = routes.iter().filter(|route| route.to.is_ipv4());
+    let rows: Vec<Vec<u8>> = short.map(old_row).collect();
     // SAFETY: lo garantiza quien llama.
     unsafe { give_table(&rows, 4, target, size) }
 }
@@ -148,7 +164,7 @@ pub unsafe extern "system" fn GetBestRoute(to: u32, _from: u32, target: *mut u8)
     if target.is_null() {
         return error::INVALID_PARAMETER;
     }
-    let Some(route) = best(to.to_ne_bytes()) else {
+    let Some(route) = best(to.to_ne_bytes().into()) else {
         return error::NETWORK_UNREACHABLE;
     };
     let row = old_row(&route);
@@ -162,7 +178,7 @@ pub unsafe extern "system" fn GetBestInterface(to: u32, index: *mut u32) -> u32 
     if index.is_null() {
         return error::INVALID_PARAMETER;
     }
-    let Some(route) = best(to.to_ne_bytes()) else {
+    let Some(route) = best(to.to_ne_bytes().into()) else {
         return error::NETWORK_UNREACHABLE;
     };
     // SAFETY: lo garantiza quien llama.
@@ -175,15 +191,17 @@ pub unsafe extern "system" fn GetBestInterfaceEx(to: *const Address, index: *mut
     if to.is_null() {
         return error::INVALID_PARAMETER;
     }
-    // SAFETY: lo garantiza quien llama. Solo se leen los ocho primeros bytes, que tienen
-    // todas las direcciones.
+    // SAFETY: lo garantiza quien llama.
     unsafe {
-        match (*to).family {
-            AF_INET => GetBestInterface(u32::from_ne_bytes((*to).address), index),
-            family if family as u32 == AF_INET6 => error::NETWORK_UNREACHABLE,
-            _ => error::INVALID_PARAMETER,
-        }
+        let Some(to) = Address::read(to) else {
+            return error::INVALID_PARAMETER;
+        };
+        let Some(route) = best(to.ip()) else {
+            return error::NETWORK_UNREACHABLE;
+        };
+        *index = route.card;
     }
+    0
 }
 
 // --- Como se cuenta ahora ---
@@ -208,6 +226,17 @@ pub struct Forward {
     immortal: u8,
     age: u32,
     origin: u32,
+}
+
+impl Forward {
+    /// Si es el camino que se busca: la tarjeta, por cualquiera de sus dos números.
+    pub fn is_same(&self, wanted: &Self) -> bool {
+        let is_card = self.id == wanted.id || wanted.id == 0 && self.index == wanted.index;
+        // SAFETY: son referencias.
+        let place = |address: &Address| unsafe { Address::read(address) };
+        let is_to = self.length == wanted.length && place(&self.to) == place(&wanted.to);
+        is_card && is_to && place(&self.next) == place(&wanted.next)
+    }
 }
 
 /// `MIB_UNICASTIPADDRESS_ROW`.
@@ -273,16 +302,16 @@ const _: () = {
     assert!(size_of::<Interface>() == 168 && offset_of!(Interface, metric) == 148);
 };
 
-fn forward(route: &Route) -> Forward {
+pub fn forward(route: &Route) -> Forward {
     const LOCAL: u32 = 2;
     const BY_USER: u32 = 3;
     const MANUAL: u32 = 0;
     Forward {
         id: route.id,
         index: route.card,
-        to: Address::new(route.to),
+        to: endpoint(route.to, route.card).into(),
         length: route.length as u32,
-        next: Address::new(route.next),
+        next: endpoint(route.next, route.card).into(),
         site: 0,
         valid: u32::MAX,
         preferred: u32::MAX,
@@ -297,35 +326,40 @@ fn forward(route: &Route) -> Forward {
     }
 }
 
-fn unicast(card: &Card) -> Unicast {
-    const MANUAL: u32 = 1;
-    const DHCP: u32 = 3;
+fn unicast(card: &Card, own: &Own) -> Unicast {
     const PREFERRED: u32 = 4;
-    let origin = if card.kind == TYPE_LOOPBACK {
-        MANUAL
-    } else {
-        DHCP
-    };
+    let address = endpoint(own.address, card.index);
     Unicast {
-        address: Address::new(card.address),
+        address: address.into(),
         id: card.luid(),
         index: card.index,
-        prefix_origin: origin,
-        suffix_origin: origin,
-        valid: u32::MAX,
-        preferred: u32::MAX,
-        length: u32::from_be_bytes(card.mask).count_ones() as u8,
+        prefix_origin: own.prefix_origin,
+        suffix_origin: own.suffix_origin,
+        valid: own.valid,
+        preferred: own.preferred,
+        length: own.length,
         not_source: 0,
         state: PREFERRED,
-        scope: 0,
+        scope: address.scope,
         created: 0,
     }
 }
 
-pub fn interface(card: &Card) -> Interface {
+impl Card {
+    /// Todas sus direcciones, primero las de IPv6.
+    pub fn all(&self) -> impl Iterator<Item = Own> {
+        self.long.iter().copied().chain(self.short())
+    }
+
+    pub fn has(&self, family: u16) -> bool {
+        family == Endpoint::V4 || !self.long.is_empty()
+    }
+}
+
+pub fn interface(card: &Card, family: u16) -> Interface {
     let row = card.row();
     Interface {
-        family: AF_INET,
+        family,
         id: card.luid(),
         index: card.index,
         largest_reassembly: 65535,
@@ -346,42 +380,44 @@ pub fn interface(card: &Card) -> Interface {
     }
 }
 
-/// Da la tabla, vacía si solo se quiere la versión 6.
-unsafe fn table<T: Copy>(family: u16, target: *mut *mut u8, rows: Vec<T>) -> u32 {
-    match family as u32 {
-        AF_UNSPEC => {}
-        AF_INET6 => return unsafe { new_table::<T>(&[], target) },
-        family if family == AF_INET as u32 => {}
-        _ => return error::INVALID_PARAMETER,
+/// Da la tabla con las filas de una versión o de las dos.
+unsafe fn table<T: Copy>(
+    family: u16,
+    target: *mut *mut u8,
+    mut rows: Vec<T>,
+    family_of: impl Fn(&T) -> u16,
+) -> u32 {
+    if ![AF_UNSPEC, AF_INET as u32, AF_INET6].contains(&(family as u32)) {
+        return error::INVALID_PARAMETER;
     }
+    rows.retain(|row| family as u32 == AF_UNSPEC || family_of(row) == family);
     unsafe { new_table(&rows, target) }
 }
 
 #[unsafe(no_mangle)]
 pub unsafe extern "system" fn GetIpForwardTable2(family: u16, target: *mut *mut u8) -> u32 {
-    unsafe {
-        table(
-            family,
-            target,
-            routes(NO_WAIT).iter().map(forward).collect(),
-        )
-    }
+    let rows = routes(NO_WAIT).iter().map(forward).collect();
+    unsafe { table(family, target, rows, |row: &Forward| row.to.family) }
 }
 
 #[unsafe(no_mangle)]
 pub unsafe extern "system" fn GetUnicastIpAddressTable(family: u16, target: *mut *mut u8) -> u32 {
-    unsafe { table(family, target, cards(NO_WAIT).iter().map(unicast).collect()) }
+    let cards = cards(NO_WAIT);
+    let of = |card| Card::all(card).map(move |own| unicast(card, &own));
+    let rows = cards.iter().flat_map(of).collect();
+    unsafe { table(family, target, rows, |row: &Unicast| row.address.family) }
 }
 
 #[unsafe(no_mangle)]
 pub unsafe extern "system" fn GetIpInterfaceTable(family: u16, target: *mut *mut u8) -> u32 {
-    unsafe {
-        table(
-            family,
-            target,
-            cards(NO_WAIT).iter().map(interface).collect(),
-        )
-    }
+    let cards = cards(NO_WAIT);
+    let of = |card| {
+        let versions = [Endpoint::V6, Endpoint::V4].into_iter();
+        let own = versions.filter(move |version| Card::has(card, *version));
+        own.map(move |version| interface(card, version))
+    };
+    let rows = cards.iter().flat_map(of).collect();
+    unsafe { table(family, target, rows, |row: &Interface| row.family) }
 }
 
 /// Los vecinos los guarda el sistema para sí.
@@ -403,9 +439,14 @@ pub unsafe extern "system" fn GetUnicastIpAddressEntry(row: *mut Unicast) -> u32
     }
     // SAFETY: lo garantiza quien llama.
     unsafe {
-        let found = find((*row).id, (*row).index);
-        match found.filter(|card| card.address == (*row).address.address) {
-            Some(card) => row.write(unicast(&card)),
+        let Some(wanted) = Address::read(&raw const (*row).address) else {
+            return error::INVALID_PARAMETER;
+        };
+        let Some(card) = find((*row).id, (*row).index) else {
+            return error::NOT_FOUND;
+        };
+        match card.all().find(|own| own.address == wanted.ip()) {
+            Some(own) => row.write(unicast(&card, &own)),
             None => return error::NOT_FOUND,
         }
     }
@@ -419,14 +460,13 @@ pub unsafe extern "system" fn GetIpInterfaceEntry(row: *mut Interface) -> u32 {
     }
     // SAFETY: lo garantiza quien llama.
     unsafe {
-        if (*row).family != AF_INET {
-            return match (*row).family as u32 {
-                AF_INET6 => error::NOT_FOUND,
-                _ => error::INVALID_PARAMETER,
-            };
+        let family = (*row).family;
+        if ![Endpoint::V4, Endpoint::V6].contains(&family) {
+            return error::INVALID_PARAMETER;
         }
         match find((*row).id, (*row).index) {
-            Some(card) => row.write(interface(&card)),
+            Some(card) if card.has(family) => row.write(interface(&card, family)),
+            Some(_) => return error::NOT_FOUND,
             None => return error::FILE_NOT_FOUND,
         }
     }
@@ -448,19 +488,25 @@ pub unsafe extern "system" fn GetBestRoute2(
     }
     // SAFETY: lo garantiza quien llama.
     unsafe {
-        match (*to).family {
-            AF_INET => {}
-            family if family as u32 == AF_INET6 => return error::NETWORK_UNREACHABLE,
-            _ => return error::INVALID_PARAMETER,
-        }
-        let Some(found) = best((*to).address) else {
+        let Some(to) = Address::read(to) else {
+            return error::INVALID_PARAMETER;
+        };
+        let Some(found) = best(to.ip()) else {
             return error::NETWORK_UNREACHABLE;
         };
         let Some(card) = find(found.id, found.card) else {
             return error::NETWORK_UNREACHABLE;
         };
+        // La que sale de la misma red si puede ser y, si no, la de fuera de ella.
+        let near = |own: &Own| matches!(own.address, IpAddr::V6(ip) if ip.is_unicast_link_local());
+        let same = |own: &Own| own.address.is_ipv4() == to.ip().is_ipv4();
+        let together = |own: &Own| (bits(own.address) ^ bits(to.ip())) & mask(own.length) == 0;
+        let fitting = card.all().filter(same);
+        let Some(own) = fitting.max_by_key(|own| (together(own), !near(own))) else {
+            return error::NETWORK_UNREACHABLE;
+        };
         route.write(forward(&found));
-        source.write(Address::new(card.address));
+        source.write(endpoint(own.address, card.index).into());
     }
     0
 }

@@ -16,6 +16,40 @@ pub unsafe extern "system" fn CreateDXGIFactory1(_interface: u64, factory: *mut 
 }
 
 #[unsafe(no_mangle)]
+pub unsafe extern "system" fn CreateDXGIFactory(interface: u64, factory: *mut u64) -> u32 {
+    unsafe { CreateDXGIFactory1(interface, factory) }
+}
+
+#[unsafe(no_mangle)]
+pub unsafe extern "system" fn CreateDXGIFactory2(
+    _flags: u32,
+    interface: u64,
+    factory: *mut u64,
+) -> u32 {
+    unsafe { CreateDXGIFactory1(interface, factory) }
+}
+
+/// No hay tarjeta que se pueda quitar.
+#[unsafe(no_mangle)]
+pub extern "system" fn DXGIDeclareAdapterRemovalSupport() -> u32 {
+    0
+}
+
+#[unsafe(no_mangle)]
+pub extern "system" fn DXGIDisableVBlankVirtualization() -> u32 {
+    0
+}
+
+#[unsafe(no_mangle)]
+pub unsafe extern "system" fn DXGIGetDebugInterface1(
+    _flags: u32,
+    interface: u64,
+    target: *mut u64,
+) -> u32 {
+    unsafe { CreateDXGIFactory1(interface, target) }
+}
+
+#[unsafe(no_mangle)]
 pub extern "system" fn inicio_dxgi(_module: u64, _reason: u32, _reserved: u64) -> i32 {
     1
 }

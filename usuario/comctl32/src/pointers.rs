@@ -124,6 +124,16 @@ impl Pointers {
         self.items = self.list.as_mut_ptr();
     }
 
+    /// Los que hay, para recorrerlos aunque quien los recibe cambie la lista.
+    ///
+    /// # Safety
+    ///
+    /// Tiene que ser una lista.
+    pub unsafe fn items(list: *const Self) -> Vec<u64> {
+        // SAFETY: lo garantiza quien llama.
+        unsafe { Self::open(list) }.map_or(Vec::new(), |list| list.list.clone())
+    }
+
     /// La lista para usarla. Los programas quitan los últimos bajando ellos mismos la cuenta.
     unsafe fn open<'a>(list: *const Self) -> Option<&'a mut Self> {
         let list = unsafe { list.cast_mut().as_mut() }?;
@@ -132,7 +142,7 @@ impl Pointers {
     }
 }
 
-extern "system" fn DPA_Create(_: i32) -> *mut Pointers {
+pub extern "system" fn DPA_Create(_: i32) -> *mut Pointers {
     let mut new = Box::new(Pointers {
         count: 0,
         items: core::ptr::null_mut(),
@@ -195,7 +205,7 @@ unsafe extern "system" fn DPA_GetPtrIndex(list: *const Pointers, item: u64) -> i
     found.map_or(-1, |at| at as i32)
 }
 
-unsafe extern "system" fn DPA_InsertPtr(list: *mut Pointers, at: i32, item: u64) -> i32 {
+pub unsafe extern "system" fn DPA_InsertPtr(list: *mut Pointers, at: i32, item: u64) -> i32 {
     let Some(list) = (unsafe { Pointers::open(list) }) else {
         return -1;
     };

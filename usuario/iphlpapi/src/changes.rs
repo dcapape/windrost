@@ -6,6 +6,7 @@ use crate::{NO_WAIT, TYPE_LOOPBACK, cards, error, set_error};
 use alloc::boxed::Box;
 use alloc::sync::Arc;
 use alloc::vec::Vec;
+use comun::nt::Endpoint;
 use comun::user::Lock;
 use core::sync::atomic::{AtomicBool, AtomicU64, Ordering::Relaxed};
 use core::{ffi::c_void, ptr};
@@ -192,7 +193,7 @@ unsafe fn call_on_change(
             wait_until_ready();
             let cards = cards(NO_WAIT);
             let card = cards.iter().find(|card| card.kind != TYPE_LOOPBACK);
-            let row = card.map(interface);
+            let row = card.map(|card| interface(card, Endpoint::V4));
             if let Some(row) = row.filter(|_| wanted.0.load(Relaxed)) {
                 let row = if with_row {
                     (&raw const row).cast()

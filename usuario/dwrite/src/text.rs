@@ -34,5 +34,10 @@ pub unsafe fn give(text: &str, target: *mut u16, size: u32) -> i32 {
 
 /// Los nombres de letras y de idiomas no distinguen mayúsculas.
 pub fn same(a: &str, b: &str) -> bool {
-    a.eq_ignore_ascii_case(b)
+    let small = |text: &str| {
+        text.chars()
+            .flat_map(char::to_lowercase)
+            .collect::<String>()
+    };
+    a.eq_ignore_ascii_case(b) || !a.is_ascii() && small(a) == small(b)
 }

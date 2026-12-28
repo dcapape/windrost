@@ -311,3 +311,20 @@ pub extern "system" fn BufferedPaintRenderAnimation(_window: u64, _context: u64)
 pub extern "system" fn BufferedPaintStopAllAnimations(_window: u64) -> i32 {
     S_OK
 }
+
+/// El fondo de los programas es opaco: no hay transparencias entre ventanas.
+#[unsafe(no_mangle)]
+pub extern "system" fn IsCompositionActive() -> i32 {
+    0
+}
+
+/// Las opciones y la escala no cambian que no haya temas.
+#[unsafe(no_mangle)]
+pub extern "system" fn OpenThemeDataEx(window: u64, classes: *const u16, _flags: u32) -> u64 {
+    OpenThemeData(window, classes)
+}
+
+#[unsafe(no_mangle)]
+pub extern "system" fn OpenThemeDataForDpi(window: u64, classes: *const u16, _dpi: u32) -> u64 {
+    OpenThemeData(window, classes)
+}

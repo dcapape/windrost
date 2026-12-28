@@ -25,6 +25,7 @@ open! {
     NtOpenEvent: object::EVENT;
     NtOpenMutant: object::MUTANT;
     NtOpenSemaphore: object::SEMAPHORE;
+    NtOpenSection: object::SECTION;
 }
 
 /// Como `NtResetEvent`, sin decir cómo estaba.
@@ -135,7 +136,7 @@ unsafe fn give<T: From<u8>>(text: &str, target: *mut T, size: *mut u32) -> Statu
 }
 
 /// Lo copia sin mirar el sitio. Devuelve dónde ha quedado el nulo.
-unsafe fn put<T: From<u8>>(text: &str, target: *mut T) -> *mut T {
+pub unsafe fn put<T: From<u8>>(text: &str, target: *mut T) -> *mut T {
     for (at, byte) in text.bytes().chain([0]).enumerate() {
         unsafe { target.add(at).write(byte.into()) };
     }

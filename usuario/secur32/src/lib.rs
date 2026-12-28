@@ -374,6 +374,13 @@ macro_rules! unsupported {
 }
 
 unsupported! {
+    AddSecurityPackageA AddSecurityPackageW DeleteSecurityPackageA DeleteSecurityPackageW
+    SaslAcceptSecurityContext SaslEnumerateProfilesA SaslEnumerateProfilesW SaslGetContextOption
+    SaslGetProfilePackageA SaslGetProfilePackageW SaslIdentifyPackageA SaslIdentifyPackageW
+    SaslInitializeSecurityContextA SaslInitializeSecurityContextW SaslSetContextOption
+    SspiDecryptAuthIdentity SspiEncryptAuthIdentity SspiExcludePackage SspiGetTargetHostName
+    SspiPrepareForCredRead SspiValidateAuthIdentity CredMarshalTargetInfo
+    CredUnmarshalTargetInfo
     AcceptSecurityContext AddCredentialsA AddCredentialsW ChangeAccountPasswordA
     ChangeAccountPasswordW ExportSecurityContext ImpersonateSecurityContext
     ImportSecurityContextA ImportSecurityContextW MakeSignature QueryCredentialsAttributesA
@@ -463,5 +470,11 @@ pub extern "system" fn LsaGetLogonSessionData(_session: u64, _data: u64) -> u32 
 
 #[unsafe(no_mangle)]
 pub extern "system" fn LsaFreeReturnBuffer(_buffer: u64) -> u32 {
+    0
+}
+
+/// Ninguna sale cifrada de aquí.
+#[unsafe(no_mangle)]
+pub extern "system" fn SspiIsAuthIdentityEncrypted(_identity: u64) -> u8 {
     0
 }

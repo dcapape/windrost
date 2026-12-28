@@ -199,3 +199,40 @@ pub extern "system" fn ImmEscapeW(_layout: u64, _context: u64, _escape: u32, _da
 pub extern "system" fn ImmDisableIME(_thread: u32) -> Bool {
     TRUE
 }
+
+/// Lo que se hacen entre sí un editor y sus ventanas.
+macro_rules! no_contexts {
+    ($($name:ident)*) => { $(
+        #[unsafe(no_mangle)]
+        pub extern "system" fn $name() -> u64 {
+            no_context() as u64
+        }
+    )* };
+}
+
+no_contexts! {
+    ImmCreateIMCC ImmDestroyIMCC ImmLockIMC ImmLockIMCC ImmUnlockIMC ImmUnlockIMCC ImmReSizeIMCC
+    ImmGetIMCCLockCount ImmGetIMCCSize ImmGetIMCLockCount ImmGenerateMessage ImmCreateSoftKeyboard
+    ImmDestroySoftKeyboard ImmShowSoftKeyboard ImmInstallIMEA ImmInstallIMEW ImmRequestMessageA
+    ImmRequestMessageW ImmSimulateHotKey ImmGetHotKey ImmSetHotKey
+}
+
+no_editor! {
+    ImmEnumRegisterWordA(u64, u64, u64, u32, u64, u64);
+    ImmEnumRegisterWordW(u64, u64, u64, u32, u64, u64);
+    ImmGetRegisterWordStyleA(u64, u32, u64);
+    ImmGetRegisterWordStyleW(u64, u32, u64);
+    ImmGetImeMenuItemsA(u64, u32, u32, u64, u64, u32);
+    ImmGetImeMenuItemsW(u64, u32, u32, u64, u64, u32);
+}
+
+/// No hay ninguno que enumerar, y así acaba bien.
+#[unsafe(no_mangle)]
+pub extern "system" fn ImmEnumInputContext(_thread: u32, _told: u64, _data: u64) -> Bool {
+    TRUE
+}
+
+#[unsafe(no_mangle)]
+pub extern "system" fn ImmDisableTextFrameService(_thread: u32) -> Bool {
+    TRUE
+}

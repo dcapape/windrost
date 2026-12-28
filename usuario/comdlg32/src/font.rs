@@ -30,6 +30,8 @@ pub struct Asked {
 mod flag {
     pub const SHOW_HELP: u32 = 0x4;
     pub const HOOK: u32 = 0x8;
+    pub const TEMPLATE: u32 = 0x10;
+    pub const TEMPLATE_HANDLE: u32 = 0x20;
     pub const FROM_FONT: u32 = 0x40;
     pub const USE_STYLE: u32 = 0x80;
     pub const EFFECTS: u32 = 0x100;
@@ -64,6 +66,7 @@ mod asks {
 struct State {
     asked: *mut Asked,
     narrow: bool,
+    is_foreign: bool,
     font: LogFont,
     color: u32,
     /// La letra de la muestra.
@@ -144,8 +147,19 @@ unsafe fn choose(asked: *mut Asked, narrow: bool) -> i32 {
     if families(given.flags & flag::FIXED != 0).is_empty() {
         return fail(NO_FONTS);
     }
+    let templates = (flag::TEMPLATE, flag::TEMPLATE_HANDLE);
+    let source = unsafe {
+        Source::read(
+            given.flags,
+            templates,
+            given.instance,
+            given.template,
+            narrow,
+        )
+    };
     let mut state = State {
         asked,
+        is_foreign: source.is_foreign(),
         narrow,
         font: match given.flags & flag::FROM_FONT {
             0 => LogFont::default(),
@@ -154,7 +168,8 @@ unsafe fn choose(asked: *mut Asked, narrow: bool) -> i32 {
         color: given.color,
         shown: 0,
     };
-    let result = run(given.owner, PLAIN, procedure, &raw mut state as u64);
+    let parameter = &raw mut state as u64;
+    let result = source.open(given.owner, PLAIN, procedure, parameter, true);
     if state.shown != 0 {
         unsafe { DeleteObject(state.shown) };
     }
@@ -229,7 +244,10 @@ fn start(dialog: u64, given: u64) {
     };
     // SAFETY: es la estructura del programa, que espera a que termine.
     let given = unsafe { &*state.asked };
-    set_text(dialog, &units("Fuente"));
+    if state.is_foreign {
+        mark_foreign(dialog);
+    }
+    set_title(dialog, "Fuente");
     const SIMPLE: u32 = 0x1 | 0x40 | 0x400 | ws::VERTICAL_SCROLL | ws::TAB_STOP;
     const DROP_LIST: u32 = 0x3 | ws::VERTICAL_SCROLL | ws::TAB_STOP;
     let simple = |text: &str, x: i32, width: i32, id: u64| {

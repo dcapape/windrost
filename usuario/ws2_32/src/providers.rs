@@ -1,7 +1,7 @@
 //! Quién da los nombres y los protocolos (`WSC*`, que son para instalar otros), y
 //! `GetAddrInfoExW`, que es `GetAddrInfoW` diciendo a cuál preguntar.
 
-use crate::names::{Information, look_up, wide};
+use crate::names::{Information, look_up, narrow, wide};
 use crate::socket::{Address, ProtocolInformation, WSAEnumProtocolsW};
 use crate::{WSAGetLastError, WSASetLastError, error, finish};
 use alloc::boxed::Box;
@@ -245,3 +245,100 @@ macro_rules! not_allowed {
 }
 
 not_allowed! { WSCInstallNameSpace WSCUnInstallNameSpace }
+
+// --- En letras de un byte ---
+
+/// `ADDRINFOEXA` se diferencia en las letras del nombre, y se suelta igual.
+#[unsafe(no_mangle)]
+#[allow(clippy::too_many_arguments)]
+pub unsafe extern "system" fn GetAddrInfoExA(
+    name: *const u8,
+    service: *const u8,
+    space: u32,
+    provider: *const Id,
+    hints: *const Extended,
+    target: *mut *mut Extended,
+    timeout: u64,
+    overlapped: u64,
+    routine: u64,
+    handle: *mut u64,
+) -> i32 {
+    // SAFETY: lo garantiza quien llama. Los textos largos viven hasta que acaba la llamada.
+    unsafe {
+        let widen = |text: *const u8| -> Option<Vec<u16>> {
+            Some(narrow(text)?.encode_utf16().chain([0]).collect())
+        };
+        let (name, service) = (widen(name), widen(service));
+        let at = |text: &Option<Vec<u16>>| text.as_ref().map_or(ptr::null(), |text| text.as_ptr());
+        let (name, service) = (at(&name), at(&service));
+        let code = GetAddrInfoExW(
+            name, service, space, provider, hints, target, timeout, overlapped, routine, handle,
+        );
+        let mut one = *target;
+        while let Some(found) = one.cast::<Node>().as_mut() {
+            if let Some(text) = wide(found.information.canonical_name) {
+                // Se guarda en el mismo sitio, que es donde se suelta: dos letras en cada unidad.
+                let mut text = text.into_bytes();
+                text.resize((text.len() + 1).next_multiple_of(2), 0);
+                let pairs = text.chunks(2);
+                found.name = pairs
+                    .map(|pair| u16::from_le_bytes([pair[0], pair[1]]))
+                    .collect();
+                found.information.canonical_name = found.name.as_mut_ptr();
+            }
+            one = found.information.next;
+        }
+        code
+    }
+}
+
+#[unsafe(no_mangle)]
+pub unsafe extern "system" fn FreeAddrInfoEx(information: *mut Extended) {
+    // SAFETY: lo garantiza quien llama.
+    unsafe { FreeAddrInfoExW(information) }
+}
+
+/// Las consultas acaban antes de volver, así que no hay ninguna a medias.
+#[unsafe(no_mangle)]
+pub extern "system" fn GetAddrInfoExOverlappedResult(_overlapped: u64) -> i32 {
+    0
+}
+
+macro_rules! spaces {
+    ($($name:ident: $text:expr, $extra:expr;)*) => { $(
+        /// Solo el de Internet. Las estructuras largas acaban en datos del proveedor, que no hay.
+        #[unsafe(no_mangle)]
+        pub unsafe extern "system" fn $name(size: *mut u32, target: *mut NameSpace) -> i32 {
+            const EXTRA: usize = $extra;
+            let name: &[u8] = &$text;
+            if size.is_null() {
+                return finish(Err(error::FAULT));
+            }
+            let start = size_of::<NameSpace>() + EXTRA;
+            let needed = (start + name.len()) as u32;
+            // SAFETY: lo garantiza quien llama.
+            unsafe {
+                if size.replace(needed) < needed || target.is_null() {
+                    return finish(Err(error::FAULT));
+                }
+                let base = target.cast::<u8>();
+                base.write_bytes(0, start);
+                base.add(start).copy_from_nonoverlapping(name.as_ptr(), name.len());
+                target.write(NameSpace {
+                    provider: DNS_ID,
+                    space: DNS,
+                    is_active: 1,
+                    version: 0,
+                    name: base.add(start).cast(),
+                });
+            }
+            1
+        }
+    )* };
+}
+
+spaces! {
+    WSAEnumNameSpaceProvidersA: *b"Tcpip\0", 0;
+    WSAEnumNameSpaceProvidersExA: *b"Tcpip\0", 16;
+    WSAEnumNameSpaceProvidersExW: *b"T\0c\0p\0i\0p\0\0\0", 16;
+}

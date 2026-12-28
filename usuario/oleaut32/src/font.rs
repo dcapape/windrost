@@ -405,34 +405,23 @@ extern "system" fn set_context(_: u64, _context: u64) -> i32 {
 
 // --- Por su nombre ---
 
-/// Cómo se llaman, y su número.
-const MEMBERS: [(&str, i32); 8] = [
-    ("Name", 0),
-    ("Size", 2),
-    ("Bold", 3),
-    ("Italic", 4),
-    ("Underline", 5),
-    ("Strikethrough", 6),
-    ("Weight", 7),
-    ("Charset", 8),
-];
-
 unsafe extern "system" fn type_count(_: u64, target: *mut u32) -> i32 {
     // SAFETY: lo garantiza quien llama.
-    unsafe { *target = 0 };
+    unsafe { *target = 1 };
     S_OK
 }
 
 unsafe extern "system" fn type_information(
     _: u64,
-    _which: u32,
+    which: u32,
     _language: u32,
     target: *mut u64,
 ) -> i32 {
-    const E_NOTIMPL: i32 = 0x8000_4001_u32 as i32;
-    // SAFETY: lo garantiza quien llama.
-    unsafe { *target = 0 };
-    E_NOTIMPL
+    match which {
+        // SAFETY: lo garantiza quien llama.
+        0 => unsafe { crate::types::basic_type(NAMED_FONT, target) },
+        _ => E_INVALIDARG,
+    }
 }
 
 unsafe extern "system" fn names(
@@ -443,24 +432,8 @@ unsafe extern "system" fn names(
     _language: u32,
     target: *mut i32,
 ) -> i32 {
-    const UNKNOWN_NAME: i32 = 0x8002_0006_u32 as i32;
-    let mut status = S_OK;
-    for index in 0..count as usize {
-        // SAFETY: lo garantiza quien llama.
-        unsafe {
-            let name = alloc::string::String::from_utf16_lossy(text(*wanted.add(index)));
-            let found = MEMBERS
-                .iter()
-                .find(|(own, _)| own.eq_ignore_ascii_case(&name));
-            target
-                .add(index)
-                .write(found.map_or(-1, |(_, number)| *number));
-            if found.is_none() {
-                status = UNKNOWN_NAME;
-            }
-        }
-    }
-    status
+    // SAFETY: lo garantiza quien llama.
+    unsafe { crate::types::basic_names(NAMED_FONT, wanted, count, target) }
 }
 
 /// `DISPPARAMS`.

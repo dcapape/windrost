@@ -92,7 +92,7 @@ impl Completion {
 
     /// La operación ha terminado, bien o con un aviso, antes de volver de la llamada.
     /// Devuelve lo que debe responder esta.
-    fn finish_early(mut self, status: Status, information: u64) -> Result<Status, Status> {
+    pub fn finish_early(mut self, status: Status, information: u64) -> Result<Status, Status> {
         if status == Status::SUCCESS && self.skips {
             self.port = None;
         }
@@ -787,9 +787,15 @@ impl PipeEnd {
         let outcome = match self.begin(operation, Request::Thread(slot.clone()))? {
             Started::Ended(_, outcome) => Some(outcome),
             Started::Waiting => {
-                let going = || !slot.ended.load(Acquire) && !thread.is_doomed();
+                let waiting = thread.wait_io(slot.key());
+                let going =
+                    || !slot.ended.load(Acquire) && !thread.is_doomed() && !waiting.is_cancelled();
                 while going() {
                     scheduler::block_while(slot.key(), going);
+                }
+                if waiting.is_cancelled() && !thread.is_doomed() {
+                    // Si no había acabado justo antes, su final es que se ha dejado.
+                    self.stop(|request| request.is_from(&slot));
                 }
                 let outcome = slot.outcome.lock().take();
                 if outcome.is_none() {

@@ -2,8 +2,8 @@
 
 pub use comun::nt::CompletionPacket;
 use comun::nt::{
-    AfdPollInfo, Endpoint, IoStatus, NetworkInformation, ObjectAttributes, SocketInformation,
-    Status, Teb,
+    AfdPollInfo, Arrival, Endpoint, IoStatus, NetworkInformation, ObjectAttributes,
+    SocketInformation, SocketRequest, Status, Teb,
 };
 use core::arch::asm;
 use core::ffi::c_char;
@@ -28,7 +28,7 @@ unsafe extern "system" {
 
     pub fn NtQueryNetwork(information: *mut NetworkInformation, timeout: *const i64) -> Status;
     pub fn NtCreateSocket(socket: *mut u64, kind: u32, inherit: u32) -> Status;
-    pub fn NtBindSocket(socket: u64, port: u16) -> Status;
+    pub fn NtBindSocket(socket: u64, local: *const Endpoint) -> Status;
     pub fn NtConnectSocket(socket: u64, to: *const Endpoint, timeout: *const i64) -> Status;
     pub fn NtSendSocket(
         socket: u64,
@@ -43,12 +43,30 @@ unsafe extern "system" {
         data: *mut u8,
         size: u32,
         options: u32,
-        from: *mut Endpoint,
+        from: *mut Arrival,
         received: *mut u32,
         timeout: *const i64,
     ) -> Status;
     pub fn NtFinishSocket(socket: u64) -> Status;
     pub fn NtQuerySocket(socket: u64, information: *mut SocketInformation) -> Status;
+    pub fn NtSetSocket(socket: u64, option: u32, value: u64) -> Status;
+    pub fn NtListenSocket(socket: u64, most: u32) -> Status;
+    pub fn NtAcceptSocket(
+        socket: u64,
+        accepted: *mut u64,
+        inherit: u32,
+        peer: *mut Endpoint,
+        timeout: *const i64,
+    ) -> Status;
+    pub fn NtStartSocket(
+        socket: u64,
+        event: u64,
+        routine: u64,
+        context: u64,
+        io: *mut IoStatus,
+        kind: u32,
+        request: *const SocketRequest,
+    ) -> Status;
 
     pub fn NtCreateFile(
         handle: *mut u64,
@@ -91,6 +109,12 @@ unsafe extern "system" {
         flags: u32,
         id: *mut u32,
     ) -> u64;
+    pub fn GetOverlappedResult(
+        file: u64,
+        operation: *const IoStatus,
+        done: *mut u32,
+        wait: i32,
+    ) -> i32;
     pub fn GetProcAddress(module: u64, name: *const c_char) -> u64;
     pub fn GetQueuedCompletionStatusEx(
         port: u64,

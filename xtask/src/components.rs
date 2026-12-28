@@ -273,7 +273,9 @@ fn report() -> Result<String> {
         report,
         "\n## Bibliotecas elegidas\n\n\
          `fontdue` dibuja las letras: al compilar, las de la consola, y dentro de `gdi32.dll`, \
-         las de las ventanas. `ttf-parser` lee las fuentes en `dwrite.dll`. `puressh` trae `scp.exe`, `ash` solo la usa `vulkan.exe`, y las \
+         las de las ventanas. `ttf-parser` lee las fuentes en `dwrite.dll`. \
+         `tiny-skia` rellena las figuras de `d2d1.dll`, y `weezl` y `zune-jpeg` abren las imágenes \
+         GIF y JPEG de `oleaut32.dll`. `puressh` trae `scp.exe`, `ash` solo la usa `vulkan.exe`, y las \
          demás, `gestor.exe` y, para comprobar certificados, `crypt32.dll`.\n\n\
          | Nombre | Versión | Licencia | Para qué |\n|---|---|---|---|\n"
     )?;

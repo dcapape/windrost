@@ -33,7 +33,7 @@ type Result<T = ()> = std::result::Result<T, Box<dyn Error + Send + Sync>>;
 
 const WINDOWS: &str = "x86_64-pc-windows-gnu";
 /// Paquetes que se compilan, en orden: cada uno usa los anteriores.
-const PACKAGES: [&str; 29] = [
+const PACKAGES: [&str; 30] = [
     "ntdll",
     "kernel32",
     "msvcrt",
@@ -55,6 +55,7 @@ const PACKAGES: [&str; 29] = [
     "dwmapi",
     "uxtheme",
     "dwrite",
+    "d2d1",
     "winmm",
     "dxgi",
     "vulkan-1",
@@ -73,13 +74,15 @@ const SCP: &str = "scp";
 const ORDERS: &str = "ordenes";
 /// Y el editor del registro, que en Windows no está en `System32`.
 const EDITOR: &str = "regedit";
+/// La ventana de las carpetas, que está con él.
+const EXPLORER: &str = "explorer";
 const WINDOWS_FOLDER: &str = r"C:\Windows";
 const SYSTEM: &str = r"C:\Windows\System32";
 /// Los programas de prueba, y el que se le da a `run`.
 const TESTS: &str = r"C:\Pruebas";
 const MANAGER: &str = r"C:\Windows\System32\gestor.exe";
 /// Nombre y carpeta de destino.
-const PROGRAMS: [(&str, &str); 77] = [
+const PROGRAMS: [(&str, &str); 83] = [
     ("consola.exe", SYSTEM),
     ("ntdll.dll", SYSTEM),
     ("kernel32.dll", SYSTEM),
@@ -102,6 +105,7 @@ const PROGRAMS: [(&str, &str); 77] = [
     ("dwmapi.dll", SYSTEM),
     ("uxtheme.dll", SYSTEM),
     ("dwrite.dll", SYSTEM),
+    ("d2d1.dll", SYSTEM),
     ("winmm.dll", SYSTEM),
     ("minimo.exe", TESTS),
     ("hola-nt.exe", TESTS),
@@ -121,6 +125,7 @@ const PROGRAMS: [(&str, &str); 77] = [
     ("cmd.exe", SYSTEM),
     ("reg.exe", SYSTEM),
     ("regedit.exe", WINDOWS_FOLDER),
+    ("explorer.exe", WINDOWS_FOLDER),
     ("procesos.exe", TESTS),
     ("esfuerzo.exe", TESTS),
     ("monitor.exe", TESTS),
@@ -129,10 +134,12 @@ const PROGRAMS: [(&str, &str); 77] = [
     ("ventanas.exe", TESTS),
     ("letras.exe", TESTS),
     ("directwrite.exe", TESTS),
+    ("direct2d.exe", TESTS),
     ("moderno.exe", TESTS),
     ("operaciones.exe", TESTS),
     ("controles.exe", TESTS),
     ("comunes.exe", TESTS),
+    ("piezas.exe", TESTS),
     ("enriquecido.exe", TESTS),
     ("cuadros.exe", TESTS),
     ("puertos.exe", TESTS),
@@ -151,6 +158,8 @@ const PROGRAMS: [(&str, &str); 77] = [
     ("lotes.exe", TESTS),
     ("sueltas.exe", TESTS),
     ("completas.exe", TESTS),
+    ("tipos.exe", TESTS),
+    ("trabajos.exe", TESTS),
     ("vigilancia.exe", TESTS),
     ("tzutil.exe", SYSTEM),
     ("zona.exe", TESTS),
@@ -203,6 +212,38 @@ const REGISTRY: &str = "registro";
 /// Lo que respondía Windows. Ya no se le pregunta: probar el registro en el de verdad puede
 /// estropearlo, y una de esas pruebas coincidió con un pantallazo azul.
 const REGISTRY_OUTPUT: &str = include_str!("registro.txt");
+/// La de `oleaut32.dll`. Se compara con lo que contestaba Windows a `tipos.exe todo`, con los
+/// números en inglés de Estados Unidos.
+const TYPES: &str = "tipos";
+const TYPES_OUTPUT: &str = include_str!("tipos.txt");
+/// Los trabajos (`CreateJobObject`), comparados con lo que contestaba Windows.
+const JOBS: &str = "trabajos";
+const JOBS_OUTPUT: &str = include_str!("trabajos.txt");
+/// `ITextDocument`, comparado con lo que contestaba Windows.
+const MODEL: &str = "modelo";
+const MODEL_OUTPUT: &str = include_str!("modelo.txt");
+/// Lo que añade la segunda versión de las interfaces del texto.
+const MODEL_2_OUTPUT: &str = include_str!("modelo2.txt");
+/// El control sin ventana, también comparado con Windows.
+const SERVICES_OUTPUT: &str = include_str!("servicios.txt");
+/// Direct2D, comparado con lo que contestaba Windows: primero las cuentas y luego los colores.
+const DIRECT2D: &str = "direct2d";
+const DIRECT2D_OUTPUT: &str = include_str!("direct2d.txt");
+const DIRECT2D_CONTEXTS: &str = include_str!("direct2d-contextos.txt");
+const DIRECT2D_EFFECTS: &str = include_str!("direct2d-dibujos.txt");
+/// Direct2D encima de lo que dibuja Direct3D.
+const SURFACE_OUTPUT: &str = include_str!("direct3d-superficie.txt");
+/// DirectWrite, con las mismas fuentes en los dos sitios: textos en cajas, y lo demás.
+const DIRECTWRITE: &str = "directwrite";
+/// Lo demás de DirectWrite, que en un solo arranque no da tiempo.
+const LETTERS: &str = "tipografia";
+const DIRECTWRITE_LAID: &str = include_str!("directwrite-colocar.txt");
+const DIRECTWRITE_ANALYZED: &str = include_str!("directwrite-analizar.txt");
+const DIRECTWRITE_COLORS: &str = include_str!("directwrite-colores.txt");
+const DIRECTWRITE_WOFF2: &str = include_str!("directwrite-woff2.txt");
+const DIRECTWRITE_REMOTE: &str = include_str!("directwrite-remotas.txt");
+const DIRECTWRITE_SETS: &str = include_str!("directwrite-conjuntos.txt");
+const DIRECTWRITE_VERTICAL: &str = include_str!("directwrite-vertical.txt");
 /// Programas que deben dar el mismo resultado en Windows y en mi-os. Aquí no puede haber
 /// ninguno que use el registro.
 const COMPARED: [&str; 38] = [
@@ -487,6 +528,7 @@ fn build_programs() -> Result<Vec<Installed>> {
     build(SCP, &dlltool, "unwind")?;
     build(ORDERS, &[], "unwind")?;
     build(EDITOR, &[], "unwind")?;
+    build(EXPLORER, &dlltool, "unwind")?;
     let install = |(name, folder): &(&str, &str)| {
         Ok(Installed {
             destination: format!("{folder}\\{name}"),
@@ -883,7 +925,7 @@ struct Scenario<'a> {
     expected: &'static [&'static str],
 }
 
-const SCENARIOS: [Scenario; 50] = [
+const SCENARIOS: [Scenario; 58] = [
     Scenario {
         name: REGISTRY,
         firmware: Firmware::Bios,
@@ -891,8 +933,41 @@ const SCENARIOS: [Scenario; 50] = [
         disk: true,
         network: false,
         keys: &[],
-        // Lo demás lo mira `compare_registry`.
+        // Lo demás lo mira `compare_saved`.
         expected: &["en memoria: 2904", "en el disco: 2904", PROGRAMS_DONE],
+    },
+    Scenario {
+        name: TYPES,
+        firmware: Firmware::Bios,
+        command_line: r"ejecutar=C:\Pruebas\tipos.exe todo",
+        disk: true,
+        network: false,
+        keys: &[],
+        // Lo demás lo mira `compare_saved`.
+        expected: &[
+            "de uno que no está: 800A0035",
+            "potencia: 80070057",
+            PROGRAMS_DONE,
+        ],
+    },
+    Scenario {
+        name: JOBS,
+        firmware: Firmware::Bios,
+        command_line: r"ejecutar=C:\Pruebas\trabajos.exe",
+        disk: true,
+        network: false,
+        keys: &[],
+        // Lo demás lo mira `compare_saved`.
+        expected: &["frenado: true", PROGRAMS_DONE],
+    },
+    Scenario {
+        name: MODEL,
+        firmware: Firmware::Bios,
+        command_line: r"ejecutar=C:\Pruebas\enriquecido.exe comparar modelo;C:\Pruebas\enriquecido.exe comparar modelo2;C:\Pruebas\enriquecido.exe comparar servicios",
+        disk: true,
+        network: false,
+        keys: &[],
+        expected: &["-- por nombre", PROGRAMS_DONE],
     },
     Scenario {
         name: "reg",
@@ -1026,7 +1101,18 @@ const SCENARIOS: [Scenario; 50] = [
                 "<ir 82,187><arrastrar 200,17><foto enriquecido-elegido><alt+f4>",
             ),
         ],
-        expected: &["adiós", PROGRAMS_DONE],
+        expected: &[
+            "modelo: copiar 0x0, se puede pegar 0x0 -1",
+            r#"modelo: pegar 0x0 "uno dos\rtresdos" (15, 15) (0, -1)"#,
+            r#"modelo: cortar 0x0 "dos\rtresdos""#,
+            "modelo: letra -1 0 (0, 0)",
+            "modelo: párrafo -1 0 (0, 2)",
+            r#"modelo: historia 0x0 Some("uno dos\r")"#,
+            r#"modelo: pegar texto 0x0 "uno \rtresdos""#,
+            "modelo: copiar nada 0x1",
+            "adiós",
+            PROGRAMS_DONE,
+        ],
     },
     Scenario {
         name: "comunes-barras",
@@ -1086,6 +1172,53 @@ const SCENARIOS: [Scenario; 50] = [
             "fallos: 0",
             "fecha 2: true (2026, 12, 18) 17:05",
             "adiós",
+            PROGRAMS_DONE,
+        ],
+    },
+    Scenario {
+        name: "piezas",
+        firmware: Firmware::Bios,
+        command_line: r"ejecutar=C:\Pruebas\piezas.exe;C:\Pruebas\piezas.exe tareas;C:\Pruebas\piezas.exe formas;C:\Pruebas\piezas.exe cuadros;C:\Pruebas\piezas.exe sistema;C:\Pruebas\piezas.exe consola",
+        disk: true,
+        network: false,
+        keys: &[
+            // Poner «Pegar» delante de «Copiar» y quitar «Guardar».
+            (
+                "ventana lista",
+                "<foto piezas-ventana><ir 400,85><doble><foto piezas-elegir><ir 140,238><clic><ir 470,238><clic><ir 363,303><clic><ir 470,310><clic><ir 363,335><clic><foto piezas-elegidos><ir 688,214><clic>",
+            ),
+            (
+                "acaba de elegir",
+                "<ir 762,283><clic><ir 724,169><clic><ir 480,169><clic><ir 70,277><clic><foto piezas-usada><alt+f4>",
+            ),
+            ("cuadro abierto", "<foto piezas-tareas><ir 393,433><clic>"),
+            ("detalles a la vista: 1", "<foto piezas-detalles><alt+r>"),
+            ("página 1", "<foto piezas-pagina><esc>"),
+            ("formas listas", "<foto piezas-formas><ctrl+alt+k>"),
+            ("puntero en marcha", "<foto piezas-sin-forma><alt+f4>"),
+            ("colores a la vista", "<foto piezas-colores><esc>"),
+            (
+                "eligiendo",
+                "<foto piezas-raiz>C:/<intro><foto piezas-dentro><esc>",
+            ),
+        ],
+        expected: &[
+            "barra: [100, 102, 101, 0]",
+            "grupo 7: plegado 1",
+            "orden del grupo 3",
+            "pestaña cambiada en 1",
+            "adiós",
+            "cuadro cerrado: 0x0 2",
+            "atajo 9: 0x4b0003",
+            "forma quitada",
+            "color elegido: 0 0000ff",
+            "cuadro nuevo cerrado: 0x800704c7",
+            "fallos de ventana: 0",
+            "fallos de tareas: 0",
+            "fallos de formas: 0",
+            "fallos de cuadros: 0",
+            "fallos de sistema: 0",
+            "fallos de consola: 0",
             PROGRAMS_DONE,
         ],
     },
@@ -1374,9 +1507,9 @@ const SCENARIOS: [Scenario; 50] = [
         ],
     },
     Scenario {
-        name: "directwrite",
+        name: DIRECTWRITE,
         firmware: Firmware::Bios,
-        command_line: r"ejecutar=C:\Pruebas\directwrite.exe medir C:\Windows\Fonts;C:\Pruebas\directwrite.exe",
+        command_line: r"ejecutar=C:\Pruebas\directwrite.exe medir C:\Windows\Fonts;C:\Pruebas\directwrite.exe;C:\Pruebas\directwrite.exe colocar C:\Windows\Fonts;C:\Pruebas\directwrite.exe analizar C:\Windows\Fonts",
         disk: true,
         network: false,
         keys: &[],
@@ -1385,6 +1518,19 @@ const SCENARIOS: [Scenario; 50] = [
             "  tramo 0 3 en 0.000 17.000, tamaño 14: [2, 100, 2] 9.030 8.695 9.030 [0, 1, 2]",
             "directwrite: hecho",
             "familia Segoe UI",
+            "directwrite: hecho",
+            "[código de salida: 0x0]",
+            PROGRAMS_DONE,
+        ],
+    },
+    Scenario {
+        name: LETTERS,
+        firmware: Firmware::Bios,
+        command_line: r"ejecutar=C:\Pruebas\directwrite.exe vertical C:\Windows\Fonts;C:\Pruebas\directwrite.exe colores C:\Windows\Fonts;C:\Pruebas\directwrite.exe woff2 C:\Windows\Fonts;C:\Pruebas\directwrite.exe conjuntos C:\Windows\Fonts;C:\Pruebas\directwrite.exe remotas C:\Windows\Fonts",
+        disk: true,
+        network: false,
+        keys: &[],
+        expected: &[
             "directwrite: hecho",
             "[código de salida: 0x0]",
             PROGRAMS_DONE,
@@ -1501,6 +1647,80 @@ const SCENARIOS: [Scenario; 50] = [
             "destruida",
             "fin: 0",
             "[código de salida: 0x0]",
+            PROGRAMS_DONE,
+        ],
+    },
+    Scenario {
+        name: "vista",
+        firmware: Firmware::Bios,
+        command_line: r"ejecutar=C:\Pruebas\explorador.exe vista",
+        disk: true,
+        network: false,
+        keys: &[(
+            "vista lista",
+            "<foto vista><ir 400,350><derecho><foto vista-fondo><esc><ir 100,125><derecho><foto vista-menu><esc><f2><foto vista-nombre>otro<intro><foto vista-otro><ir 100,107><doble><ir 100,143><arrastrar 0,-36><foto vista-movido><ir 100,143><clic><supr><foto vista-borrar><tab><intro><supr><intro><foto vista-borrado><ir 400,350><derecho><abajo><abajo><abajo><derecha><foto vista-agrupar><intro><foto vista-grupos><alt+f4>",
+        )],
+        expected: &[
+            "lista 4: 0x0, [256, 256], tiene true, es la de antes: false",
+            "ir 0x4000: 0x0, se ven 4",
+            "acabar: 0x0\nquedan 0",
+            "ventana: 0x0 «SHELLDLL_DefView»",
+            "columnas: [\"Nombre\", \"Tamaño\", \"Tipo\", \"Fecha de modificación\", \"0x80070057\"]",
+            "vaciar: 0x0\n  []",
+            "  quitar: 0x0 [\"Notas\"]",
+            "  ([(\"Muy pequeño (0 - 16 KB) (2)\", 0, 2), (\"Mediano (1 - 128 MB) (1)\", 2, 1), (\"Sin especificar (1)\", 3, 1)], [\"a2.txt\", \"a10.txt\", \"grande.bin\", \"Notas\"])",
+            "sin grupos: 0x0 ([], [\"Notas\", \"a2.txt\", \"a10.txt\", \"grande.bin\"])",
+            "pocas: 0x0 (0, [14, 10, 12])",
+            "  en [(\"A - H (2)\", 0, 2), (\"I - P (1)\", 2, 1)]",
+            "orden 12 -1: 0x0 [\"Notas\", \"grande.bin\", \"a10.txt\", \"a2.txt\"]",
+            "otro: [\"Notas\", \"a2.txt\"] «2 elementos seleccionados»",
+            "[\"a2 - copia.txt\"]",
+            "creado: [\"Notas\", \"a2 - copia.txt\", \"a2.txt\", \"a10.txt\", \"b nuevo.txt\", \"grande.bin\"]",
+            "elegido [\"otro\"]\nir a «otro» con 0x1001",
+            "hay [\"otro\", \"a10.txt\", \"b nuevo.txt\", \"grande.bin\"]",
+            "hay [\"otro\", \"b nuevo.txt\", \"grande.bin\"], elegido []",
+            "carpeta: quedan 0",
+            PROGRAMS_DONE,
+        ],
+    },
+    Scenario {
+        name: DIRECT2D,
+        firmware: Firmware::Bios,
+        command_line: r"ejecutar=C:\Pruebas\direct2d.exe cuentas;C:\Pruebas\direct2d.exe pintar;C:\Pruebas\direct2d.exe contextos;C:\Pruebas\direct2d.exe dibujos;C:\Pruebas\direct2d.exe",
+        disk: true,
+        network: false,
+        keys: &[("dibujado: 0x0", "<foto direct2d-ventana><alt+f4>")],
+        expected: &["dibujado: 0x0\nquedan 0\nfábrica: quedan 0", PROGRAMS_DONE],
+    },
+    Scenario {
+        name: "papelera",
+        firmware: Firmware::Bios,
+        command_line: r"ejecutar=C:\Pruebas\explorador.exe papelera",
+        disk: true,
+        network: false,
+        keys: &[
+            ("ventana 1", "<foto papelera-carpeta>"),
+            ("ventana 2", "<foto papelera-elegido>"),
+            ("ventana 3", "<foto papelera-vacia>"),
+            ("cuadro 1", "<foto papelera-propiedades><intro>"),
+            ("cuadro 2", "<foto papelera-acerca><intro>"),
+            ("cuadro 3", "<foto papelera-formatear><intro>"),
+        ],
+        expected: &[
+            "vacía: (0, 0), otra vez 0x8000ffff",
+            "borrar [\"dos.txt\"]: 0x0, hay (2, 9)",
+            "  «carpeta» de «<raíz>», 6 bytes, true",
+            "restaurar: 0x0 0x0, hay (0, 0)",
+            "  carpeta\\dentro\\b.txt: Some(\"bb\")",
+            "vaciar: 0x0, hay (0, 0)",
+            "imagen: 0x0, 48 x 48",
+            "almacén: 0x0, hay true, tamaño 5",
+            "por la carpeta: 0x0 «datos.txt»",
+            "preparar: 0x80070003 0x0 true",
+            "enseñar un archivo: 0x0",
+            "ventana 3: «Papelera de reciclaje»",
+            "acerca de: 1",
+            "formatear: 0xfffffffd",
             PROGRAMS_DONE,
         ],
     },
@@ -1622,7 +1842,7 @@ const SCENARIOS: [Scenario; 50] = [
     Scenario {
         name: DIRECT3D,
         firmware: Firmware::Bios,
-        command_line: r"ejecutar=C:\Pruebas\direct3d.exe comparar <nul;C:\Pruebas\direct3d.exe",
+        command_line: r"ejecutar=C:\Pruebas\direct3d.exe comparar <nul;C:\Pruebas\direct3d.exe superficie;C:\Pruebas\direct3d.exe",
         disk: true,
         network: false,
         keys: &[
@@ -2089,7 +2309,64 @@ fn test_scenario(scenario: &Scenario, build: &Build, folder: &Path) -> Result {
         Ok(())
     })?;
     if scenario.name == REGISTRY {
-        compare_registry(folder)?;
+        compare_saved(folder, REGISTRY, "registro.exe", REGISTRY_OUTPUT)?;
+    }
+    if scenario.name == TYPES {
+        compare_saved(folder, TYPES, "tipos.exe todo", TYPES_OUTPUT)?;
+    }
+    if scenario.name == JOBS {
+        compare_saved(folder, JOBS, "trabajos.exe", JOBS_OUTPUT)?;
+    }
+    if scenario.name == MODEL {
+        compare_saved(
+            folder,
+            MODEL,
+            "enriquecido.exe comparar modelo",
+            MODEL_OUTPUT,
+        )?;
+        for (line, saved) in [
+            ("enriquecido.exe comparar modelo2", MODEL_2_OUTPUT),
+            ("enriquecido.exe comparar servicios", SERVICES_OUTPUT),
+        ] {
+            compare_saved(folder, MODEL, line, saved)?;
+        }
+    }
+    let letters: &[(&str, &str)] = match scenario.name {
+        DIRECTWRITE => &[
+            ("colocar", DIRECTWRITE_LAID),
+            ("analizar", DIRECTWRITE_ANALYZED),
+        ],
+        LETTERS => &[
+            ("vertical", DIRECTWRITE_VERTICAL),
+            ("colores", DIRECTWRITE_COLORS),
+            ("woff2", DIRECTWRITE_WOFF2),
+            ("conjuntos", DIRECTWRITE_SETS),
+            ("remotas", DIRECTWRITE_REMOTE),
+        ],
+        _ => &[],
+    };
+    for (mode, output) in letters {
+        let line = format!(r"directwrite.exe {mode} C:\Windows\Fonts");
+        compare_saved(folder, scenario.name, &line, output)?;
+    }
+    if scenario.name == DIRECT2D {
+        let end = "fábrica: quedan 0\n";
+        let (shapes, colors) = DIRECT2D_OUTPUT
+            .split_once(end)
+            .ok_or("a lo guardado de Direct2D le falta el final")?;
+        let shapes = format!("{shapes}{end}");
+        compare_saved(folder, DIRECT2D, "direct2d.exe cuentas", &shapes)?;
+        compare_saved(folder, DIRECT2D, "direct2d.exe pintar", colors)?;
+        compare_saved(
+            folder,
+            DIRECT2D,
+            "direct2d.exe contextos",
+            DIRECT2D_CONTEXTS,
+        )?;
+        compare_saved(folder, DIRECT2D, "direct2d.exe dibujos", DIRECT2D_EFFECTS)?;
+    }
+    if scenario.name == DIRECT3D {
+        compare_saved(folder, DIRECT3D, "direct3d.exe superficie", SURFACE_OUTPUT)?;
     }
     if scenario.name == COMPLETED {
         let programs = windows_programs(&folder.join(scenario.name))?;
@@ -2263,13 +2540,37 @@ fn compare_with_windows(
     no_differences(&differences)
 }
 
-/// Compara lo que ha escrito `registro.exe` en mi-os con lo que escribía en Windows.
-fn compare_registry(folder: &Path) -> Result {
-    let bytes = read(&folder.join(format!("{REGISTRY}.log")))?;
+/// Compara lo que ha escrito un programa en mi-os con lo que escribía en Windows.
+fn compare_saved(folder: &Path, scenario: &str, line: &str, expected: &str) -> Result {
+    let bytes = read(&folder.join(format!("{scenario}.log")))?;
     let log = String::from_utf8_lossy(&bytes).replace('\r', "");
-    let expected = REGISTRY_OUTPUT.replace('\r', "");
-    let start = format!("> {TESTS}\\registro.exe\n");
-    no_differences(&differences_in(&log, &start, "registro.exe", &expected, 0))
+    let expected = expected.replace('\r', "");
+    let start = format!("> {TESTS}\\{line}\n");
+    no_differences(&differences_in(&log, &start, line, &expected, 0))
+}
+
+/// ¿Dicen lo mismo dos líneas? Los colores de Direct2D (`rojo.verde.azul/opacidad`, de 8 en 8)
+/// pueden cambiar un poco, porque la tarjeta gráfica redondea a su manera.
+fn is_same(actual: &str, expected: &str) -> bool {
+    const LITTLE: i32 = 2;
+    let color = |word: &str| -> Option<Vec<i32>> {
+        let (parts, alpha) = word.split_once('/')?;
+        let parts = parts
+            .split('.')
+            .chain([alpha])
+            .map(|part| part.parse().ok());
+        parts
+            .collect::<Option<Vec<_>>>()
+            .filter(|all| all.len() == 4)
+    };
+    let is_near = |(one, other): (&str, &str)| {
+        let near = |(one, other): (&i32, &i32)| (one - other).abs() <= LITTLE;
+        one == other
+            || matches!((color(one), color(other)), (Some(one), Some(other))
+                if one.iter().zip(&other).all(near))
+    };
+    let words = |line: &str| line.split(' ').count();
+    words(actual) == words(expected) && actual.split(' ').zip(expected.split(' ')).all(is_near)
 }
 
 /// En qué se diferencia de Windows lo que ha escrito un programa en mi-os. Empieza
@@ -2288,7 +2589,7 @@ fn differences_in(log: &str, start: &str, line: &str, expected: &str, code: u32)
     let mut actual_lines = actual.lines();
     for expected in expected.lines() {
         let actual = actual_lines.next().unwrap_or("(nada)");
-        if actual != expected {
+        if !is_same(actual, expected) {
             differences += &format!("{line}:\n  Windows: {expected}\n  mi-os:   {actual}\n");
         }
     }
@@ -2319,9 +2620,15 @@ fn wait_output(vm: &Vm, scenario: &Scenario) -> Result {
     } else if scenario.name == benchmark::NAME {
         // Aquí lo lento no es un fallo.
         5 * BOOT_TIMEOUT
+    } else if scenario.name == LETTERS {
+        // Escribe miles de líneas y baja letras.
+        3 * BOOT_TIMEOUT
     } else if scenario.name == REGISTRY {
         // Escribe miles de valores.
         3 * BOOT_TIMEOUT
+    } else if scenario.name == JOBS {
+        // Mide durante unos segundos lo que gasta un programa.
+        2 * BOOT_TIMEOUT
     } else if STRESS.contains(&scenario.name) {
         4 * BOOT_TIMEOUT
     } else if SHUTDOWN.contains(&scenario.name) {

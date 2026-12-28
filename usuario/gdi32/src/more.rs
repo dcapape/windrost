@@ -258,6 +258,37 @@ pub struct PolyText {
     spacing: *const i32,
 }
 
+impl PolyText {
+    /// Uno con el texto en bytes, que está en el mismo sitio.
+    ///
+    /// # Safety
+    ///
+    /// El texto tiene que ser de ese largo.
+    pub unsafe fn narrow(&self) -> (&Self, &[u8]) {
+        let bytes = match self.text.is_null() {
+            true => &[][..],
+            // SAFETY: lo garantiza quien llama.
+            false => unsafe { core::slice::from_raw_parts(self.text.cast(), self.count as usize) },
+        };
+        (self, bytes)
+    }
+
+    /// El mismo con otro texto, que tiene que durar lo que se use.
+    pub fn with(&self, text: &[u16], has_spacing: bool) -> Self {
+        Self {
+            count: text.len() as u32,
+            text: text.as_ptr(),
+            area: Rect { ..self.area },
+            spacing: if has_spacing {
+                self.spacing
+            } else {
+                core::ptr::null()
+            },
+            ..*self
+        }
+    }
+}
+
 #[unsafe(no_mangle)]
 pub unsafe extern "system" fn PolyTextOutW(context: u64, all: *const PolyText, count: i32) -> Bool {
     for index in 0..count.max(0) as usize {

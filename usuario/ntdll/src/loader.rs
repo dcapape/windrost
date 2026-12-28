@@ -419,14 +419,13 @@ fn is_expected_later(name: &[u16]) -> bool {
 
 /// DLL de Windows que mi-os puede no tener. Un programa que las pide arranca igual, y
 /// solo termina si llega a usar una de sus funciones.
-const OPTIONAL: [&str; 35] = [
+const OPTIONAL: [&str; 34] = [
     "cabinet",
     "cfgmgr32",
     "comctl32",
     "comdlg32",
     "credui",
     "crypt32",
-    "d2d1",
     "dbghelp",
     "dnsapi",
     "dwrite",

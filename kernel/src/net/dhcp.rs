@@ -1,9 +1,9 @@
 //! Cliente DHCP (RFC 2131): pide la dirección, la puerta de enlace y el DNS.
 
-use super::packet::{Config, Link, address_at, u32_at};
+use super::packet::{Config, Link, Way, address_at, u32_at};
 use crate::scheduler::{TICKS_PER_SECOND, ticks};
 use alloc::vec::Vec;
-use core::net::{Ipv4Addr, SocketAddrV4};
+use core::net::{Ipv4Addr, SocketAddr};
 
 const SERVER_PORT: u16 = 67;
 pub const CLIENT_PORT: u16 = 68;
@@ -83,7 +83,7 @@ impl Dhcp {
         message.extend([0, 0, if ready { 0 } else { 0x80 }, 0]);
         message.extend(link.config.address.octets());
         message.resize(28, 0);
-        message.extend(link.nic.mac);
+        message.extend(link.mac());
         message.resize(OPTIONS - MAGIC.len(), 0);
         message.extend(MAGIC);
         message.extend([53, 1, kind]);
@@ -91,15 +91,15 @@ impl Dhcp {
         // Lo que se pide: máscara, puerta de enlace, DNS y duración.
         message.extend([55, 4, 1, 3, 6, 51, 255]);
         message.resize(message.len().max(300), 0);
-        let server = SocketAddrV4::new(Ipv4Addr::BROADCAST, SERVER_PORT);
-        link.send_udp(CLIENT_PORT, server, &message);
+        let server = SocketAddr::new(Ipv4Addr::BROADCAST.into(), SERVER_PORT);
+        link.send_udp(CLIENT_PORT, server, Way::NORMAL, &message);
     }
 
     pub fn receive(&mut self, link: &mut Link, data: &[u8]) {
         let ours = data.len() > OPTIONS
             && data[0] == 2
             && u32_at(data, 4) == self.transaction
-            && data[28..34] == link.nic.mac
+            && data[28..34] == link.mac()
             && data[OPTIONS - 4..OPTIONS] == MAGIC;
         if !ours {
             return;

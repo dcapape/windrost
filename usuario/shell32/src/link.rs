@@ -1,6 +1,7 @@
 //! Accesos directos (`.lnk`): qué abren, con qué argumentos y en qué carpeta. El formato es
 //! el que documenta Microsoft en [MS-SHLLINK], y el de los nombres de sus listas, el que
-//! escribe el explorador.
+//! escribe el explorador. Los objetos con los que los usan los programas están en
+//! `shortcut.rs`.
 
 use crate::paths;
 use crate::text::*;
@@ -19,16 +20,51 @@ unsafe extern "system" {
         template: u64,
     ) -> u64;
     fn GetFileAttributesW(path: *const u16) -> u32;
+    fn GetLastError() -> u32;
+    fn WriteFile(file: u64, data: *const u8, size: u32, done: *mut u32, overlapped: u64) -> i32;
     fn ReadFile(file: u64, target: *mut u8, size: u32, read: *mut u32, overlapped: u64) -> i32;
 }
 
+#[derive(Clone, Default)]
 pub struct Link {
     pub target: Vec<u16>,
     pub arguments: Vec<u16>,
+    /// Al abrirlo, sin variables; al leerlo, como está escrita.
     pub folder: Vec<u16>,
     /// Cómo mostrar la ventana, como en `ShowWindow`.
     pub show: i32,
+    /// La ruta con variables, como `%windir%`, si las tiene.
+    pub variables: Vec<u16>,
+    pub description: Vec<u16>,
+    /// La lista del explorador de lo que no está en el disco, tal como venía.
+    pub list: Vec<u8>,
+    pub relative: Vec<u16>,
+    pub icon: Vec<u16>,
+    pub icon_index: i32,
+    pub hot_key: u16,
+    /// Las opciones que no dicen qué partes hay, como ejecutar como administrador.
+    pub options: u32,
+    /// Los bloques del final, menos el de las variables.
+    pub blocks: Vec<Vec<u8>>,
 }
+
+const HEADER: usize = 0x4C;
+const HAS_LIST: u32 = 1;
+const HAS_INFORMATION: u32 = 2;
+const HAS_NAME: u32 = 4;
+const HAS_RELATIVE: u32 = 8;
+const HAS_FOLDER: u32 = 0x10;
+const HAS_ARGUMENTS: u32 = 0x20;
+const HAS_ICON: u32 = 0x40;
+const UNICODE: u32 = 0x80;
+const HAS_VARIABLES: u32 = 0x200;
+/// Las que dicen qué partes hay: se calculan al guardar.
+pub const PARTS: u32 = 0xFF | HAS_VARIABLES;
+/// La ruta con variables va en un bloque del final.
+const VARIABLES: u32 = 0xA000_0001;
+const NARROW_ROOM: usize = 260;
+const VARIABLES_PATH: usize = 8 + NARROW_ROOM;
+const VARIABLES_SIZE: usize = VARIABLES_PATH + 2 * NARROW_ROOM;
 
 /// Los datos que quedan por leer.
 struct Reader<'a>(&'a [u8]);
@@ -156,18 +192,6 @@ fn exists(path: &[u16]) -> bool {
 
 /// Entiende un acceso directo que está en `folder`.
 fn parse(data: &[u8], folder: &[u16]) -> Option<Link> {
-    const HEADER: usize = 0x4C;
-    const HAS_LIST: u32 = 1;
-    const HAS_INFORMATION: u32 = 2;
-    const HAS_NAME: u32 = 4;
-    const HAS_RELATIVE: u32 = 8;
-    const HAS_FOLDER: u32 = 0x10;
-    const HAS_ARGUMENTS: u32 = 0x20;
-    const HAS_ICON: u32 = 0x40;
-    const UNICODE: u32 = 0x80;
-    /// La ruta con variables, como `%windir%`, va en un bloque del final.
-    const VARIABLES: u32 = 0xA000_0001;
-    const VARIABLES_PATH: usize = 8 + 260;
     let mut rest = Reader(data);
     let header = rest.take(HEADER)?;
     if long(header, 0)? as usize != HEADER {
@@ -176,9 +200,14 @@ fn parse(data: &[u8], folder: &[u16]) -> Option<Link> {
     let (flags, show) = (long(header, 0x14)?, long(header, 0x3C)? as i32);
     let has = |flag: u32| flags & flag != 0;
     let mut paths: Vec<Vec<u16>> = Vec::new();
+    let mut list = Vec::new();
     if has(HAS_LIST) {
         let size = short(rest.take(2)?, 0)? as usize;
-        paths.extend(path_of_list(rest.take(size)?));
+        let whole = rest.take(size)?;
+        match path_of_list(whole) {
+            Some(path) => paths.push(path),
+            None => list = whole.to_vec(),
+        }
     }
     if has(HAS_INFORMATION) {
         let size = long(rest.0, 0)? as usize;
@@ -188,14 +217,17 @@ fn parse(data: &[u8], folder: &[u16]) -> Option<Link> {
         true => rest.text(has(UNICODE)).map(Some),
         false => Some(None),
     };
-    text(HAS_NAME)?;
-    if let Some(relative) = text(HAS_RELATIVE)? {
+    let description = text(HAS_NAME)?.unwrap_or_default();
+    let relative = text(HAS_RELATIVE)?.unwrap_or_default();
+    if !relative.is_empty() {
         let whole = [folder, &[BACKSLASH], &relative].concat();
         paths.push(paths::canonical(&whole));
     }
     let start = text(HAS_FOLDER)?.unwrap_or_default();
     let arguments = text(HAS_ARGUMENTS)?.unwrap_or_default();
-    text(HAS_ICON)?;
+    let icon = text(HAS_ICON)?.unwrap_or_default();
+    let mut variables = Vec::new();
+    let mut blocks = Vec::new();
     while let Some(size @ 8..) = long(rest.0, 0) {
         let Some(block) = rest.take(size as usize) else {
             break;
@@ -204,17 +236,179 @@ fn parse(data: &[u8], folder: &[u16]) -> Option<Link> {
             && let Some(path) = wide_at(block, VARIABLES_PATH)
         {
             paths.push(crate::execute::expanded(&path));
+            variables = path;
+        } else {
+            blocks.push(block.to_vec());
         }
     }
     // Si no existe ninguna, el error que se da es el de la primera.
     let found = paths.iter().position(|path| exists(path)).unwrap_or(0);
-    let target = paths.into_iter().nth(found)?;
+    let target = paths.into_iter().nth(found).unwrap_or_default();
     Some(Link {
         target,
         arguments,
-        folder: crate::execute::expanded(&start),
+        folder: start,
         show,
+        variables,
+        description,
+        list,
+        relative,
+        icon,
+        icon_index: long(header, 0x38)? as i32,
+        hot_key: short(header, 0x40)?,
+        options: flags & !PARTS,
+        blocks,
     })
+}
+
+/// Un archivo de acceso directo.
+pub fn load(path: &[u16]) -> Result<Link, i32> {
+    const NOT_FOUND: i32 = 0x8007_0002_u32 as i32;
+    let folder = &path[..paths::name_start(path).saturating_sub(1)];
+    let data = read(path).ok_or(NOT_FOUND)?;
+    parse(&data, folder).ok_or(crate::E_FAIL)
+}
+
+/// Lo que se guarda en el archivo. `folder` es la carpeta en la que va a estar.
+pub fn written(link: &Link, folder: &[u16]) -> Vec<u8> {
+    let relative = match link.relative.is_empty() {
+        true => relative_to(&link.target, folder),
+        false => link.relative.clone(),
+    };
+    let mut flags = link.options | UNICODE;
+    let has_list = link.target.is_empty() && !link.list.is_empty();
+    for (flag, is_there) in [
+        (HAS_LIST, has_list),
+        (HAS_INFORMATION, !link.target.is_empty()),
+        (HAS_NAME, !link.description.is_empty()),
+        (HAS_RELATIVE, !relative.is_empty()),
+        (HAS_FOLDER, !link.folder.is_empty()),
+        (HAS_ARGUMENTS, !link.arguments.is_empty()),
+        (HAS_ICON, !link.icon.is_empty()),
+        (HAS_VARIABLES, !link.variables.is_empty()),
+    ] {
+        if is_there {
+            flags |= flag;
+        }
+    }
+    // `CLSID_ShellLink`.
+    const CLASS: [u8; 16] = [
+        0x01, 0x14, 0x02, 0, 0, 0, 0, 0, 0xC0, 0, 0, 0, 0, 0, 0, 0x46,
+    ];
+    let about = crate::items::about(&link.target);
+    let mut data = Vec::new();
+    data.extend((HEADER as u32).to_le_bytes());
+    data.extend(CLASS);
+    data.extend(flags.to_le_bytes());
+    data.extend(about.0.to_le_bytes());
+    data.extend(about.1.iter().flat_map(|part| part.to_le_bytes()));
+    data.extend(about.2.to_le_bytes());
+    data.extend(link.icon_index.to_le_bytes());
+    // Solo valen normal, maximizada y minimizada.
+    let show: u32 = match link.show {
+        3 => 3,
+        2 | 6 | 7 => 7,
+        _ => 1,
+    };
+    data.extend(show.to_le_bytes());
+    data.extend(link.hot_key.to_le_bytes());
+    data.resize(HEADER, 0);
+    if has_list {
+        data.extend((link.list.len() as u16).to_le_bytes());
+        data.extend(&link.list);
+    }
+    if !link.target.is_empty() {
+        add_information(&mut data, &link.target);
+    }
+    let texts = [
+        &link.description,
+        &relative,
+        &link.folder,
+        &link.arguments,
+        &link.icon,
+    ];
+    for text in texts.into_iter().filter(|text| !text.is_empty()) {
+        let text = &text[..text.len().min(u16::MAX as usize)];
+        data.extend((text.len() as u16).to_le_bytes());
+        data.extend(text.iter().flat_map(|unit| unit.to_le_bytes()));
+    }
+    if !link.variables.is_empty() {
+        let start = data.len();
+        data.extend((VARIABLES_SIZE as u32).to_le_bytes());
+        data.extend(VARIABLES.to_le_bytes());
+        let kept = &link.variables[..link.variables.len().min(NARROW_ROOM - 1)];
+        data.extend(narrow(kept));
+        data.resize(start + VARIABLES_PATH, 0);
+        data.extend(kept.iter().flat_map(|unit| unit.to_le_bytes()));
+        data.resize(start + VARIABLES_SIZE, 0);
+    }
+    link.blocks.iter().for_each(|block| data.extend(block));
+    data.extend([0; 4]);
+    data
+}
+
+/// Un byte por letra: las que no son de las corrientes quedan como una pregunta.
+fn narrow(text: &[u16]) -> impl Iterator<Item = u8> + '_ {
+    let one = |&unit: &u16| u8::try_from(unit).ok().filter(u8::is_ascii);
+    text.iter().map(move |unit| one(unit).unwrap_or(b'?'))
+}
+
+/// La descripción del disco, con la ruta entera.
+fn add_information(data: &mut Vec<u8>, path: &[u16]) {
+    const START: usize = 0x24;
+    const HAS_LOCAL_PATH: u32 = 1;
+    const FIXED: u32 = 3;
+    // El disco: su tamaño, su tipo, su número y dónde va su nombre, que está vacío.
+    let mut disk = Vec::new();
+    for number in [0x11, FIXED, 0, 0x10] {
+        disk.extend(number.to_le_bytes());
+    }
+    disk.push(0);
+    let base = START + disk.len();
+    let suffix = base + path.len() + 1;
+    let wide_base = (suffix + 1).next_multiple_of(2);
+    let wide_suffix = wide_base + 2 * path.len() + 2;
+    let size = wide_suffix + 2;
+    let start = data.len();
+    for number in [
+        size,
+        START,
+        HAS_LOCAL_PATH as usize,
+        START,
+        base,
+        0,
+        suffix,
+        wide_base,
+        wide_suffix,
+    ] {
+        data.extend((number as u32).to_le_bytes());
+    }
+    data.extend(disk);
+    data.extend(narrow(path));
+    data.resize(start + wide_base, 0);
+    data.extend(path.iter().flat_map(|unit| unit.to_le_bytes()));
+    data.resize(start + size, 0);
+}
+
+/// La ruta desde una carpeta, si están en el mismo disco.
+fn relative_to(path: &[u16], folder: &[u16]) -> Vec<u16> {
+    let split = |path: &[u16]| -> Vec<Vec<u16>> {
+        let parts = path.split(|&unit| unit == BACKSLASH);
+        let parts = parts.filter(|part| !part.is_empty());
+        parts.map(<[u16]>::to_vec).collect()
+    };
+    let (path, folder) = (split(path), split(folder));
+    let pairs = path.iter().zip(&folder);
+    let shared = pairs.take_while(|(one, two)| same(one, two)).count();
+    if shared == 0 {
+        return Vec::new();
+    }
+    let mut parts = alloc::vec![wide(".."); folder.len() - shared];
+    if parts.is_empty() {
+        parts.push(wide("."));
+    }
+    parts.extend_from_slice(&path[shared..]);
+    parts.join(&BACKSLASH)
 }
 
 fn read(path: &[u16]) -> Option<Vec<u8>> {
@@ -245,6 +439,28 @@ fn read(path: &[u16]) -> Option<Vec<u8>> {
     }
 }
 
+/// Escribe el archivo entero.
+pub fn store(path: &[u16], data: &[u8]) -> i32 {
+    const WRITE: u32 = 0x4000_0000;
+    const CREATE_ALWAYS: u32 = 2;
+    let path = terminated(path);
+    // SAFETY: el texto acaba en nulo y se dice cuánto hay.
+    unsafe {
+        let file = CreateFileW(path.as_ptr(), WRITE, 0, 0, CREATE_ALWAYS, 0, 0);
+        if file == u64::MAX {
+            return (0x8007_0000 | GetLastError()) as i32;
+        }
+        let mut done = 0;
+        let is_done = WriteFile(file, data.as_ptr(), data.len() as u32, &mut done, 0) != 0;
+        let result = match is_done {
+            true => crate::S_OK,
+            false => (0x8007_0000 | GetLastError()) as i32,
+        };
+        CloseHandle(file);
+        result
+    }
+}
+
 /// Lo que abre un acceso directo, si el archivo lo es.
 pub fn open(path: &[u16]) -> Option<Link> {
     let extension = &path[paths::extension_start(path)..];
@@ -252,5 +468,7 @@ pub fn open(path: &[u16]) -> Option<Link> {
         return None;
     }
     let folder = &path[..paths::name_start(path).saturating_sub(1)];
-    parse(&read(path)?, folder)
+    let mut link = parse(&read(path)?, folder)?;
+    link.folder = crate::execute::expanded(&link.folder);
+    (!link.target.is_empty()).then_some(link)
 }

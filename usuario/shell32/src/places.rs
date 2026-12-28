@@ -46,7 +46,6 @@ comun::numbered! {
     SHCoCreateInstance: SHCoCreateInstance = 102;
     SHCLSIDFromString: SHCLSIDFromString = 147;
     SHFlushSFCache: SHFlushSFCache = 526;
-    SHGetImageList: SHGetImageList = 727;
     SHShellFolderView_Message: SHShellFolderView_Message = 73;
     SHCreateFileExtractIconW: SHCreateFileExtractIconW = 743;
     SHPropStgCreate: SHPropStgCreate = 685;
@@ -182,12 +181,6 @@ pub unsafe extern "system" fn SHCreateDirectoryExW(
         }
     }
     make(&path)
-}
-
-/// 0 si ha podido, y otro número si no.
-#[unsafe(no_mangle)]
-pub unsafe extern "system" fn SHCreateDirectory(window: u64, path: *const u16) -> i32 {
-    unsafe { SHCreateDirectoryExW(window, path, 0) }
 }
 
 /// Una carpeta de las conocidas y otra dentro, que se crea si se pide.
@@ -419,26 +412,20 @@ pub unsafe extern "system" fn DuplicateIcon(_module: u64, icon: u64) -> u64 {
     unsafe { CopyIcon(icon) }
 }
 
-/// No hay listas de iconos del sistema: cada archivo da el suyo.
-unsafe extern "system" fn SHGetImageList(_which: i32, _id: *const u8, target: *mut u64) -> i32 {
-    if target.is_null() {
-        return E_INVALIDARG;
-    }
-    unsafe { *target = 0 };
-    E_NOTIMPL
-}
-
+/// Quien da el icono de un archivo, que puede no existir: basta con lo que se diga de él.
 unsafe extern "system" fn SHCreateFileExtractIconW(
-    _path: *const u16,
-    _attributes: u32,
-    _id: *const u8,
+    path: *const u16,
+    attributes: u32,
+    id: *const u8,
     target: *mut u64,
 ) -> i32 {
-    if target.is_null() {
+    if target.is_null() || path.is_null() {
         return E_INVALIDARG;
     }
-    unsafe { *target = 0 };
-    E_NOTIMPL
+    unsafe {
+        *target = 0;
+        crate::folder::icon_of(units(path), Some(attributes), id, target)
+    }
 }
 
 /// No hay marcas que poner encima de los iconos.

@@ -32,10 +32,6 @@ pub extern "system" fn Shell_NotifyIconW(_message: u32, _data: u64) -> i32 {
     0
 }
 
-/// Avisa de un cambio a quien esté mirando la carpeta: nadie, porque no hay explorador.
-#[unsafe(no_mangle)]
-pub extern "system" fn SHChangeNotify(_event: i32, _flags: u32, _first: u64, _second: u64) {}
-
 /// No hay lista de documentos recientes en la que apuntarlo.
 #[unsafe(no_mangle)]
 pub extern "system" fn SHAddToRecentDocs(_flags: u32, _item: u64) {}
@@ -99,16 +95,6 @@ pub unsafe extern "system" fn SHQueryUserNotificationState(state: *mut u32) -> i
     const ACCEPTS_NOTIFICATIONS: u32 = 5;
     unsafe { *state = ACCEPTS_NOTIFICATIONS };
     S_OK
-}
-
-#[unsafe(no_mangle)]
-pub unsafe extern "system" fn SHGetPropertyStoreForWindow(
-    _window: u64,
-    _interface: u64,
-    target: *mut u64,
-) -> i32 {
-    unsafe { *target = 0 };
-    E_FAIL
 }
 
 lazy! { c"user32.dll":

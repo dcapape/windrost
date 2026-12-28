@@ -1,0 +1,1244 @@
+con capas
+  la letra es de colores: 1
+  de colores 1, paletas 2 de 3
+  paleta 0 0 3: 0x0 [[1.000, 0.000, 0.000, 1.000], [0.000, 1.000, 0.000, 0.502], [0.039, 0.078, 0.118, 1.000]]
+  paleta 1 1 2: 0x0 [[0.004, 0.008, 0.012, 0.016], [0.200, 0.400, 0.600, 0.800], [9.000, 9.000, 9.000, 9.000]]
+  paleta 2 0 1: 0x8898500c [[9.000, 9.000, 9.000, 9.000], [9.000, 9.000, 9.000, 9.000], [9.000, 9.000, 9.000, 9.000]]
+  paleta 0 2 2: 0x80070057 [[9.000, 9.000, 9.000, 9.000], [9.000, 9.000, 9.000, 9.000], [9.000, 9.000, 9.000, 9.000]]
+  paleta 0 3 0: 0x0 [[9.000, 9.000, 9.000, 9.000], [9.000, 9.000, 9.000, 9.000], [9.000, 9.000, 9.000, 9.000]]
+  tramo 5 0 0 true 0: 0x0
+    antes de empezar: 0x0
+    en [100.00, 200.00], color [0.000, 0.000, 0.000, 0.000] 0xffff: [1, 68, 1, 1, 79] [10.00, 11.00, 12.00, 13.00, 14.00] [1.00, 0.00, 0.00, 2.00, 0.00] de 20, nivel 0, tumbado 0
+    en [100.00, 200.00], color [1.000, 0.000, 0.000, 1.000] 0x0: [43] [10.00] [1.00] de 20, nivel 0, tumbado 0
+    en [100.00, 200.00], color [0.039, 0.078, 0.118, 1.000] 0x2: [36] [10.00] [1.00] de 20, nivel 0, tumbado 0
+    en [100.00, 200.00], color [0.000, 1.000, 0.000, 0.502] 0x1: [79] [10.00] [1.00] de 20, nivel 0, tumbado 0
+    en [121.00, 200.00], color [0.000, 0.000, 0.000, 0.000] 0xffff: [74] [10.00] [0.00] de 20, nivel 0, tumbado 0
+    en [133.00, 200.00], color [1.000, 0.000, 0.000, 1.000] 0x0: [43] [10.00] [3.00] de 20, nivel 0, tumbado 0
+    en [133.00, 200.00], color [0.039, 0.078, 0.118, 1.000] 0x2: [36] [10.00] [3.00] de 20, nivel 0, tumbado 0
+    en [133.00, 200.00], color [0.000, 1.000, 0.000, 0.502] 0x1: [79] [10.00] [3.00] de 20, nivel 0, tumbado 0
+    acaba: 0x0 0
+    y sigue: 0x0 0
+    después: 0x8007139f
+    quedan 0
+  tramo 5 0 0 false 1: 0x0
+    antes de empezar: 0x0
+    en [100.00, 200.00], color [0.000, 0.000, 0.000, 0.000] 0xffff: [1, 68, 1, 1, 79] [12.00, 12.00, 12.00, 12.00, 12.00] - de 20, nivel 0, tumbado 0
+    en [100.00, 200.00], color [0.000, 0.000, 1.000, 1.000] 0x0: [43] [12.00] - de 20, nivel 0, tumbado 0
+    en [100.00, 200.00], color [0.200, 0.400, 0.600, 0.800] 0x2: [36] [12.00] - de 20, nivel 0, tumbado 0
+    en [100.00, 200.00], color [0.004, 0.008, 0.012, 0.016] 0x1: [79] [12.00] - de 20, nivel 0, tumbado 0
+    en [124.00, 200.00], color [0.000, 0.000, 0.000, 0.000] 0xffff: [74] [12.00] - de 20, nivel 0, tumbado 0
+    en [136.01, 200.00], color [0.000, 0.000, 1.000, 1.000] 0x0: [43] [12.00] - de 20, nivel 0, tumbado 0
+    en [136.01, 200.00], color [0.200, 0.400, 0.600, 0.800] 0x2: [36] [12.00] - de 20, nivel 0, tumbado 0
+    en [136.01, 200.00], color [0.004, 0.008, 0.012, 0.016] 0x1: [79] [12.00] - de 20, nivel 0, tumbado 0
+    acaba: 0x0 0
+    y sigue: 0x0 0
+    después: 0x8007139f
+    quedan 0
+  tramo 5 1 0 true 0: 0x0
+    antes de empezar: 0x0
+    en [100.00, 200.00], color [0.000, 0.000, 0.000, 0.000] 0xffff: [1, 68, 1, 1, 79] [10.00, 11.00, 12.00, 13.00, 14.00] [1.00, 0.00, 0.00, 2.00, 0.00] de 20, nivel 1, tumbado 0
+    en [100.00, 200.00], color [1.000, 0.000, 0.000, 1.000] 0x0: [43] [10.00] [1.00] de 20, nivel 1, tumbado 0
+    en [100.00, 200.00], color [0.039, 0.078, 0.118, 1.000] 0x2: [36] [10.00] [1.00] de 20, nivel 1, tumbado 0
+    en [100.00, 200.00], color [0.000, 1.000, 0.000, 0.502] 0x1: [79] [10.00] [1.00] de 20, nivel 1, tumbado 0
+    en [79.00, 200.00], color [0.000, 0.000, 0.000, 0.000] 0xffff: [74] [10.00] [0.00] de 20, nivel 1, tumbado 0
+    en [67.00, 200.00], color [1.000, 0.000, 0.000, 1.000] 0x0: [43] [10.00] [3.00] de 20, nivel 1, tumbado 0
+    en [67.00, 200.00], color [0.039, 0.078, 0.118, 1.000] 0x2: [36] [10.00] [3.00] de 20, nivel 1, tumbado 0
+    en [67.00, 200.00], color [0.000, 1.000, 0.000, 0.502] 0x1: [79] [10.00] [3.00] de 20, nivel 1, tumbado 0
+    acaba: 0x0 0
+    y sigue: 0x0 0
+    después: 0x8007139f
+    quedan 0
+  tramo 5 0 1 true 1: 0x0
+    antes de empezar: 0x0
+    en [100.00, 200.00], color [0.000, 0.000, 0.000, 0.000] 0xffff: [1, 68, 1, 1, 79] [10.00, 11.00, 12.00, 13.00, 14.00] [1.00, 0.00, 0.00, 2.00, 0.00] de 20, nivel 0, tumbado 1
+    en [100.00, 200.00], color [0.000, 0.000, 1.000, 1.000] 0x0: [43] [10.00] [1.00] de 20, nivel 0, tumbado 1
+    en [100.00, 200.00], color [0.200, 0.400, 0.600, 0.800] 0x2: [36] [10.00] [1.00] de 20, nivel 0, tumbado 1
+    en [100.00, 200.00], color [0.004, 0.008, 0.012, 0.016] 0x1: [79] [10.00] [1.00] de 20, nivel 0, tumbado 1
+    en [121.00, 200.00], color [0.000, 0.000, 0.000, 0.000] 0xffff: [74] [10.00] [0.00] de 20, nivel 0, tumbado 1
+    en [133.00, 200.00], color [0.000, 0.000, 1.000, 1.000] 0x0: [43] [10.00] [3.00] de 20, nivel 0, tumbado 1
+    en [133.00, 200.00], color [0.200, 0.400, 0.600, 0.800] 0x2: [36] [10.00] [3.00] de 20, nivel 0, tumbado 1
+    en [133.00, 200.00], color [0.004, 0.008, 0.012, 0.016] 0x1: [79] [10.00] [3.00] de 20, nivel 0, tumbado 1
+    acaba: 0x0 0
+    y sigue: 0x0 0
+    después: 0x8007139f
+    quedan 0
+  tramo 5 0 0 true 7: 0x8898500c
+  tramo 5 0 0 true 65535: 0x8898500c
+  tramo 0 0 0 true 0: 0x8898500c
+  «aHg» 0xff true 0: 0x0
+    antes de empezar: 0x0
+    en [100.00, 200.00], color [0.000, 0.000, 0.000, 0.000] 0xffff: [68, 1, 1] [10.00, 11.00, 12.00] - de 20, nivel 0, tumbado 0
+      formato 0x1, medida 1
+    en [110.00, 200.00], color [1.000, 0.000, 0.000, 1.000] 0x0: [43] [10.00] - de 20, nivel 0, tumbado 0
+      formato 0x5, medida 1
+    en [110.00, 200.00], color [0.039, 0.078, 0.118, 1.000] 0x2: [36] [10.00] - de 20, nivel 0, tumbado 0
+      formato 0x5, medida 1
+    en [110.00, 200.00], color [0.000, 1.000, 0.000, 0.502] 0x1: [79] [10.00] - de 20, nivel 0, tumbado 0
+      formato 0x5, medida 1
+    en [121.00, 200.00], color [0.000, 0.000, 0.000, 0.000] 0xffff: [74] [10.00] - de 20, nivel 0, tumbado 0
+      formato 0x5, medida 1
+    acaba: 0x0 0
+    y sigue: 0x0 0
+    después: 0x8007139f
+    quedan 0
+  «HgH» 0xff true 0: 0x0
+    antes de empezar: 0x0
+    en [100.00, 200.00], color [1.000, 0.000, 0.000, 1.000] 0x0: [43] [10.00] - de 20, nivel 0, tumbado 0
+      formato 0x5, medida 1
+    en [100.00, 200.00], color [0.039, 0.078, 0.118, 1.000] 0x2: [36] [10.00] - de 20, nivel 0, tumbado 0
+      formato 0x5, medida 1
+    en [100.00, 200.00], color [0.000, 1.000, 0.000, 0.502] 0x1: [79] [10.00] - de 20, nivel 0, tumbado 0
+      formato 0x5, medida 1
+    en [110.00, 200.00], color [0.000, 0.000, 0.000, 0.000] 0xffff: [74] [10.00] - de 20, nivel 0, tumbado 0
+      formato 0x5, medida 1
+    en [121.00, 200.00], color [1.000, 0.000, 0.000, 1.000] 0x0: [43] [10.00] - de 20, nivel 0, tumbado 0
+      formato 0x5, medida 1
+    en [121.00, 200.00], color [0.039, 0.078, 0.118, 1.000] 0x2: [36] [10.00] - de 20, nivel 0, tumbado 0
+      formato 0x5, medida 1
+    en [121.00, 200.00], color [0.000, 1.000, 0.000, 0.502] 0x1: [79] [10.00] - de 20, nivel 0, tumbado 0
+      formato 0x5, medida 1
+    acaba: 0x0 0
+    y sigue: 0x0 0
+    después: 0x8007139f
+    quedan 0
+  «HgH» 0xfe true 0: 0x0
+    antes de empezar: 0x0
+    en [100.00, 200.00], color [1.000, 0.000, 0.000, 1.000] 0x0: [43] [10.00] - de 20, nivel 0, tumbado 0
+      formato 0x4, medida 1
+    en [100.00, 200.00], color [0.039, 0.078, 0.118, 1.000] 0x2: [36] [10.00] - de 20, nivel 0, tumbado 0
+      formato 0x4, medida 1
+    en [100.00, 200.00], color [0.000, 1.000, 0.000, 0.502] 0x1: [79] [10.00] - de 20, nivel 0, tumbado 0
+      formato 0x4, medida 1
+    en [110.00, 200.00], color [0.000, 0.000, 0.000, 0.000] 0xffff: [74] [10.00] - de 20, nivel 0, tumbado 0
+      formato 0x4, medida 1
+    en [121.00, 200.00], color [1.000, 0.000, 0.000, 1.000] 0x0: [43] [10.00] - de 20, nivel 0, tumbado 0
+      formato 0x4, medida 1
+    en [121.00, 200.00], color [0.039, 0.078, 0.118, 1.000] 0x2: [36] [10.00] - de 20, nivel 0, tumbado 0
+      formato 0x4, medida 1
+    en [121.00, 200.00], color [0.000, 1.000, 0.000, 0.502] 0x1: [79] [10.00] - de 20, nivel 0, tumbado 0
+      formato 0x4, medida 1
+    acaba: 0x0 0
+    y sigue: 0x0 0
+    después: 0x8007139f
+    quedan 0
+  «aHAgH» 0xff false 1: 0x0
+    antes de empezar: 0x0
+    en [100.00, 200.00], color [0.000, 0.000, 0.000, 0.000] 0xffff: [68, 1, 36, 1, 1] [12.00, 12.00, 12.00, 12.00, 12.00] - de 20, nivel 1, tumbado 0
+      formato 0x1, medida 1
+    en [88.00, 200.00], color [1.000, 0.000, 0.000, 1.000] 0x0: [43] [12.00] - de 20, nivel 1, tumbado 0
+      formato 0x5, medida 1
+    en [88.00, 200.00], color [0.039, 0.078, 0.118, 1.000] 0x2: [36] [12.00] - de 20, nivel 1, tumbado 0
+      formato 0x5, medida 1
+    en [88.00, 200.00], color [0.000, 1.000, 0.000, 0.502] 0x1: [79] [12.00] - de 20, nivel 1, tumbado 0
+      formato 0x5, medida 1
+    en [63.99, 200.00], color [0.000, 0.000, 0.000, 0.000] 0xffff: [74] [12.00] - de 20, nivel 1, tumbado 0
+      formato 0x5, medida 1
+    en [51.99, 200.00], color [1.000, 0.000, 0.000, 1.000] 0x0: [43] [12.00] - de 20, nivel 1, tumbado 0
+      formato 0x5, medida 1
+    en [51.99, 200.00], color [0.039, 0.078, 0.118, 1.000] 0x2: [36] [12.00] - de 20, nivel 1, tumbado 0
+      formato 0x5, medida 1
+    en [51.99, 200.00], color [0.000, 1.000, 0.000, 0.502] 0x1: [79] [12.00] - de 20, nivel 1, tumbado 0
+      formato 0x5, medida 1
+    acaba: 0x0 0
+    y sigue: 0x0 0
+    después: 0x8007139f
+    quedan 0
+  «la» 0xff true 0: 0x8898500c
+  formatos 0x0: 0x8898500c
+  formatos 0x1: 0x8898500c
+  formatos 0x4: 0x0
+    antes de empezar: 0x0
+    en [100.00, 200.00], color [0.000, 0.000, 0.000, 0.000] 0xffff: [1, 68, 1, 1, 79] [10.00, 11.00, 12.00, 13.00, 14.00] [1.00, 0.00, 0.00, 2.00, 0.00] de 20, nivel 0, tumbado 0
+      formato 0x0, medida 0
+    en [100.00, 200.00], color [1.000, 0.000, 0.000, 1.000] 0x0: [43] [10.00] [1.00] de 20, nivel 0, tumbado 0
+      formato 0x4, medida 0
+    en [100.00, 200.00], color [0.039, 0.078, 0.118, 1.000] 0x2: [36] [10.00] [1.00] de 20, nivel 0, tumbado 0
+      formato 0x4, medida 0
+    en [100.00, 200.00], color [0.000, 1.000, 0.000, 0.502] 0x1: [79] [10.00] [1.00] de 20, nivel 0, tumbado 0
+      formato 0x4, medida 0
+    en [121.00, 200.00], color [0.000, 0.000, 0.000, 0.000] 0xffff: [74] [10.00] [0.00] de 20, nivel 0, tumbado 0
+      formato 0x4, medida 0
+    en [133.00, 200.00], color [1.000, 0.000, 0.000, 1.000] 0x0: [43] [10.00] [3.00] de 20, nivel 0, tumbado 0
+      formato 0x4, medida 0
+    en [133.00, 200.00], color [0.039, 0.078, 0.118, 1.000] 0x2: [36] [10.00] [3.00] de 20, nivel 0, tumbado 0
+      formato 0x4, medida 0
+    en [133.00, 200.00], color [0.000, 1.000, 0.000, 0.502] 0x1: [79] [10.00] [3.00] de 20, nivel 0, tumbado 0
+      formato 0x4, medida 0
+    acaba: 0x0 0
+    y sigue: 0x0 0
+    después: 0x8007139f
+    quedan 0
+  formatos 0x5: 0x0
+    antes de empezar: 0x0
+    en [100.00, 200.00], color [0.000, 0.000, 0.000, 0.000] 0xffff: [1, 68, 1, 1, 79] [10.00, 11.00, 12.00, 13.00, 14.00] [1.00, 0.00, 0.00, 2.00, 0.00] de 20, nivel 0, tumbado 0
+      formato 0x1, medida 0
+    en [100.00, 200.00], color [1.000, 0.000, 0.000, 1.000] 0x0: [43] [10.00] [1.00] de 20, nivel 0, tumbado 0
+      formato 0x5, medida 0
+    en [100.00, 200.00], color [0.039, 0.078, 0.118, 1.000] 0x2: [36] [10.00] [1.00] de 20, nivel 0, tumbado 0
+      formato 0x5, medida 0
+    en [100.00, 200.00], color [0.000, 1.000, 0.000, 0.502] 0x1: [79] [10.00] [1.00] de 20, nivel 0, tumbado 0
+      formato 0x5, medida 0
+    en [121.00, 200.00], color [0.000, 0.000, 0.000, 0.000] 0xffff: [74] [10.00] [0.00] de 20, nivel 0, tumbado 0
+      formato 0x5, medida 0
+    en [133.00, 200.00], color [1.000, 0.000, 0.000, 1.000] 0x0: [43] [10.00] [3.00] de 20, nivel 0, tumbado 0
+      formato 0x5, medida 0
+    en [133.00, 200.00], color [0.039, 0.078, 0.118, 1.000] 0x2: [36] [10.00] [3.00] de 20, nivel 0, tumbado 0
+      formato 0x5, medida 0
+    en [133.00, 200.00], color [0.000, 1.000, 0.000, 0.502] 0x1: [79] [10.00] [3.00] de 20, nivel 0, tumbado 0
+      formato 0x5, medida 0
+    acaba: 0x0 0
+    y sigue: 0x0 0
+    después: 0x8007139f
+    quedan 0
+  formatos 0x7: 0x0
+    antes de empezar: 0x0
+    en [100.00, 200.00], color [0.000, 0.000, 0.000, 0.000] 0xffff: [1, 68, 1, 1, 79] [10.00, 11.00, 12.00, 13.00, 14.00] [1.00, 0.00, 0.00, 2.00, 0.00] de 20, nivel 0, tumbado 0
+      formato 0x1, medida 0
+    en [100.00, 200.00], color [1.000, 0.000, 0.000, 1.000] 0x0: [43] [10.00] [1.00] de 20, nivel 0, tumbado 0
+      formato 0x5, medida 0
+    en [100.00, 200.00], color [0.039, 0.078, 0.118, 1.000] 0x2: [36] [10.00] [1.00] de 20, nivel 0, tumbado 0
+      formato 0x5, medida 0
+    en [100.00, 200.00], color [0.000, 1.000, 0.000, 0.502] 0x1: [79] [10.00] [1.00] de 20, nivel 0, tumbado 0
+      formato 0x5, medida 0
+    en [121.00, 200.00], color [0.000, 0.000, 0.000, 0.000] 0xffff: [74] [10.00] [0.00] de 20, nivel 0, tumbado 0
+      formato 0x5, medida 0
+    en [133.00, 200.00], color [1.000, 0.000, 0.000, 1.000] 0x0: [43] [10.00] [3.00] de 20, nivel 0, tumbado 0
+      formato 0x5, medida 0
+    en [133.00, 200.00], color [0.039, 0.078, 0.118, 1.000] 0x2: [36] [10.00] [3.00] de 20, nivel 0, tumbado 0
+      formato 0x5, medida 0
+    en [133.00, 200.00], color [0.000, 1.000, 0.000, 0.502] 0x1: [79] [10.00] [3.00] de 20, nivel 0, tumbado 0
+      formato 0x5, medida 0
+    acaba: 0x0 0
+    y sigue: 0x0 0
+    después: 0x8007139f
+    quedan 0
+  formatos 0x8: 0x8898500c
+  formatos 0x10: 0x8898500c
+  formatos 0xff: 0x0
+    antes de empezar: 0x0
+    en [100.00, 200.00], color [0.000, 0.000, 0.000, 0.000] 0xffff: [1, 68, 1, 1, 79] [10.00, 11.00, 12.00, 13.00, 14.00] [1.00, 0.00, 0.00, 2.00, 0.00] de 20, nivel 0, tumbado 0
+      formato 0x1, medida 0
+    en [100.00, 200.00], color [1.000, 0.000, 0.000, 1.000] 0x0: [43] [10.00] [1.00] de 20, nivel 0, tumbado 0
+      formato 0x5, medida 0
+    en [100.00, 200.00], color [0.039, 0.078, 0.118, 1.000] 0x2: [36] [10.00] [1.00] de 20, nivel 0, tumbado 0
+      formato 0x5, medida 0
+    en [100.00, 200.00], color [0.000, 1.000, 0.000, 0.502] 0x1: [79] [10.00] [1.00] de 20, nivel 0, tumbado 0
+      formato 0x5, medida 0
+    en [121.00, 200.00], color [0.000, 0.000, 0.000, 0.000] 0xffff: [74] [10.00] [0.00] de 20, nivel 0, tumbado 0
+      formato 0x5, medida 0
+    en [133.00, 200.00], color [1.000, 0.000, 0.000, 1.000] 0x0: [43] [10.00] [3.00] de 20, nivel 0, tumbado 0
+      formato 0x5, medida 0
+    en [133.00, 200.00], color [0.039, 0.078, 0.118, 1.000] 0x2: [36] [10.00] [3.00] de 20, nivel 0, tumbado 0
+      formato 0x5, medida 0
+    en [133.00, 200.00], color [0.000, 1.000, 0.000, 0.502] 0x1: [79] [10.00] [3.00] de 20, nivel 0, tumbado 0
+      formato 0x5, medida 0
+    acaba: 0x0 0
+    y sigue: 0x0 0
+    después: 0x8007139f
+    quedan 0
+  clases de toda la fuente 0x5
+  clases de 0 a 4294967295: ["0x0 0x0", "0x0 0x0", "0x0 0x0"]
+  clases de 20 a 20: ["0x0 0x0", "0x0 0x0", "0x0 0x0"]
+  clases de 21 a 39: ["0x0 0x0", "0x0 0x0", "0x0 0x0"]
+  clases de 41 a 100: ["0x0 0x0", "0x0 0x0", "0x0 0x0"]
+  dibujo 0x8 20: 0x0 0 false 0 [0, 0] [[0, 0], [0, 0], [0, 0], [0, 0]] true
+    
+  dibujo 0x8 50: 0x0 0 false 0 [0, 0] [[0, 0], [0, 0], [0, 0], [0, 0]] true
+    
+  dibujo 0x8 20: 0x0 0 false 0 [0, 0] [[0, 0], [0, 0], [0, 0], [0, 0]] true
+    
+  dibujo 0x8 20: 0x0 0 false 0 [0, 0] [[0, 0], [0, 0], [0, 0], [0, 0]] true
+    
+  dibujo 0x80 20: 0x0 0 false 0 [0, 0] [[0, 0], [0, 0], [0, 0], [0, 0]] true
+    None
+  dibujo 0x20 20: 0x0 0 false 0 [0, 0] [[0, 0], [0, 0], [0, 0], [0, 0]] true
+    None
+  dibujo 0x10 0: 0x0 0 false 0 [0, 0] [[0, 0], [0, 0], [0, 0], [0, 0]] true
+    None
+  dibujo 0x0 20: 0x80070057 0 false 0 [0, 0] [[0, 0], [0, 0], [0, 0], [0, 0]] true
+    None
+  dibujo 0x10 10: 0x0 0 false 0 [0, 0] [[0, 0], [0, 0], [0, 0], [0, 0]] true
+    None
+  dibujo 0x10 20: 0x0 0 false 0 [0, 0] [[0, 0], [0, 0], [0, 0], [0, 0]] true
+    None
+  dibujo 0x10 25: 0x0 0 false 0 [0, 0] [[0, 0], [0, 0], [0, 0], [0, 0]] true
+    None
+  dibujo 0x10 30: 0x0 0 false 0 [0, 0] [[0, 0], [0, 0], [0, 0], [0, 0]] true
+    None
+  dibujo 0x10 31: 0x0 0 false 0 [0, 0] [[0, 0], [0, 0], [0, 0], [0, 0]] true
+    None
+  dibujo 0x10 90: 0x0 0 false 0 [0, 0] [[0, 0], [0, 0], [0, 0], [0, 0]] true
+    None
+  dibujo 0x10 20: 0x0 0 false 0 [0, 0] [[0, 0], [0, 0], [0, 0], [0, 0]] true
+    None
+  dibujo 0x4 20: 0x80070057 0 false 0 [0, 0] [[0, 0], [0, 0], [0, 0], [0, 0]] true
+    None
+  dibujo 0x1 20: 0x80070057 0 false 0 [0, 0] [[0, 0], [0, 0], [0, 0], [0, 0]] true
+    None
+  dibujo 0x18 20: 0x80070057 0 false 0 [0, 0] [[0, 0], [0, 0], [0, 0], [0, 0]] true
+    None
+con SVG
+  la letra es de colores: 1
+  de colores 1, paletas 0 de 0
+  paleta 0 0 3: 0x8898500c [[9.000, 9.000, 9.000, 9.000], [9.000, 9.000, 9.000, 9.000], [9.000, 9.000, 9.000, 9.000]]
+  paleta 1 1 2: 0x8898500c [[9.000, 9.000, 9.000, 9.000], [9.000, 9.000, 9.000, 9.000], [9.000, 9.000, 9.000, 9.000]]
+  paleta 2 0 1: 0x8898500c [[9.000, 9.000, 9.000, 9.000], [9.000, 9.000, 9.000, 9.000], [9.000, 9.000, 9.000, 9.000]]
+  paleta 0 2 2: 0x8898500c [[9.000, 9.000, 9.000, 9.000], [9.000, 9.000, 9.000, 9.000], [9.000, 9.000, 9.000, 9.000]]
+  paleta 0 3 0: 0x8898500c [[9.000, 9.000, 9.000, 9.000], [9.000, 9.000, 9.000, 9.000], [9.000, 9.000, 9.000, 9.000]]
+  tramo 5 0 0 true 0: 0x8898500c
+  tramo 5 0 0 false 1: 0x8898500c
+  tramo 5 1 0 true 0: 0x8898500c
+  tramo 5 0 1 true 1: 0x8898500c
+  tramo 5 0 0 true 7: 0x8898500c
+  tramo 5 0 0 true 65535: 0x8898500c
+  tramo 0 0 0 true 0: 0x8898500c
+  «aHg» 0xff true 0: 0x0
+    antes de empezar: 0x0
+    en [100.00, 200.00], color [0.000, 0.000, 0.000, 0.000] 0xffff: [68, 1, 1] [10.00, 11.00, 12.00] - de 20, nivel 0, tumbado 0
+      formato 0x1, medida 1
+    en [110.00, 200.00], color [0.000, 0.000, 0.000, 0.000] 0xffff: [43, 74] [11.00, 12.00] - de 20, nivel 0, tumbado 0
+      formato 0x8, medida 0
+    acaba: 0x0 0
+    y sigue: 0x0 0
+    después: 0x8007139f
+    quedan 0
+  «HgH» 0xff true 0: 0x0
+    antes de empezar: 0x0
+    en [100.00, 200.00], color [0.000, 0.000, 0.000, 0.000] 0xffff: [43, 74, 43] [10.00, 11.00, 12.00] - de 20, nivel 0, tumbado 0
+      formato 0x8, medida 0
+    acaba: 0x0 0
+    y sigue: 0x0 0
+    después: 0x8007139f
+    quedan 0
+  «HgH» 0xfe true 0: 0x0
+    antes de empezar: 0x0
+    en [100.00, 200.00], color [0.000, 0.000, 0.000, 0.000] 0xffff: [43, 74, 43] [10.00, 11.00, 12.00] - de 20, nivel 0, tumbado 0
+      formato 0x8, medida 0
+    acaba: 0x0 0
+    y sigue: 0x0 0
+    después: 0x8007139f
+    quedan 0
+  «aHAgH» 0xff false 1: 0x0
+    antes de empezar: 0x0
+    en [100.00, 200.00], color [0.000, 0.000, 0.000, 0.000] 0xffff: [68, 1, 36, 1, 1] [12.00, 12.00, 12.00, 12.00, 12.00] - de 20, nivel 1, tumbado 0
+      formato 0x1, medida 1
+    en [88.00, 200.00], color [0.000, 0.000, 0.000, 0.000] 0xffff: [43, 74, 43] [24.00, 12.00, 12.00] - de 20, nivel 1, tumbado 0
+      formato 0x8, medida 0
+    acaba: 0x0 0
+    y sigue: 0x0 0
+    después: 0x8007139f
+    quedan 0
+  «la» 0xff true 0: 0x8898500c
+  formatos 0x0: 0x8898500c
+  formatos 0x1: 0x8898500c
+  formatos 0x4: 0x8898500c
+  formatos 0x5: 0x8898500c
+  formatos 0x7: 0x8898500c
+  formatos 0x8: 0x0
+    antes de empezar: 0x0
+    en [100.00, 200.00], color [0.000, 0.000, 0.000, 0.000] 0xffff: [1, 68, 1, 1, 79] [10.00, 11.00, 12.00, 13.00, 14.00] [1.00, 0.00, 0.00, 2.00, 0.00] de 20, nivel 0, tumbado 0
+      formato 0x0, medida 0
+    en [100.00, 200.00], color [0.000, 0.000, 0.000, 0.000] 0xffff: [43, 74, 43] [21.00, 12.00, 13.00] [1.00, 0.00, 0.00] de 20, nivel 0, tumbado 0
+      formato 0x8, medida 0
+    acaba: 0x0 0
+    y sigue: 0x0 0
+    después: 0x8007139f
+    quedan 0
+  formatos 0x10: 0x8898500c
+  formatos 0xff: 0x0
+    antes de empezar: 0x0
+    en [100.00, 200.00], color [0.000, 0.000, 0.000, 0.000] 0xffff: [1, 68, 1, 1, 79] [10.00, 11.00, 12.00, 13.00, 14.00] [1.00, 0.00, 0.00, 2.00, 0.00] de 20, nivel 0, tumbado 0
+      formato 0x1, medida 0
+    en [100.00, 200.00], color [0.000, 0.000, 0.000, 0.000] 0xffff: [43, 74, 43] [21.00, 12.00, 13.00] [1.00, 0.00, 0.00] de 20, nivel 0, tumbado 0
+      formato 0x8, medida 0
+    acaba: 0x0 0
+    y sigue: 0x0 0
+    después: 0x8007139f
+    quedan 0
+  clases de toda la fuente 0x9
+  clases de 0 a 4294967295: ["0x0 0x8", "0x0 0x8", "0x0 0x0"]
+  clases de 20 a 20: ["0x0 0x8", "0x0 0x8", "0x0 0x0"]
+  clases de 21 a 39: ["0x0 0x8", "0x0 0x8", "0x0 0x0"]
+  clases de 41 a 100: ["0x0 0x8", "0x0 0x8", "0x0 0x0"]
+  dibujo 0x8 20: 0x0 50 true 2048 [0, 0] [[0, 0], [1229, 0], [614, -1705], [614, 615]] true
+    <svg xmlns=\'http://www.w3.org/2000/svg\' id=\'dos\'/>
+  dibujo 0x8 50: 0x0 61 true 2048 [0, 0] [[0, 0], [1229, 0], [614, -1705], [614, 615]] true
+    <svg xmlns=\'http://www.w3.org/2000/svg\'><g id=\'glyph\'/></svg>
+  dibujo 0x8 20: 0x0 0 false 0 [0, 0] [[0, 0], [0, 0], [0, 0], [0, 0]] true
+    
+  dibujo 0x8 20: 0x0 50 true 2048 [0, 0] [[0, 0], [1229, 0], [614, -1705], [614, 615]] true
+    <svg xmlns=\'http://www.w3.org/2000/svg\' id=\'dos\'/>
+  dibujo 0x80 20: 0x0 0 false 0 [0, 0] [[0, 0], [0, 0], [0, 0], [0, 0]] true
+    None
+  dibujo 0x20 20: 0x0 0 false 0 [0, 0] [[0, 0], [0, 0], [0, 0], [0, 0]] true
+    None
+  dibujo 0x10 0: 0x0 0 false 0 [0, 0] [[0, 0], [0, 0], [0, 0], [0, 0]] true
+    None
+  dibujo 0x0 20: 0x80070057 0 false 0 [0, 0] [[0, 0], [0, 0], [0, 0], [0, 0]] true
+    None
+  dibujo 0x10 10: 0x0 0 false 0 [0, 0] [[0, 0], [0, 0], [0, 0], [0, 0]] true
+    None
+  dibujo 0x10 20: 0x0 0 false 0 [0, 0] [[0, 0], [0, 0], [0, 0], [0, 0]] true
+    None
+  dibujo 0x10 25: 0x0 0 false 0 [0, 0] [[0, 0], [0, 0], [0, 0], [0, 0]] true
+    None
+  dibujo 0x10 30: 0x0 0 false 0 [0, 0] [[0, 0], [0, 0], [0, 0], [0, 0]] true
+    None
+  dibujo 0x10 31: 0x0 0 false 0 [0, 0] [[0, 0], [0, 0], [0, 0], [0, 0]] true
+    None
+  dibujo 0x10 90: 0x0 0 false 0 [0, 0] [[0, 0], [0, 0], [0, 0], [0, 0]] true
+    None
+  dibujo 0x10 20: 0x0 0 false 0 [0, 0] [[0, 0], [0, 0], [0, 0], [0, 0]] true
+    None
+  dibujo 0x4 20: 0x80070057 0 false 0 [0, 0] [[0, 0], [0, 0], [0, 0], [0, 0]] true
+    None
+  dibujo 0x1 20: 0x80070057 0 false 0 [0, 0] [[0, 0], [0, 0], [0, 0], [0, 0]] true
+    None
+  dibujo 0x18 20: 0x80070057 0 false 0 [0, 0] [[0, 0], [0, 0], [0, 0], [0, 0]] true
+    None
+con sbix
+  la letra es de colores: 1
+  de colores 1, paletas 0 de 0
+  paleta 0 0 3: 0x8898500c [[9.000, 9.000, 9.000, 9.000], [9.000, 9.000, 9.000, 9.000], [9.000, 9.000, 9.000, 9.000]]
+  paleta 1 1 2: 0x8898500c [[9.000, 9.000, 9.000, 9.000], [9.000, 9.000, 9.000, 9.000], [9.000, 9.000, 9.000, 9.000]]
+  paleta 2 0 1: 0x8898500c [[9.000, 9.000, 9.000, 9.000], [9.000, 9.000, 9.000, 9.000], [9.000, 9.000, 9.000, 9.000]]
+  paleta 0 2 2: 0x8898500c [[9.000, 9.000, 9.000, 9.000], [9.000, 9.000, 9.000, 9.000], [9.000, 9.000, 9.000, 9.000]]
+  paleta 0 3 0: 0x8898500c [[9.000, 9.000, 9.000, 9.000], [9.000, 9.000, 9.000, 9.000], [9.000, 9.000, 9.000, 9.000]]
+  tramo 5 0 0 true 0: 0x8898500c
+  tramo 5 0 0 false 1: 0x8898500c
+  tramo 5 1 0 true 0: 0x8898500c
+  tramo 5 0 1 true 1: 0x8898500c
+  tramo 5 0 0 true 7: 0x8898500c
+  tramo 5 0 0 true 65535: 0x8898500c
+  tramo 0 0 0 true 0: 0x8898500c
+  «aHg» 0xff true 0: 0x0
+    antes de empezar: 0x0
+    en [100.00, 200.00], color [0.000, 0.000, 0.000, 0.000] 0xffff: [68, 1, 74] [10.00, 11.00, 12.00] - de 20, nivel 0, tumbado 0
+      formato 0x1, medida 1
+    en [110.00, 200.00], color [0.000, 0.000, 0.000, 0.000] 0xffff: [43] [10.00] - de 20, nivel 0, tumbado 0
+      formato 0x10, medida 0
+    acaba: 0x0 0
+    y sigue: 0x0 0
+    después: 0x8007139f
+    quedan 0
+  «HgH» 0xff true 0: 0x0
+    antes de empezar: 0x0
+    en [100.00, 200.00], color [0.000, 0.000, 0.000, 0.000] 0xffff: [1, 74, 1] [10.00, 11.00, 12.00] - de 20, nivel 0, tumbado 0
+      formato 0x1, medida 1
+    en [100.00, 200.00], color [0.000, 0.000, 0.000, 0.000] 0xffff: [43, 43] [21.00, 12.00] - de 20, nivel 0, tumbado 0
+      formato 0x10, medida 0
+    acaba: 0x0 0
+    y sigue: 0x0 0
+    después: 0x8007139f
+    quedan 0
+  «HgH» 0xfe true 0: 0x0
+    antes de empezar: 0x0
+    en [100.00, 200.00], color [0.000, 0.000, 0.000, 0.000] 0xffff: [1, 74, 1] [10.00, 11.00, 12.00] - de 20, nivel 0, tumbado 0
+      formato 0x0, medida 1
+    en [100.00, 200.00], color [0.000, 0.000, 0.000, 0.000] 0xffff: [43, 43] [21.00, 12.00] - de 20, nivel 0, tumbado 0
+      formato 0x10, medida 0
+    acaba: 0x0 0
+    y sigue: 0x0 0
+    después: 0x8007139f
+    quedan 0
+  «aHAgH» 0xff false 1: 0x0
+    antes de empezar: 0x0
+    en [100.00, 200.00], color [0.000, 0.000, 0.000, 0.000] 0xffff: [68, 1, 36, 74, 1] [12.00, 12.00, 12.00, 12.00, 12.00] - de 20, nivel 1, tumbado 0
+      formato 0x1, medida 1
+    en [88.00, 200.00], color [0.000, 0.000, 0.000, 0.000] 0xffff: [43, 43] [36.01, 12.00] - de 20, nivel 1, tumbado 0
+      formato 0x10, medida 0
+    acaba: 0x0 0
+    y sigue: 0x0 0
+    después: 0x8007139f
+    quedan 0
+  «la» 0xff true 0: 0x8898500c
+  formatos 0x0: 0x8898500c
+  formatos 0x1: 0x8898500c
+  formatos 0x4: 0x8898500c
+  formatos 0x5: 0x8898500c
+  formatos 0x7: 0x8898500c
+  formatos 0x8: 0x8898500c
+  formatos 0x10: 0x0
+    antes de empezar: 0x0
+    en [100.00, 200.00], color [0.000, 0.000, 0.000, 0.000] 0xffff: [1, 68, 74, 1, 79] [10.00, 11.00, 12.00, 13.00, 14.00] [1.00, 0.00, 0.00, 2.00, 0.00] de 20, nivel 0, tumbado 0
+      formato 0x0, medida 0
+    en [100.00, 200.00], color [0.000, 0.000, 0.000, 0.000] 0xffff: [43, 43] [33.00, 13.00] [1.00, 0.00] de 20, nivel 0, tumbado 0
+      formato 0x10, medida 0
+    acaba: 0x0 0
+    y sigue: 0x0 0
+    después: 0x8007139f
+    quedan 0
+  formatos 0xff: 0x0
+    antes de empezar: 0x0
+    en [100.00, 200.00], color [0.000, 0.000, 0.000, 0.000] 0xffff: [1, 68, 74, 1, 79] [10.00, 11.00, 12.00, 13.00, 14.00] [1.00, 0.00, 0.00, 2.00, 0.00] de 20, nivel 0, tumbado 0
+      formato 0x1, medida 0
+    en [100.00, 200.00], color [0.000, 0.000, 0.000, 0.000] 0xffff: [43, 43] [33.00, 13.00] [1.00, 0.00] de 20, nivel 0, tumbado 0
+      formato 0x10, medida 0
+    acaba: 0x0 0
+    y sigue: 0x0 0
+    después: 0x8007139f
+    quedan 0
+  clases de toda la fuente 0x11
+  clases de 0 a 4294967295: ["0x0 0x10", "0x0 0x0", "0x0 0x0"]
+  clases de 20 a 20: ["0x0 0x10", "0x0 0x0", "0x0 0x0"]
+  clases de 21 a 39: ["0x0 0x0", "0x0 0x0", "0x0 0x0"]
+  clases de 41 a 100: ["0x0 0x0", "0x0 0x0", "0x0 0x0"]
+  dibujo 0x8 20: 0x0 0 false 0 [0, 0] [[0, 0], [0, 0], [0, 0], [0, 0]] true
+    
+  dibujo 0x8 50: 0x0 0 false 0 [0, 0] [[0, 0], [0, 0], [0, 0], [0, 0]] true
+    
+  dibujo 0x8 20: 0x0 0 false 0 [0, 0] [[0, 0], [0, 0], [0, 0], [0, 0]] true
+    
+  dibujo 0x8 20: 0x0 0 false 0 [0, 0] [[0, 0], [0, 0], [0, 0], [0, 0]] true
+    
+  dibujo 0x80 20: 0x0 0 false 0 [0, 0] [[0, 0], [0, 0], [0, 0], [0, 0]] true
+    None
+  dibujo 0x20 20: 0x0 0 false 0 [0, 0] [[0, 0], [0, 0], [0, 0], [0, 0]] true
+    None
+  dibujo 0x10 0: 0x0 0 false 0 [0, 0] [[0, 0], [0, 0], [0, 0], [0, 0]] true
+    None
+  dibujo 0x0 20: 0x80070057 0 false 0 [0, 0] [[0, 0], [0, 0], [0, 0], [0, 0]] true
+    None
+  dibujo 0x10 10: 0x0 642 true 20 [10, 14] [[-3, 12], [9, 12], [6, -5], [6, 18]] true
+    Some([89, 50, 4e, 47, d, a, 1a, a, 0, 0, 0, d, 49, 48, 44, 52, 0, 0, 0, a, 0, 0, 0, e])
+  dibujo 0x10 20: 0x0 642 true 20 [10, 14] [[-3, 12], [9, 12], [6, -5], [6, 18]] true
+    Some([89, 50, 4e, 47, d, a, 1a, a, 0, 0, 0, d, 49, 48, 44, 52, 0, 0, 0, a, 0, 0, 0, e])
+  dibujo 0x10 25: 0x0 2336 true 40 [20, 28] [[-3, 26], [21, 26], [12, -7], [12, 38]] true
+    Some([89, 50, 4e, 47, d, a, 1a, a, 0, 0, 0, d, 49, 48, 44, 52, 0, 0, 0, 14, 0, 0, 0, 1c])
+  dibujo 0x10 30: 0x0 2336 true 40 [20, 28] [[-3, 26], [21, 26], [12, -7], [12, 38]] true
+    Some([89, 50, 4e, 47, d, a, 1a, a, 0, 0, 0, d, 49, 48, 44, 52, 0, 0, 0, 14, 0, 0, 0, 1c])
+  dibujo 0x10 31: 0x0 2336 true 40 [20, 28] [[-3, 26], [21, 26], [12, -7], [12, 38]] true
+    Some([89, 50, 4e, 47, d, a, 1a, a, 0, 0, 0, d, 49, 48, 44, 52, 0, 0, 0, 14, 0, 0, 0, 1c])
+  dibujo 0x10 90: 0x0 2336 true 40 [20, 28] [[-3, 26], [21, 26], [12, -7], [12, 38]] true
+    Some([89, 50, 4e, 47, d, a, 1a, a, 0, 0, 0, d, 49, 48, 44, 52, 0, 0, 0, 14, 0, 0, 0, 1c])
+  dibujo 0x10 20: 0x0 0 false 0 [0, 0] [[0, 0], [0, 0], [0, 0], [0, 0]] true
+    None
+  dibujo 0x4 20: 0x80070057 0 false 0 [0, 0] [[0, 0], [0, 0], [0, 0], [0, 0]] true
+    None
+  dibujo 0x1 20: 0x80070057 0 false 0 [0, 0] [[0, 0], [0, 0], [0, 0], [0, 0]] true
+    None
+  dibujo 0x18 20: 0x80070057 0 false 0 [0, 0] [[0, 0], [0, 0], [0, 0], [0, 0]] true
+    None
+con CBDT
+  la letra es de colores: 1
+  de colores 1, paletas 0 de 0
+  paleta 0 0 3: 0x8898500c [[9.000, 9.000, 9.000, 9.000], [9.000, 9.000, 9.000, 9.000], [9.000, 9.000, 9.000, 9.000]]
+  paleta 1 1 2: 0x8898500c [[9.000, 9.000, 9.000, 9.000], [9.000, 9.000, 9.000, 9.000], [9.000, 9.000, 9.000, 9.000]]
+  paleta 2 0 1: 0x8898500c [[9.000, 9.000, 9.000, 9.000], [9.000, 9.000, 9.000, 9.000], [9.000, 9.000, 9.000, 9.000]]
+  paleta 0 2 2: 0x8898500c [[9.000, 9.000, 9.000, 9.000], [9.000, 9.000, 9.000, 9.000], [9.000, 9.000, 9.000, 9.000]]
+  paleta 0 3 0: 0x8898500c [[9.000, 9.000, 9.000, 9.000], [9.000, 9.000, 9.000, 9.000], [9.000, 9.000, 9.000, 9.000]]
+  tramo 5 0 0 true 0: 0x8898500c
+  tramo 5 0 0 false 1: 0x8898500c
+  tramo 5 1 0 true 0: 0x8898500c
+  tramo 5 0 1 true 1: 0x8898500c
+  tramo 5 0 0 true 7: 0x8898500c
+  tramo 5 0 0 true 65535: 0x8898500c
+  tramo 0 0 0 true 0: 0x8898500c
+  «aHg» 0xff true 0: 0x0
+    antes de empezar: 0x0
+    en [100.00, 200.00], color [0.000, 0.000, 0.000, 0.000] 0xffff: [68, 1, 74] [10.00, 11.00, 12.00] - de 20, nivel 0, tumbado 0
+      formato 0x1, medida 1
+    en [110.00, 200.00], color [0.000, 0.000, 0.000, 0.000] 0xffff: [43] [10.00] - de 20, nivel 0, tumbado 0
+      formato 0x10, medida 0
+    acaba: 0x0 0
+    y sigue: 0x0 0
+    después: 0x8007139f
+    quedan 0
+  «HgH» 0xff true 0: 0x0
+    antes de empezar: 0x0
+    en [100.00, 200.00], color [0.000, 0.000, 0.000, 0.000] 0xffff: [1, 74, 1] [10.00, 11.00, 12.00] - de 20, nivel 0, tumbado 0
+      formato 0x1, medida 1
+    en [100.00, 200.00], color [0.000, 0.000, 0.000, 0.000] 0xffff: [43, 43] [21.00, 12.00] - de 20, nivel 0, tumbado 0
+      formato 0x10, medida 0
+    acaba: 0x0 0
+    y sigue: 0x0 0
+    después: 0x8007139f
+    quedan 0
+  «HgH» 0xfe true 0: 0x0
+    antes de empezar: 0x0
+    en [100.00, 200.00], color [0.000, 0.000, 0.000, 0.000] 0xffff: [1, 74, 1] [10.00, 11.00, 12.00] - de 20, nivel 0, tumbado 0
+      formato 0x0, medida 1
+    en [100.00, 200.00], color [0.000, 0.000, 0.000, 0.000] 0xffff: [43, 43] [21.00, 12.00] - de 20, nivel 0, tumbado 0
+      formato 0x10, medida 0
+    acaba: 0x0 0
+    y sigue: 0x0 0
+    después: 0x8007139f
+    quedan 0
+  «aHAgH» 0xff false 1: 0x0
+    antes de empezar: 0x0
+    en [100.00, 200.00], color [0.000, 0.000, 0.000, 0.000] 0xffff: [68, 1, 36, 74, 1] [12.00, 12.00, 12.00, 12.00, 12.00] - de 20, nivel 1, tumbado 0
+      formato 0x1, medida 1
+    en [88.00, 200.00], color [0.000, 0.000, 0.000, 0.000] 0xffff: [43, 43] [36.01, 12.00] - de 20, nivel 1, tumbado 0
+      formato 0x10, medida 0
+    acaba: 0x0 0
+    y sigue: 0x0 0
+    después: 0x8007139f
+    quedan 0
+  «la» 0xff true 0: 0x8898500c
+  formatos 0x0: 0x8898500c
+  formatos 0x1: 0x8898500c
+  formatos 0x4: 0x8898500c
+  formatos 0x5: 0x8898500c
+  formatos 0x7: 0x8898500c
+  formatos 0x8: 0x8898500c
+  formatos 0x10: 0x0
+    antes de empezar: 0x0
+    en [100.00, 200.00], color [0.000, 0.000, 0.000, 0.000] 0xffff: [1, 68, 74, 1, 79] [10.00, 11.00, 12.00, 13.00, 14.00] [1.00, 0.00, 0.00, 2.00, 0.00] de 20, nivel 0, tumbado 0
+      formato 0x0, medida 0
+    en [100.00, 200.00], color [0.000, 0.000, 0.000, 0.000] 0xffff: [43, 43] [33.00, 13.00] [1.00, 0.00] de 20, nivel 0, tumbado 0
+      formato 0x10, medida 0
+    acaba: 0x0 0
+    y sigue: 0x0 0
+    después: 0x8007139f
+    quedan 0
+  formatos 0xff: 0x0
+    antes de empezar: 0x0
+    en [100.00, 200.00], color [0.000, 0.000, 0.000, 0.000] 0xffff: [1, 68, 74, 1, 79] [10.00, 11.00, 12.00, 13.00, 14.00] [1.00, 0.00, 0.00, 2.00, 0.00] de 20, nivel 0, tumbado 0
+      formato 0x1, medida 0
+    en [100.00, 200.00], color [0.000, 0.000, 0.000, 0.000] 0xffff: [43, 43] [33.00, 13.00] [1.00, 0.00] de 20, nivel 0, tumbado 0
+      formato 0x10, medida 0
+    acaba: 0x0 0
+    y sigue: 0x0 0
+    después: 0x8007139f
+    quedan 0
+  clases de toda la fuente 0x11
+  clases de 0 a 4294967295: ["0x0 0x10", "0x0 0x0", "0x0 0x0"]
+  clases de 20 a 20: ["0x0 0x10", "0x0 0x0", "0x0 0x0"]
+  clases de 21 a 39: ["0x0 0x0", "0x0 0x0", "0x0 0x0"]
+  clases de 41 a 100: ["0x0 0x0", "0x0 0x0", "0x0 0x0"]
+  dibujo 0x8 20: 0x0 0 false 0 [0, 0] [[0, 0], [0, 0], [0, 0], [0, 0]] true
+    
+  dibujo 0x8 50: 0x0 0 false 0 [0, 0] [[0, 0], [0, 0], [0, 0], [0, 0]] true
+    
+  dibujo 0x8 20: 0x0 0 false 0 [0, 0] [[0, 0], [0, 0], [0, 0], [0, 0]] true
+    
+  dibujo 0x8 20: 0x0 0 false 0 [0, 0] [[0, 0], [0, 0], [0, 0], [0, 0]] true
+    
+  dibujo 0x80 20: 0x0 0 false 0 [0, 0] [[0, 0], [0, 0], [0, 0], [0, 0]] true
+    None
+  dibujo 0x20 20: 0x0 0 false 0 [0, 0] [[0, 0], [0, 0], [0, 0], [0, 0]] true
+    None
+  dibujo 0x10 0: 0x0 0 false 0 [0, 0] [[0, 0], [0, 0], [0, 0], [0, 0]] true
+    None
+  dibujo 0x0 20: 0x80070057 0 false 0 [0, 0] [[0, 0], [0, 0], [0, 0], [0, 0]] true
+    None
+  dibujo 0x10 10: 0x0 642 true 20 [10, 14] [[-3, 11], [9, 11], [6, -6], [6, 17]] true
+    Some([89, 50, 4e, 47, d, a, 1a, a, 0, 0, 0, d, 49, 48, 44, 52, 0, 0, 0, a, 0, 0, 0, e])
+  dibujo 0x10 20: 0x0 642 true 20 [10, 14] [[-3, 11], [9, 11], [6, -6], [6, 17]] true
+    Some([89, 50, 4e, 47, d, a, 1a, a, 0, 0, 0, d, 49, 48, 44, 52, 0, 0, 0, a, 0, 0, 0, e])
+  dibujo 0x10 25: 0x0 2336 true 40 [20, 28] [[-3, 11], [21, 11], [12, -22], [12, 23]] true
+    Some([89, 50, 4e, 47, d, a, 1a, a, 0, 0, 0, d, 49, 48, 44, 52, 0, 0, 0, 14, 0, 0, 0, 1c])
+  dibujo 0x10 30: 0x0 2336 true 40 [20, 28] [[-3, 11], [21, 11], [12, -22], [12, 23]] true
+    Some([89, 50, 4e, 47, d, a, 1a, a, 0, 0, 0, d, 49, 48, 44, 52, 0, 0, 0, 14, 0, 0, 0, 1c])
+  dibujo 0x10 31: 0x0 2336 true 40 [20, 28] [[-3, 11], [21, 11], [12, -22], [12, 23]] true
+    Some([89, 50, 4e, 47, d, a, 1a, a, 0, 0, 0, d, 49, 48, 44, 52, 0, 0, 0, 14, 0, 0, 0, 1c])
+  dibujo 0x10 90: 0x0 2336 true 40 [20, 28] [[-3, 11], [21, 11], [12, -22], [12, 23]] true
+    Some([89, 50, 4e, 47, d, a, 1a, a, 0, 0, 0, d, 49, 48, 44, 52, 0, 0, 0, 14, 0, 0, 0, 1c])
+  dibujo 0x10 20: 0x0 0 false 0 [0, 0] [[0, 0], [0, 0], [0, 0], [0, 0]] true
+    None
+  dibujo 0x4 20: 0x80070057 0 false 0 [0, 0] [[0, 0], [0, 0], [0, 0], [0, 0]] true
+    None
+  dibujo 0x1 20: 0x80070057 0 false 0 [0, 0] [[0, 0], [0, 0], [0, 0], [0, 0]] true
+    None
+  dibujo 0x18 20: 0x80070057 0 false 0 [0, 0] [[0, 0], [0, 0], [0, 0], [0, 0]] true
+    None
+con SVG comprimido
+  la letra es de colores: 1
+  de colores 1, paletas 0 de 0
+  paleta 0 0 3: 0x8898500c [[9.000, 9.000, 9.000, 9.000], [9.000, 9.000, 9.000, 9.000], [9.000, 9.000, 9.000, 9.000]]
+  paleta 1 1 2: 0x8898500c [[9.000, 9.000, 9.000, 9.000], [9.000, 9.000, 9.000, 9.000], [9.000, 9.000, 9.000, 9.000]]
+  paleta 2 0 1: 0x8898500c [[9.000, 9.000, 9.000, 9.000], [9.000, 9.000, 9.000, 9.000], [9.000, 9.000, 9.000, 9.000]]
+  paleta 0 2 2: 0x8898500c [[9.000, 9.000, 9.000, 9.000], [9.000, 9.000, 9.000, 9.000], [9.000, 9.000, 9.000, 9.000]]
+  paleta 0 3 0: 0x8898500c [[9.000, 9.000, 9.000, 9.000], [9.000, 9.000, 9.000, 9.000], [9.000, 9.000, 9.000, 9.000]]
+  tramo 5 0 0 true 0: 0x8898500c
+  tramo 5 0 0 false 1: 0x8898500c
+  tramo 5 1 0 true 0: 0x8898500c
+  tramo 5 0 1 true 1: 0x8898500c
+  tramo 5 0 0 true 7: 0x8898500c
+  tramo 5 0 0 true 65535: 0x8898500c
+  tramo 0 0 0 true 0: 0x8898500c
+  «aHg» 0xff true 0: 0x0
+    antes de empezar: 0x0
+    en [100.00, 200.00], color [0.000, 0.000, 0.000, 0.000] 0xffff: [68, 1, 74] [10.00, 11.00, 12.00] - de 20, nivel 0, tumbado 0
+      formato 0x1, medida 1
+    en [110.00, 200.00], color [0.000, 0.000, 0.000, 0.000] 0xffff: [43] [10.00] - de 20, nivel 0, tumbado 0
+      formato 0x8, medida 0
+    acaba: 0x0 0
+    y sigue: 0x0 0
+    después: 0x8007139f
+    quedan 0
+  «HgH» 0xff true 0: 0x0
+    antes de empezar: 0x0
+    en [100.00, 200.00], color [0.000, 0.000, 0.000, 0.000] 0xffff: [1, 74, 1] [10.00, 11.00, 12.00] - de 20, nivel 0, tumbado 0
+      formato 0x1, medida 1
+    en [100.00, 200.00], color [0.000, 0.000, 0.000, 0.000] 0xffff: [43, 43] [21.00, 12.00] - de 20, nivel 0, tumbado 0
+      formato 0x8, medida 0
+    acaba: 0x0 0
+    y sigue: 0x0 0
+    después: 0x8007139f
+    quedan 0
+  «HgH» 0xfe true 0: 0x0
+    antes de empezar: 0x0
+    en [100.00, 200.00], color [0.000, 0.000, 0.000, 0.000] 0xffff: [1, 74, 1] [10.00, 11.00, 12.00] - de 20, nivel 0, tumbado 0
+      formato 0x0, medida 1
+    en [100.00, 200.00], color [0.000, 0.000, 0.000, 0.000] 0xffff: [43, 43] [21.00, 12.00] - de 20, nivel 0, tumbado 0
+      formato 0x8, medida 0
+    acaba: 0x0 0
+    y sigue: 0x0 0
+    después: 0x8007139f
+    quedan 0
+  «aHAgH» 0xff false 1: 0x0
+    antes de empezar: 0x0
+    en [100.00, 200.00], color [0.000, 0.000, 0.000, 0.000] 0xffff: [68, 1, 36, 74, 1] [12.00, 12.00, 12.00, 12.00, 12.00] - de 20, nivel 1, tumbado 0
+      formato 0x1, medida 1
+    en [88.00, 200.00], color [0.000, 0.000, 0.000, 0.000] 0xffff: [43, 43] [36.01, 12.00] - de 20, nivel 1, tumbado 0
+      formato 0x8, medida 0
+    acaba: 0x0 0
+    y sigue: 0x0 0
+    después: 0x8007139f
+    quedan 0
+  «la» 0xff true 0: 0x8898500c
+  formatos 0x0: 0x8898500c
+  formatos 0x1: 0x8898500c
+  formatos 0x4: 0x8898500c
+  formatos 0x5: 0x8898500c
+  formatos 0x7: 0x8898500c
+  formatos 0x8: 0x0
+    antes de empezar: 0x0
+    en [100.00, 200.00], color [0.000, 0.000, 0.000, 0.000] 0xffff: [1, 68, 74, 1, 79] [10.00, 11.00, 12.00, 13.00, 14.00] [1.00, 0.00, 0.00, 2.00, 0.00] de 20, nivel 0, tumbado 0
+      formato 0x0, medida 0
+    en [100.00, 200.00], color [0.000, 0.000, 0.000, 0.000] 0xffff: [43, 43] [33.00, 13.00] [1.00, 0.00] de 20, nivel 0, tumbado 0
+      formato 0x8, medida 0
+    acaba: 0x0 0
+    y sigue: 0x0 0
+    después: 0x8007139f
+    quedan 0
+  formatos 0x10: 0x8898500c
+  formatos 0xff: 0x0
+    antes de empezar: 0x0
+    en [100.00, 200.00], color [0.000, 0.000, 0.000, 0.000] 0xffff: [1, 68, 74, 1, 79] [10.00, 11.00, 12.00, 13.00, 14.00] [1.00, 0.00, 0.00, 2.00, 0.00] de 20, nivel 0, tumbado 0
+      formato 0x1, medida 0
+    en [100.00, 200.00], color [0.000, 0.000, 0.000, 0.000] 0xffff: [43, 43] [33.00, 13.00] [1.00, 0.00] de 20, nivel 0, tumbado 0
+      formato 0x8, medida 0
+    acaba: 0x0 0
+    y sigue: 0x0 0
+    después: 0x8007139f
+    quedan 0
+  clases de toda la fuente 0x9
+  clases de 0 a 4294967295: ["0x0 0x8", "0x0 0x0", "0x0 0x0"]
+  clases de 20 a 20: ["0x0 0x8", "0x0 0x0", "0x0 0x0"]
+  clases de 21 a 39: ["0x0 0x8", "0x0 0x0", "0x0 0x0"]
+  clases de 41 a 100: ["0x0 0x8", "0x0 0x0", "0x0 0x0"]
+  dibujo 0x8 20: 0x0 45 true 2048 [0, 0] [[0, 0], [1229, 0], [614, -1705], [614, 615]] true
+    \u{1f}�\u{8}\0\0\0\0\0\0�\u{1}\u{16}\0��<svg id=\'comprimido\'/>�#S�\u{16}\0\0\0
+  dibujo 0x8 50: 0x0 0 false 0 [0, 0] [[0, 0], [0, 0], [0, 0], [0, 0]] true
+    
+  dibujo 0x8 20: 0x0 0 false 0 [0, 0] [[0, 0], [0, 0], [0, 0], [0, 0]] true
+    
+  dibujo 0x8 20: 0x0 0 false 0 [0, 0] [[0, 0], [0, 0], [0, 0], [0, 0]] true
+    
+  dibujo 0x80 20: 0x0 0 false 0 [0, 0] [[0, 0], [0, 0], [0, 0], [0, 0]] true
+    None
+  dibujo 0x20 20: 0x0 0 false 0 [0, 0] [[0, 0], [0, 0], [0, 0], [0, 0]] true
+    None
+  dibujo 0x10 0: 0x0 0 false 0 [0, 0] [[0, 0], [0, 0], [0, 0], [0, 0]] true
+    None
+  dibujo 0x0 20: 0x80070057 0 false 0 [0, 0] [[0, 0], [0, 0], [0, 0], [0, 0]] true
+    None
+  dibujo 0x10 10: 0x0 0 false 0 [0, 0] [[0, 0], [0, 0], [0, 0], [0, 0]] true
+    None
+  dibujo 0x10 20: 0x0 0 false 0 [0, 0] [[0, 0], [0, 0], [0, 0], [0, 0]] true
+    None
+  dibujo 0x10 25: 0x0 0 false 0 [0, 0] [[0, 0], [0, 0], [0, 0], [0, 0]] true
+    None
+  dibujo 0x10 30: 0x0 0 false 0 [0, 0] [[0, 0], [0, 0], [0, 0], [0, 0]] true
+    None
+  dibujo 0x10 31: 0x0 0 false 0 [0, 0] [[0, 0], [0, 0], [0, 0], [0, 0]] true
+    None
+  dibujo 0x10 90: 0x0 0 false 0 [0, 0] [[0, 0], [0, 0], [0, 0], [0, 0]] true
+    None
+  dibujo 0x10 20: 0x0 0 false 0 [0, 0] [[0, 0], [0, 0], [0, 0], [0, 0]] true
+    None
+  dibujo 0x4 20: 0x80070057 0 false 0 [0, 0] [[0, 0], [0, 0], [0, 0], [0, 0]] true
+    None
+  dibujo 0x1 20: 0x80070057 0 false 0 [0, 0] [[0, 0], [0, 0], [0, 0], [0, 0]] true
+    None
+  dibujo 0x18 20: 0x80070057 0 false 0 [0, 0] [[0, 0], [0, 0], [0, 0], [0, 0]] true
+    None
+con todo
+  la letra es de colores: 1
+  de colores 1, paletas 1 de 1
+  paleta 0 0 3: 0x80070057 [[9.000, 9.000, 9.000, 9.000], [9.000, 9.000, 9.000, 9.000], [9.000, 9.000, 9.000, 9.000]]
+  paleta 1 1 2: 0x8898500c [[9.000, 9.000, 9.000, 9.000], [9.000, 9.000, 9.000, 9.000], [9.000, 9.000, 9.000, 9.000]]
+  paleta 2 0 1: 0x8898500c [[9.000, 9.000, 9.000, 9.000], [9.000, 9.000, 9.000, 9.000], [9.000, 9.000, 9.000, 9.000]]
+  paleta 0 2 2: 0x80070057 [[9.000, 9.000, 9.000, 9.000], [9.000, 9.000, 9.000, 9.000], [9.000, 9.000, 9.000, 9.000]]
+  paleta 0 3 0: 0x80070057 [[9.000, 9.000, 9.000, 9.000], [9.000, 9.000, 9.000, 9.000], [9.000, 9.000, 9.000, 9.000]]
+  tramo 5 0 0 true 0: 0x0
+    antes de empezar: 0x0
+    en [100.00, 200.00], color [0.000, 0.000, 0.000, 0.000] 0xffff: [1, 68, 74, 1, 79] [10.00, 11.00, 12.00, 13.00, 14.00] [1.00, 0.00, 0.00, 2.00, 0.00] de 20, nivel 0, tumbado 0
+    en [100.00, 200.00], color [0.004, 0.008, 0.012, 0.016] 0x0: [43] [10.00] [1.00] de 20, nivel 0, tumbado 0
+    en [100.00, 200.00], color [0.004, 0.008, 0.012, 0.016] 0x0: [36] [10.00] [1.00] de 20, nivel 0, tumbado 0
+    en [133.00, 200.00], color [0.004, 0.008, 0.012, 0.016] 0x0: [43] [10.00] [3.00] de 20, nivel 0, tumbado 0
+    en [133.00, 200.00], color [0.004, 0.008, 0.012, 0.016] 0x0: [36] [10.00] [3.00] de 20, nivel 0, tumbado 0
+    acaba: 0x0 0
+    y sigue: 0x0 0
+    después: 0x8007139f
+    quedan 0
+  tramo 5 0 0 false 1: 0x8898500c
+  tramo 5 1 0 true 0: 0x0
+    antes de empezar: 0x0
+    en [100.00, 200.00], color [0.000, 0.000, 0.000, 0.000] 0xffff: [1, 68, 74, 1, 79] [10.00, 11.00, 12.00, 13.00, 14.00] [1.00, 0.00, 0.00, 2.00, 0.00] de 20, nivel 1, tumbado 0
+    en [100.00, 200.00], color [0.004, 0.008, 0.012, 0.016] 0x0: [43] [10.00] [1.00] de 20, nivel 1, tumbado 0
+    en [100.00, 200.00], color [0.004, 0.008, 0.012, 0.016] 0x0: [36] [10.00] [1.00] de 20, nivel 1, tumbado 0
+    en [67.00, 200.00], color [0.004, 0.008, 0.012, 0.016] 0x0: [43] [10.00] [3.00] de 20, nivel 1, tumbado 0
+    en [67.00, 200.00], color [0.004, 0.008, 0.012, 0.016] 0x0: [36] [10.00] [3.00] de 20, nivel 1, tumbado 0
+    acaba: 0x0 0
+    y sigue: 0x0 0
+    después: 0x8007139f
+    quedan 0
+  tramo 5 0 1 true 1: 0x8898500c
+  tramo 5 0 0 true 7: 0x8898500c
+  tramo 5 0 0 true 65535: 0x8898500c
+  tramo 0 0 0 true 0: 0x8898500c
+  «aHg» 0xff true 0: 0x0
+    antes de empezar: 0x0
+    en [100.00, 200.00], color [0.000, 0.000, 0.000, 0.000] 0xffff: [68, 1, 1] [10.00, 11.00, 12.00] - de 20, nivel 0, tumbado 0
+      formato 0x1, medida 1
+    en [110.00, 200.00], color [0.004, 0.008, 0.012, 0.016] 0x0: [43] [10.00] - de 20, nivel 0, tumbado 0
+      formato 0x5, medida 1
+    en [110.00, 200.00], color [0.004, 0.008, 0.012, 0.016] 0x0: [36] [10.00] - de 20, nivel 0, tumbado 0
+      formato 0x5, medida 1
+    en [121.00, 200.00], color [0.000, 0.000, 0.000, 0.000] 0xffff: [74] [10.00] - de 20, nivel 0, tumbado 0
+      formato 0x8, medida 0
+    acaba: 0x0 0
+    y sigue: 0x0 0
+    después: 0x8007139f
+    quedan 0
+  «HgH» 0xff true 0: 0x0
+    antes de empezar: 0x0
+    en [100.00, 200.00], color [0.004, 0.008, 0.012, 0.016] 0x0: [43] [10.00] - de 20, nivel 0, tumbado 0
+      formato 0x5, medida 1
+    en [100.00, 200.00], color [0.004, 0.008, 0.012, 0.016] 0x0: [36] [10.00] - de 20, nivel 0, tumbado 0
+      formato 0x5, medida 1
+    en [110.00, 200.00], color [0.000, 0.000, 0.000, 0.000] 0xffff: [74] [10.00] - de 20, nivel 0, tumbado 0
+      formato 0x8, medida 0
+    en [121.00, 200.00], color [0.004, 0.008, 0.012, 0.016] 0x0: [43] [10.00] - de 20, nivel 0, tumbado 0
+      formato 0x5, medida 1
+    en [121.00, 200.00], color [0.004, 0.008, 0.012, 0.016] 0x0: [36] [10.00] - de 20, nivel 0, tumbado 0
+      formato 0x5, medida 1
+    acaba: 0x0 0
+    y sigue: 0x0 0
+    después: 0x8007139f
+    quedan 0
+  «HgH» 0xfe true 0: 0x0
+    antes de empezar: 0x0
+    en [100.00, 200.00], color [0.004, 0.008, 0.012, 0.016] 0x0: [43] [10.00] - de 20, nivel 0, tumbado 0
+      formato 0x4, medida 1
+    en [100.00, 200.00], color [0.004, 0.008, 0.012, 0.016] 0x0: [36] [10.00] - de 20, nivel 0, tumbado 0
+      formato 0x4, medida 1
+    en [110.00, 200.00], color [0.000, 0.000, 0.000, 0.000] 0xffff: [74] [10.00] - de 20, nivel 0, tumbado 0
+      formato 0x8, medida 0
+    en [121.00, 200.00], color [0.004, 0.008, 0.012, 0.016] 0x0: [43] [10.00] - de 20, nivel 0, tumbado 0
+      formato 0x4, medida 1
+    en [121.00, 200.00], color [0.004, 0.008, 0.012, 0.016] 0x0: [36] [10.00] - de 20, nivel 0, tumbado 0
+      formato 0x4, medida 1
+    acaba: 0x0 0
+    y sigue: 0x0 0
+    después: 0x8007139f
+    quedan 0
+  «aHAgH» 0xff false 1: 0x0
+    antes de empezar: 0x0
+    en [100.00, 200.00], color [0.000, 0.000, 0.000, 0.000] 0xffff: [68, 1, 1, 1, 1] [12.00, 12.00, 12.00, 12.00, 12.00] - de 20, nivel 1, tumbado 0
+      formato 0x1, medida 1
+    en [88.00, 200.00], color [0.004, 0.008, 0.012, 0.016] 0x0: [43] [12.00] - de 20, nivel 1, tumbado 0
+      formato 0x5, medida 1
+    en [88.00, 200.00], color [0.004, 0.008, 0.012, 0.016] 0x0: [36] [12.00] - de 20, nivel 1, tumbado 0
+      formato 0x5, medida 1
+    en [76.00, 200.00], color [0.000, 0.000, 0.000, 0.000] 0xffff: [36] [12.00] - de 20, nivel 1, tumbado 0
+      formato 0x10, medida 0
+    en [63.99, 200.00], color [0.000, 0.000, 0.000, 0.000] 0xffff: [74] [12.00] - de 20, nivel 1, tumbado 0
+      formato 0x8, medida 0
+    en [51.99, 200.00], color [0.004, 0.008, 0.012, 0.016] 0x0: [43] [12.00] - de 20, nivel 1, tumbado 0
+      formato 0x5, medida 1
+    en [51.99, 200.00], color [0.004, 0.008, 0.012, 0.016] 0x0: [36] [12.00] - de 20, nivel 1, tumbado 0
+      formato 0x5, medida 1
+    acaba: 0x0 0
+    y sigue: 0x0 0
+    después: 0x8007139f
+    quedan 0
+  «la» 0xff true 0: 0x8898500c
+  formatos 0x0: 0x8898500c
+  formatos 0x1: 0x8898500c
+  formatos 0x4: 0x0
+    antes de empezar: 0x0
+    en [100.00, 200.00], color [0.000, 0.000, 0.000, 0.000] 0xffff: [1, 68, 74, 1, 79] [10.00, 11.00, 12.00, 13.00, 14.00] [1.00, 0.00, 0.00, 2.00, 0.00] de 20, nivel 0, tumbado 0
+      formato 0x0, medida 0
+    en [100.00, 200.00], color [0.004, 0.008, 0.012, 0.016] 0x0: [43] [10.00] [1.00] de 20, nivel 0, tumbado 0
+      formato 0x4, medida 0
+    en [100.00, 200.00], color [0.004, 0.008, 0.012, 0.016] 0x0: [36] [10.00] [1.00] de 20, nivel 0, tumbado 0
+      formato 0x4, medida 0
+    en [133.00, 200.00], color [0.004, 0.008, 0.012, 0.016] 0x0: [43] [10.00] [3.00] de 20, nivel 0, tumbado 0
+      formato 0x4, medida 0
+    en [133.00, 200.00], color [0.004, 0.008, 0.012, 0.016] 0x0: [36] [10.00] [3.00] de 20, nivel 0, tumbado 0
+      formato 0x4, medida 0
+    acaba: 0x0 0
+    y sigue: 0x0 0
+    después: 0x8007139f
+    quedan 0
+  formatos 0x5: 0x0
+    antes de empezar: 0x0
+    en [100.00, 200.00], color [0.000, 0.000, 0.000, 0.000] 0xffff: [1, 68, 74, 1, 79] [10.00, 11.00, 12.00, 13.00, 14.00] [1.00, 0.00, 0.00, 2.00, 0.00] de 20, nivel 0, tumbado 0
+      formato 0x1, medida 0
+    en [100.00, 200.00], color [0.004, 0.008, 0.012, 0.016] 0x0: [43] [10.00] [1.00] de 20, nivel 0, tumbado 0
+      formato 0x5, medida 0
+    en [100.00, 200.00], color [0.004, 0.008, 0.012, 0.016] 0x0: [36] [10.00] [1.00] de 20, nivel 0, tumbado 0
+      formato 0x5, medida 0
+    en [133.00, 200.00], color [0.004, 0.008, 0.012, 0.016] 0x0: [43] [10.00] [3.00] de 20, nivel 0, tumbado 0
+      formato 0x5, medida 0
+    en [133.00, 200.00], color [0.004, 0.008, 0.012, 0.016] 0x0: [36] [10.00] [3.00] de 20, nivel 0, tumbado 0
+      formato 0x5, medida 0
+    acaba: 0x0 0
+    y sigue: 0x0 0
+    después: 0x8007139f
+    quedan 0
+  formatos 0x7: 0x0
+    antes de empezar: 0x0
+    en [100.00, 200.00], color [0.000, 0.000, 0.000, 0.000] 0xffff: [1, 68, 74, 1, 79] [10.00, 11.00, 12.00, 13.00, 14.00] [1.00, 0.00, 0.00, 2.00, 0.00] de 20, nivel 0, tumbado 0
+      formato 0x1, medida 0
+    en [100.00, 200.00], color [0.004, 0.008, 0.012, 0.016] 0x0: [43] [10.00] [1.00] de 20, nivel 0, tumbado 0
+      formato 0x5, medida 0
+    en [100.00, 200.00], color [0.004, 0.008, 0.012, 0.016] 0x0: [36] [10.00] [1.00] de 20, nivel 0, tumbado 0
+      formato 0x5, medida 0
+    en [133.00, 200.00], color [0.004, 0.008, 0.012, 0.016] 0x0: [43] [10.00] [3.00] de 20, nivel 0, tumbado 0
+      formato 0x5, medida 0
+    en [133.00, 200.00], color [0.004, 0.008, 0.012, 0.016] 0x0: [36] [10.00] [3.00] de 20, nivel 0, tumbado 0
+      formato 0x5, medida 0
+    acaba: 0x0 0
+    y sigue: 0x0 0
+    después: 0x8007139f
+    quedan 0
+  formatos 0x8: 0x0
+    antes de empezar: 0x0
+    en [100.00, 200.00], color [0.000, 0.000, 0.000, 0.000] 0xffff: [43, 68, 1, 43, 79] [10.00, 11.00, 12.00, 13.00, 14.00] [1.00, 0.00, 0.00, 2.00, 0.00] de 20, nivel 0, tumbado 0
+      formato 0x0, medida 0
+    en [121.00, 200.00], color [0.000, 0.000, 0.000, 0.000] 0xffff: [74] [10.00] [0.00] de 20, nivel 0, tumbado 0
+      formato 0x8, medida 0
+    acaba: 0x0 0
+    y sigue: 0x0 0
+    después: 0x8007139f
+    quedan 0
+  formatos 0x10: 0x8898500c
+  formatos 0xff: 0x0
+    antes de empezar: 0x0
+    en [100.00, 200.00], color [0.000, 0.000, 0.000, 0.000] 0xffff: [1, 68, 1, 1, 79] [10.00, 11.00, 12.00, 13.00, 14.00] [1.00, 0.00, 0.00, 2.00, 0.00] de 20, nivel 0, tumbado 0
+      formato 0x1, medida 0
+    en [100.00, 200.00], color [0.004, 0.008, 0.012, 0.016] 0x0: [43] [10.00] [1.00] de 20, nivel 0, tumbado 0
+      formato 0x5, medida 0
+    en [100.00, 200.00], color [0.004, 0.008, 0.012, 0.016] 0x0: [36] [10.00] [1.00] de 20, nivel 0, tumbado 0
+      formato 0x5, medida 0
+    en [121.00, 200.00], color [0.000, 0.000, 0.000, 0.000] 0xffff: [74] [10.00] [0.00] de 20, nivel 0, tumbado 0
+      formato 0x8, medida 0
+    en [133.00, 200.00], color [0.004, 0.008, 0.012, 0.016] 0x0: [43] [10.00] [3.00] de 20, nivel 0, tumbado 0
+      formato 0x5, medida 0
+    en [133.00, 200.00], color [0.004, 0.008, 0.012, 0.016] 0x0: [36] [10.00] [3.00] de 20, nivel 0, tumbado 0
+      formato 0x5, medida 0
+    acaba: 0x0 0
+    y sigue: 0x0 0
+    después: 0x8007139f
+    quedan 0
+  clases de toda la fuente 0x1d
+  clases de 0 a 4294967295: ["0x0 0x0", "0x0 0x8", "0x0 0x10"]
+  clases de 20 a 20: ["0x0 0x0", "0x0 0x8", "0x0 0x10"]
+  clases de 21 a 39: ["0x0 0x0", "0x0 0x8", "0x0 0x0"]
+  clases de 41 a 100: ["0x0 0x0", "0x0 0x8", "0x0 0x0"]
+  dibujo 0x8 20: 0x0 0 false 0 [0, 0] [[0, 0], [0, 0], [0, 0], [0, 0]] true
+    
+  dibujo 0x8 50: 0x0 6 true 2048 [0, 0] [[0, 0], [1229, 0], [614, -1705], [614, 615]] true
+    <svg/>
+  dibujo 0x8 20: 0x0 0 false 0 [0, 0] [[0, 0], [0, 0], [0, 0], [0, 0]] true
+    
+  dibujo 0x8 20: 0x0 0 false 0 [0, 0] [[0, 0], [0, 0], [0, 0], [0, 0]] true
+    
+  dibujo 0x80 20: 0x0 0 false 0 [0, 0] [[0, 0], [0, 0], [0, 0], [0, 0]] true
+    None
+  dibujo 0x20 20: 0x0 0 false 0 [0, 0] [[0, 0], [0, 0], [0, 0], [0, 0]] true
+    None
+  dibujo 0x10 0: 0x0 642 true 20 [10, 14] [[-3, 12], [9, 12], [6, -5], [6, 18]] true
+    Some([89, 50, 4e, 47, d, a, 1a, a, 0, 0, 0, d, 49, 48, 44, 52, 0, 0, 0, a, 0, 0, 0, e])
+  dibujo 0x0 20: 0x80070057 0 false 0 [0, 0] [[0, 0], [0, 0], [0, 0], [0, 0]] true
+    None
+  dibujo 0x10 10: 0x0 0 false 0 [0, 0] [[0, 0], [0, 0], [0, 0], [0, 0]] true
+    None
+  dibujo 0x10 20: 0x0 0 false 0 [0, 0] [[0, 0], [0, 0], [0, 0], [0, 0]] true
+    None
+  dibujo 0x10 25: 0x0 0 false 0 [0, 0] [[0, 0], [0, 0], [0, 0], [0, 0]] true
+    None
+  dibujo 0x10 30: 0x0 0 false 0 [0, 0] [[0, 0], [0, 0], [0, 0], [0, 0]] true
+    None
+  dibujo 0x10 31: 0x0 0 false 0 [0, 0] [[0, 0], [0, 0], [0, 0], [0, 0]] true
+    None
+  dibujo 0x10 90: 0x0 0 false 0 [0, 0] [[0, 0], [0, 0], [0, 0], [0, 0]] true
+    None
+  dibujo 0x10 20: 0x0 0 false 0 [0, 0] [[0, 0], [0, 0], [0, 0], [0, 0]] true
+    None
+  dibujo 0x4 20: 0x80070057 0 false 0 [0, 0] [[0, 0], [0, 0], [0, 0], [0, 0]] true
+    None
+  dibujo 0x1 20: 0x80070057 0 false 0 [0, 0] [[0, 0], [0, 0], [0, 0], [0, 0]] true
+    None
+  dibujo 0x18 20: 0x80070057 0 false 0 [0, 0] [[0, 0], [0, 0], [0, 0], [0, 0]] true
+    None
+con otra letra
+  la letra es de colores: 1
+  de colores 1, paletas 1 de 1
+  paleta 0 0 3: 0x80070057 [[9.000, 9.000, 9.000, 9.000], [9.000, 9.000, 9.000, 9.000], [9.000, 9.000, 9.000, 9.000]]
+  paleta 1 1 2: 0x8898500c [[9.000, 9.000, 9.000, 9.000], [9.000, 9.000, 9.000, 9.000], [9.000, 9.000, 9.000, 9.000]]
+  paleta 2 0 1: 0x8898500c [[9.000, 9.000, 9.000, 9.000], [9.000, 9.000, 9.000, 9.000], [9.000, 9.000, 9.000, 9.000]]
+  paleta 0 2 2: 0x80070057 [[9.000, 9.000, 9.000, 9.000], [9.000, 9.000, 9.000, 9.000], [9.000, 9.000, 9.000, 9.000]]
+  paleta 0 3 0: 0x80070057 [[9.000, 9.000, 9.000, 9.000], [9.000, 9.000, 9.000, 9.000], [9.000, 9.000, 9.000, 9.000]]
+  tramo 5 0 0 true 0: 0x0
+    antes de empezar: 0x0
+    en [100.00, 200.00], color [0.000, 0.000, 0.000, 0.000] 0xffff: [1, 116, 1, 1, 167] [10.00, 11.00, 12.00, 13.00, 14.00] [1.00, 0.00, 0.00, 2.00, 0.00] de 20, nivel 0, tumbado 0
+    en [100.00, 200.00], color [0.004, 0.008, 0.012, 1.000] 0x0: [37] [10.00] [1.00] de 20, nivel 0, tumbado 0
+    en [121.00, 200.00], color [0.004, 0.008, 0.012, 1.000] 0x0: [147] [10.00] [0.00] de 20, nivel 0, tumbado 0
+    en [133.00, 200.00], color [0.004, 0.008, 0.012, 1.000] 0x0: [37] [10.00] [3.00] de 20, nivel 0, tumbado 0
+    acaba: 0x0 0
+    y sigue: 0x0 0
+    después: 0x8007139f
+    quedan 0
+  tramo 5 0 0 false 1: 0x8898500c
+  tramo 5 1 0 true 0: 0x0
+    antes de empezar: 0x0
+    en [100.00, 200.00], color [0.000, 0.000, 0.000, 0.000] 0xffff: [1, 116, 1, 1, 167] [10.00, 11.00, 12.00, 13.00, 14.00] [1.00, 0.00, 0.00, 2.00, 0.00] de 20, nivel 1, tumbado 0
+    en [100.00, 200.00], color [0.004, 0.008, 0.012, 1.000] 0x0: [37] [10.00] [1.00] de 20, nivel 1, tumbado 0
+    en [79.00, 200.00], color [0.004, 0.008, 0.012, 1.000] 0x0: [147] [10.00] [0.00] de 20, nivel 1, tumbado 0
+    en [67.00, 200.00], color [0.004, 0.008, 0.012, 1.000] 0x0: [37] [10.00] [3.00] de 20, nivel 1, tumbado 0
+    acaba: 0x0 0
+    y sigue: 0x0 0
+    después: 0x8007139f
+    quedan 0
+  tramo 5 0 1 true 1: 0x8898500c
+  tramo 5 0 0 true 7: 0x8898500c
+  tramo 5 0 0 true 65535: 0x8898500c
+  tramo 0 0 0 true 0: 0x8898500c
+  «aHg» 0xff true 0: 0x0
+    antes de empezar: 0x0
+    en [100.00, 200.00], color [0.000, 0.000, 0.000, 0.000] 0xffff: [116, 1, 1] [10.00, 11.00, 12.00] - de 20, nivel 0, tumbado 0
+      formato 0x1, medida 1
+    en [110.00, 200.00], color [0.004, 0.008, 0.012, 1.000] 0x0: [37] [10.00] - de 20, nivel 0, tumbado 0
+      formato 0x5, medida 1
+    en [121.00, 200.00], color [0.004, 0.008, 0.012, 1.000] 0x0: [147] [10.00] - de 20, nivel 0, tumbado 0
+      formato 0x5, medida 1
+    acaba: 0x0 0
+    y sigue: 0x0 0
+    después: 0x8007139f
+    quedan 0
+  «HgH» 0xff true 0: 0x0
+    antes de empezar: 0x0
+    en [100.00, 200.00], color [0.004, 0.008, 0.012, 1.000] 0x0: [37] [10.00] - de 20, nivel 0, tumbado 0
+      formato 0x5, medida 1
+    en [110.00, 200.00], color [0.004, 0.008, 0.012, 1.000] 0x0: [147] [10.00] - de 20, nivel 0, tumbado 0
+      formato 0x5, medida 1
+    en [121.00, 200.00], color [0.004, 0.008, 0.012, 1.000] 0x0: [37] [10.00] - de 20, nivel 0, tumbado 0
+      formato 0x5, medida 1
+    acaba: 0x0 0
+    y sigue: 0x0 0
+    después: 0x8007139f
+    quedan 0
+  «HgH» 0xfe true 0: 0x0
+    antes de empezar: 0x0
+    en [100.00, 200.00], color [0.004, 0.008, 0.012, 1.000] 0x0: [37] [10.00] - de 20, nivel 0, tumbado 0
+      formato 0x4, medida 1
+    en [110.00, 200.00], color [0.004, 0.008, 0.012, 1.000] 0x0: [147] [10.00] - de 20, nivel 0, tumbado 0
+      formato 0x4, medida 1
+    en [121.00, 200.00], color [0.004, 0.008, 0.012, 1.000] 0x0: [37] [10.00] - de 20, nivel 0, tumbado 0
+      formato 0x4, medida 1
+    acaba: 0x0 0
+    y sigue: 0x0 0
+    después: 0x8007139f
+    quedan 0
+  «aHAgH» 0xff false 1: 0x0
+    antes de empezar: 0x0
+    en [100.00, 200.00], color [0.000, 0.000, 0.000, 0.000] 0xffff: [116, 1, 2, 1, 1] [10.00, 14.00, 13.00, 12.00, 14.00] - de 20, nivel 1, tumbado 0
+      formato 0x1, medida 1
+    en [90.00, 200.00], color [0.004, 0.008, 0.012, 1.000] 0x0: [37] [10.00] - de 20, nivel 1, tumbado 0
+      formato 0x5, medida 1
+    en [63.00, 200.00], color [0.004, 0.008, 0.012, 1.000] 0x0: [147] [10.00] - de 20, nivel 1, tumbado 0
+      formato 0x5, medida 1
+    en [51.00, 200.00], color [0.004, 0.008, 0.012, 1.000] 0x0: [37] [10.00] - de 20, nivel 1, tumbado 0
+      formato 0x5, medida 1
+    acaba: 0x0 0
+    y sigue: 0x0 0
+    después: 0x8007139f
+    quedan 0
+  «la» 0xff true 0: 0x8898500c
+  formatos 0x0: 0x8898500c
+  formatos 0x1: 0x8898500c
+  formatos 0x4: 0x0
+    antes de empezar: 0x0
+    en [100.00, 200.00], color [0.000, 0.000, 0.000, 0.000] 0xffff: [1, 116, 1, 1, 167] [10.00, 11.00, 12.00, 13.00, 14.00] [1.00, 0.00, 0.00, 2.00, 0.00] de 20, nivel 0, tumbado 0
+      formato 0x0, medida 0
+    en [100.00, 200.00], color [0.004, 0.008, 0.012, 1.000] 0x0: [37] [10.00] [1.00] de 20, nivel 0, tumbado 0
+      formato 0x4, medida 0
+    en [121.00, 200.00], color [0.004, 0.008, 0.012, 1.000] 0x0: [147] [10.00] [0.00] de 20, nivel 0, tumbado 0
+      formato 0x4, medida 0
+    en [133.00, 200.00], color [0.004, 0.008, 0.012, 1.000] 0x0: [37] [10.00] [3.00] de 20, nivel 0, tumbado 0
+      formato 0x4, medida 0
+    acaba: 0x0 0
+    y sigue: 0x0 0
+    después: 0x8007139f
+    quedan 0
+  formatos 0x5: 0x0
+    antes de empezar: 0x0
+    en [100.00, 200.00], color [0.000, 0.000, 0.000, 0.000] 0xffff: [1, 116, 1, 1, 167] [10.00, 11.00, 12.00, 13.00, 14.00] [1.00, 0.00, 0.00, 2.00, 0.00] de 20, nivel 0, tumbado 0
+      formato 0x1, medida 0
+    en [100.00, 200.00], color [0.004, 0.008, 0.012, 1.000] 0x0: [37] [10.00] [1.00] de 20, nivel 0, tumbado 0
+      formato 0x5, medida 0
+    en [121.00, 200.00], color [0.004, 0.008, 0.012, 1.000] 0x0: [147] [10.00] [0.00] de 20, nivel 0, tumbado 0
+      formato 0x5, medida 0
+    en [133.00, 200.00], color [0.004, 0.008, 0.012, 1.000] 0x0: [37] [10.00] [3.00] de 20, nivel 0, tumbado 0
+      formato 0x5, medida 0
+    acaba: 0x0 0
+    y sigue: 0x0 0
+    después: 0x8007139f
+    quedan 0
+  formatos 0x7: 0x0
+    antes de empezar: 0x0
+    en [100.00, 200.00], color [0.000, 0.000, 0.000, 0.000] 0xffff: [1, 116, 1, 1, 167] [10.00, 11.00, 12.00, 13.00, 14.00] [1.00, 0.00, 0.00, 2.00, 0.00] de 20, nivel 0, tumbado 0
+      formato 0x1, medida 0
+    en [100.00, 200.00], color [0.004, 0.008, 0.012, 1.000] 0x0: [37] [10.00] [1.00] de 20, nivel 0, tumbado 0
+      formato 0x5, medida 0
+    en [121.00, 200.00], color [0.004, 0.008, 0.012, 1.000] 0x0: [147] [10.00] [0.00] de 20, nivel 0, tumbado 0
+      formato 0x5, medida 0
+    en [133.00, 200.00], color [0.004, 0.008, 0.012, 1.000] 0x0: [37] [10.00] [3.00] de 20, nivel 0, tumbado 0
+      formato 0x5, medida 0
+    acaba: 0x0 0
+    y sigue: 0x0 0
+    después: 0x8007139f
+    quedan 0
+  formatos 0x8: 0x8898500c
+  formatos 0x10: 0x8898500c
+  formatos 0xff: 0x0
+    antes de empezar: 0x0
+    en [100.00, 200.00], color [0.000, 0.000, 0.000, 0.000] 0xffff: [1, 116, 1, 1, 167] [10.00, 11.00, 12.00, 13.00, 14.00] [1.00, 0.00, 0.00, 2.00, 0.00] de 20, nivel 0, tumbado 0
+      formato 0x1, medida 0
+    en [100.00, 200.00], color [0.004, 0.008, 0.012, 1.000] 0x0: [37] [10.00] [1.00] de 20, nivel 0, tumbado 0
+      formato 0x5, medida 0
+    en [121.00, 200.00], color [0.004, 0.008, 0.012, 1.000] 0x0: [147] [10.00] [0.00] de 20, nivel 0, tumbado 0
+      formato 0x5, medida 0
+    en [133.00, 200.00], color [0.004, 0.008, 0.012, 1.000] 0x0: [37] [10.00] [3.00] de 20, nivel 0, tumbado 0
+      formato 0x5, medida 0
+    acaba: 0x0 0
+    y sigue: 0x0 0
+    después: 0x8007139f
+    quedan 0
+  clases de toda la fuente 0x5
+  clases de 0 a 4294967295: ["0x0 0x0", "0x0 0x0", "0x0 0x0"]
+  clases de 20 a 20: ["0x0 0x0", "0x0 0x0", "0x0 0x0"]
+  clases de 21 a 39: ["0x0 0x0", "0x0 0x0", "0x0 0x0"]
+  clases de 41 a 100: ["0x0 0x0", "0x0 0x0", "0x0 0x0"]
+  dibujo 0x8 20: 0x0 0 false 0 [0, 0] [[0, 0], [0, 0], [0, 0], [0, 0]] true
+    
+  dibujo 0x8 50: 0x0 0 false 0 [0, 0] [[0, 0], [0, 0], [0, 0], [0, 0]] true
+    
+  dibujo 0x8 20: 0x0 0 false 0 [0, 0] [[0, 0], [0, 0], [0, 0], [0, 0]] true
+    
+  dibujo 0x8 20: 0x0 0 false 0 [0, 0] [[0, 0], [0, 0], [0, 0], [0, 0]] true
+    
+  dibujo 0x80 20: 0x0 0 false 0 [0, 0] [[0, 0], [0, 0], [0, 0], [0, 0]] true
+    None
+  dibujo 0x20 20: 0x0 0 false 0 [0, 0] [[0, 0], [0, 0], [0, 0], [0, 0]] true
+    None
+  dibujo 0x10 0: 0x0 0 false 0 [0, 0] [[0, 0], [0, 0], [0, 0], [0, 0]] true
+    None
+  dibujo 0x0 20: 0x80070057 0 false 0 [0, 0] [[0, 0], [0, 0], [0, 0], [0, 0]] true
+    None
+  dibujo 0x10 10: 0x0 0 false 0 [0, 0] [[0, 0], [0, 0], [0, 0], [0, 0]] true
+    None
+  dibujo 0x10 20: 0x0 0 false 0 [0, 0] [[0, 0], [0, 0], [0, 0], [0, 0]] true
+    None
+  dibujo 0x10 25: 0x0 0 false 0 [0, 0] [[0, 0], [0, 0], [0, 0], [0, 0]] true
+    None
+  dibujo 0x10 30: 0x0 0 false 0 [0, 0] [[0, 0], [0, 0], [0, 0], [0, 0]] true
+    None
+  dibujo 0x10 31: 0x0 0 false 0 [0, 0] [[0, 0], [0, 0], [0, 0], [0, 0]] true
+    None
+  dibujo 0x10 90: 0x0 0 false 0 [0, 0] [[0, 0], [0, 0], [0, 0], [0, 0]] true
+    None
+  dibujo 0x10 20: 0x0 0 false 0 [0, 0] [[0, 0], [0, 0], [0, 0], [0, 0]] true
+    None
+  dibujo 0x4 20: 0x80070057 0 false 0 [0, 0] [[0, 0], [0, 0], [0, 0], [0, 0]] true
+    None
+  dibujo 0x1 20: 0x80070057 0 false 0 [0, 0] [[0, 0], [0, 0], [0, 0], [0, 0]] true
+    None
+  dibujo 0x18 20: 0x80070057 0 false 0 [0, 0] [[0, 0], [0, 0], [0, 0], [0, 0]] true
+    None
+sin nada
+  la letra es de colores: 0
+  de colores 0, paletas 0 de 0
+  paleta 0 0 3: 0x8898500c [[9.000, 9.000, 9.000, 9.000], [9.000, 9.000, 9.000, 9.000], [9.000, 9.000, 9.000, 9.000]]
+  paleta 1 1 2: 0x8898500c [[9.000, 9.000, 9.000, 9.000], [9.000, 9.000, 9.000, 9.000], [9.000, 9.000, 9.000, 9.000]]
+  paleta 2 0 1: 0x8898500c [[9.000, 9.000, 9.000, 9.000], [9.000, 9.000, 9.000, 9.000], [9.000, 9.000, 9.000, 9.000]]
+  paleta 0 2 2: 0x8898500c [[9.000, 9.000, 9.000, 9.000], [9.000, 9.000, 9.000, 9.000], [9.000, 9.000, 9.000, 9.000]]
+  paleta 0 3 0: 0x8898500c [[9.000, 9.000, 9.000, 9.000], [9.000, 9.000, 9.000, 9.000], [9.000, 9.000, 9.000, 9.000]]
+  tramo 5 0 0 true 0: 0x8898500c
+  tramo 5 0 0 false 1: 0x8898500c
+  tramo 5 1 0 true 0: 0x8898500c
+  tramo 5 0 1 true 1: 0x8898500c
+  tramo 5 0 0 true 7: 0x8898500c
+  tramo 5 0 0 true 65535: 0x8898500c
+  tramo 0 0 0 true 0: 0x8898500c
+  «aHg» 0xff true 0: 0x8898500c
+  «HgH» 0xff true 0: 0x8898500c
+  «HgH» 0xfe true 0: 0x8898500c
+  «aHAgH» 0xff false 1: 0x8898500c
+  «la» 0xff true 0: 0x8898500c
+  formatos 0x0: 0x8898500c
+  formatos 0x1: 0x8898500c
+  formatos 0x4: 0x8898500c
+  formatos 0x5: 0x8898500c
+  formatos 0x7: 0x8898500c
+  formatos 0x8: 0x8898500c
+  formatos 0x10: 0x8898500c
+  formatos 0xff: 0x8898500c
+  clases de toda la fuente 0x1
+  clases de 0 a 4294967295: ["0x0 0x0", "0x0 0x0", "0x0 0x0"]
+  clases de 20 a 20: ["0x0 0x0", "0x0 0x0", "0x0 0x0"]
+  clases de 21 a 39: ["0x0 0x0", "0x0 0x0", "0x0 0x0"]
+  clases de 41 a 100: ["0x0 0x0", "0x0 0x0", "0x0 0x0"]
+  dibujo 0x8 20: 0x0 0 false 0 [0, 0] [[0, 0], [0, 0], [0, 0], [0, 0]] true
+    
+  dibujo 0x8 50: 0x0 0 false 0 [0, 0] [[0, 0], [0, 0], [0, 0], [0, 0]] true
+    
+  dibujo 0x8 20: 0x0 0 false 0 [0, 0] [[0, 0], [0, 0], [0, 0], [0, 0]] true
+    
+  dibujo 0x8 20: 0x0 0 false 0 [0, 0] [[0, 0], [0, 0], [0, 0], [0, 0]] true
+    
+  dibujo 0x80 20: 0x0 0 false 0 [0, 0] [[0, 0], [0, 0], [0, 0], [0, 0]] true
+    None
+  dibujo 0x20 20: 0x0 0 false 0 [0, 0] [[0, 0], [0, 0], [0, 0], [0, 0]] true
+    None
+  dibujo 0x10 0: 0x0 0 false 0 [0, 0] [[0, 0], [0, 0], [0, 0], [0, 0]] true
+    None
+  dibujo 0x0 20: 0x80070057 0 false 0 [0, 0] [[0, 0], [0, 0], [0, 0], [0, 0]] true
+    None
+  dibujo 0x10 10: 0x0 0 false 0 [0, 0] [[0, 0], [0, 0], [0, 0], [0, 0]] true
+    None
+  dibujo 0x10 20: 0x0 0 false 0 [0, 0] [[0, 0], [0, 0], [0, 0], [0, 0]] true
+    None
+  dibujo 0x10 25: 0x0 0 false 0 [0, 0] [[0, 0], [0, 0], [0, 0], [0, 0]] true
+    None
+  dibujo 0x10 30: 0x0 0 false 0 [0, 0] [[0, 0], [0, 0], [0, 0], [0, 0]] true
+    None
+  dibujo 0x10 31: 0x0 0 false 0 [0, 0] [[0, 0], [0, 0], [0, 0], [0, 0]] true
+    None
+  dibujo 0x10 90: 0x0 0 false 0 [0, 0] [[0, 0], [0, 0], [0, 0], [0, 0]] true
+    None
+  dibujo 0x10 20: 0x0 0 false 0 [0, 0] [[0, 0], [0, 0], [0, 0], [0, 0]] true
+    None
+  dibujo 0x4 20: 0x80070057 0 false 0 [0, 0] [[0, 0], [0, 0], [0, 0], [0, 0]] true
+    None
+  dibujo 0x1 20: 0x80070057 0 false 0 [0, 0] [[0, 0], [0, 0], [0, 0], [0, 0]] true
+    None
+  dibujo 0x18 20: 0x80070057 0 false 0 [0, 0] [[0, 0], [0, 0], [0, 0], [0, 0]] true
+    None
+directwrite: hecho

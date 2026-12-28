@@ -6,7 +6,13 @@ license.workspace = true
 
 [dependencies]
 comun = { path = "../../comun" }
+harfrust.workspace = true
+libm.workspace = true
+miniz_oxide.workspace = true
 ttf-parser = { workspace = true, features = ["no-std-float", "opentype-layout"] }
+unicode-bidi.workspace = true
+unicode-linebreak.workspace = true
+unicode-script.workspace = true
 
 [lib]
 crate-type = ["cdylib"]

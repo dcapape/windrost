@@ -3,6 +3,8 @@
 //! La principal ocupa toda la pantalla, debajo de las ventanas. Las demás se ven cada una
 //! en la suya, que es de `consola.exe`; las letras las dibuja igualmente el núcleo.
 
+mod pseudo;
+
 use crate::arch::{cpu, processor};
 use crate::limine::Framebuffer;
 use crate::serial;
@@ -23,6 +25,9 @@ use comun::window::Rect;
 use core::fmt::{self, Write};
 use core::ops::{Deref, DerefMut};
 use core::sync::atomic::{AtomicU32, Ordering};
+
+pub use pseudo::Pseudo;
+use pseudo::{Outbox, Teller};
 
 pub const CELL_W: usize = letters::WIDTH;
 pub const CELL_H: usize = letters::HEIGHT;
@@ -171,6 +176,8 @@ struct Screen {
     /// Lo que se ha marcado con el ratón: dónde se empezó y hasta dónde llega.
     selection: Option<(Place, Place)>,
     escape: Escape,
+    /// Solo en las virtuales: lleva la cuenta de lo que se le ha dicho al terminal.
+    teller: Option<Teller>,
     /// Lo que hay en pantalla. Leer del framebuffer es muy lento, así que al
     /// desplazar se consulta esta copia y se redibuja solo lo que cambia.
     cells: Cells,
@@ -237,6 +244,7 @@ impl Screen {
                 numbers: [0; 16],
                 count: 0,
             },
+            teller: None,
             cells,
         }
     }
@@ -257,6 +265,8 @@ pub struct Console {
     /// La ventana en la que se ve, o cero.
     window: AtomicU32,
     pub input: Input,
+    /// Solo en las virtuales.
+    outbox: Option<Outbox>,
 }
 
 static MAIN: Console = Console {
@@ -269,6 +279,7 @@ static MAIN: Console = Console {
     title: Mutex::new(Vec::new()),
     window: AtomicU32::new(0),
     input: Input::new(),
+    outbox: None,
 };
 
 /// La consola principal, o una con ventana, que dura lo que alguien la use.
@@ -297,13 +308,18 @@ static OTHERS: Mutex<Vec<Weak<Console>>> = Mutex::new(Vec::new());
 
 /// Una consola nueva, que verá quien abra su ventana.
 pub fn create() -> Shared {
-    static NEXT: AtomicU32 = AtomicU32::new(1);
     /// Lo que mide mientras no hay ventana.
     const SIZE: (usize, usize) = (100, 30);
+    create_with(SIZE, None)
+}
+
+fn create_with((cols, rows): (usize, usize), outbox: Option<Outbox>) -> Shared {
+    static NEXT: AtomicU32 = AtomicU32::new(1);
     let cells = Cells::Own(alloc::vec![[Cell::EMPTY; MAX_COLS]; MAX_ROWS]);
     let mut screen = Screen::new(cells);
     screen.remembers = true;
-    screen.resize(SIZE.0, SIZE.1);
+    screen.resize(cols.clamp(1, MAX_COLS), rows.clamp(1, MAX_ROWS));
+    screen.teller = outbox.is_some().then(Teller::new);
     let console = Arc::new(Console {
         id: NEXT.fetch_add(1, Ordering::Relaxed),
         output: Mutex::new(Output {
@@ -314,6 +330,7 @@ pub fn create() -> Shared {
         title: Mutex::new(Vec::new()),
         window: AtomicU32::new(0),
         input: Input::new(),
+        outbox,
     });
     let mut others = OTHERS.lock();
     others.retain(|other| other.strong_count() > 0);
@@ -330,6 +347,7 @@ pub fn find(id: u32) -> Option<Shared> {
 
 /// Un proceso unido a esta consola ha terminado. Si era el último, su ventana se cierra.
 pub fn process_ended(console: &Shared) {
+    pseudo::end_if_empty(console);
     let window = console.window.load(Ordering::Relaxed);
     if window != 0 && process::on_console(console).is_empty() {
         let _ = window::post(window, ENDED, 0, 0);
@@ -430,6 +448,9 @@ impl Screen {
         self.col = self.col.min(cols);
         (self.cols, self.rows) = (cols, rows);
         (self.region, self.back, self.selection) = ((0, 0), 0, None);
+        if self.teller.is_some() {
+            return;
+        }
         let (width, height) = (cols * CELL_W, rows * CELL_H);
         self.pixels = alloc::vec![PALETTE[0]; width * height];
         self.address = self.pixels.as_mut_ptr().cast();
@@ -537,6 +558,9 @@ impl Screen {
     }
 
     fn paint(&mut self, (col, y): (usize, usize), cell: Cell, cursor_height: usize) {
+        if self.teller.is_some() {
+            return; // las dibuja el terminal que la enseña
+        }
         let (left, top) = ((col * CELL_W) as i32, (y * CELL_H) as i32);
         let area = Rect::sized(left, top, CELL_W as i32, CELL_H as i32);
         self.changed = self.changed.union(&area);
@@ -656,24 +680,35 @@ impl Screen {
     }
 
     fn put_char(&mut self, c: char, mode: u32) {
-        if mode & VIRTUAL_OUTPUT != 0 && self.escape(c) {
-            return;
+        if mode & VIRTUAL_OUTPUT != 0 {
+            if c == '\x1B' && self.escape.state == EscapeState::None {
+                self.catch_up();
+            }
+            if self.escape(c) {
+                self.tell_escape(c);
+                return;
+            }
         }
         if mode & PROCESSED_OUTPUT != 0 {
             match c {
                 '\n' => {
-                    if mode & NO_AUTO_RETURN == 0 {
+                    self.catch_up();
+                    let returns = mode & NO_AUTO_RETURN == 0;
+                    if returns {
                         self.col = 0;
                     }
-                    return self.newline();
+                    self.newline();
+                    return self.tell_control(if returns { "\r\n" } else { "\n" });
                 }
                 '\r' => {
+                    self.catch_up();
                     self.col = 0;
-                    return;
+                    return self.tell_control("\r");
                 }
                 '\t' => {
                     let next = (self.col / 8 + 1) * 8;
                     while self.col < next.min(self.cols) {
+                        self.tell_char(' ', false);
                         self.set_cell(self.col, self.row, self.cell(' '));
                         self.col += 1;
                     }
@@ -683,18 +718,21 @@ impl Screen {
                     self.col = self.col.saturating_sub(1);
                     return;
                 }
-                '\x07' => return,
+                '\x07' => return self.tell_control("\x07"),
                 _ => {}
             }
         }
+        let mut wraps = false;
         if self.col >= self.cols {
             if mode & WRAP_OUTPUT != 0 {
                 self.col = 0;
                 self.newline();
+                wraps = true;
             } else {
                 self.col = self.cols - 1;
             }
         }
+        self.tell_char(c, wraps);
         self.set_cell(self.col, self.row, self.cell(c));
         self.col += 1;
     }
@@ -932,7 +970,9 @@ impl Screen {
 
 impl Output {
     fn write(&mut self, text: &str, mode: u32) {
-        serial::write_str(text);
+        if self.screen.teller.is_none() {
+            serial::write_str(text);
+        }
         if self.ready {
             self.screen.hide_cursor();
             text.chars().for_each(|c| self.screen.put_char(c, mode));
@@ -969,9 +1009,19 @@ impl Console {
         let changed = core::mem::take(&mut output.screen.changed);
         let in_memory = !output.screen.pixels.is_empty();
         let answers = core::mem::take(&mut output.screen.answers);
+        output.screen.catch_up();
+        if let (Some(outbox), Some(teller)) = (&self.outbox, &mut output.screen.teller)
+            && !teller.text.is_empty()
+        {
+            outbox.add(&teller.text);
+            teller.text.clear();
+        }
         drop(output);
         if !answers.is_empty() {
             self.input.answer(&answers);
+        }
+        if let Some(outbox) = &self.outbox {
+            return outbox.wait_room();
         }
         if !in_memory || changed.is_empty() {
             return;
@@ -1019,12 +1069,18 @@ impl Console {
         if self.id == 0 {
             return Err(Status::NOT_SUPPORTED);
         }
-        let (cols, rows) = (cols.clamp(8, MAX_COLS), rows.clamp(2, MAX_ROWS));
+        let least = if self.outbox.is_some() {
+            (1, 1)
+        } else {
+            (8, 2)
+        };
+        let (cols, rows) = (cols.clamp(least.0, MAX_COLS), rows.clamp(least.1, MAX_ROWS));
         let mut output = self.output.lock();
         if (cols, rows) == (output.screen.cols, output.screen.rows) {
             return Ok(());
         }
         output.screen.resize(cols, rows);
+        output.screen.tell_all();
         self.show(output);
         self.input.add(&[InputRecord {
             kind: SIZE_CHANGED,
@@ -1183,7 +1239,11 @@ impl Console {
                 let c = c.unwrap_or(char::REPLACEMENT_CHARACTER);
                 let c = if c == '\0' { ' ' } else { c };
                 let cell = Cell::new(c, cell.attribute);
-                screen.set_cell(at % screen.cols, at / screen.cols, cell);
+                let (col, row) = (at % screen.cols, at / screen.cols);
+                if screen.cells[row][col] != cell {
+                    screen.set_cell(col, row, cell);
+                    screen.tell_cell(col, row);
+                }
             }
             Ok(count)
         })
@@ -1194,6 +1254,11 @@ impl Console {
     }
 
     pub fn set_title(&self, title: Vec<u16>) {
+        if self.outbox.is_some() {
+            let mut output = self.output.lock();
+            output.screen.tell_title(&String::from_utf16_lossy(&title));
+            self.show(output);
+        }
         *self.title.lock() = title;
         let window = self.window();
         if window != 0 {

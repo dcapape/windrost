@@ -1,13 +1,17 @@
 //! Una letra con su estilo (`IDWriteFontFace4`), la referencia para crearla y el archivo
 //! del que sale.
 
-use crate::fonts::{File, Font};
+use crate::bold;
+use crate::files;
+use crate::fonts::Font;
 use crate::object::{self, Object, Table, query};
-use crate::{E_INVALIDARG, NO_ROOM, S_OK, not_done, nothing, strings};
-use alloc::string::ToString;
+use crate::raster::{self, SLANT};
+use crate::{
+    E_INVALIDARG, NO_ROOM, S_OK, colors, features, names, nothing, outline, remote, strings,
+};
 use alloc::vec::Vec;
 use core::slice;
-use ttf_parser::{GlyphId, Tag};
+use ttf_parser::{Tag, name_id};
 
 const FACES: [u128; 5] = [
     0x5F49804D_7024_4D43_BFA9_D25984F53849,
@@ -17,12 +21,10 @@ const FACES: [u128; 5] = [
     0x27F2A904_4EB8_441D_9678_0563F53E3E2F,
 ];
 const REFERENCE: u128 = 0x5E7FA7CA_DDE3_424C_89F0_9FCD6FED58CD;
-const FILE: u128 = 0x739D886A_CEF5_47DC_8769_1A8B41BEBBB0;
 
 const TRUE: i32 = 1;
-/// `DWRITE_FONT_STRETCH_NORMAL`.
-pub const NORMAL_WIDTH: u32 = 5;
-/// `DWRITE_FONT_SIMULATIONS_OBLIQUE`.
+/// `DWRITE_FONT_SIMULATIONS`.
+const FATTENED: u32 = 1;
 const SLANTED: u32 = 2;
 
 /// `DWRITE_FONT_METRICS`.
@@ -42,7 +44,7 @@ pub struct Metrics {
 
 /// `DWRITE_FONT_METRICS1`.
 #[repr(C)]
-struct MoreMetrics {
+pub struct MoreMetrics {
     base: Metrics,
     /// Lo que ocupa la mayor de las letras: izquierda, arriba, derecha y abajo.
     glyphs: [i16; 4],
@@ -54,14 +56,14 @@ struct MoreMetrics {
 
 /// `DWRITE_GLYPH_METRICS`.
 #[repr(C)]
-struct GlyphMetrics {
-    left: i32,
-    width: u32,
-    right: i32,
-    top: i32,
-    height: u32,
-    bottom: i32,
-    base: i32,
+pub struct GlyphMetrics {
+    pub left: i32,
+    pub width: u32,
+    pub right: i32,
+    pub top: i32,
+    pub height: u32,
+    pub bottom: i32,
+    pub base: i32,
 }
 
 type Face = Object<&'static Font>;
@@ -74,35 +76,35 @@ static FACE_TABLE: Table<53> = Table([
     files as *const (),
     index as *const (),
     simulations as *const (),
-    nothing as *const (), // IsSymbolFont
+    is_symbol as *const (),
     face_metrics as *const (),
     glyph_count as *const (),
     glyph_metrics as *const (),
     glyph_indices as *const (),
     table as *const (),
     nothing as *const (), // ReleaseFontTable: es la del propio archivo
-    not_done as *const (),
+    outline::run_outline as *const (),
     rendering_mode as *const (),
-    not_done as *const (),
-    not_done as *const (),
+    gdi_metrics as *const (),
+    gdi_glyph_metrics as *const (),
     // IDWriteFontFace1
     more_metrics as *const (),
-    not_done as *const (),
+    more_gdi_metrics as *const (),
     caret as *const (),
     ranges as *const (),
     is_monospaced as *const (),
     advances as *const (),
-    not_done as *const (),
-    not_done as *const (),
-    nothing as *const (), // HasKerningPairs: habla de una tabla antigua que no llevan
+    gdi_advances as *const (),
+    kerning as *const (),
+    has_kerning as *const (),
     rendering_mode_1 as *const (),
-    not_done as *const (),
-    nothing as *const (),
+    upright_variants as *const (),
+    has_upright_variants as *const (),
     // IDWriteFontFace2
-    nothing as *const (), // IsColorFont
-    nothing as *const (),
-    nothing as *const (),
-    not_done as *const (),
+    colors::is_colored as *const (),
+    colors::palette_count as *const (),
+    colors::entry_count as *const (),
+    colors::entries as *const (),
     rendering_mode_2 as *const (),
     // IDWriteFontFace3
     own_reference as *const (),
@@ -112,7 +114,7 @@ static FACE_TABLE: Table<53> = Table([
     style as *const (),
     family_names as *const (),
     face_names as *const (),
-    no_strings as *const (),
+    told as *const (),
     has_character as *const (),
     rendering_mode_2 as *const (),
     is_local as *const (),
@@ -120,14 +122,15 @@ static FACE_TABLE: Table<53> = Table([
     are_local as *const (),
     are_local as *const (),
     // IDWriteFontFace4
-    not_done as *const (),
-    nothing as *const (),
-    not_done as *const (),
-    nothing as *const (),
+    colors::glyph_formats as *const (),
+    face_formats as *const (),
+    colors::glyph_picture as *const (),
+    nothing as *const (), // ReleaseGlyphImageData: es la del propio archivo
 ]);
 
 /// El objeto de una letra, con una referencia para quien lo pide.
 pub fn face(font: &'static Font) -> u64 {
+    let font = font.plain();
     let mut object = font.object.lock();
     if *object == 0 {
         *object = Face::create(&FACE_TABLE, font);
@@ -146,9 +149,8 @@ unsafe extern "system" fn query_face(this: u64, id: *const u8, target: *mut u64)
     unsafe { query(this, id, target, &FACES) }
 }
 
-extern "system" fn kind(_: u64) -> u32 {
-    const TRUE_TYPE: u32 = 1;
-    TRUE_TYPE
+unsafe extern "system" fn kind(this: u64) -> u32 {
+    files::kinds(unsafe { font_of(this) }.file.data).1
 }
 
 unsafe extern "system" fn files(this: u64, count: *mut u32, target: *mut u64) -> i32 {
@@ -157,7 +159,7 @@ unsafe extern "system" fn files(this: u64, count: *mut u32, target: *mut u64) ->
             if *count == 0 {
                 return NO_ROOM;
             }
-            *target = file(font_of(this).file);
+            *target = files::file(font_of(this).file);
         }
         *count = 1;
     }
@@ -169,7 +171,14 @@ unsafe extern "system" fn index(this: u64) -> u32 {
 }
 
 pub fn simulated(font: &Font) -> u32 {
-    if font.is_simulated { SLANTED } else { 0 }
+    let fat = if font.is_bold_simulated { FATTENED } else { 0 };
+    fat | if font.is_simulated { SLANTED } else { 0 }
+}
+
+/// Lo que hay que fingir: gorda e inclinada. `None` con un número que no vale.
+pub fn wanted(simulations: u32) -> Option<[bool; 2]> {
+    let known = simulations & !(FATTENED | SLANTED) == 0;
+    known.then_some([FATTENED, SLANTED].map(|one| simulations & one != 0))
 }
 
 unsafe extern "system" fn simulations(this: u64) -> u32 {
@@ -198,13 +207,20 @@ pub fn metrics(font: &Font) -> Metrics {
     }
 }
 
+unsafe extern "system" fn is_symbol(this: u64) -> i32 {
+    unsafe { font_of(this) }.is_symbol() as i32
+}
+
 unsafe extern "system" fn face_metrics(this: u64, target: *mut Metrics) {
     unsafe { target.write(metrics(font_of(this))) }
 }
 
 unsafe extern "system" fn more_metrics(this: u64, target: *mut MoreMetrics) {
+    unsafe { more_metrics_of(font_of(this), target) }
+}
+
+pub unsafe fn more_metrics_of(font: &Font, target: *mut MoreMetrics) {
     unsafe {
-        let font = font_of(this);
         let face = &font.face;
         let area = face.global_bounding_box();
         let small = |metrics: Option<ttf_parser::ScriptMetrics>| {
@@ -232,6 +248,34 @@ unsafe extern "system" fn glyph_count(this: u64) -> u16 {
     unsafe { font_of(this) }.face.number_of_glyphs()
 }
 
+/// Las medidas de una letra tal como viene en el archivo, con lo que haya que fingir.
+pub fn design(font: &Font, glyph: u16) -> GlyphMetrics {
+    // Una negrita fingida crece hacia arriba y hacia la derecha.
+    let growth = bold::growth(font) as i32;
+    let width = font.advance(glyph) as i32;
+    let [height, base] = font.heights(glyph);
+    let area = font.bounds(glyph);
+    let [mut left, mut right, mut top, bottom] = area.map_or([0; 4], |a| {
+        [a.x_min, a.x_max, a.y_max, a.y_min].map(i32::from)
+    });
+    if area.is_some() {
+        (right, top) = (right + growth, top + growth);
+    }
+    if font.is_simulated {
+        left = raster::floor(left as f32 + bottom as f32 * SLANT);
+        right = raster::floor(right as f32 + top as f32 * SLANT);
+    }
+    GlyphMetrics {
+        left,
+        width: width as u32,
+        right: width - right,
+        top: base - top,
+        height: height as u32,
+        bottom: bottom + height - base,
+        base,
+    }
+}
+
 unsafe extern "system" fn glyph_metrics(
     this: u64,
     glyphs: *const u16,
@@ -241,51 +285,316 @@ unsafe extern "system" fn glyph_metrics(
 ) -> i32 {
     unsafe {
         let font = font_of(this);
-        // A lo alto cuentan las medidas de imprenta, no las de la línea.
-        let os2 = font.face.tables().os2;
-        let (ascent, descent) = os2.map_or((0, 0), |os2| {
-            let descent = -os2.typographic_descender() as i32;
-            (os2.typographic_ascender() as i32, descent)
-        });
-        let height = ascent + descent;
         for at in 0..count as usize {
             let glyph = *glyphs.add(at);
             if glyph >= font.face.number_of_glyphs() {
                 return E_INVALIDARG;
             }
-            let width = font.advance(glyph) as i32;
-            let area = font.face.glyph_bounding_box(GlyphId(glyph));
-            let [left, right, top, bottom] = area.map_or([0; 4], |a| {
-                [a.x_min, a.x_max, a.y_max, a.y_min].map(i32::from)
-            });
-            target.add(at).write(GlyphMetrics {
-                left,
-                width: width as u32,
-                right: width - right,
-                top: ascent - top,
-                height: height as u32,
-                bottom: bottom - (ascent - height),
-                base: ascent,
-            });
+            target.add(at).write(design(font, glyph));
         }
     }
     S_OK
 }
 
-unsafe extern "system" fn advances(
+pub unsafe extern "system" fn advances(
     this: u64,
     count: u32,
     glyphs: *const u16,
     target: *mut i32,
-    _is_sideways: i32,
+    is_sideways: i32,
 ) -> i32 {
     unsafe {
         let font = font_of(this);
         for at in 0..count as usize {
-            *target.add(at) = font.advance(*glyphs.add(at)) as i32;
+            let glyph = *glyphs.add(at);
+            *target.add(at) = match is_sideways {
+                0 => font.advance(glyph) as i32,
+                _ => font.heights(glyph)[0],
+            };
         }
     }
     S_OK
+}
+
+// --- Como las mide GDI: en píxeles enteros ---
+
+/// Cuántos píxeles son una unidad del archivo.
+fn gdi_scale(font: &Font, size: f32, density: f32, matrix: *const [f32; 6]) -> f32 {
+    // SAFETY: si no es nulo, el programa responde de él.
+    let stretch = unsafe { matrix.as_ref() }.map_or(1.0, |matrix| matrix[3]);
+    size * density * stretch / font.units()
+}
+
+/// Una medida, como si se hubiera dibujado con píxeles enteros.
+fn snapped(value: i32, scale: f32) -> i32 {
+    if value < 0 {
+        return -snapped(-value, scale);
+    }
+    let pixels = raster::floor(value as f32 * scale + 0.5);
+    raster::floor(pixels as f32 / scale + 0.5)
+}
+
+fn gdi_metrics_of(font: &Font, scale: f32) -> Metrics {
+    let own = metrics(font);
+    let snap = |value: i32| snapped(value, scale);
+    Metrics {
+        units: own.units,
+        ascent: snap(own.ascent as i32) as u16,
+        descent: snap(own.descent as i32) as u16,
+        line_gap: snap(own.line_gap as i32) as i16,
+        capital: snap(own.capital as i32) as u16,
+        small: snap(own.small as i32) as u16,
+        underline: snap(own.underline as i32) as i16,
+        underline_width: snap(own.underline_width as i32) as u16,
+        strike: snap(own.strike as i32) as i16,
+        strike_width: snap(own.strike_width as i32) as u16,
+    }
+}
+
+unsafe extern "system" fn gdi_metrics(
+    this: u64,
+    size: f32,
+    density: f32,
+    matrix: *const [f32; 6],
+    target: *mut Metrics,
+) -> i32 {
+    unsafe {
+        let font = font_of(this);
+        let scale = gdi_scale(font, size, density, matrix);
+        if scale <= 0.0 {
+            return E_INVALIDARG;
+        }
+        target.write(gdi_metrics_of(font, scale));
+    }
+    S_OK
+}
+
+unsafe extern "system" fn more_gdi_metrics(
+    this: u64,
+    size: f32,
+    density: f32,
+    matrix: *const [f32; 6],
+    target: *mut MoreMetrics,
+) -> i32 {
+    unsafe {
+        let font = font_of(this);
+        let scale = gdi_scale(font, size, density, matrix);
+        if scale <= 0.0 {
+            return E_INVALIDARG;
+        }
+        more_metrics(this, target);
+        (*target).base = gdi_metrics_of(font, scale);
+        let snap = |value: &mut i16| *value = snapped(*value as i32, scale) as i16;
+        (*target).glyphs.iter_mut().for_each(snap);
+        (*target).subscript.iter_mut().for_each(snap);
+        (*target).superscript.iter_mut().for_each(snap);
+    }
+    S_OK
+}
+
+/// Lo que ocupa el dibujo, ya inclinado si hay que fingirlo: izquierda, abajo, derecha y
+/// arriba.
+struct Ink([f32; 4]);
+
+impl Ink {
+    fn of(font: &Font, glyph: u16) -> Option<[f32; 4]> {
+        let area = font.bounds(glyph)?;
+        if !font.is_simulated {
+            return Some([area.x_min, area.y_min, area.x_max, area.y_max].map(f32::from));
+        }
+        let mut ink = Self([f32::MAX, f32::MAX, f32::MIN, f32::MIN]);
+        font.face
+            .outline_glyph(ttf_parser::GlyphId(glyph), &mut ink);
+        Some(ink.0)
+    }
+
+    fn add(&mut self, x: f32, y: f32) {
+        let [left, bottom, right, top] = self.0;
+        let x = x + y * SLANT;
+        self.0 = [left.min(x), bottom.min(y), right.max(x), top.max(y)];
+    }
+}
+
+impl ttf_parser::OutlineBuilder for Ink {
+    fn move_to(&mut self, x: f32, y: f32) {
+        self.add(x, y);
+    }
+
+    fn line_to(&mut self, x: f32, y: f32) {
+        self.add(x, y);
+    }
+
+    fn quad_to(&mut self, x1: f32, y1: f32, x: f32, y: f32) {
+        self.add(x1, y1);
+        self.add(x, y);
+    }
+
+    fn curve_to(&mut self, x1: f32, y1: f32, x2: f32, y2: f32, x: f32, y: f32) {
+        self.add(x1, y1);
+        self.quad_to(x2, y2, x, y);
+    }
+
+    fn close(&mut self) {}
+}
+
+/// Las medidas de una letra ajustada a los píxeles, como en GDI. Tumbada o girada, también a
+/// lo ancho caen en píxeles enteros.
+pub fn in_pixels(font: &Font, glyph: u16, scale: f32, is_turned: bool) -> GlyphMetrics {
+    // A lo ancho, cada color de un píxel cuenta por separado, y con la mitad de paso.
+    let parts = if is_turned { 1.0 } else { 6.0 };
+    let round = |value: f32| raster::floor(value + 0.5);
+    let units = |pixels: f32| round(pixels / scale);
+    let growth = bold::pixels(font, scale);
+    let own = bold::growth(font) as i32;
+    let one = design(font, glyph);
+    let height = round((one.height as i32 - own) as f32 * scale);
+    let base = round((one.base - own) as f32 * scale);
+    let width = round((one.width as i32 - own).max(0) as f32 * scale);
+    let grown = if one.width == 0 { 0 } else { growth };
+    match Ink::of(font, glyph) {
+        None => GlyphMetrics {
+            left: 0,
+            width: units((width + grown) as f32) as u32,
+            right: units((width + grown) as f32),
+            top: units(base as f32),
+            height: units((height + growth) as f32) as u32,
+            bottom: units((height + growth - base) as f32),
+            base: units(base as f32),
+        },
+        Some([left, bottom, right, top]) => {
+            // Las medidas se guardan en 64 partes de píxel.
+            let fine = |value: f32| round(value * scale * 64.0) as f32 / 64.0;
+            let part = |value: f32| round(fine(value) * parts) as f32 / parts;
+            let [bottom, top] = [bottom, top].map(|value| round(value * scale));
+            GlyphMetrics {
+                left: units(part(left)),
+                width: units((width + grown) as f32) as u32,
+                right: units(width as f32 - part(right)),
+                top: units((base - top) as f32),
+                height: units((height + growth) as f32) as u32,
+                bottom: units((bottom + height + growth - base) as f32),
+                base: units(base as f32),
+            }
+        }
+    }
+}
+
+unsafe extern "system" fn gdi_glyph_metrics(
+    this: u64,
+    size: f32,
+    density: f32,
+    matrix: *const [f32; 6],
+    _is_natural: i32,
+    glyphs: *const u16,
+    count: u32,
+    target: *mut GlyphMetrics,
+    is_sideways: i32,
+) -> i32 {
+    unsafe {
+        let font = font_of(this);
+        let scale = gdi_scale(font, size, density, matrix);
+        if scale <= 0.0 {
+            return E_INVALIDARG;
+        }
+        for at in 0..count as usize {
+            let glyph = *glyphs.add(at);
+            if glyph >= font.face.number_of_glyphs() {
+                return E_INVALIDARG;
+            }
+            target
+                .add(at)
+                .write(in_pixels(font, glyph, scale, is_sideways != 0));
+        }
+    }
+    S_OK
+}
+
+pub unsafe extern "system" fn gdi_advances(
+    this: u64,
+    size: f32,
+    density: f32,
+    matrix: *const [f32; 6],
+    _is_natural: i32,
+    is_sideways: i32,
+    count: u32,
+    glyphs: *const u16,
+    target: *mut i32,
+) -> i32 {
+    unsafe {
+        let font = font_of(this);
+        let scale = gdi_scale(font, size, density, matrix);
+        if scale <= 0.0 {
+            return E_INVALIDARG;
+        }
+        let (growth, own) = (bold::pixels(font, scale), bold::growth(font) as i32);
+        advances(this, count, glyphs, target, is_sideways);
+        for at in 0..count as usize {
+            let advance = &mut *target.add(at);
+            if *advance != 0 {
+                let pixels = raster::floor((*advance - own) as f32 * scale + 0.5) + growth;
+                *advance = raster::floor(pixels as f32 / scale + 0.5);
+            }
+        }
+    }
+    S_OK
+}
+
+/// Lo que se acercan las parejas según la tabla antigua `kern`, la única de la que habla.
+unsafe extern "system" fn kerning(
+    this: u64,
+    count: u32,
+    glyphs: *const u16,
+    target: *mut i32,
+) -> i32 {
+    unsafe {
+        let pairs = kerning_table(font_of(this));
+        for at in 0..count as usize {
+            let next = if at + 1 < count as usize { at + 1 } else { at };
+            let pair = [at, next].map(|at| ttf_parser::GlyphId(*glyphs.add(at)));
+            let found = pairs.filter(|_| next > at).and_then(|pairs| {
+                let mut tables = pairs.subtables.into_iter();
+                tables.find_map(|table| table.glyphs_kerning(pair[0], pair[1]))
+            });
+            *target.add(at) = found.unwrap_or(0) as i32;
+        }
+    }
+    S_OK
+}
+
+fn kerning_table(font: &Font) -> Option<ttf_parser::kern::Table<'static>> {
+    let table = font.face.raw_face().table(Tag::from_bytes(b"kern"))?;
+    ttf_parser::kern::Table::parse(table)
+}
+
+unsafe extern "system" fn has_kerning(this: u64) -> i32 {
+    kerning_table(unsafe { font_of(this) }).is_some() as i32
+}
+
+/// Los dibujos que se usan de pie al escribir de arriba abajo, con el que lo cambia.
+unsafe extern "system" fn upright_variants(
+    this: u64,
+    count: u32,
+    glyphs: *const u16,
+    target: *mut u16,
+) -> i32 {
+    unsafe {
+        let font = font_of(this);
+        for at in 0..count as usize {
+            let glyph = *glyphs.add(at);
+            *target.add(at) = features::upright(font, glyph).unwrap_or(glyph);
+        }
+    }
+    S_OK
+}
+
+unsafe extern "system" fn has_upright_variants(this: u64) -> i32 {
+    features::has_upright(unsafe { font_of(this) }) as i32
+}
+
+/// Con qué están hechos sus dibujos.
+unsafe extern "system" fn face_formats(this: u64) -> u32 {
+    let font = unsafe { font_of(this) };
+    colors::outline(font) | colors::formats(font)
 }
 
 unsafe extern "system" fn glyph_indices(
@@ -386,8 +695,12 @@ unsafe extern "system" fn ranges(
     target: *mut [u32; 2],
     count: *mut u32,
 ) -> i32 {
+    unsafe { ranges_of(font_of(this), room, target, count) }
+}
+
+pub unsafe fn ranges_of(font: &Font, room: u32, target: *mut [u32; 2], count: *mut u32) -> i32 {
     let mut characters = Vec::new();
-    if let Some(map) = unsafe { font_of(this) }.face.tables().cmap {
+    if let Some(map) = font.face.tables().cmap {
         for table in map.subtables.into_iter().filter(|t| t.is_unicode()) {
             table.codepoints(|c| {
                 if table.glyph_index(c).is_some_and(|glyph| glyph.0 != 0) {
@@ -427,23 +740,22 @@ unsafe extern "system" fn own_reference(this: u64, target: *mut u64) -> i32 {
 }
 
 unsafe extern "system" fn panose(this: u64, target: *mut [u8; 10]) {
+    unsafe { *target = panose_of(font_of(this)) };
+}
+
+pub fn panose_of(font: &Font) -> [u8; 10] {
     const AT: usize = 32;
-    unsafe {
-        let table = font_of(this)
-            .face
-            .raw_face()
-            .table(Tag::from_bytes(b"OS/2"));
-        let found = table.and_then(|table| table.get(AT..AT + 10)?.try_into().ok());
-        *target = found.unwrap_or_default();
-    }
+    let table = font.face.raw_face().table(Tag::from_bytes(b"OS/2"));
+    let found = table.and_then(|table| table.get(AT..AT + 10)?.try_into().ok());
+    found.unwrap_or_default()
 }
 
 unsafe extern "system" fn weight(this: u64) -> u32 {
     unsafe { font_of(this) }.weight
 }
 
-extern "system" fn stretch(_: u64) -> u32 {
-    NORMAL_WIDTH
+unsafe extern "system" fn stretch(this: u64) -> u32 {
+    unsafe { font_of(this) }.width
 }
 
 pub fn style_of(font: &Font) -> u32 {
@@ -460,35 +772,51 @@ unsafe extern "system" fn style(this: u64) -> u32 {
     style_of(unsafe { font_of(this) })
 }
 
-unsafe extern "system" fn family_names(this: u64, target: *mut u64) -> i32 {
-    unsafe { *target = strings::create(font_of(this).family.clone()) };
-    S_OK
-}
-
-pub fn style_name(font: &Font) -> &'static str {
-    match (font.weight > 550, font.is_italic) {
-        (false, false) => "Regular",
-        (false, true) => "Italic",
-        (true, false) => "Bold",
-        (true, true) => "Bold Italic",
+pub fn family_names_of(font: &Font) -> Vec<strings::Named> {
+    let mut names = names::all(&font.face, name_id::TYPOGRAPHIC_FAMILY);
+    if names.is_empty() {
+        names = names::all(&font.face, name_id::FAMILY);
+    }
+    match font.is_renamed || names.is_empty() {
+        true => strings::english(&font.family),
+        false => names,
     }
 }
 
-unsafe extern "system" fn face_names(this: u64, target: *mut u64) -> i32 {
-    unsafe { *target = strings::create(style_name(font_of(this)).to_string()) };
+pub fn face_names_of(font: &Font) -> Vec<strings::Named> {
+    let mut names = names::all(&font.face, name_id::TYPOGRAPHIC_SUBFAMILY);
+    if names.is_empty() {
+        names = names::all(&font.face, name_id::SUBFAMILY);
+    }
+    match font.is_simulated || font.is_bold_simulated || names.is_empty() {
+        true => strings::english(&font.style_name()),
+        false => names,
+    }
+}
+
+unsafe extern "system" fn family_names(this: u64, target: *mut u64) -> i32 {
+    unsafe { *target = strings::create(family_names_of(font_of(this))) };
     S_OK
 }
 
-/// Los datos del autor y la licencia no se dan: se dice que el archivo no los lleva.
-pub unsafe extern "system" fn no_strings(
-    _: u64,
-    _which: u32,
-    target: *mut u64,
-    exists: *mut i32,
-) -> i32 {
+unsafe extern "system" fn face_names(this: u64, target: *mut u64) -> i32 {
+    unsafe { *target = strings::create(face_names_of(font_of(this))) };
+    S_OK
+}
+
+unsafe extern "system" fn told(this: u64, which: u32, target: *mut u64, exists: *mut i32) -> i32 {
+    unsafe { told_of(font_of(this), which, target, exists) }
+}
+
+/// El autor, la licencia y lo demás que lleve escrito.
+pub unsafe fn told_of(font: &Font, which: u32, target: *mut u64, exists: *mut i32) -> i32 {
+    let names = font.told(which);
     unsafe {
-        *target = 0;
-        *exists = 0;
+        *exists = !names.is_empty() as i32;
+        *target = match names.is_empty() {
+            true => 0,
+            false => strings::create(names),
+        };
     }
     S_OK
 }
@@ -529,12 +857,12 @@ static REFERENCE_TABLE: Table<17> = Table([
     reference_file as *const (),
     file_size as *const (),
     file_size as *const (),
-    no_time as *const (),
-    locality as *const (),
-    crate::accepted as *const (),
-    crate::accepted as *const (),
-    crate::accepted as *const (),
-    crate::accepted as *const (),
+    file_time as *const (),
+    reference_locality as *const (),
+    enqueue as *const (),
+    enqueue as *const (),
+    enqueue as *const (),
+    enqueue as *const (),
 ]);
 
 pub fn reference(font: &'static Font) -> u64 {
@@ -551,94 +879,72 @@ unsafe extern "system" fn query_reference(this: u64, id: *const u8, target: *mut
 }
 
 unsafe extern "system" fn create_face(this: u64, target: *mut u64) -> i32 {
-    unsafe { *target = face(referred(this)) };
-    S_OK
+    unsafe { give(referred(this).now(), target) }
 }
 
-/// Lo fingido es siempre lo del estilo elegido.
-unsafe extern "system" fn create_simulated(this: u64, _: u32, target: *mut u64) -> i32 {
-    unsafe { create_face(this, target) }
+/// Su objeto, o por qué no lo hay.
+pub unsafe fn give(font: Result<&'static Font, i32>, target: *mut u64) -> i32 {
+    unsafe { *target = font.map_or(0, face) };
+    font.err().unwrap_or(S_OK)
+}
+
+unsafe extern "system" fn create_simulated(this: u64, how: u32, target: *mut u64) -> i32 {
+    unsafe {
+        *target = 0;
+        let Some(how) = wanted(how) else {
+            return E_INVALIDARG;
+        };
+        let own = match referred(this).now() {
+            Ok(font) => font,
+            Err(status) => return status,
+        };
+        match Font::one(own.file, own.index, how, own.alias()) {
+            Some(font) => *target = face(font),
+            None => return crate::BAD_FILE,
+        }
+    }
+    S_OK
 }
 
 unsafe extern "system" fn is_equal(this: u64, other: u64) -> i32 {
     unsafe {
         let (a, b) = (referred(this), referred(other));
-        (a.file.key == b.file.key && a.index == b.index && a.is_simulated == b.is_simulated) as i32
+        is_like(a, b) as i32
     }
 }
 
+/// La misma letra del mismo archivo, con lo mismo fingido.
+pub fn is_like(a: &Font, b: &Font) -> bool {
+    a.file.is_same(b.file) && a.index == b.index && simulated(a) == simulated(b)
+}
+
 unsafe extern "system" fn reference_file(this: u64, target: *mut u64) -> i32 {
-    unsafe { *target = file(referred(this).file) };
+    unsafe { *target = files::file(referred(this).file) };
     S_OK
 }
 
 unsafe extern "system" fn file_size(this: u64) -> u64 {
-    unsafe { referred(this) }.file.data.len() as u64
+    let file = unsafe { referred(this) }.file.arrived();
+    file.map_or(0, |file| file.data.len() as u64)
 }
 
-unsafe extern "system" fn no_time(_: u64, target: *mut u64) -> i32 {
-    unsafe { *target = 0 };
-    S_OK
+unsafe extern "system" fn file_time(this: u64, target: *mut u64) -> i32 {
+    let file = unsafe { referred(this) }.file.arrived();
+    unsafe { *target = file.map_or(0, files::File::time) };
+    if file.is_some() { S_OK } else { remote::REMOTE }
 }
 
-extern "system" fn locality(_: u64) -> u32 {
-    const LOCAL: u32 = 3;
-    LOCAL
+unsafe extern "system" fn reference_locality(this: u64) -> u32 {
+    place_of(unsafe { referred(this) })
 }
 
-// --- Archivo ---
-
-type FontFile = Object<&'static File>;
-
-static FILE_TABLE: Table<6> = Table([
-    query_file as *const (),
-    FontFile::add_reference as *const (),
-    FontFile::release as *const (),
-    key as *const (),
-    not_done as *const (), // GetLoader
-    analyze as *const (),
-]);
-
-pub fn file(file: &'static File) -> u64 {
-    FontFile::create(&FILE_TABLE, file)
+pub fn place_of(font: &'static Font) -> u32 {
+    remote::place(font.file.arrived().is_some())
 }
 
-pub unsafe fn file_of(object: u64) -> &'static File {
-    unsafe { FontFile::at(object).data }
-}
-
-unsafe extern "system" fn query_file(this: u64, id: *const u8, target: *mut u64) -> i32 {
-    unsafe { query(this, id, target, &[FILE]) }
-}
-
-unsafe extern "system" fn key(this: u64, target: *mut *const u8, size: *mut u32) -> i32 {
-    unsafe {
-        let key = &file_of(this).key;
-        *target = key.as_ptr();
-        *size = key.len() as u32;
-    }
-    S_OK
-}
-
-unsafe extern "system" fn analyze(
-    this: u64,
-    is_supported: *mut i32,
-    file_kind: *mut u32,
-    face_kind: *mut u32,
-    count: *mut u32,
-) -> i32 {
-    const TRUE_TYPE: u32 = 2;
-    const UNKNOWN_FACE: u32 = 6;
-    unsafe {
-        let fonts = Font::all(file_of(this));
-        let known = !fonts.is_empty();
-        *is_supported = known as i32;
-        *file_kind = if known { TRUE_TYPE } else { 0 };
-        if !face_kind.is_null() {
-            *face_kind = if known { kind(0) } else { UNKNOWN_FACE };
-        }
-        *count = fonts.iter().map(|font| font.index + 1).max().unwrap_or(0);
-    }
+/// Bajarla entera vale para cualquier trozo que se pida.
+unsafe extern "system" fn enqueue(this: u64) -> i32 {
+    let _ = unsafe { referred(this) }.now();
     S_OK
 }
 

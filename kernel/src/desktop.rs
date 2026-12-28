@@ -214,7 +214,7 @@ fn serve() {
 pub fn compose(
     canvas: &mut Canvas,
     area: &Rect,
-    pointer: Option<(u32, i32, i32)>,
+    pointer: (&Pointer, (i32, i32), usize),
     windows: impl FnOnce(&mut Canvas, &Rect),
 ) {
     let area = area.intersect(&canvas.bounds());
@@ -222,9 +222,8 @@ pub fn compose(
         return;
     }
     windows(canvas, &area);
-    if let Some((shape, x, y)) = pointer {
-        draw_cursor(canvas, &area, shape, x, y);
-    }
+    let (pointer, at, step) = pointer;
+    pointer.draw(canvas, &area, at, step);
     canvas.show(&area);
 }
 
@@ -292,19 +291,83 @@ fn shape(shape: u32) -> Option<&'static ((i32, i32), [&'static str; CURSOR_SIZE 
     SHAPES.get((shape as usize).wrapping_sub(1))
 }
 
-/// Lo que ocupa el puntero en la pantalla.
-pub fn cursor_area(kind: u32, x: i32, y: i32) -> Rect {
-    match shape(kind) {
-        Some(((left, top), _)) => Rect::sized(x - left, y - top, CURSOR_SIZE, CURSOR_SIZE),
-        None => Rect::default(),
+/// Cómo se ve el puntero.
+#[derive(PartialEq)]
+pub enum Pointer {
+    /// Una de las formas del sistema.
+    Shape(u32),
+    /// Un dibujo de un programa, con el color multiplicado por la opacidad.
+    Picture {
+        pixels: Vec<u32>,
+        size: (i32, i32),
+        hot: (i32, i32),
+        /// Si es animado, qué imagen de las de `pixels` va en cada paso y cuánto dura.
+        steps: Vec<[u32; 2]>,
+    },
+}
+
+impl Pointer {
+    /// Lo que ocupa en la pantalla.
+    pub fn area(&self, x: i32, y: i32) -> Rect {
+        match self {
+            Self::Shape(kind) => match shape(*kind) {
+                Some(((left, top), _)) => Rect::sized(x - left, y - top, CURSOR_SIZE, CURSOR_SIZE),
+                None => Rect::default(),
+            },
+            Self::Picture { size, hot, .. } => Rect::sized(x - hot.0, y - hot.1, size.0, size.1),
+        }
+    }
+
+    /// Lo que dura un paso, en milisegundos, si se mueve.
+    pub fn time(&self, step: usize) -> Option<u32> {
+        match self {
+            Self::Picture { steps, .. } if steps.len() > 1 => Some(steps[step % steps.len()][1]),
+            _ => None,
+        }
+    }
+
+    fn draw(&self, canvas: &mut Canvas, area: &Rect, (x, y): (i32, i32), step: usize) {
+        match self {
+            Self::Shape(kind) => draw_cursor(canvas, area, *kind, self.area(x, y)),
+            Self::Picture {
+                pixels,
+                size,
+                steps,
+                ..
+            } => {
+                let frame = match steps.len() {
+                    0 => 0,
+                    count => steps[step % count][0] as usize,
+                };
+                let length = (size.0 * size.1) as usize;
+                let pixels = &pixels[frame * length..][..length];
+                let at = self.area(x, y);
+                let shown = at.intersect(area);
+                if shown.is_empty() {
+                    return;
+                }
+                canvas.blend(pixels, size.0, (at.left, at.top), &shown, |over, under| {
+                    over_with_alpha(over, under, 255)
+                });
+            }
+        }
     }
 }
 
-fn draw_cursor(canvas: &mut Canvas, area: &Rect, kind: u32, x: i32, y: i32) {
+/// Pone encima un color que ya viene multiplicado por su opacidad.
+pub fn over_with_alpha(over: u32, under: u32, alpha: u32) -> u32 {
+    let rest = 255 - (over >> 24) * alpha / 255;
+    let part = |shift: u32| {
+        let over = (over >> shift & 0xFF) * alpha / 255;
+        (over + (under >> shift & 0xFF) * rest / 255).min(255) << shift
+    };
+    part(16) | part(8) | part(0)
+}
+
+fn draw_cursor(canvas: &mut Canvas, area: &Rect, kind: u32, at: Rect) {
     let Some((_, rows)) = shape(kind) else {
         return;
     };
-    let at = cursor_area(kind, x, y);
     for (row, line) in (at.top..).zip(rows) {
         for (column, dot) in (at.left..).zip(line.bytes()) {
             if dot != b' ' && area.contains(column, row) {

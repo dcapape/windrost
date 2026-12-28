@@ -30,6 +30,21 @@ mod field {
     pub const TO_SUBMENUS: u32 = 0x8000_0000;
 }
 
+impl MenuInfo {
+    /// Para dar o pedir solo el número de la ayuda.
+    pub fn with_help(help: u32) -> Self {
+        Self {
+            mask: field::HELP,
+            help,
+            ..EMPTY
+        }
+    }
+
+    pub fn help(&self) -> u32 {
+        self.help
+    }
+}
+
 const EMPTY: MenuInfo = MenuInfo {
     size: size_of::<MenuInfo>() as u32,
     mask: 0,

@@ -2,7 +2,9 @@
 //! instantáneas de `tlhelp32` y la biblioteca `psapi`, cuyas funciones están también
 //! aquí en Windows con el prefijo `K32`.
 
+use crate::leftover::*;
 use crate::native::*;
+use crate::power::K32EmptyWorkingSet;
 use crate::remote::*;
 use crate::sync::CreateEventW;
 use crate::text::copy_text;
@@ -953,6 +955,15 @@ old_names! {
         size: u32) -> u32;
     GetMappedFileNameW = K32GetMappedFileNameW(process: u64, address: u64, target: *mut u16,
         size: u32) -> u32;
+    GetMappedFileNameA = K32GetMappedFileNameA(process: u64, address: u64, target: *mut u8,
+        size: u32) -> u32;
+    EmptyWorkingSet = K32EmptyWorkingSet(process: u64) -> Bool;
+    InitializeProcessForWsWatch = K32InitializeProcessForWsWatch() -> u32;
+    GetWsChanges = K32GetWsChanges() -> u32;
+    GetWsChangesEx = K32GetWsChangesEx() -> u32;
+    GetDeviceDriverFileNameA = K32GetDeviceDriverFileNameA() -> u32;
+    EnumPageFilesA = K32EnumPageFilesA() -> Bool;
+    EnumPageFilesW = K32EnumPageFilesW() -> Bool;
     QueryWorkingSetEx = K32QueryWorkingSetEx(process: u64, pages: *mut PageInformation,
         size: u32) -> Bool;
     QueryWorkingSet = K32QueryWorkingSet(process: u64, target: *mut u64, size: u32) -> Bool;

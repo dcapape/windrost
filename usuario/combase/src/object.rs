@@ -72,6 +72,16 @@ impl<T> Object<T> {
         unsafe { &*(this as *const Self) }
     }
 
+    /// ¿Ese objeto se hizo aquí con esa tabla?
+    #[allow(dead_code)]
+    pub unsafe fn is<const N: usize>(this: u64, table: &'static Table<N>) -> bool {
+        this != 0
+            && core::ptr::eq(
+                unsafe { *(this as *const *const ()) },
+                (&raw const *table).cast(),
+            )
+    }
+
     pub unsafe extern "system" fn add_reference(this: u64) -> u32 {
         unsafe { Self::at(this) }.references.fetch_add(1, Relaxed) + 1
     }

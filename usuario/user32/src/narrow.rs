@@ -40,7 +40,7 @@ fn carries(window: u64, message: u32) -> Option<Carries> {
         wm::GET_TEXT => Carries::Space,
         wm::GET_TEXT_LENGTH => Carries::Length(wm::GET_TEXT),
         0xC4 => Carries::Line,
-        0x180 | 0x181 | 0x18C | 0x18D | 0x18F | 0x1A2 => Carries::Text,
+        0x180 | 0x181 | 0x18C | 0x18D | 0x18F | 0x196 | 0x1A2 => Carries::Text,
         LIST_GET => Carries::Measured(LIST_LENGTH),
         LIST_LENGTH => Carries::Length(LIST_GET),
         0x143 | 0x145 | 0x14A | 0x14C | 0x14D | 0x158 => Carries::Text,

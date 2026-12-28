@@ -1,8 +1,10 @@
 //! Los píxeles que tapa un tramo de letras (`IDWriteGlyphRunAnalysis`).
 
 use crate::object::{Object, Table, query};
+use crate::raster::SLANT;
 use crate::raster::{Outline, SAME};
-use crate::{E_INVALIDARG, NO_ROOM, S_OK, face, factory};
+use crate::{E_INVALIDARG, NO_ROOM, S_OK, face, parameters};
+use alloc::vec::Vec;
 use core::slice;
 
 const ANALYSIS: u128 = 0x7D97DBF7_E085_42D4_81E3_6A883BDED118;
@@ -37,6 +39,70 @@ static TABLE: Table<6> = Table([
     blending as *const (),
 ]);
 
+/// Dónde va cada letra y cuál es, con el tamaño ya aplicado. Tumbada, la pluma va por la
+/// mitad de lo ancho de la letra, y avanza lo que mide a lo alto.
+pub unsafe fn places(run: &GlyphRun, origin: (f32, f32), mut place: impl FnMut(u16, (f32, f32))) {
+    unsafe {
+        let font = face::font_of(run.face);
+        let scale = run.size / font.units();
+        let mut x = origin.0;
+        for at in 0..run.count as usize {
+            let glyph = *run.glyphs.add(at);
+            let width = font.advance(glyph) as f32 * scale;
+            let (own, start, down) = match run.is_sideways {
+                0 => (width, 0.0, 0.0),
+                _ => {
+                    let [height, origin] = font.heights(glyph).map(|side| side as f32 * scale);
+                    // La cursiva fingida gira sobre el medio de la letra.
+                    let half = font.advance(glyph) as f32 / 2.0;
+                    let moved = if font.is_simulated {
+                        (half * SLANT) as i32
+                    } else {
+                        0
+                    };
+                    (height, origin - moved as f32 * scale, half * scale)
+                }
+            };
+            let advance = match run.advances.is_null() {
+                true => own,
+                false => *run.advances.add(at),
+            };
+            let [along, up] = match run.offsets.is_null() {
+                true => [0.0; 2],
+                false => *run.offsets.add(at),
+            };
+            // Hacia la izquierda, cada letra acaba donde está la pluma.
+            if run.level % 2 == 1 {
+                place(glyph, (x - own + start - along, origin.1 + down - up));
+                x -= advance;
+            } else {
+                place(glyph, (x + start + along, origin.1 + down - up));
+                x += advance;
+            }
+        }
+    }
+}
+
+/// El contorno de todo el tramo, en píxeles.
+pub unsafe fn outline(
+    run: &GlyphRun,
+    ratio: f32,
+    matrix: &[f32; 6],
+    origin: (f32, f32),
+) -> Result<Outline, i32> {
+    if run.face == 0 {
+        return Err(E_INVALIDARG);
+    }
+    unsafe {
+        let font = face::font_of(run.face);
+        let matrix = matrix.map(|part| part * ratio);
+        let scale = run.size / font.units();
+        let mut outline = Outline::new(scale, font.is_simulated, run.is_sideways != 0, matrix);
+        places(run, origin, |glyph, pen| outline.add(font, glyph, pen));
+        Ok(outline)
+    }
+}
+
 pub unsafe fn create(
     run: *const GlyphRun,
     scale: f32,
@@ -46,38 +112,33 @@ pub unsafe fn create(
 ) -> i32 {
     unsafe {
         *target = 0;
-        let run = &*run;
-        if run.face == 0 || run.is_sideways != 0 {
-            return E_INVALIDARG;
-        }
-        let font = face::font_of(run.face);
         let [m11, m12, m21, m22, dx, dy] = matrix.as_ref().copied().unwrap_or(SAME);
-        let matrix = [m11, m12, m21, m22].map(|part| part * scale);
-        let [m11, m12, m21, m22] = matrix;
-        let scale = run.size / font.units();
-        let mut outline = Outline::new(scale, font.is_simulated, [m11, m12, m21, m22, dx, dy]);
-        let mut x = origin.0;
-        for at in 0..run.count as usize {
-            let glyph = *run.glyphs.add(at);
-            let advance = match run.advances.is_null() {
-                true => font.advance(glyph) as f32 * scale,
-                false => *run.advances.add(at),
-            };
-            let [along, up] = match run.offsets.is_null() {
-                true => [0.0; 2],
-                false => *run.offsets.add(at),
-            };
-            if run.level % 2 == 1 {
-                x -= advance;
-                outline.add(&font.face, glyph, (x - along, origin.1 - up));
-            } else {
-                outline.add(&font.face, glyph, (x + along, origin.1 - up));
-                x += advance;
-            }
+        // Lo que mueve la matriz ya va en píxeles.
+        let matrix = [m11, m12, m21, m22, dx / scale, dy / scale];
+        match outline(&*run, scale, &matrix, origin) {
+            Ok(outline) => *target = Analysis::create(&TABLE, outline),
+            Err(status) => return status,
         }
-        *target = Analysis::create(&TABLE, outline);
     }
     S_OK
+}
+
+/// Lo que se tapa del rojo, el verde y el azul de cada píxel.
+pub fn colors(outline: &Outline, [left, top, right, bottom]: [i32; 4]) -> Vec<[f32; 3]> {
+    // Un píxel más a cada lado, para que cada color cuente a sus vecinos: así la letra no
+    // sale con los bordes de colores.
+    let covered = outline.cover([left - 1, top, right + 1, bottom], 3);
+    let width = (right - left) as usize;
+    let rows = covered.chunks_exact(width * 3 + 6);
+    let pixels = rows.flat_map(|row| {
+        (0..width).map(|x| {
+            [0, 1, 2].map(|color| {
+                let at = x * 3 + color + 2;
+                row[at..at + 3].iter().sum::<f32>() / 3.0
+            })
+        })
+    });
+    pixels.collect()
 }
 
 unsafe extern "system" fn query_analysis(this: u64, id: *const u8, target: *mut u64) -> i32 {
@@ -127,35 +188,30 @@ unsafe extern "system" fn texture(
             }
             return S_OK;
         }
-        // Un píxel más a cada lado, para que cada color cuente a sus vecinos: así la letra
-        // no sale con los bordes de colores.
-        let covered = outline.cover([left - 1, top, right + 1, bottom], 3);
-        let width = (right - left) as usize * 3;
-        for (row, covered) in target
-            .chunks_exact_mut(width)
-            .zip(covered.chunks_exact(width + 6))
-        {
-            for (at, color) in row.iter_mut().enumerate() {
-                let near = &covered[at + 2..at + 5];
-                *color = byte(near.iter().sum::<f32>() / 3.0);
-            }
+        let colors = colors(outline, *area);
+        for (to, covered) in target.iter_mut().zip(colors.as_flattened()) {
+            *to = byte(*covered);
         }
     }
     S_OK
 }
 
-/// Lo que hay que corregir los colores al pintar: lo normal en Windows.
+/// Lo que hay que corregir los colores al pintar, según los ajustes que se den.
 unsafe extern "system" fn blending(
     _: u64,
-    _parameters: u64,
+    parameters: u64,
     gamma: *mut f32,
     contrast: *mut f32,
     color_level: *mut f32,
 ) -> i32 {
+    if parameters == 0 {
+        return E_INVALIDARG;
+    }
     unsafe {
-        *gamma = factory::GAMMA;
-        *contrast = factory::CONTRAST;
-        *color_level = 1.0;
+        let values = parameters::values(parameters);
+        *gamma = values.gamma;
+        *contrast = values.contrast;
+        *color_level = values.color;
     }
     S_OK
 }

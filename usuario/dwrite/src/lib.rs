@@ -1,41 +1,71 @@
 //! `dwrite.dll` de mi-os (DirectWrite): qué letras hay, cuánto miden, cómo se colocan en
-//! una línea y qué píxeles tapan. Pintarlas es cosa del programa.
+//! una línea y qué píxeles tapan. Pintarlas es cosa del programa. También trae los colores
+//! de las letras que los tienen, abre archivos WOFF y WOFF2 y baja letras de Internet.
 //!
-//! Faltan las letras de colores, las ligaduras, juntar un acento suelto con su letra, la
-//! escritura de derecha a izquierda y partir un texto por lo ancho. Las funciones que no
-//! están contestan que no se puede.
+//! De los colores faltan los de la versión 1 de `COLR`, que son dibujos con degradados.
+//! Las funciones que no están contestan que no se puede.
 
 #![no_std]
 #![allow(non_snake_case)]
 // Quien llama responde de los punteros, como en cualquier función de Windows.
-#![allow(clippy::missing_safety_doc)]
+#![allow(clippy::missing_safety_doc, clippy::too_many_arguments)]
 
 extern crate alloc;
 
 mod analysis;
+mod analyzer;
+mod bold;
+mod brotli;
 mod collection;
+mod colors;
+mod draw;
 mod face;
 mod factory;
 mod fallback;
+mod features;
+mod files;
 mod fonts;
 mod format;
+mod hit;
+mod interop;
 mod layout;
+#[path = "../../combase/src/lazy.rs"]
+mod lazy;
+mod names;
+mod numbers;
 #[path = "../../combase/src/object.rs"]
 mod object;
+mod outline;
+mod parameters;
+mod place;
+mod queue;
 mod raster;
+mod remote;
+mod scripts;
+mod shape;
+mod simple;
+mod stretch;
 mod strings;
 mod text;
+mod upright;
+mod woff;
 
 use core::ops::Deref;
 
 comun::runtime!();
 
 const S_OK: i32 = 0;
-const E_NOTIMPL: i32 = 0x8000_4001_u32 as i32;
+/// `E_NOTIMPL`: lo que se sabe que falta.
+const NOT_DONE: i32 = 0x8000_4001_u32 as i32;
+const E_FAIL: i32 = 0x8000_4005_u32 as i32;
 const E_INVALIDARG: i32 = 0x8007_0057_u32 as i32;
 const NO_ROOM: i32 = 0x8007_007A_u32 as i32;
 /// `DWRITE_E_NOFONT`.
 const NO_FONT: i32 = 0x8898_5002_u32 as i32;
+/// `DWRITE_E_TEXTRENDERERINCOMPATIBLE`: no sabe escribir en columnas.
+const OLD_RENDERER: i32 = 0x8898_500A_u32 as i32;
+/// `DWRITE_E_FLOWDIRECTIONCONFLICTS`: las líneas seguirían en la dirección de las letras.
+const SAME_AXIS: i32 = 0x8898_500B_u32 as i32;
 /// `DWRITE_E_FILEFORMAT`.
 const BAD_FILE: i32 = 0x8898_5000_u32 as i32;
 /// `DWRITE_E_NOCOLOR`.
@@ -48,7 +78,7 @@ pub extern "system" fn inicio_dwrite(_module: u64, _reason: u32, _reserved: u64)
 
 /// Lo que ocupa el sitio de las funciones que no están.
 extern "system" fn not_done() -> i32 {
-    E_NOTIMPL
+    NOT_DONE
 }
 
 /// Y el de las que preguntan por algo que aquí nunca se da, o cuyo valor normal es cero.
@@ -56,12 +86,8 @@ extern "system" fn nothing() -> u32 {
     0
 }
 
-/// Y el de las que cambian algo que aquí da igual.
-extern "system" fn accepted() -> i32 {
-    S_OK
-}
-
 /// Una referencia a un objeto, que se suelta sola.
+#[derive(PartialEq)]
 struct Reference(u64);
 
 impl Reference {

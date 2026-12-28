@@ -26,7 +26,16 @@ pub struct Message {
 }
 
 impl Message {
-    fn whole(data: Vec<u8>) -> Self {
+    /// Una firma suelta, con lo que se firmó.
+    pub fn apart(signature: Vec<u8>, content: Vec<u8>) -> Self {
+        Self {
+            is_detached: true,
+            detached: Lock::new(Some(content)),
+            ..Self::whole(signature)
+        }
+    }
+
+    pub fn whole(data: Vec<u8>) -> Self {
         Self {
             data: Lock::new(data),
             complete: AtomicBool::new(true),
@@ -41,7 +50,7 @@ impl Message {
     }
 
     /// Comprueba una firma con la clave de un certificado o con el propio certificado.
-    fn verify(&self, index: usize, key: &Pair) -> Result {
+    pub fn verify(&self, index: usize, key: &Pair) -> Result {
         let data = self.data.lock().clone();
         let message = Signed::parse(&data).ok_or(error::UNEXPECTED_ENCODING)?;
         let signer = message.signers.get(index).ok_or(error::INVALID_INDEX)?;
@@ -462,7 +471,7 @@ pub unsafe extern "system" fn CryptMsgControl(
 }
 
 /// Busca el certificado de quien firma y comprueba la firma con él.
-fn check(
+pub fn check(
     message: &Message,
     index: usize,
     others: &[Arc<Data>],

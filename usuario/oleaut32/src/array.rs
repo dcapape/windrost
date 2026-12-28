@@ -1,15 +1,17 @@
 //! Las listas de COM (`SAFEARRAY`): cuántas dimensiones tienen, sus límites y sus elementos,
-//! que pueden ser números, textos, objetos o `VARIANT`. Las de registros (`VT_RECORD`) no
-//! están, porque los describe una biblioteca de tipos.
+//! que pueden ser números, textos, objetos, `VARIANT` o estructuras de una biblioteca de tipos
+//! (`VT_RECORD`).
 
-use crate::object::{add_reference, release};
-use crate::variant::{self, VariantCopy, kind};
+use crate::object::{add_reference, method, release};
+use crate::variant::{self, VariantCopy, kind, record_function};
 use crate::{
     E_INVALIDARG, E_OUTOFMEMORY, HeapAlloc, HeapFree, S_OK, SysAllocStringByteLen, SysFreeString,
     SysStringByteLen, VariantClear,
 };
-use comun::user::process_heap;
+use alloc::vec::Vec;
+use comun::user::{Lock, process_heap};
 use core::ptr;
+use core::sync::atomic::{AtomicBool, Ordering::Relaxed};
 
 const BAD_INDEX: i32 = 0x8002_000B_u32 as i32;
 const IS_LOCKED: i32 = 0x8002_000D_u32 as i32;
@@ -18,6 +20,7 @@ const E_UNEXPECTED: i32 = 0x8000_FFFF_u32 as i32;
 /// Quién ha reservado los datos: en estos casos no los suelta `SafeArrayDestroyData`.
 const NOT_OWNED: u16 = 1 | 2 | 4;
 const FIXED_SIZE: u16 = 0x10;
+const RECORDS: u16 = 0x20;
 const HAS_ID: u16 = 0x40;
 const HAS_KIND: u16 = 0x80;
 const TEXTS: u16 = 0x100;
@@ -45,8 +48,13 @@ pub struct Array {
 }
 
 /// Delante va, en los últimos cuatro bytes, el tipo de los elementos o, si son objetos, los
-/// dieciséis del identificador de su interfaz.
+/// dieciséis del identificador de su interfaz. Si son estructuras, en los ocho últimos está el
+/// objeto que las describe (`IRecordInfo`).
 const BEFORE: usize = 16;
+
+unsafe fn record_place(array: *const Array) -> *mut u64 {
+    unsafe { array.cast::<u64>().cast_mut().sub(1) }
+}
 
 /// Cuántos elementos hay y dónde empiezan.
 pub unsafe fn elements(array: *const Array) -> (usize, *const u8) {
@@ -88,16 +96,35 @@ pub unsafe extern "system" fn SafeArrayGetIID(array: *const Array, target: *mut 
     S_OK
 }
 
-/// Las listas de estructuras descritas en una biblioteca de tipos no se pueden hacer.
-pub unsafe extern "system" fn SafeArrayGetRecordInfo(_array: u64, target: *mut u64) -> i32 {
-    if !target.is_null() {
-        unsafe { *target = 0 };
+pub unsafe extern "system" fn SafeArrayGetRecordInfo(array: *const Array, target: *mut u64) -> i32 {
+    if target.is_null() {
+        return E_INVALIDARG;
     }
-    E_INVALIDARG
+    unsafe {
+        *target = 0;
+        if array.is_null() || (*array).features & RECORDS == 0 {
+            return E_INVALIDARG;
+        }
+        let information = *record_place(array);
+        if information != 0 {
+            add_reference(information);
+        }
+        *target = information;
+    }
+    S_OK
 }
 
-pub extern "system" fn SafeArraySetRecordInfo(_array: u64, _information: u64) -> i32 {
-    E_INVALIDARG
+pub unsafe extern "system" fn SafeArraySetRecordInfo(array: *mut Array, information: u64) -> i32 {
+    unsafe {
+        if array.is_null() || (*array).features & RECORDS == 0 {
+            return E_INVALIDARG;
+        }
+        if information != 0 {
+            add_reference(information);
+        }
+        release(record_place(array).replace(information));
+    }
+    S_OK
 }
 
 /// Lo que ocupa un elemento, si ese tipo puede estar en una lista.
@@ -120,6 +147,7 @@ fn features(kind: u16) -> u16 {
         kind::UNKNOWN => UNKNOWNS | HAS_ID,
         kind::DISPATCH => DISPATCHES | HAS_ID,
         kind::VARIANT => VARIANTS | HAS_KIND,
+        kind::RECORD => RECORDS,
         _ => HAS_KIND,
     }
 }
@@ -169,6 +197,10 @@ unsafe fn copy_element(array: *const Array, source: *const u8, target: *mut u8) 
         } else if features & VARIANTS != 0 {
             target.write_bytes(0, size);
             return VariantCopy(target, source);
+        } else if features & RECORDS != 0 {
+            target.write_bytes(0, size);
+            let information = *record_place(array);
+            return record_function::copy(information, source, target);
         } else {
             target.copy_from_nonoverlapping(source, size);
         }
@@ -180,13 +212,16 @@ unsafe fn copy_element(array: *const Array, source: *const u8, target: *mut u8) 
 unsafe fn clear(array: *const Array, start: *mut u8, size: usize) {
     unsafe {
         let (features, element) = ((*array).features, (*array).element as usize);
-        if features & (TEXTS | UNKNOWNS | DISPATCHES | VARIANTS) != 0 && element != 0 {
+        const HAVE_THINGS: u16 = TEXTS | UNKNOWNS | DISPATCHES | VARIANTS | RECORDS;
+        if features & HAVE_THINGS != 0 && element != 0 {
             for at in (0..size).step_by(element) {
                 let item = start.add(at);
                 if features & TEXTS != 0 {
                     SysFreeString(item.cast::<*mut u16>().read_unaligned());
                 } else if features & VARIANTS != 0 {
                     VariantClear(item);
+                } else if features & RECORDS != 0 {
+                    record_function::clear(*record_place(array), item);
                 } else {
                     release(item.cast::<u64>().read_unaligned());
                 }
@@ -245,6 +280,8 @@ pub unsafe extern "system" fn SafeArrayAllocDescriptorEx(
                     .add(8)
                     .copy_from([0xC0, 0, 0, 0, 0, 0, 0, 0x46].as_ptr(), 8);
             }
+            // Lo que las describe se pone después.
+            kind::RECORD => {}
             _ => before.add(12).cast::<u32>().write(kind as u32),
         }
     }
@@ -268,14 +305,29 @@ pub unsafe extern "system" fn SafeArrayAllocData(array: *mut Array) -> i32 {
 }
 
 /// Los límites van como los da el programa: de la primera dimensión a la última.
-unsafe fn create(kind: u16, given: &[Bound]) -> *mut Array {
-    if element_size(kind).is_none() {
+/// `information` es lo que describe los elementos si son estructuras.
+unsafe fn create(kind: u16, given: &[Bound], information: u64) -> *mut Array {
+    let size = match kind {
+        kind::RECORD if information != 0 => {
+            type GetSize = unsafe extern "system" fn(u64, *mut u32) -> i32;
+            let mut size = 0;
+            // SAFETY: lo garantiza quien llama: es un `IRecordInfo`.
+            let done = unsafe { method::<GetSize>(information, 8)(information, &mut size) };
+            (done == S_OK).then_some(size)
+        }
+        kind => element_size(kind),
+    };
+    let Some(size) = size else {
         return ptr::null_mut();
-    }
+    };
     unsafe {
         let mut array = ptr::null_mut();
         if SafeArrayAllocDescriptorEx(kind, given.len() as u32, &mut array) != S_OK {
             return ptr::null_mut();
+        }
+        (*array).element = size;
+        if kind == kind::RECORD {
+            SafeArraySetRecordInfo(array, information);
         }
         let first = (&raw mut (*array).bounds).cast::<Bound>();
         for (at, bound) in given.iter().rev().enumerate() {
@@ -298,10 +350,8 @@ pub unsafe extern "system" fn SafeArrayCreate(
         return ptr::null_mut();
     }
     unsafe {
-        create(
-            kind,
-            core::slice::from_raw_parts(given, dimensions as usize),
-        )
+        let given = core::slice::from_raw_parts(given, dimensions as usize);
+        create(kind, given, 0)
     }
 }
 
@@ -322,7 +372,13 @@ pub unsafe extern "system" fn SafeArrayCreateEx(
     given: *const Bound,
     extra: *const u8,
 ) -> *mut Array {
-    unsafe { with_interface(SafeArrayCreate(kind, dimensions, given), extra) }
+    if given.is_null() || dimensions == 0 || dimensions > u16::MAX as u32 {
+        return ptr::null_mut();
+    }
+    unsafe {
+        let given = core::slice::from_raw_parts(given, dimensions as usize);
+        with_interface(create(kind, given, extra as u64), extra)
+    }
 }
 
 pub unsafe extern "system" fn SafeArrayCreateVector(
@@ -330,7 +386,7 @@ pub unsafe extern "system" fn SafeArrayCreateVector(
     first: i32,
     count: u32,
 ) -> *mut Array {
-    unsafe { create(kind, &[Bound { count, first }]) }
+    unsafe { create(kind, &[Bound { count, first }], 0) }
 }
 
 pub unsafe extern "system" fn SafeArrayCreateVectorEx(
@@ -339,7 +395,10 @@ pub unsafe extern "system" fn SafeArrayCreateVectorEx(
     count: u32,
     extra: *const u8,
 ) -> *mut Array {
-    unsafe { with_interface(SafeArrayCreateVector(kind, first, count), extra) }
+    unsafe {
+        let array = create(kind, &[Bound { count, first }], extra as u64);
+        with_interface(array, extra)
+    }
 }
 
 pub unsafe extern "system" fn SafeArrayDestroyDescriptor(array: *mut Array) -> i32 {
@@ -350,7 +409,12 @@ pub unsafe extern "system" fn SafeArrayDestroyDescriptor(array: *mut Array) -> i
         if (*array).locks != 0 {
             return IS_LOCKED;
         }
-        HeapFree(process_heap(), 0, array.cast::<u8>().sub(BEFORE));
+        if (*array).features & RECORDS != 0 {
+            SafeArraySetRecordInfo(array, 0);
+        }
+        if !is_held(array.cast()) {
+            HeapFree(process_heap(), 0, array.cast::<u8>().sub(BEFORE));
+        }
     }
     S_OK
 }
@@ -368,7 +432,9 @@ pub unsafe extern "system" fn SafeArrayDestroyData(array: *mut Array) -> i32 {
         }
         clear(array, (*array).data, data_size(array).unwrap_or(0));
         if (*array).features & NOT_OWNED == 0 {
-            HeapFree(process_heap(), 0, (*array).data);
+            if !is_held((*array).data) {
+                HeapFree(process_heap(), 0, (*array).data);
+            }
             (*array).data = ptr::null_mut();
         }
     }
@@ -407,6 +473,9 @@ pub unsafe extern "system" fn SafeArrayCopy(array: *mut Array, target: *mut *mut
         if (*array).features & (HAS_KIND | HAS_ID) != 0 {
             let from = array.cast::<u8>().sub(BEFORE);
             copy.cast::<u8>().sub(BEFORE).copy_from(from, BEFORE);
+        }
+        if (*array).features & RECORDS != 0 {
+            SafeArraySetRecordInfo(copy, *record_place(array));
         }
         let first = (&raw mut (*copy).bounds).cast::<Bound>();
         first.copy_from_nonoverlapping(bounds(array).as_ptr(), bounds(array).len());
@@ -530,7 +599,9 @@ pub unsafe extern "system" fn SafeArrayGetVartype(array: *const Array, target: *
     }
     unsafe {
         let features = (*array).features;
-        *target = if features & HAS_KIND != 0 {
+        *target = if features & RECORDS != 0 {
+            kind::RECORD
+        } else if features & HAS_KIND != 0 {
             array.cast::<u16>().sub(2).read()
         } else if features & DISPATCHES != 0 {
             kind::DISPATCH
@@ -671,6 +742,9 @@ pub unsafe extern "system" fn SafeArrayPutElement(
             true => (&raw const value).cast(),
             false => value,
         };
+        if (*array).features & RECORDS != 0 {
+            return record_function::copy(*record_place(array), value, place);
+        }
         // Primero se copia: puede ser el mismo que se va a soltar.
         let mut new = [0u64; variant::SIZE / 8];
         let new = new.as_mut_ptr().cast::<u8>();
@@ -681,5 +755,139 @@ pub unsafe extern "system" fn SafeArrayPutElement(
             place.copy_from_nonoverlapping(new, size);
         }
         status
+    }
+}
+
+pub unsafe extern "system" fn SafeArraySetIID(array: *mut Array, id: *const [u8; 16]) -> i32 {
+    unsafe {
+        if array.is_null() || id.is_null() || (*array).features & HAS_ID == 0 {
+            return E_INVALIDARG;
+        }
+        array.cast::<[u8; 16]>().sub(1).write_unaligned(*id);
+    }
+    S_OK
+}
+
+// --- Retener listas y textos ---
+
+/// Lo que retiene un programa mientras llama a otro que puede soltarla: el bloque y cuántas
+/// veces. Soltarlo es cosa de `let_go`.
+static HELD: Lock<Vec<(u64, u32)>> = Lock::new(Vec::new());
+
+/// Si alguien ha retenido algo alguna vez: casi nunca, y así no hay que mirarlo.
+static IS_USED: AtomicBool = AtomicBool::new(false);
+
+pub fn hold(block: u64) {
+    IS_USED.store(true, Relaxed);
+    let mut held = HELD.lock();
+    match held.iter_mut().find(|one| one.0 == block) {
+        Some(one) => one.1 += 1,
+        None => held.push((block, 1)),
+    }
+}
+
+/// Lo que se pide borrar estando retenido se borra al dejar de estarlo.
+static WAITING: Lock<Vec<u64>> = Lock::new(Vec::new());
+
+/// Contesta si hay que esperar para borrar un bloque.
+pub fn is_held(block: *const u8) -> bool {
+    if !IS_USED.load(Relaxed) {
+        return false;
+    }
+    let block = block as u64;
+    let is_held = HELD.lock().iter().any(|one| one.0 == block);
+    if is_held {
+        WAITING.lock().push(block);
+    }
+    is_held
+}
+
+/// Una vez menos. Contesta si ya nadie lo retiene y habían pedido borrarlo.
+pub fn let_go(block: u64) -> bool {
+    let mut held = HELD.lock();
+    let Some(at) = held.iter().position(|one| one.0 == block) else {
+        return false;
+    };
+    held[at].1 -= 1;
+    if held[at].1 > 0 {
+        return false;
+    }
+    held.swap_remove(at);
+    let mut waiting = WAITING.lock();
+    let found = waiting.iter().position(|&one| one == block);
+    found.map(|at| waiting.swap_remove(at)).is_some()
+}
+
+pub unsafe extern "system" fn SafeArrayAddRef(array: *mut Array, target: *mut *mut u8) -> i32 {
+    unsafe {
+        if target.is_null() {
+            return E_INVALIDARG;
+        }
+        *target = ptr::null_mut();
+        if !array.is_null() {
+            hold(array as u64);
+            // Los datos que son de otro no se retienen.
+            if (*array).features & NOT_OWNED == 0 && !(*array).data.is_null() {
+                hold((*array).data as u64);
+                *target = (*array).data;
+            }
+        }
+    }
+    S_OK
+}
+
+pub unsafe extern "system" fn SafeArrayReleaseData(data: *mut u8) {
+    if let_go(data as u64) {
+        // SAFETY: lo reservó `allocate`, y ya no lo tiene nadie.
+        unsafe { HeapFree(process_heap(), 0, data) };
+    }
+}
+
+pub unsafe extern "system" fn SafeArrayReleaseDescriptor(array: *mut Array) {
+    if let_go(array as u64) {
+        // SAFETY: igual que arriba.
+        unsafe { HeapFree(process_heap(), 0, array.cast::<u8>().sub(BEFORE)) };
+    }
+}
+
+// --- Textos y listas de bytes ---
+
+/// Los bytes de un texto, en una lista.
+pub unsafe extern "system" fn VectorFromBstr(text: *const u16, target: *mut *mut Array) -> i32 {
+    if target.is_null() {
+        return E_INVALIDARG;
+    }
+    unsafe {
+        let size = crate::SysStringByteLen(text);
+        let array = SafeArrayCreateVector(kind::UI1, 0, size);
+        *target = array;
+        if array.is_null() {
+            return E_OUTOFMEMORY;
+        }
+        if size > 0 {
+            (*array)
+                .data
+                .copy_from_nonoverlapping(text.cast(), size as usize);
+        }
+    }
+    S_OK
+}
+
+pub unsafe extern "system" fn BstrFromVector(array: *const Array, target: *mut *mut u16) -> i32 {
+    if target.is_null() {
+        return E_INVALIDARG;
+    }
+    unsafe {
+        *target = ptr::null_mut();
+        if array.is_null() || (*array).dimensions != 1 || (*array).element != 1 {
+            return crate::TYPE_MISMATCH;
+        }
+        let (count, data) = elements(array);
+        *target = crate::SysAllocStringByteLen(data, count as u32);
+        if (*target).is_null() {
+            E_OUTOFMEMORY
+        } else {
+            S_OK
+        }
     }
 }

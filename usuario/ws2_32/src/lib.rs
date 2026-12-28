@@ -1,20 +1,24 @@
 //! `ws2_32.dll` de mi-os: Winsock 2 para programas que se conectan a otros
-//! equipos, con avisos de lo que pasa en cada conexión. Solo IPv4, y sin operaciones
-//! solapadas ni servidores.
+//! equipos o esperan que otros se conecten, con avisos de lo que pasa en cada conexión y
+//! operaciones que quedan pendientes.
 
 #![no_std]
 #![allow(non_snake_case)]
 // Quien llama responde de los punteros, como en cualquier función de Windows.
-#![allow(clippy::missing_safety_doc)]
+#![allow(clippy::missing_safety_doc, clippy::too_many_arguments)]
 
 extern crate alloc;
 
 mod events;
 mod names;
 mod native;
+mod old;
+mod overlapped;
 mod providers;
 mod records;
+mod settings;
 mod socket;
+mod transmit;
 
 use comun::nt::Status;
 
@@ -25,6 +29,9 @@ const AF_INET6: i32 = 23;
 
 /// Códigos de `WSAGetLastError`.
 mod error {
+    pub const OPERATION_ABORTED: i32 = 995;
+    pub const INCOMPLETE: i32 = 996;
+    pub const PENDING: i32 = 997;
     pub const FAULT: i32 = 10014;
     pub const INVALID: i32 = 10022;
     pub const WOULD_BLOCK: i32 = 10035;
@@ -32,10 +39,13 @@ mod error {
     pub const MESSAGE_SIZE: i32 = 10040;
     pub const NO_SUCH_OPTION: i32 = 10042;
     pub const NO_SUCH_PROTOCOL: i32 = 10043;
+    pub const NO_SUCH_KIND: i32 = 10044;
     pub const NOT_SUPPORTED: i32 = 10045;
     pub const NO_SUCH_FAMILY: i32 = 10047;
     pub const ADDRESS_IN_USE: i32 = 10048;
+    pub const ADDRESS_NOT_AVAILABLE: i32 = 10049;
     pub const NETWORK_UNREACHABLE: i32 = 10051;
+    pub const NET_RESET: i32 = 10052;
     pub const ABORTED: i32 = 10053;
     pub const RESET: i32 = 10054;
     pub const NO_BUFFERS: i32 = 10055;
@@ -63,10 +73,10 @@ comun::numbered! {
     connect: socket::connect = 4;
     getpeername: socket::getpeername = 5;
     getsockname: socket::getsockname = 6;
-    getsockopt: socket::getsockopt = 7;
+    getsockopt: settings::getsockopt = 7;
     htonl: htonl = 8;
     htons: htons = 9;
-    ioctlsocket: socket::ioctlsocket = 10;
+    ioctlsocket: settings::ioctlsocket = 10;
     inet_addr: names::inet_addr = 11;
     inet_ntoa: records::inet_ntoa = 12;
     listen: socket::listen = 13;
@@ -77,7 +87,7 @@ comun::numbered! {
     select: socket::select = 18;
     send: socket::send = 19;
     sendto: socket::sendto = 20;
-    setsockopt: socket::setsockopt = 21;
+    setsockopt: settings::setsockopt = 21;
     shutdown: socket::shutdown = 22;
     socket: socket::socket = 23;
     gethostbyaddr: records::gethostbyaddr = 51;
@@ -91,12 +101,15 @@ comun::numbered! {
     WSAEnumProtocolsA: socket::WSAEnumProtocolsA = 65;
     WSAEnumProtocolsW: socket::WSAEnumProtocolsW = 66;
     WSAEventSelect: events::WSAEventSelect = 67;
-    WSAGetOverlappedResult: events::WSAGetOverlappedResult = 68;
+    WSAGetOverlappedResult: overlapped::WSAGetOverlappedResult = 68;
     WSARecvFrom: socket::WSARecvFrom = 93;
     WSAResetEvent: events::WSAResetEvent = 95;
     WSASendTo: socket::WSASendTo = 99;
     WSASetEvent: events::WSASetEvent = 100;
     WSAAsyncSelect: events::WSAAsyncSelect = 101;
+    WSACancelAsyncRequest: old::WSACancelAsyncRequest = 108;
+    WSASetBlockingHook: old::WSASetBlockingHook = 109;
+    WSAIsBlocking: old::WSAIsBlocking = 114;
     WSAGetLastError: WSAGetLastError = 111;
     WSASetLastError: WSASetLastError = 112;
     WSAStartup: WSAStartup = 115;
@@ -126,11 +139,16 @@ fn code(status: Status) -> i32 {
         Status::IO_TIMEOUT => error::TIMED_OUT,
         Status::INVALID_HANDLE | Status::OBJECT_TYPE_MISMATCH => error::NOT_SOCKET,
         Status::ACCESS_VIOLATION => error::FAULT,
-        Status::INVALID_BUFFER_SIZE => error::MESSAGE_SIZE,
+        Status::INVALID_BUFFER_SIZE | Status::BUFFER_OVERFLOW => error::MESSAGE_SIZE,
+        Status::INVALID_ADDRESS_COMPONENT => error::ADDRESS_NOT_AVAILABLE,
+        Status::CANCELLED => error::OPERATION_ABORTED,
+        Status::PENDING => error::PENDING,
         Status::ADDRESS_ALREADY_EXISTS => error::ADDRESS_IN_USE,
         Status::NETWORK_UNREACHABLE => error::NETWORK_UNREACHABLE,
         Status::CONNECTION_ABORTED => error::ABORTED,
-        Status::CONNECTION_RESET => error::RESET,
+        Status::HOPLIMIT_EXCEEDED => error::NET_RESET,
+        // De un datagrama anterior, que ha llegado donde no atiende nadie.
+        Status::CONNECTION_RESET | Status::PORT_UNREACHABLE => error::RESET,
         Status::CONNECTION_REFUSED => error::REFUSED,
         Status::CONNECTION_ACTIVE => error::IS_CONNECTED,
         Status::CONNECTION_INVALID => error::NOT_CONNECTED,

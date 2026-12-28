@@ -1,13 +1,12 @@
-//! Objetos dentro de documentos y archivos con carpetas dentro (`IStorage`). Ni una cosa ni
-//! la otra están: no hay programas registrados que pongan objetos en los documentos de
-//! otros, y contesta eso. Sí se puede trabajar con los objetos que haga el propio programa.
+//! Objetos dentro de documentos. No hay programas registrados que pongan objetos en los
+//! documentos de otros, y contesta eso. Sí se puede trabajar con los objetos que haga el
+//! propio programa. Los documentos (`IStorage`) están en `storage.rs`.
 
 use crate::block::Statistics;
 use crate::object::{interface, method, release};
 use crate::thread::ask;
 use crate::{E_INVALIDARG, Guid, REGDB_E_CLASSNOTREG, S_FALSE, S_OK};
 
-const STG_E_UNIMPLEMENTEDFUNCTION: i32 = 0x8003_00FE_u32 as i32;
 const STG_E_FILENOTFOUND: i32 = 0x8003_0002_u32 as i32;
 const STG_E_READFAULT: i32 = 0x8003_001E_u32 as i32;
 
@@ -36,12 +35,6 @@ no_objects! { REGDB_E_CLASSNOTREG;
     OleCreateDefaultHandler(_class, _outer, _id);
     OleLoad(_storage, _id, _site);
     OleRegGetUserType(_class, _form);
-}
-
-no_objects! { STG_E_UNIMPLEMENTEDFUNCTION;
-    StgCreateDocfile(_name, _mode, _reserved);
-    StgCreateDocfileOnILockBytes(_bytes, _mode, _reserved);
-    StgOpenStorageOnILockBytes(_bytes, _priority, _mode, _exclude, _reserved);
 }
 
 #[unsafe(no_mangle)]
@@ -95,7 +88,7 @@ pub extern "system" fn CoTreatAsClass(_old: *const Guid, _new: *const Guid) -> i
 
 /// Si es un archivo de esos, por cómo empieza.
 fn is_storage(start: &[u8]) -> i32 {
-    match start == [0xD0, 0xCF, 0x11, 0xE0, 0xA1, 0xB1, 0x1A, 0xE1] {
+    match start == crate::compound::SIGNATURE {
         true => S_OK,
         false => S_FALSE,
     }
@@ -151,54 +144,6 @@ pub unsafe extern "system" fn StgIsStorageILockBytes(bytes: u64) -> i32 {
             S_OK => is_storage(&start[..(done as usize).min(8)]),
             status => status,
         }
-    }
-}
-
-/// Si no se puede abrir, dice al menos si no está o no es de esos.
-unsafe fn cannot_open(name: *const u16) -> i32 {
-    const STG_E_FILEALREADYEXISTS: i32 = 0x8003_0050_u32 as i32;
-    match unsafe { StgIsStorageFile(name) } {
-        S_OK => STG_E_UNIMPLEMENTEDFUNCTION,
-        S_FALSE => STG_E_FILEALREADYEXISTS,
-        status => status,
-    }
-}
-
-#[unsafe(no_mangle)]
-pub unsafe extern "system" fn StgOpenStorage(
-    name: *const u16,
-    _priority: u64,
-    _mode: u32,
-    _exclude: u64,
-    _reserved: u32,
-    target: *mut u64,
-) -> i32 {
-    if target.is_null() {
-        return E_INVALIDARG;
-    }
-    unsafe {
-        *target = 0;
-        cannot_open(name)
-    }
-}
-
-#[unsafe(no_mangle)]
-pub unsafe extern "system" fn StgOpenStorageEx(
-    name: *const u16,
-    _mode: u32,
-    _format: u32,
-    _attributes: u32,
-    _options: u64,
-    _reserved: u64,
-    _id: *const Guid,
-    target: *mut u64,
-) -> i32 {
-    if target.is_null() {
-        return E_INVALIDARG;
-    }
-    unsafe {
-        *target = 0;
-        cannot_open(name)
     }
 }
 

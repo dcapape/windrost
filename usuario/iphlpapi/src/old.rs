@@ -289,7 +289,9 @@ pub unsafe extern "system" fn GetIpAddrTable(
         row.extend(how.to_le_bytes());
         row
     };
-    let rows: Vec<Vec<u8>> = cards(PATIENT).iter().map(row).collect();
+    let cards = cards(PATIENT);
+    let ready = cards.iter().filter(|card| card.address != [0; 4]);
+    let rows: Vec<Vec<u8>> = ready.map(row).collect();
     unsafe { give_table(&rows, 4, target, size) }
 }
 

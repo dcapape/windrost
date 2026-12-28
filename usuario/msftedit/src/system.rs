@@ -7,9 +7,11 @@ unsafe extern "system" {
     pub fn DestroyCaret() -> i32;
     pub fn SetCaretPos(x: i32, y: i32) -> i32;
     pub fn ShowCaret(window: u64) -> i32;
+    pub fn MessageBeep(kind: u32) -> i32;
     pub fn GetSysColor(index: i32) -> u32;
     pub fn IsWindowVisible(window: u64) -> i32;
     pub fn GetDoubleClickTime() -> u32;
+    pub fn CharLowerBuffW(text: *mut u16, count: u32) -> u32;
     pub fn CharUpperBuffW(text: *mut u16, count: u32) -> u32;
     pub fn OpenClipboard(window: u64) -> i32;
     pub fn CloseClipboard() -> i32;
@@ -18,6 +20,11 @@ unsafe extern "system" {
     pub fn GetClipboardData(format: u32) -> u64;
     pub fn IsClipboardFormatAvailable(format: u32) -> i32;
     pub fn RegisterClipboardFormatW(name: *const u16) -> u32;
+}
+
+#[link(name = "kernel32")]
+unsafe extern "system" {
+    pub fn GetCurrentProcessId() -> u32;
 }
 
 #[link(name = "gdi32")]
@@ -34,6 +41,21 @@ unsafe extern "system" {
     pub fn GlobalUnlock(block: u64) -> i32;
     pub fn GlobalSize(block: u64) -> usize;
     pub fn GetUserDefaultLangID() -> u16;
+    pub fn GetStringTypeW(class: u32, text: *const u16, length: i32, target: *mut u16) -> i32;
+    pub fn GetLastError() -> u32;
+    pub fn CloseHandle(handle: u64) -> i32;
+    pub fn GetFullPathNameW(path: *const u16, room: u32, target: *mut u16, name: u64) -> u32;
+    pub fn CreateFileW(
+        path: *const u16,
+        access: u32,
+        share: u32,
+        security: u64,
+        creation: u32,
+        flags: u32,
+        like: u64,
+    ) -> u64;
+    pub fn ReadFile(file: u64, target: *mut u8, room: u32, done: *mut u32, order: u64) -> i32;
+    pub fn WriteFile(file: u64, source: *const u8, count: u32, done: *mut u32, order: u64) -> i32;
     pub fn MultiByteToWideChar(
         page: u32,
         flags: u32,

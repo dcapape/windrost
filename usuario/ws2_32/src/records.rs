@@ -7,36 +7,37 @@ use crate::{AF_INET, AF_INET6, Result, WSASetLastError, error, finish, native};
 use alloc::boxed::Box;
 use alloc::string::{String, ToString};
 use alloc::vec::Vec;
-use core::net::{Ipv4Addr, Ipv6Addr, SocketAddrV4, SocketAddrV6};
+use comun::nt::Endpoint;
+use core::net::{IpAddr, Ipv4Addr, SocketAddr, SocketAddrV6};
 use core::ptr;
 use core::sync::atomic::{AtomicU32, Ordering::Relaxed};
 
 /// `HOSTENT`.
 #[repr(C)]
 pub struct HostEntry {
-    name: *const u8,
-    aliases: *const *const u8,
-    family: i16,
-    length: i16,
-    addresses: *const *const [u8; 4],
+    pub name: *const u8,
+    pub aliases: *const *const u8,
+    pub family: i16,
+    pub length: i16,
+    pub addresses: *const *const [u8; 16],
 }
 
 /// `SERVENT` de 64 bits.
 #[repr(C)]
 pub struct ServiceEntry {
-    name: *const u8,
-    aliases: *const *const u8,
-    protocol: *const u8,
+    pub name: *const u8,
+    pub aliases: *const *const u8,
+    pub protocol: *const u8,
     /// En el orden de la red.
-    port: [u8; 2],
+    pub port: [u8; 2],
 }
 
 /// `PROTOENT`.
 #[repr(C)]
 pub struct ProtocolEntry {
-    name: *const u8,
-    aliases: *const *const u8,
-    number: i16,
+    pub name: *const u8,
+    pub aliases: *const *const u8,
+    pub number: i16,
 }
 
 /// Lo último que se le ha contestado a un hilo, con todo lo que señala.
@@ -45,8 +46,9 @@ struct Answers {
     address: [u8; 16],
     host: Option<Box<HostEntry>>,
     host_name: Vec<u8>,
-    addresses: Vec<[u8; 4]>,
-    list: Vec<*const [u8; 4]>,
+    /// Las de IPv4 solo ocupan el principio.
+    addresses: Vec<[u8; 16]>,
+    list: Vec<*const [u8; 16]>,
     service: Option<Box<ServiceEntry>>,
     service_texts: [Vec<u8>; 2],
     protocol: Option<Box<ProtocolEntry>>,
@@ -115,17 +117,20 @@ pub extern "system" fn inet_ntoa(address: u32) -> *const u8 {
 
 // --- Equipos ---
 
-fn give_host(name: &str, addresses: &[Ipv4Addr]) -> *const HostEntry {
+/// Todas son de la misma familia.
+fn give_host(name: &str, addresses: &[IpAddr]) -> *const HostEntry {
     let answers = answers();
     answers.host_name = with_end(name);
-    answers.addresses = addresses.iter().map(Ipv4Addr::octets).collect();
+    let octets = |address: &IpAddr| Endpoint::from(SocketAddr::new(*address, 0)).address;
+    answers.addresses = addresses.iter().map(octets).collect();
+    let is_long = addresses.iter().any(IpAddr::is_ipv6);
     answers.list = answers.addresses.iter().map(ptr::from_ref).collect();
     answers.list.push(ptr::null());
     let entry = HostEntry {
         name: answers.host_name.as_ptr(),
         aliases: NO_ALIASES.0.as_ptr(),
-        family: AF_INET as i16,
-        length: 4,
+        family: if is_long { AF_INET6 } else { AF_INET } as i16,
+        length: if is_long { 16 } else { 4 },
         addresses: answers.list.as_ptr(),
     };
     &raw const **answers.host.insert(Box::new(entry))
@@ -134,23 +139,30 @@ fn give_host(name: &str, addresses: &[Ipv4Addr]) -> *const HostEntry {
 pub unsafe extern "system" fn gethostbyname(name: *const u8) -> *const HostEntry {
     let name = unsafe { narrow(name) }.filter(|name| !name.is_empty());
     let name = name.as_deref().unwrap_or(HOST_NAME);
-    or_null(names::addresses(name).map(|addresses| give_host(name, &addresses)))
+    or_null(names::short_addresses(name).map(|addresses| give_host(name, &addresses)))
 }
 
 pub unsafe extern "system" fn gethostbyaddr(
-    address: *const [u8; 4],
+    address: *const u8,
     length: i32,
     family: i32,
 ) -> *const HostEntry {
     or_null((|| {
-        if family != AF_INET {
-            return Err(error::NO_SUCH_FAMILY);
-        }
-        if address.is_null() || length < 4 {
+        let needed = match family {
+            AF_INET => 4,
+            AF_INET6 => 16,
+            _ => return Err(error::NO_SUCH_FAMILY),
+        };
+        if address.is_null() || length < needed {
             return Err(error::FAULT);
         }
         // SAFETY: lo garantiza quien llama.
-        let address = Ipv4Addr::from_octets(unsafe { address.read_unaligned() });
+        let address = unsafe {
+            match family {
+                AF_INET => IpAddr::from(address.cast::<[u8; 4]>().read_unaligned()),
+                _ => IpAddr::from(address.cast::<[u8; 16]>().read_unaligned()),
+            }
+        };
         let name = names::name_of(address)?;
         Ok(give_host(&name, &[address]))
     })())
@@ -277,22 +289,19 @@ pub extern "system" fn getprotobynumber(number: i32) -> *const ProtocolEntry {
 
 // --- Direcciones con puerto, escritas ---
 
-/// `10.0.2.2:80`, o sin el puerto si es cero.
+/// `10.0.2.2:80` o `[fe80::1%2]:80`, o sin el puerto si es cero.
+pub fn address_text(endpoint: Endpoint) -> String {
+    match (endpoint.port, endpoint.ip(), endpoint.scope) {
+        (0, IpAddr::V6(address), scope) if scope != 0 => alloc::format!("{address}%{scope}"),
+        (0, address, _) => address.to_string(),
+        _ => endpoint.socket().to_string(),
+    }
+}
+
 unsafe fn write_address(address: *const Address, length: u32) -> Result<String> {
     // SAFETY: lo garantiza quien llama a la función exportada.
-    let endpoint = unsafe {
-        let is_long =
-            !address.is_null() && address.cast::<u16>().read_unaligned() == AF_INET6 as u16;
-        if is_long && length as i32 >= LongAddress::SIZE {
-            return Ok(address.cast::<LongAddress>().read_unaligned().text());
-        }
-        Address::read(address, length as i32)?
-    };
-    let address = Ipv4Addr::from_octets(endpoint.address);
-    Ok(match endpoint.port {
-        0 => address.to_string(),
-        port => SocketAddrV4::new(address, port).to_string(),
-    })
+    let endpoint = unsafe { Address::read(address, length as i32)? };
+    Ok(address_text(endpoint))
 }
 
 /// Escribe el texto si cabe y, en cualquier caso, dice cuánto ocupa con su nulo.
@@ -337,52 +346,6 @@ pub unsafe extern "system" fn WSAAddressToStringA(
     finish(text.and_then(|text| unsafe { give_text(text.as_bytes(), target, size) }))
 }
 
-/// `sockaddr_in6`. No hay conexiones por IPv6, pero sus direcciones se pueden leer y escribir.
-#[repr(C)]
-#[derive(Clone, Copy)]
-struct LongAddress {
-    family: u16,
-    port: [u8; 2],
-    flow: u32,
-    address: [u8; 16],
-    scope: u32,
-}
-
-impl LongAddress {
-    const SIZE: i32 = size_of::<Self>() as i32;
-
-    fn new(address: SocketAddrV6) -> Self {
-        Self {
-            family: AF_INET6 as u16,
-            port: address.port().to_be_bytes(),
-            flow: 0,
-            address: address.ip().octets(),
-            scope: address.scope_id(),
-        }
-    }
-
-    unsafe fn write(self, target: *mut Self, length: *mut i32) -> Result {
-        // SAFETY: lo garantiza quien llama.
-        unsafe {
-            if target.is_null() || length.is_null() || *length < Self::SIZE {
-                return Err(error::FAULT);
-            }
-            target.write_unaligned(self);
-            *length = Self::SIZE;
-        }
-        Ok(())
-    }
-
-    fn text(self) -> String {
-        let (address, port) = (Ipv6Addr::from(self.address), u16::from_be_bytes(self.port));
-        match (port, self.scope) {
-            (0, 0) => address.to_string(),
-            (0, scope) => alloc::format!("{address}%{scope}"),
-            (port, scope) => SocketAddrV6::new(address, port, 0, scope).to_string(),
-        }
-    }
-}
-
 /// `fe80::1%5`, `[fe80::1%5]` o `[fe80::1%5]:443`.
 fn read_long(text: &str) -> Option<SocketAddrV6> {
     if let Ok(address) = text.parse() {
@@ -412,7 +375,9 @@ unsafe fn read_address(
                 let address = text.and_then(|text| read_long(&text));
                 let address = address.ok_or(error::INVALID)?;
                 // SAFETY: lo garantiza quien llama.
-                return unsafe { LongAddress::new(address).write(target.cast(), length) };
+                return unsafe {
+                    Address::new(SocketAddr::V6(address).into()).write(target, length)
+                };
             }
             _ => return Err(error::NO_SUCH_FAMILY),
         }
@@ -424,7 +389,7 @@ unsafe fn read_address(
         let address = names::loose_address(address).zip(port);
         let (address, port) = address.ok_or(error::INVALID)?;
         // SAFETY: lo garantiza quien llama.
-        unsafe { Address::new(address.octets(), port).write(target, length) }
+        unsafe { Address::new(SocketAddr::new(address.into(), port).into()).write(target, length) }
     })())
 }
 

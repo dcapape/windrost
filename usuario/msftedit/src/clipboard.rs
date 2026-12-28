@@ -2,6 +2,7 @@
 
 use crate::document::{END, Kind, Piece};
 use crate::format::effect;
+use crate::host::real_window;
 use crate::rich::*;
 use crate::rtf;
 use crate::system::*;
@@ -75,8 +76,13 @@ pub fn with_feeds(text: &[u16]) -> Vec<u16> {
 }
 
 pub fn copy(window: u64) {
+    if let Some(rich) = rich(window) {
+        copy_range(window, rich.range());
+    }
+}
+
+pub fn copy_range(window: u64, (from, to): (usize, usize)) {
     let Some(rich) = rich(window) else { return };
-    let (from, to) = rich.range();
     if from == to || rich.password != 0 {
         return;
     }
@@ -94,7 +100,7 @@ pub fn copy(window: u64) {
     // SAFETY: se abre y se cierra aquí. Vaciarlo puede mandar mensajes, y el estado ya no se
     // usa.
     unsafe {
-        if OpenClipboard(window) == 0 {
+        if OpenClipboard(real_window(window)) == 0 {
             return;
         }
         EmptyClipboard();
@@ -142,17 +148,32 @@ pub fn can_paste(window: u64, format: u32) -> bool {
     !rich.is_read_only() && known.any(|&one| unsafe { IsClipboardFormatAvailable(one) } != 0)
 }
 
+/// Lo que hay en el portapapeles.
+pub enum Taken {
+    Piece(Piece),
+    /// Sin formato.
+    Text(Vec<u16>),
+}
+
 pub fn paste(window: u64, message: (u32, u64, u64), format: u32) {
     if !can_paste(window, format) || !may_change(window, message) {
         return;
     }
+    let taken = taken(window, format);
+    if let Some(rich) = rich(window) {
+        rich.put(taken);
+    }
+}
+
+/// Lo que se puede pegar, ya preparado para el control.
+pub fn taken(window: u64, format: u32) -> Option<Taken> {
     let is_plain = rich(window).is_none_or(|rich| rich.is_plain);
     let mut rtf = None;
     let mut text = None;
     // SAFETY: se abre y se cierra aquí.
     unsafe {
-        if OpenClipboard(window) == 0 {
-            return;
+        if OpenClipboard(real_window(window)) == 0 {
+            return None;
         }
         if !is_plain && format != UNICODE_TEXT {
             rtf = take(rtf_format());
@@ -162,29 +183,47 @@ pub fn paste(window: u64, message: (u32, u64, u64), format: u32) {
         }
         CloseClipboard();
     }
-    let Some(rich) = rich(window) else { return };
-    if let Some(data) = rtf
-        && let Some(read) = rtf::read::read(&data, rich)
-    {
-        let mut piece = read.piece;
-        if !rich.is_multiline {
-            first_line(&mut piece);
+    rich(window)?.prepared(rtf, text)
+}
+
+impl Rich {
+    /// Prepara para el control unos datos, que pueden venir de dos formas.
+    pub fn prepared(&mut self, rtf: Option<Vec<u8>>, text: Option<Vec<u8>>) -> Option<Taken> {
+        let rich = self;
+        if let Some(data) = rtf
+            && let Some(read) = rtf::read::read(&data, rich)
+        {
+            let mut piece = read.piece;
+            if !rich.is_multiline {
+                first_line(&mut piece);
+            }
+            return Some(Taken::Piece(piece));
         }
-        if rich.has_room(piece.text.len()) {
-            rich.replace_piece(Kind::Paste, piece, true);
-        }
-        return;
+        let data = text?;
+        let units = data
+            .as_chunks::<2>()
+            .0
+            .iter()
+            .map(|&pair| u16::from_le_bytes(pair));
+        let units: Vec<u16> = units.take_while(|&unit| unit != 0).collect();
+        Some(Taken::Text(clean(&units, rich.is_multiline)))
     }
-    let Some(data) = text else { return };
-    let units = data
-        .as_chunks::<2>()
-        .0
-        .iter()
-        .map(|&pair| u16::from_le_bytes(pair));
-    let units: Vec<u16> = units.take_while(|&unit| unit != 0).collect();
-    let text = clean(&units, rich.is_multiline);
-    if rich.has_room(text.len()) {
-        rich.replace(Kind::Paste, text, true);
+
+    /// Lo pone en lugar de lo elegido, si cabe. Devuelve cuánto ha puesto.
+    pub fn put(&mut self, taken: Option<Taken>) -> usize {
+        match taken {
+            Some(Taken::Piece(piece)) if self.has_room(piece.text.len()) => {
+                let count = piece.text.len();
+                self.replace_piece(Kind::Paste, piece, true);
+                count
+            }
+            Some(Taken::Text(text)) if self.has_room(text.len()) => {
+                let count = text.len();
+                self.replace(Kind::Paste, text, true);
+                count
+            }
+            _ => 0,
+        }
     }
 }
 

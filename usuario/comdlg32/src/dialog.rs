@@ -196,6 +196,11 @@ pub fn add_framed(
     area: Rect,
     id: u64,
 ) -> u64 {
+    if is_foreign(dialog) {
+        // Los controles los pone la plantilla del programa, con los números de siempre.
+        const NONE: u64 = 0xFFFF;
+        return if id == NONE { 0 } else { item(dialog, id) };
+    }
     let (class, text) = (wide(class), wide(text));
     // SAFETY: los textos son válidos durante la llamada.
     unsafe {
@@ -275,7 +280,10 @@ pub fn keep<T>(dialog: u64, state: *mut T) {
 
 pub fn forget(dialog: u64) {
     // SAFETY: el nombre acaba en nulo.
-    unsafe { RemovePropW(dialog, STATE.as_ptr()) };
+    unsafe {
+        RemovePropW(dialog, STATE.as_ptr());
+        RemovePropW(dialog, FOREIGN.as_ptr());
+    }
 }
 
 /// Contesta a un mensaje que da algo más que sí o no.
@@ -305,23 +313,120 @@ pub fn template(style: u32, ex_style: u32) -> Vec<u16> {
     data
 }
 
-/// Abre un diálogo y espera a que termine.
-pub fn run(owner: u64, style: u32, procedure: Procedure, parameter: u64) -> i64 {
-    let template = template(style, ws::EX_DIALOG_FRAME);
-    // SAFETY: la plantilla vive hasta que termina.
-    unsafe {
-        DialogBoxIndirectParamW(
-            crate::module(),
-            template.as_ptr(),
-            owner,
-            Some(procedure),
-            parameter,
-        )
+/// De dónde sale un diálogo.
+pub enum Source {
+    /// De aquí.
+    Own,
+    /// De los recursos del programa, por su nombre o su número.
+    Named(u64, Vec<u16>, u64),
+    /// Una plantilla que ya está en la memoria.
+    Loaded(u64),
+}
+
+impl Source {
+    /// Lo que pide el programa con las dos señales de su estructura.
+    pub unsafe fn read(
+        flags: u32,
+        (named, loaded): (u32, u32),
+        instance: u64,
+        template: u64,
+        narrow: bool,
+    ) -> Self {
+        if flags & loaded != 0 {
+            return Self::Loaded(instance);
+        }
+        if flags & named == 0 {
+            return Self::Own;
+        }
+        // Un número, o un texto.
+        match template >> 16 {
+            0 => Self::Named(instance, Vec::new(), template),
+            _ => Self::Named(instance, ended(&unsafe { read(template, narrow) }), 0),
+        }
+    }
+
+    /// Abre el diálogo: espera a que termine, o solo lo crea.
+    pub fn open(&self, owner: u64, style: u32, act: Procedure, given: u64, waits: bool) -> i64 {
+        let module = crate::module();
+        // SAFETY: las plantillas viven hasta que termina, y las del programa son válidas.
+        unsafe {
+            match self {
+                Self::Own => {
+                    let template = template(style, ws::EX_DIALOG_FRAME);
+                    let at = template.as_ptr();
+                    match waits {
+                        true => DialogBoxIndirectParamW(module, at, owner, Some(act), given),
+                        false => {
+                            CreateDialogIndirectParamW(module, at, owner, Some(act), given) as i64
+                        }
+                    }
+                }
+                Self::Named(instance, name, number) => {
+                    let name = match name.is_empty() {
+                        true => *number,
+                        false => name.as_ptr() as u64,
+                    };
+                    match waits {
+                        true => DialogBoxParamW(*instance, name, owner, Some(act), given),
+                        false => {
+                            CreateDialogParamW(*instance, name, owner, Some(act), given) as i64
+                        }
+                    }
+                }
+                Self::Loaded(block) => {
+                    let locked = GlobalLock(*block);
+                    let at = if locked == 0 { *block } else { locked } as *const u16;
+                    let result = match waits {
+                        true => DialogBoxIndirectParamW(module, at, owner, Some(act), given),
+                        false => {
+                            CreateDialogIndirectParamW(module, at, owner, Some(act), given) as i64
+                        }
+                    };
+                    if locked != 0 {
+                        GlobalUnlock(*block);
+                    }
+                    result
+                }
+            }
+        }
+    }
+
+    pub fn is_foreign(&self) -> bool {
+        !matches!(self, Self::Own)
     }
 }
 
-/// Da al diálogo el tamaño que haga falta para su contenido, en medio de su dueño.
+const FOREIGN: &[u16; 7] = &[109, 105, 45, 111, 115, 50, 0];
+
+/// El diálogo tiene los controles de una plantilla del programa.
+pub fn mark_foreign(dialog: u64) {
+    // SAFETY: el nombre acaba en nulo.
+    unsafe { SetPropW(dialog, FOREIGN.as_ptr(), 1) };
+}
+
+pub fn is_foreign(dialog: u64) -> bool {
+    // SAFETY: el nombre acaba en nulo.
+    unsafe { GetPropW(dialog, FOREIGN.as_ptr()) != 0 }
+}
+
+/// El título, si no lo pone el programa.
+pub fn set_title(dialog: u64, title: &str) {
+    if !is_foreign(dialog) {
+        set_text(dialog, &units(title));
+    }
+}
+
+/// Abre un diálogo y espera a que termine.
+pub fn run(owner: u64, style: u32, procedure: Procedure, parameter: u64) -> i64 {
+    Source::Own.open(owner, style, procedure, parameter, true)
+}
+
+/// Da al diálogo el tamaño que haga falta para su contenido, en medio de su dueño. El de una
+/// plantilla del programa se queda como viene.
 pub fn fit(dialog: u64, width: i32, height: i32) {
+    if is_foreign(dialog) {
+        return;
+    }
     const OWNER: u32 = 4;
     const STYLE: i32 = -16;
     const EX_STYLE: i32 = -20;

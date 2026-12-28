@@ -201,8 +201,10 @@ impl Symbol {
             _ if config.flags & tdf::MAIN_ICON != 0 => Self::Icon(icon),
             0xFFFF | 32515 => Self::Drawn(symbol::WARNING),
             0xFFFE | 32513 => Self::Drawn(symbol::WRONG),
-            0xFFFD | SHIELD | 32516 => Self::Drawn(symbol::NOTE),
+            0xFFFD | 32516 => Self::Drawn(symbol::NOTE),
             32514 => Self::Drawn(symbol::QUESTION),
+            // SAFETY: es uno del sistema.
+            SHIELD => Self::Icon(unsafe { LoadIconW(0, 32518) }),
             // SAFETY: lo garantiza quien llama.
             name => match unsafe { LoadIconW(config.instance, name) } {
                 0 => Self::None,
@@ -519,14 +521,14 @@ fn tell(window: u64, what: u32, w: u64, l: u64) -> i32 {
     unsafe { callback(window, what, w, l, data) }
 }
 
-struct Child {
-    class: &'static str,
-    style: u32,
-    id: u64,
-    area: Rect,
+pub struct Child {
+    pub class: &'static str,
+    pub style: u32,
+    pub id: u64,
+    pub area: Rect,
 }
 
-fn create(parent: u64, text: &[u16], child: Child) -> u64 {
+pub fn create(parent: u64, text: &[u16], child: Child) -> u64 {
     let class = wide(child.class);
     let text: Vec<u16> = text.iter().copied().chain([0]).collect();
     let area = child.area;
@@ -834,7 +836,7 @@ unsafe fn start(window: u64, dialog: &mut Dialog) {
 }
 
 /// Le da el tamaño de dentro y lo centra en su dueña, o en la pantalla.
-fn resize(window: u64, owner: u64, width: i32, height: i32) {
+pub fn resize(window: u64, owner: u64, width: i32, height: i32) {
     const STYLE: i32 = -16;
     const EX_STYLE: i32 = -20;
     const NEAREST: u32 = 2;
@@ -1282,7 +1284,7 @@ pub unsafe extern "system" fn TaskDialogIndirect(
 }
 
 /// `DLGTEMPLATE` de un diálogo vacío, alineada a cuatro.
-fn template(title: &[u16]) -> Vec<u32> {
+pub fn template(title: &[u16]) -> Vec<u32> {
     const CAPTION: u32 = 0x00C0_0000;
     const SYSTEM_MENU: u32 = 0x0008_0000;
     const MODAL_FRAME: u32 = 0x80;

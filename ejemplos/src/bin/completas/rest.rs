@@ -1026,7 +1026,8 @@ unsafe fn network() {
         let address = list
             .as_ref()
             .map(|first| first.address.read()[..8].to_vec());
-        let expected = Some(vec![2, 0, 0, 80, 127, 0, 0, 1]);
+        // Primero la de IPv6, como en Windows.
+        let expected = Some(vec![23, 0, 0, 80, 0, 0, 0, 0]);
         check("dirección de un nombre", (status, address), (0, expected));
         FreeAddrInfoExW(list);
         let mut room = [0; 32];

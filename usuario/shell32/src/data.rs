@@ -1,11 +1,17 @@
 //! Archivos como datos (`IDataObject`): lo que se lleva al portapapeles, se arrastra o se le
 //! da a un programa para que lo abra. El programa puede añadirle formatos suyos.
 
+use crate::lazy::lazy;
 use crate::object::{Object, Table, interface, method, query};
+use crate::text::{terminated, wide};
 use crate::{E_INVALIDARG, E_NOTIMPL, E_OUTOFMEMORY, S_OK, dropped};
 use alloc::vec::Vec;
 use comun::user::Lock;
 use core::slice;
+
+lazy! { c"user32.dll":
+    fn RegisterClipboardFormatW(name: *const u16) -> u32;
+}
 
 /// `FORMATETC`.
 #[repr(C)]
@@ -87,6 +93,37 @@ static TABLE: Table<12> = Table([
 /// Un objeto con esos archivos.
 pub fn of_files(paths: &[Vec<u16>]) -> u64 {
     Data::create(&TABLE, Lock::new([(FILES, dropped::block(paths))].into()))
+}
+
+/// Lo mismo, diciendo si se quiere copiar o mover.
+pub fn of_files_for(paths: &[Vec<u16>], effect: u32) -> u64 {
+    let effect = (effect_format(), effect.to_le_bytes().to_vec());
+    let files = (FILES, dropped::block(paths));
+    Data::create(&TABLE, Lock::new([files, effect].into()))
+}
+
+fn effect_format() -> u16 {
+    let name = terminated(&wide("Preferred DropEffect"));
+    // SAFETY: el texto acaba en nulo.
+    unsafe { RegisterClipboardFormatW(name.as_ptr()) as u16 }
+}
+
+/// Si lo que lleva un objeto se quería copiar o mover.
+pub unsafe fn number_in(object: u64) -> Option<u32> {
+    type Get = unsafe extern "system" fn(u64, *const Format, *mut Medium) -> i32;
+    let mut medium = Medium::default();
+    unsafe {
+        let format = Format::new(effect_format());
+        if method::<Get>(object, 3)(object, &format, &mut medium) != S_OK {
+            return None;
+        }
+        let start = GlobalLock(medium.value).cast::<u32>();
+        let has_it = !start.is_null() && GlobalSize(medium.value) >= size_of::<u32>();
+        let number = has_it.then(|| start.read_unaligned());
+        GlobalUnlock(medium.value);
+        ReleaseStgMedium(&mut medium);
+        number
+    }
 }
 
 /// Las rutas que lleva un objeto, que puede ser del programa.

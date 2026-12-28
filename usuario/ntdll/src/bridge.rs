@@ -142,6 +142,8 @@ renamed! {
     RtlInterlockedFlushSList = "InterlockedFlushSList"(list: u64) -> u64;
     RtlInterlockedPushEntrySList = "InterlockedPushEntrySList"(list: u64, entry: u64) -> u64;
     RtlInterlockedPopEntrySList = "InterlockedPopEntrySList"(list: u64) -> u64;
+    RtlInterlockedPushListSListEx = "InterlockedPushListSListEx"(list: u64, first: u64,
+        last: u64, count: u32) -> u64;
     RtlQueryDepthSList = "QueryDepthSList"(list: u64) -> u16;
     RtlInitializeSListHead = "InitializeSListHead"(list: u64) -> ();
     EtwEventRegister = "EventRegister"(provider: u64, callback: u64, context: u64,
@@ -152,6 +154,49 @@ renamed! {
     EtwEventWriteTransfer = "EventWriteTransfer"(handle: u64, event: u64, activity: u64,
         related: u64, count: u32, data: u64) -> u32;
     EtwEventWrite = "EventWrite"(handle: u64, event: u64, count: u32, data: u64) -> u32;
+}
+
+#[unsafe(no_mangle)]
+pub unsafe extern "system" fn RtlGetProductInfo(
+    major: u32,
+    minor: u32,
+    pack_major: u32,
+    pack_minor: u32,
+    target: u64,
+) -> u8 {
+    let get = kernel32!("GetProductInfo" as fn(u32, u32, u32, u32, u64) -> i32);
+    unsafe { (get(major, minor, pack_major, pack_minor, target) != 0) as u8 }
+}
+
+#[unsafe(no_mangle)]
+pub unsafe extern "system" fn RtlLocalTimeToSystemTime(local: u64, target: u64) -> Status {
+    let convert = kernel32!("LocalFileTimeToFileTime" as fn(u64, u64) -> i32);
+    as_status(|| unsafe { convert(local, target) })
+}
+
+/// Si vale como nombre corto de los de antes.
+#[unsafe(no_mangle)]
+pub unsafe extern "system" fn RtlIsNameLegalDOS8Dot3(
+    name: *const UnicodeString,
+    _oem: u64,
+    spaces: *mut u8,
+) -> u8 {
+    let check = kernel32!("CheckNameLegalDOS8Dot3W" as fn(u64, u64, u32, u64, u64) -> i32);
+    let (mut has_spaces, mut is_legal) = (0_i32, 0_i32);
+    unsafe {
+        let name = [units(&*name), &[0]].concat();
+        let (has, legal) = (&raw mut has_spaces, &raw mut is_legal);
+        check(name.as_ptr() as u64, 0, 0, has as u64, legal as u64);
+        if !spaces.is_null() {
+            *spaces = has_spaces as u8;
+        }
+    }
+    is_legal as u8
+}
+
+#[unsafe(no_mangle)]
+pub unsafe extern "system" fn RtlSwitchedVVI(wanted: u64, parts: u32, conditions: u64) -> Status {
+    unsafe { RtlVerifyVersionInfo(wanted, parts, conditions) }
 }
 
 #[unsafe(no_mangle)]

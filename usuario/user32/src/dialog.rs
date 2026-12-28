@@ -561,6 +561,12 @@ pub unsafe extern "system" fn IsDialogMessageW(dialog: u64, message: *const Mess
     if message.window != dialog && IsChild(dialog, message.window) == 0 {
         return FALSE;
     }
+    // `MSGF_DIALOGBOX`. Recibe una copia: el de quien llama no se cambia.
+    let mut shown = *message;
+    // SAFETY: es un mensaje de aquí.
+    if unsafe { crate::hooks::filter(&mut shown, 0) } {
+        return TRUE;
+    }
     if !dialog_key(dialog, message) {
         unsafe {
             TranslateMessage(message);

@@ -20,18 +20,18 @@ use core::cmp::Ordering;
 use core::ptr;
 
 /// Un valor entero: el tipo en los dos primeros bytes y el contenido desde el octavo.
-type Whole = [u64; 3];
-type Result<T> = core::result::Result<T, i32>;
+pub type Whole = [u64; 3];
+pub type Result<T> = core::result::Result<T, i32>;
 
-const TEXT: u16 = 30;
-const WIDE_TEXT: u16 = 31;
-const TIME: u16 = 64;
-const CLASS: u16 = 72;
-const VECTOR: u16 = 0x1000;
+pub const TEXT: u16 = 30;
+pub const WIDE_TEXT: u16 = 31;
+pub const TIME: u16 = 64;
+pub const CLASS: u16 = 72;
+pub const VECTOR: u16 = 0x1000;
 
-const ELEMENT_NOT_FOUND: i32 = 0x8002_802B_u32 as i32;
+pub const ELEMENT_NOT_FOUND: i32 = 0x8002_802B_u32 as i32;
 /// `ERROR_INSUFFICIENT_BUFFER`.
-const TOO_SHORT: i32 = 0x8007_007A_u32 as i32;
+pub const TOO_SHORT: i32 = 0x8007_007A_u32 as i32;
 const E_NOTIMPL: i32 = 0x8000_4001_u32 as i32;
 
 crate::lazy::lazy! { c"ole32.dll":
@@ -60,12 +60,12 @@ unsafe extern "system" {
     fn SystemTimeToFileTime(source: *const SystemTime, target: *mut u64) -> i32;
 }
 
-fn status(result: Result<()>) -> i32 {
+pub fn status(result: Result<()>) -> i32 {
     result.err().unwrap_or(S_OK)
 }
 
 /// Un bloque nuevo que el programa suelta con `CoTaskMemFree`.
-fn block(data: &[u8]) -> Result<*mut u8> {
+pub fn block(data: &[u8]) -> Result<*mut u8> {
     // SAFETY: el bloque es del tamaño que se copia.
     unsafe {
         let block = CoTaskMemAlloc(data.len().max(1));
@@ -77,18 +77,18 @@ fn block(data: &[u8]) -> Result<*mut u8> {
     }
 }
 
-fn wide_block(text: &[u16]) -> Result<*mut u8> {
+pub fn wide_block(text: &[u16]) -> Result<*mut u8> {
     let units = text.iter().copied().chain([0]);
     block(&units.flat_map(u16::to_ne_bytes).collect::<Vec<u8>>())
 }
 
-fn whole(kind: u16, first: u64, second: u64) -> Whole {
+pub fn whole(kind: u16, first: u64, second: u64) -> Whole {
     [kind as u64, first, second]
 }
 
 // --- Leerlos ---
 
-fn element_size(kind: u16) -> Option<usize> {
+pub fn element_size(kind: u16) -> Option<usize> {
     Some(match kind {
         kind::I1 | kind::UI1 => 1,
         kind::I2 | kind::UI2 | kind::BOOL => 2,
@@ -102,7 +102,7 @@ fn element_size(kind: u16) -> Option<usize> {
 }
 
 /// Los elementos de una lista. Un valor suelto es una lista de uno, y nada, de ninguno.
-unsafe fn count(value: *const u8) -> usize {
+pub unsafe fn count(value: *const u8) -> usize {
     // SAFETY: lo garantiza quien llama.
     unsafe {
         match kind_of(value) {
@@ -129,7 +129,7 @@ unsafe fn array(value: *const u8) -> *const Array {
 }
 
 /// Un elemento como valor suelto. No es una copia: lo que señale sigue siendo de la lista.
-unsafe fn element(value: *const u8, index: usize) -> Result<Whole> {
+pub unsafe fn element(value: *const u8, index: usize) -> Result<Whole> {
     // SAFETY: lo garantiza quien llama.
     unsafe {
         if index >= count(value) {
@@ -161,7 +161,7 @@ unsafe fn element(value: *const u8, index: usize) -> Result<Whole> {
     }
 }
 
-fn class_text(id: &[u8; 16]) -> Vec<u16> {
+pub fn class_text(id: &[u8; 16]) -> Vec<u16> {
     let [a, b, c, d, e, f, g, h, rest @ ..] = *id;
     let first = u32::from_le_bytes([a, b, c, d]);
     let (second, third) = (u16::from_le_bytes([e, f]), u16::from_le_bytes([g, h]));
@@ -197,7 +197,7 @@ const DAY: f64 = 864e9;
 const DATES_START: f64 = 109_205.0;
 
 /// El texto de un valor que ya lo es, o que solo se puede entender escrito.
-unsafe fn own_text(one: &Whole) -> Option<Vec<u16>> {
+pub unsafe fn own_text(one: &Whole) -> Option<Vec<u16>> {
     // SAFETY: es un valor suelto de `element`.
     unsafe {
         let content = one[1];
@@ -222,7 +222,7 @@ unsafe fn own_text(one: &Whole) -> Option<Vec<u16>> {
 }
 
 /// Todo el valor escrito. Los elementos de una lista van separados por puntos y comas.
-unsafe fn whole_text(value: *const u8, flags: u16) -> Result<Vec<u16>> {
+pub unsafe fn whole_text(value: *const u8, flags: u16) -> Result<Vec<u16>> {
     let mut all = Vec::new();
     // SAFETY: lo garantiza quien llama.
     unsafe {
@@ -248,7 +248,7 @@ unsafe fn whole_text(value: *const u8, flags: u16) -> Result<Vec<u16>> {
 // --- Cambiarlos de tipo ---
 
 /// Un valor suelto de otro tipo, del que es dueño quien lo pide.
-unsafe fn change(value: *const u8, wanted: u16, flags: u16) -> Result<Whole> {
+pub unsafe fn change(value: *const u8, wanted: u16, flags: u16) -> Result<Whole> {
     // SAFETY: lo garantiza quien llama.
     unsafe {
         let own = kind_of(value);
@@ -358,7 +358,7 @@ fn file_time(one: &Whole) -> Result<u64> {
 }
 
 /// Pone uno nuevo donde se pide. Lo que hubiera no se suelta: es sitio sin usar.
-unsafe fn put(target: *mut u8, new: Result<Whole>) -> i32 {
+pub unsafe fn put(target: *mut u8, new: Result<Whole>) -> i32 {
     if target.is_null() {
         return E_INVALIDARG;
     }
@@ -765,7 +765,7 @@ pub unsafe extern "system" fn InitPropVariantFromFileTime(
     unsafe { put(target, Ok(whole(TIME, time.read_unaligned(), 0))) }
 }
 
-unsafe fn text_list(texts: &[&[u16]], target: *mut u8) -> i32 {
+pub unsafe fn text_list(texts: &[&[u16]], target: *mut u8) -> i32 {
     let mut blocks = Vec::new();
     let mut result = Ok(());
     for text in texts {
@@ -855,8 +855,8 @@ pub unsafe extern "system" fn InitPropVariantFromResource(
 #[repr(C)]
 #[derive(Clone, Copy, PartialEq)]
 pub struct Key {
-    set: [u32; 4],
-    number: u32,
+    pub set: [u32; 4],
+    pub number: u32,
 }
 
 /// Ninguna está descrita.
@@ -882,7 +882,7 @@ pub unsafe extern "system" fn PSGetPropertyDescriptionListFromString(
     ELEMENT_NOT_FOUND
 }
 
-const STORE: u128 = 0x886D8EEB_8CF2_4446_8D02_CDBA1DBDCF99;
+pub const STORE: u128 = 0x886D8EEB_8CF2_4446_8D02_CDBA1DBDCF99;
 const STORE_WITH_STATE: u128 = 0x3017056D_9A91_4E90_937D_746C72ABBF4F;
 
 struct Property {

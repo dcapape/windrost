@@ -1,0 +1,15 @@
+[package]
+name = "d2d1"
+version.workspace = true
+edition.workspace = true
+license.workspace = true
+
+[dependencies]
+comun = { path = "../../comun" }
+libm = { workspace = true }
+tiny-skia = { workspace = true, features = ["no-std-float", "simd"] }
+
+[lib]
+crate-type = ["cdylib"]
+test = false
+doctest = false

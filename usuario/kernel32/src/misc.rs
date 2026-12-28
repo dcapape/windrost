@@ -79,16 +79,12 @@ answers! {
         PowerWriteSettingAttributes
     }
     0 => { GetConsoleAliasesLengthW GetConsoleAliasExesLengthW }
-    // Consolas que se manejan desde otro programa, y los contenedores de aplicaciones.
+    // Los contenedores de aplicaciones.
     E_NOT_SUPPORTED => {
-        CreatePseudoConsole ResizePseudoConsole CreateAppContainerProfile
-        DeleteAppContainerProfile DeriveAppContainerSidFromAppContainerName
+        CreateAppContainerProfile DeleteAppContainerProfile DeriveAppContainerSidFromAppContainerName
         GetAppContainerFolderPath GetAppContainerRegistryLocation
     }
 }
-
-#[unsafe(no_mangle)]
-pub extern "system" fn ClosePseudoConsole(_console: u64) {}
 
 // --- Archivos ---
 

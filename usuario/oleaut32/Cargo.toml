@@ -6,6 +6,9 @@ license.workspace = true
 
 [dependencies]
 comun = { path = "../../comun" }
+weezl = { workspace = true }
+zune-core = { workspace = true }
+zune-jpeg = { workspace = true }
 
 [lib]
 crate-type = ["cdylib"]

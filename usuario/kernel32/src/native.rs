@@ -216,6 +216,34 @@ unsafe extern "system" {
         alertable: u8,
         timeout: *const i64,
     ) -> Status;
+    pub fn NtCreateSection(
+        section: *mut u64,
+        access: u32,
+        attributes: *const ObjectAttributes,
+        size: *const i64,
+        protection: u32,
+        kind: u32,
+        file: u64,
+    ) -> Status;
+    pub fn NtMapViewOfSection(
+        section: u64,
+        process: u64,
+        base: *mut u64,
+        zero_bits: u64,
+        commit: u64,
+        offset: *mut i64,
+        size: *mut u64,
+        inherit: u32,
+        kind: u32,
+        protection: u32,
+    ) -> Status;
+    pub fn NtUnmapViewOfSection(process: u64, base: u64) -> Status;
+    pub fn NtFlushVirtualMemory(
+        process: u64,
+        base: *mut u64,
+        size: *mut u64,
+        io: *mut IoStatus,
+    ) -> Status;
     pub fn NtCreateEvent(
         event: *mut u64,
         access: u32,
@@ -320,6 +348,11 @@ unsafe extern "system" {
         alertable: u8,
     ) -> Status;
     pub fn NtQueueApcThread(thread: u64, routine: u64, a: u64, b: u64, c: u64) -> Status;
+    pub fn NtCancelSynchronousIoFile(
+        thread: u64,
+        request: *const IoStatus,
+        io: *mut IoStatus,
+    ) -> Status;
     pub fn NtConsoleControl(operation: u32, console: u64, a: u64, b: u64, c: u64, d: u64)
     -> Status;
 

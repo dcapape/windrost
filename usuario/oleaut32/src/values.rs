@@ -1,5 +1,4 @@
-//! Las funciones de `propsys.dll` para sacar un número o un texto de un `PROPVARIANT`. No hay
-//! propiedades con nombre: los archivos de mi-os no las tienen.
+//! Las funciones de `propsys.dll` para sacar un número o un texto de un `PROPVARIANT`.
 
 use crate::array::{SafeArrayAccessData, SafeArrayCreateVector, SafeArrayUnaccessData};
 use crate::variant::{VariantInit, kind, write_array};
@@ -35,7 +34,7 @@ unsafe fn number(value: *const u8) -> Result<i128, i32> {
     }
 }
 
-unsafe fn convert<T: TryFrom<i128> + Default>(value: *const u8, target: *mut T) -> i32 {
+pub unsafe fn convert<T: TryFrom<i128> + Default>(value: *const u8, target: *mut T) -> i32 {
     // SAFETY: lo garantiza quien llama.
     let (answer, status) = match unsafe { number(value) }.map(T::try_from) {
         Ok(Ok(number)) => (number, S_OK),
@@ -127,10 +126,4 @@ pub unsafe extern "system" fn InitVariantFromBuffer(
         write_array(target, kind::UI1, array);
     }
     S_OK
-}
-
-#[unsafe(no_mangle)]
-pub extern "system" fn PSGetPropertyKeyFromName(_name: *const u16, _key: u64) -> i32 {
-    const ELEMENT_NOT_FOUND: i32 = 0x8002_802B_u32 as i32;
-    ELEMENT_NOT_FOUND
 }

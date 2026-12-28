@@ -9,14 +9,16 @@ mod watch;
 use crate::port::Link;
 use crate::println;
 use crate::scheduler;
+use crate::section::Body;
 use crate::sync::Mutex;
 use alloc::string::String;
+use alloc::sync::{Arc, Weak};
 use alloc::vec::Vec;
 use comun::nt::{DiskInformation, Status, file, link, notify};
 use core::sync::atomic::{AtomicU64, Ordering};
 pub use dma::{interrupt, is_busy};
 use fat::Volume;
-pub use fat::{Entry, LINK};
+pub use fat::{Entry, FOLDER_LINK, LINK};
 use watch::{Ended, Watch};
 
 type Result<T = ()> = core::result::Result<T, Status>;
@@ -33,6 +35,9 @@ pub fn disk_usage() -> DiskInformation {
 
 /// Cada cuánto se guarda en el disco lo que haya cambiado.
 const SAVE_EVERY_MS: u64 = 1000;
+
+/// Con qué se distingue cada vez que se abre un archivo.
+static NEXT_ID: AtomicU64 = AtomicU64::new(1);
 
 static FILES: Mutex<Option<Files>> = Mutex::new(None);
 
@@ -53,6 +58,8 @@ struct Shared {
     handles: Vec<Handle>,
     /// Se borrará al cerrar el último identificador.
     delete_pending: bool,
+    /// Lo que ven quienes lo tienen en su memoria.
+    mapped: Weak<Body>,
 }
 
 struct Handle {
@@ -238,9 +245,16 @@ fn split_path(path: &str) -> Result<(Vec<&str>, bool)> {
 /// A dónde lleva un enlace, si lo que tiene dentro está bien.
 fn link_target(data: &[u8]) -> Result<String> {
     let invalid = Status::REPARSE_DATA_INVALID;
-    let (header, texts) = data.split_at_checked(link::HEADER).ok_or(invalid)?;
+    let tag = data.first_chunk().ok_or(invalid)?;
+    // Los puntos de montaje no llevan opciones.
+    let length = match u32::from_le_bytes(*tag) {
+        link::TAG => link::HEADER,
+        link::MOUNT_TAG => link::MOUNT_HEADER,
+        _ => return Err(invalid),
+    };
+    let (header, texts) = data.split_at_checked(length).ok_or(invalid)?;
     let short = |at: usize| u16::from_le_bytes([header[at], header[at + 1]]) as usize;
-    if short(0) | short(2) << 16 != link::TAG as usize || short(4) + link::START != data.len() {
+    if short(4) + link::START != data.len() {
         return Err(invalid);
     }
     let (start, length) = (short(8), short(10));
@@ -373,7 +387,7 @@ impl Files {
         if request.disposition == file::CREATE {
             return Err(Status::OBJECT_NAME_COLLISION);
         }
-        if entry.is_directory() {
+        if entry.is_folder() {
             if request.options & file::NON_DIRECTORY_FILE != 0 {
                 return Err(Status::FILE_IS_A_DIRECTORY);
             }
@@ -397,6 +411,10 @@ impl Files {
 
         let mut entry = entry;
         if truncate {
+            let shared = position.map(|index| &self.open[index]);
+            if shared.is_some_and(|shared| shared.mapped.strong_count() > 0) {
+                return Err(Status::USER_MAPPED_FILE);
+            }
             self.volume.set_size(&mut entry, 0)?;
             if let Some(index) = position {
                 self.open[index].entry = entry.clone();
@@ -520,7 +538,7 @@ impl Files {
                     return Err(Status::OBJECT_NAME_COLLISION);
                 }
                 let is_open = |s: &Shared| s.entry.location == existing.location;
-                if existing.is_directory()
+                if existing.is_folder()
                     || existing.attributes & fat::READ_ONLY != 0
                     || self.open.iter().any(is_open)
                 {
@@ -535,7 +553,7 @@ impl Files {
         if replaced.is_some() {
             self.note_name(&path, notify::REMOVED, false);
         }
-        self.note_renamed(&old_path, &path, entry.is_directory());
+        self.note_renamed(&old_path, &path, entry.is_folder());
         let shared = self.shared(id)?;
         shared.entry = renamed;
         shared.path = path;
@@ -543,7 +561,6 @@ impl Files {
     }
 
     fn register(&mut self, entry: Entry, path: String, access: u32, request: &OpenOptions) -> u64 {
-        static NEXT_ID: AtomicU64 = AtomicU64::new(1);
         let id = NEXT_ID.fetch_add(1, Ordering::Relaxed);
         let handle = Handle {
             id,
@@ -559,6 +576,7 @@ impl Files {
                 path,
                 handles: alloc::vec![handle],
                 delete_pending: false,
+                mapped: Weak::new(),
             }),
         }
         id
@@ -599,7 +617,7 @@ impl Files {
             let shared = self.open.swap_remove(index.expect("se acaba de encontrar"));
             let result = if shared.delete_pending {
                 self.remove(&shared.entry).inspect(|()| {
-                    self.note_name(&shared.path, notify::REMOVED, shared.entry.is_directory());
+                    self.note_name(&shared.path, notify::REMOVED, shared.entry.is_folder());
                 })
             } else {
                 Ok(())
@@ -666,6 +684,56 @@ impl OpenFile {
             detach_images(target, false, false);
         }
         with_files(|files| files.rename(self.id, target, replace))
+    }
+
+    /// El mismo archivo para una sección, que no estorba a quien quiera abrirlo aunque siga
+    /// ahí cuando se cierre este.
+    pub fn for_section(&self) -> Result<Self> {
+        let id = NEXT_ID.fetch_add(1, Ordering::Relaxed);
+        with_files(|files| {
+            files.shared(self.id)?.handles.push(Handle {
+                id,
+                access: 0,
+                share: SHARED_ACCESS,
+                delete_on_close: false,
+            });
+            Ok(())
+        })?;
+        Ok(Self {
+            id,
+            access: self.access & (READ_ACCESS | WRITE_ACCESS),
+            position: Mutex::new(0),
+            scan: Mutex::new(None),
+            link: Link::new(),
+        })
+    }
+
+    /// Lo que ven quienes lo tienen en su memoria, o algo nuevo si no hay nadie.
+    pub fn body(&self, new: impl FnOnce() -> Arc<Body>) -> Result<Arc<Body>> {
+        // Fuera del cerrojo: soltarlo cierra un archivo.
+        let new = new();
+        with_files(|files| {
+            let shared = files.shared(self.id)?;
+            if let Some(body) = shared.mapped.upgrade() {
+                return Ok(body);
+            }
+            shared.mapped = Arc::downgrade(&new);
+            Ok(new.clone())
+        })
+    }
+
+    pub fn mapped(&self) -> Option<Arc<Body>> {
+        with_files(|files| Ok(files.shared(self.id)?.mapped.upgrade()))
+            .ok()
+            .flatten()
+    }
+
+    pub fn can_read(&self) -> bool {
+        self.access & READ_ACCESS != 0
+    }
+
+    pub fn can_write(&self) -> bool {
+        self.access & file::WRITE_DATA != 0
     }
 
     pub fn is_delete_pending(&self) -> Result<bool> {
@@ -741,25 +809,25 @@ impl OpenFile {
         })
     }
 
-    /// Convierte un archivo vacío en un enlace.
+    /// Convierte un archivo vacío en un enlace, o una carpeta vacía en uno a otra.
     pub fn set_link(&self, data: &[u8]) -> Result {
         self.require(file::WRITE_DATA | file::WRITE_ATTRIBUTES)?;
         link_target(data)?;
         with_files(|files| {
             let mut entry = files.shared(self.id)?.entry.clone();
-            if entry.is_directory() || entry.size != 0 {
+            if entry.is_link() {
                 return Err(Status::NOT_SUPPORTED);
             }
-            let result = files.volume.write(&mut entry, 0, data).and_then(|()| {
-                entry.attributes |= fat::LINK;
-                files.volume.update(&entry)
-            });
-            if result.is_err() {
-                entry.attributes &= !fat::LINK;
-                files.volume.set_size(&mut entry, 0)?;
+            if entry.is_directory() {
+                if Volume::is_root(&entry) || !files.volume.is_empty(&entry)? {
+                    return Err(Status::DIRECTORY_NOT_EMPTY);
+                }
+            } else if entry.size != 0 {
+                return Err(Status::NOT_SUPPORTED);
             }
+            files.volume.set_link(&mut entry, data)?;
             files.shared(self.id)?.entry = entry;
-            result
+            Ok(())
         })
     }
 
@@ -770,8 +838,8 @@ impl OpenFile {
         with_files(|files| {
             let mut entry = files.shared(self.id)?.entry.clone();
             if attributes != 0 {
-                entry.attributes =
-                    (attributes & SETTABLE) as u8 | entry.attributes & (fat::DIRECTORY | fat::LINK);
+                entry.attributes = (attributes & SETTABLE) as u8
+                    | entry.attributes & (fat::DIRECTORY | fat::LINK | fat::FOLDER_LINK);
             }
             if created > 0 {
                 entry.created = created;
@@ -814,8 +882,12 @@ impl OpenFile {
         if first {
             let mut entries = with_files(|files| {
                 let directory = files.shared(self.id)?.entry.clone();
-                if !directory.is_directory() {
+                if !directory.is_folder() {
                     return Err(Status::INVALID_PARAMETER);
+                }
+                if directory.is_link() {
+                    // Abierto él mismo, un enlace es una carpeta vacía.
+                    return Ok(directory.dots());
                 }
                 files.volume.list(&directory)
             })?;

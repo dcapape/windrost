@@ -1,18 +1,20 @@
 //! Objetos a los que un proceso accede por un identificador (`HANDLE`).
 
-use crate::console::Shared;
+use crate::console::{Pseudo, Shared};
 use crate::fs::OpenFile;
+use crate::job;
 use crate::net::{Afd, Socket};
 use crate::pe::Image;
 use crate::pipe::PipeEnd;
 use crate::port::Port;
 use crate::process::{Process, UserThread};
+use crate::section::Section;
 use crate::sync::Mutex;
 use crate::wait::{Event, Mutant, Semaphore, Timer, Waitable};
 use crate::window::Signal;
 use alloc::collections::BTreeMap;
 use alloc::string::String;
-use alloc::sync::Arc;
+use alloc::sync::{Arc, Weak};
 use alloc::vec::Vec;
 use comun::nt::Status;
 
@@ -23,6 +25,8 @@ pub const STANDARD: [u64; 3] = [4, 8, 12];
 pub enum Object {
     ConsoleInput(Shared),
     ConsoleOutput(Shared),
+    /// Una consola virtual, para quien la enseña.
+    PseudoConsole(Arc<Pseudo>),
     /// Lo que se escribe se pierde, y no hay nada que leer.
     Null,
     Pipe(Arc<PipeEnd>),
@@ -32,6 +36,8 @@ pub enum Object {
     File(Arc<OpenFile>),
     /// Un ejecutable ya validado, listo para mapearlo.
     Image(Arc<Image>),
+    /// Memoria que se puede compartir.
+    Section(Arc<Section>),
     Event(Arc<Event>),
     Mutant(Arc<Mutant>),
     Semaphore(Arc<Semaphore>),
@@ -44,6 +50,7 @@ pub enum Object {
     Port(Arc<Port>),
     /// La cola de mensajes de un hilo, para esperar por ella.
     Messages(Arc<Signal>),
+    Job(Arc<job::Handle>),
 }
 
 impl Object {
@@ -55,7 +62,11 @@ impl Object {
             Self::File(_) | Self::ConsoleOutput(_) | Self::Null | Self::Pipe(_) | Self::Afd(_) => {
                 Waitable::Always
             }
-            Self::Image(_) | Self::PipeFolder | Self::Socket(_) => {
+            Self::Image(_)
+            | Self::Section(_)
+            | Self::PipeFolder
+            | Self::Socket(_)
+            | Self::PseudoConsole(_) => {
                 return Err(Status::OBJECT_TYPE_MISMATCH);
             }
             Self::Event(event) => Waitable::Event(event.clone()),
@@ -66,6 +77,7 @@ impl Object {
             Self::Process(process) => Waitable::Process(process.clone()),
             Self::Port(port) => Waitable::Port(port.clone()),
             Self::Messages(signal) => Waitable::Messages(signal.clone()),
+            Self::Job(job) => Waitable::Event(job.0.done.clone()),
         })
     }
 
@@ -89,10 +101,62 @@ impl Object {
 /// existir cuando se cierra su último identificador.
 static NAMED: Mutex<BTreeMap<String, Object>> = Mutex::new(BTreeMap::new());
 
+/// Los que tienen algo que hacer en cuanto se cierra su último identificador, y que en la otra
+/// tabla no se cerrarían: un trabajo puede acabar con sus procesos, y una sección suelta su
+/// memoria.
+static NAMED_LIVE: Mutex<BTreeMap<String, Live>> = Mutex::new(BTreeMap::new());
+
+enum Live {
+    Job(Weak<job::Handle>),
+    Section(Weak<Section>),
+}
+
+impl Live {
+    fn of(object: &Object) -> Option<Self> {
+        match object {
+            Object::Job(job) => Some(Self::Job(Arc::downgrade(job))),
+            Object::Section(section) => Some(Self::Section(Arc::downgrade(section))),
+            _ => None,
+        }
+    }
+
+    fn is_open(&self) -> bool {
+        match self {
+            Self::Job(job) => job.strong_count() > 0,
+            Self::Section(section) => section.strong_count() > 0,
+        }
+    }
+
+    fn open(&self) -> Option<Object> {
+        match self {
+            Self::Job(job) => job.upgrade().map(Object::Job),
+            Self::Section(section) => section.upgrade().map(Object::Section),
+        }
+    }
+}
+
 /// Da nombre a un objeto o devuelve el que ya lo tuviera, y si existía.
 pub fn name(name: String, object: Object) -> Result<(Object, bool), Status> {
     let mut named = NAMED.lock();
     named.retain(|_, object| object.is_shared());
+    let mut live = NAMED_LIVE.lock();
+    live.retain(|_, one| one.is_open());
+    if let Some(new) = Live::of(&object) {
+        if named.contains_key(&name) {
+            return Err(Status::OBJECT_TYPE_MISMATCH);
+        }
+        return match live.get(&name).and_then(Live::open) {
+            Some(existing) if existing.same_type(&object) => Ok((existing, true)),
+            Some(_) => Err(Status::OBJECT_TYPE_MISMATCH),
+            None => {
+                live.insert(name, new);
+                Ok((object, false))
+            }
+        };
+    }
+    if live.contains_key(&name) {
+        return Err(Status::OBJECT_TYPE_MISMATCH);
+    }
     match named.get(&name) {
         Some(existing) if existing.same_type(&object) => Ok((existing.clone(), true)),
         Some(_) => Err(Status::OBJECT_TYPE_MISMATCH),
@@ -105,6 +169,14 @@ pub fn name(name: String, object: Object) -> Result<(Object, bool), Status> {
 
 /// Busca un objeto con nombre de un tipo de los de `comun::nt::object`.
 pub fn find(name: &str, kind: u32) -> Result<Object, Status> {
+    if matches!(kind, comun::nt::object::JOB | comun::nt::object::SECTION) {
+        let found = NAMED_LIVE.lock().get(name).and_then(Live::open);
+        return match found.ok_or(Status::OBJECT_NAME_NOT_FOUND)? {
+            job @ Object::Job(_) if kind == comun::nt::object::JOB => Ok(job),
+            section @ Object::Section(_) if kind == comun::nt::object::SECTION => Ok(section),
+            _ => Err(Status::OBJECT_TYPE_MISMATCH),
+        };
+    }
     let mut named = NAMED.lock();
     named.retain(|_, object| object.is_shared());
     let object = named.get(name).ok_or(Status::OBJECT_NAME_NOT_FOUND)?;
@@ -163,6 +235,16 @@ impl HandleTable {
         Self {
             entries: entries.collect(),
             closed: false,
+        }
+    }
+
+    /// Deja solo los que se digan, además de los tres estándar.
+    pub fn keep(&mut self, handles: &[u64], standard: &[u64; 3]) {
+        for (index, entry) in self.entries.iter_mut().enumerate() {
+            let handle = (index as u64 + 1) * 4;
+            if !handles.contains(&handle) && !standard.contains(&handle) {
+                *entry = None;
+            }
         }
     }
 
@@ -244,9 +326,11 @@ impl HandleTable {
         self.entries.iter().flatten().count()
     }
 
-    /// Cierra todo y no admite nada más.
-    pub fn close_all(&mut self) {
+    /// La vacía y no admite nada más. Lo que tenía se cierra al soltar lo que devuelve: ya sin
+    /// el cerrojo, porque puede acabar con otros procesos.
+    #[must_use]
+    pub fn close_all(&mut self) -> impl Drop + use<> {
         self.closed = true;
-        self.entries.clear();
+        core::mem::take(&mut self.entries)
     }
 }

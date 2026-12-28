@@ -24,7 +24,7 @@ pub fn is_date(value: f64) -> bool {
 }
 
 /// La fecha en las unidades de Windows, redondeada al segundo.
-fn units(value: f64) -> Option<i64> {
+pub fn units(value: f64) -> Option<i64> {
     if !is_date(value) {
         return None;
     }
@@ -347,6 +347,15 @@ pub unsafe extern "system" fn VarUdateFromDate(value: f64, _flags: u32, target: 
         };
     }
     S_OK
+}
+
+pub unsafe extern "system" fn VarDateFromUdateEx(
+    parts: *const Parts,
+    _language: u32,
+    flags: u32,
+    target: *mut f64,
+) -> i32 {
+    unsafe { VarDateFromUdate(parts, flags, target) }
 }
 
 pub unsafe extern "system" fn VarDateFromUdate(

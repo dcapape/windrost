@@ -38,8 +38,10 @@ wrappers! {
         (access, inherit, w!(name)) -> u64;
     CreateEventExA = CreateEventExW, (security: *const Security, name: Text, flags: u32,
         access: u32), (security, w!(name), flags, access) -> u64;
-    CreateJobObjectA = crate::process::CreateJobObjectW, (security: *const Security, name: Text),
+    CreateJobObjectA = crate::job::CreateJobObjectW, (security: *const Security, name: Text),
         (security, w!(name)) -> u64;
+    OpenJobObjectA = crate::job::OpenJobObjectW, (access: u32, inherit: Bool, name: Text),
+        (access, inherit, w!(name)) -> u64;
     ReplaceFileA = ReplaceFileW, (replaced: Text, replacement: Text, backup: Text, flags: u32,
         exclude: u64, reserved: u64),
         (w!(replaced), w!(replacement), w!(backup), flags, exclude, reserved) -> Bool;

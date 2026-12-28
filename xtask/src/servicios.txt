@@ -1,0 +1,72 @@
+== servicios
+  crear: 0x0 1
+  ITextServices: 0x0
+  al crear: []
+  avisos: ("0x0", 0)
+  vacío: 0x0 "\r"
+  poner: 0x0
+  texto: 0x0 "hola a todo el mundo\radiós\r"
+  al poner: ["aviso 0x300 false"]
+  largo: ("0x0", 27)
+  tope: ("0x0", 200)
+  uno que no es suyo: ("0x1", 0)
+  dibujar por mensaje: 0
+  parado: 0x0 esquina 00ff00 dentro fffff0 letras [48, 64]
+  lo que ocupa: 0x0 153 46
+  con poco ancho: 0x0 55 88
+  líneas enteras: 0x0 160 109
+  activar: 0x0 0x0
+  al activar: []
+  foco: ("0x0", 0)
+  con el foco: ["aviso 0x100 true", "cursor en 12 22"]
+  activo: 0x0 esquina 00ff00 dentro fffff0 letras [16, 32]
+  línea: 2
+  primera letra: [12, 22]
+  escribir: ("0x0", 0)
+  al escribir: ["aviso 0x702 [1, 1]", "aviso 0x300 false", "cursor en 22 22"]
+  tecla sin uso: ("0x1", 0)
+  fin: ("0x0", 0)
+  al ir al fin: ["aviso 0x702 [16, 16]", "cursor en 120 22"]
+  pulsar: ("0x0", 0)
+  al pulsar: ["captura 1", "aviso 0x702 [0, 0]", "cursor en 12 22"]
+  base: 0x80004001 -7
+  columna: 0x0 12
+  guardado: 0x0 160 100
+  destino: 0x0 true
+  arrastrar: ("0x0", 0)
+  soltar: ("0x0", 0)
+  al soltar: ["captura 0"]
+  otro reloj: ("0x1", 0)
+  elegido desde: 0
+  dentro: (0, 3) fuera: (0, 3)
+  transparente: 0x0
+  sobre letras: (0, 3) lejos: (0, 3)
+  transparente: 0x0 esquina 00ff00 dentro 00ff00 letras [16, 32]
+  puntero: 0x0
+  vertical: 0x0 [0, 273, 0, 96, 1]
+  horizontal: 0x0 [0, 0, 0, 156, 0]
+  bajar: ("0x0", 0)
+  bajada: 0x0 [0, 273, 21, 96, 1]
+  a un sitio: ("0x0", 0)
+  puesta: 0x0 [0, 273, 50, 96, 1]
+  solo leer: 0x0 0x40201
+  una línea: 0x0
+  texto: 0x0 "una\r"
+  sin foco: ("0x0", 0)
+  sin el foco: ["aviso 0x300 false", "aviso 0x300 false", "aviso 0x200 true", "cursor en 12 22"]
+  desactivar: 0x0 0x0
+  ITextDocument: 0x0
+  de vuelta: 0x0
+  el mismo: true
+  soltar: 1
+  soltar: 0
+  anfitrión: 1
+-- de texto sencillo
+  crear: 0x0 1
+  ITextServices: 0x0
+  vacío: 0x0 "(nulo)"
+  texto: 0x0 "una"
+  modo: ("0x0", 41)
+  opciones: ("0x1", 0)
+  secreto: ("0x1", 0)
+  soltar: 0

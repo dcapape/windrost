@@ -59,7 +59,7 @@ fn digits(value: f64, count: usize) -> (String, i32) {
     (digits.into(), exponent.parse().unwrap_or(0))
 }
 
-/// Un número con decimales, como lo escribe `%G`.
+/// Un número con decimales, con esas cifras como mucho.
 fn real_text(value: f64, count: usize) -> String {
     if value == 0.0 {
         let text = if value.is_sign_negative() { "-0" } else { "0" };
@@ -75,7 +75,9 @@ fn real_text(value: f64, count: usize) -> String {
     }
     let (digits, exponent) = digits(value, count);
     let sign = if value < 0.0 { "-" } else { "" };
-    let body = if !(-5..count as i32).contains(&exponent) {
+    // Con exponente, si no caben todas sus cifras a un lado de la coma.
+    let decimals = digits.len() as i32 - 1 - exponent;
+    let body = if exponent >= count as i32 || decimals > count as i32 {
         let (first, rest) = digits.split_at(1);
         let point = if rest.is_empty() { "" } else { "." };
         let mark = if exponent < 0 { '-' } else { '+' };
@@ -572,7 +574,7 @@ impl Value<'_> {
             Self::Money(value) => {
                 // Sin los ceros que sobren.
                 let (mut value, mut scale) = (*value as i128, 4);
-                while scale > 0 && value % 10 == 0 {
+                while scale > 0 && value != 0 && value % 10 == 0 {
                     (value, scale) = (value / 10, scale - 1);
                 }
                 let decimal = Decimal::from_integer(value)?;

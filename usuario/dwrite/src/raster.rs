@@ -1,10 +1,12 @@
 //! Pasa el contorno de una letra a píxeles, con lo que tapa de cada uno.
 
+use crate::bold;
+use crate::fonts::Font;
 use alloc::vec::Vec;
-use ttf_parser::{Face, GlyphId, OutlineBuilder};
+use ttf_parser::OutlineBuilder;
 
-/// Lo que se inclina cada letra al fingir una cursiva: un píxel de cada tres.
-const SLANT: f32 = 1.0 / 3.0;
+/// Lo que se inclina cada letra al fingir una cursiva: lo mismo que en Windows.
+pub const SLANT: f32 = 87.0 / 256.0;
 
 pub fn floor(value: f32) -> i32 {
     let whole = value as i32;
@@ -23,6 +25,8 @@ pub struct Outline {
     lines: Vec<[(f32, f32); 2]>,
     scale: f32,
     slant: f32,
+    /// Con las letras tumbadas hacia la izquierda.
+    is_sideways: bool,
     /// `DWRITE_MATRIX`: gira, estira o mueve lo ya colocado.
     matrix: [f32; 6],
     pen: (f32, f32),
@@ -31,11 +35,12 @@ pub struct Outline {
 }
 
 impl Outline {
-    pub fn new(scale: f32, is_oblique: bool, matrix: [f32; 6]) -> Self {
+    pub fn new(scale: f32, is_oblique: bool, is_sideways: bool, matrix: [f32; 6]) -> Self {
         Self {
             lines: Vec::new(),
             scale,
             slant: if is_oblique { SLANT } else { 0.0 },
+            is_sideways,
             matrix,
             pen: (0.0, 0.0),
             first: (0.0, 0.0),
@@ -44,14 +49,19 @@ impl Outline {
     }
 
     /// Añade una letra con la pluma en ese punto.
-    pub fn add(&mut self, face: &Face, glyph: u16, pen: (f32, f32)) {
+    pub fn add(&mut self, font: &Font, glyph: u16, pen: (f32, f32)) {
         self.pen = pen;
-        face.outline_glyph(GlyphId(glyph), self);
+        bold::outline(font, glyph, self);
     }
 
     fn place(&self, x: f32, y: f32) -> (f32, f32) {
-        let x = self.pen.0 + (x + y * self.slant) * self.scale;
-        let y = self.pen.1 - y * self.scale;
+        let lean = floor(x * self.slant + 0.5) as f32 * self.scale;
+        let (x, y) = (x * self.scale, y * self.scale);
+        let (x, y) = match self.is_sideways {
+            // Tumbada, la cursiva se inclina hacia el mismo lado que las demás.
+            true => (self.pen.0 - y + lean, self.pen.1 - x),
+            false => (self.pen.0 + x + y * self.slant, self.pen.1 - y),
+        };
         let [m11, m12, m21, m22, dx, dy] = self.matrix;
         (x * m11 + y * m21 + dx, x * m12 + y * m22 + dy)
     }
@@ -74,8 +84,10 @@ impl Outline {
         }
     }
 
-    /// Los píxeles que toca: izquierda, arriba, derecha y abajo.
+    /// Los píxeles que toca: izquierda, arriba, derecha y abajo. Windows mira unos cuantos
+    /// puntos de cada uno: los que apenas roza no cuentan.
     pub fn bounds(&self) -> [i32; 4] {
+        const TOUCH: (f32, f32) = (1.0 / 12.0, 1.0 / 8.0);
         let points = || self.lines.iter().flatten();
         if self.lines.is_empty() {
             return [0; 4];
@@ -83,10 +95,10 @@ impl Outline {
         let least = |of: fn(&(f32, f32)) -> f32| points().map(of).fold(f32::MAX, f32::min);
         let most = |of: fn(&(f32, f32)) -> f32| points().map(of).fold(f32::MIN, f32::max);
         [
-            floor(least(|p| p.0)),
-            floor(least(|p| p.1)),
-            ceil(most(|p| p.0)),
-            ceil(most(|p| p.1)),
+            floor(least(|p| p.0) + TOUCH.0),
+            floor(least(|p| p.1) + TOUCH.1),
+            ceil(most(|p| p.0) - TOUCH.0),
+            ceil(most(|p| p.1) - TOUCH.1),
         ]
     }
 

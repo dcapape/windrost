@@ -19,6 +19,9 @@ pub const ARCHIVE: u8 = 0x20;
 /// Un enlace: su contenido dice a dónde lleva. FAT no los tiene; es un bit que no usa, y otro
 /// sistema vería un archivo corriente.
 pub const LINK: u8 = 0x40;
+/// El enlace es a una carpeta. Es el otro bit que FAT no usa, y también se guarda como un
+/// archivo: así, quien no lo entienda no entra en él.
+pub const FOLDER_LINK: u8 = 0x80;
 const LONG_NAME: u8 = 0x0F;
 
 const ENTRY: usize = 32;
@@ -75,6 +78,21 @@ impl Entry {
 
     pub fn is_link(&self) -> bool {
         self.attributes & LINK != 0
+    }
+
+    /// ¿Lo ven los programas como una carpeta? También los enlaces a ellas.
+    pub fn is_folder(&self) -> bool {
+        self.attributes & (DIRECTORY | FOLDER_LINK) != 0
+    }
+
+    /// Lo que tendría dentro un enlace a una carpeta, si se mira como una.
+    pub fn dots(&self) -> Vec<Self> {
+        let dot = |name: &str| Self {
+            name: name.into(),
+            attributes: DIRECTORY,
+            ..self.clone()
+        };
+        [".", ".."].map(dot).into()
     }
 
     /// Lo que se dice que ocupa: de un enlace, nada.
@@ -1047,6 +1065,29 @@ impl Volume {
     /// Cambia los datos de una entrada, salvo el nombre.
     pub fn update(&mut self, entry: &Entry) -> Result {
         self.store(entry)?;
+        self.flush_if_many()
+    }
+
+    /// Convierte un archivo o una carpeta, que tienen que estar vacíos, en un enlace.
+    pub fn set_link(&mut self, entry: &mut Entry, data: &[u8]) -> Result {
+        let mut link = Entry {
+            attributes: entry.attributes & !DIRECTORY | LINK,
+            first: 0,
+            size: 0,
+            ..entry.clone()
+        };
+        if entry.is_directory() {
+            link.attributes |= FOLDER_LINK;
+        }
+        if let Err(error) = self.write(&mut link, 0, data) {
+            // Se queda como estaba, sin lo que se haya reservado.
+            self.store(entry)?;
+            self.free_chain(link.first)?;
+            return Err(error);
+        }
+        // Los puntos de la carpeta ya no son de nadie.
+        self.free_chain(entry.first)?;
+        *entry = link;
         self.flush_if_many()
     }
 

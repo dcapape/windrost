@@ -1,0 +1,266 @@
+//! Cliente de DHCPv6 (RFC 8415). Solo se usa si lo pide el encaminador al anunciarse: para
+//! toda la configuración, o nada más que para saber a quién preguntar los nombres.
+
+use super::discovery;
+use super::packet::{Link, Way, long_address_at, u16_at, u32_at};
+use crate::scheduler::{TICKS_PER_SECOND, ticks};
+use alloc::vec::Vec;
+use comun::random;
+use core::net::{Ipv6Addr, SocketAddr};
+
+const SERVER_PORT: u16 = 547;
+pub const CLIENT_PORT: u16 = 546;
+/// Todos los servidores de la red.
+const SERVERS: Ipv6Addr = Ipv6Addr::new(0xFF02, 0, 0, 0, 0, 0, 1, 2);
+
+/// Las clases de mensaje.
+const SOLICIT: u8 = 1;
+const ADVERTISE: u8 = 2;
+const REQUEST: u8 = 3;
+const RENEW: u8 = 5;
+const REBIND: u8 = 6;
+const REPLY: u8 = 7;
+const INFORMATION: u8 = 11;
+
+/// Las opciones.
+const CLIENT: u16 = 1;
+const SERVER: u16 = 2;
+const ADDRESSES: u16 = 3;
+const ADDRESS: u16 = 5;
+const WANTED: u16 = 6;
+const ELAPSED: u16 = 8;
+const RESULT: u16 = 13;
+const NAME_SERVERS: u16 = 23;
+
+/// Solo hay una tarjeta, y con un número cualquiera basta.
+const INTERFACE: u32 = 1;
+/// Cada cuánto se repite, al principio y como mucho.
+const FIRST_RETRY: u64 = TICKS_PER_SECOND;
+const LAST_RETRY: u64 = 120 * TICKS_PER_SECOND;
+/// Las veces que se pide lo que ofrece un servidor antes de buscar otro.
+const ATTEMPTS: u32 = 5;
+/// Cada cuánto se vuelve a preguntar por los nombres.
+const DAY: u64 = 24 * 60 * 60 * TICKS_PER_SECOND;
+
+/// Una dirección que da el servidor, y sus dos plazos en segundos.
+#[derive(Clone, Copy)]
+struct Lease {
+    address: Ipv6Addr,
+    preferred: u32,
+    valid: u32,
+}
+
+#[derive(Clone, Copy)]
+enum State {
+    /// Nadie ha dicho que haya que usarlo.
+    Idle,
+    Searching,
+    /// Se ha elegido lo que ofrece un servidor.
+    Requesting(Lease),
+    /// Cuándo se pregunta a cualquiera, y cuándo deja de valer.
+    Bound(Lease, u64, u64),
+    /// Solo hacen falta los nombres.
+    Asking,
+    Informed,
+}
+
+pub struct LongDhcp {
+    state: State,
+    transaction: u32,
+    /// Quién ha dado la dirección.
+    server: Vec<u8>,
+    next: u64,
+    started: u64,
+    attempts: u32,
+}
+
+fn option(kind: u16, data: &[u8]) -> Vec<u8> {
+    let length = (data.len() as u16).to_be_bytes();
+    [&kind.to_be_bytes()[..], &length, data].concat()
+}
+
+/// Lo que lleva una opción.
+fn find(mut options: &[u8], wanted: u16) -> Option<&[u8]> {
+    while options.len() >= 4 {
+        let (kind, length) = (u16_at(options, 0), u16_at(options, 2) as usize);
+        let data = options.get(4..4 + length)?;
+        if kind == wanted {
+            return Some(data);
+        }
+        options = &options[4 + length..];
+    }
+    None
+}
+
+/// Ha ido bien, que es también lo que se entiende si no se dice.
+fn is_good(options: &[u8]) -> bool {
+    find(options, RESULT).is_none_or(|data| data.len() >= 2 && u16_at(data, 0) == 0)
+}
+
+impl Lease {
+    /// La primera que venga, y los segundos hasta pedir que la alarguen: a quien la dio, y a
+    /// cualquiera.
+    fn find(options: &[u8]) -> Option<(Self, u32, u32)> {
+        const INSIDE: usize = 12;
+        let data = find(options, ADDRESSES).filter(|data| data.len() >= INSIDE)?;
+        let inside = &data[INSIDE..];
+        let one = find(inside, ADDRESS).filter(|one| one.len() >= 24)?;
+        let lease = Self {
+            address: long_address_at(one, 0),
+            preferred: u32_at(one, 16),
+            valid: u32_at(one, 20),
+        };
+        let is_fine = is_good(inside) && is_good(&one[24..]) && lease.valid > 0;
+        if !is_fine || lease.preferred > lease.valid {
+            return None;
+        }
+        // Un cero deja que lo decida cada uno.
+        let or_else = |asked: u32, usual: u32| match asked {
+            0 => usual,
+            asked => asked.min(lease.valid),
+        };
+        let first = or_else(u32_at(data, 4), lease.preferred / 2);
+        let second = or_else(u32_at(data, 8), lease.preferred - lease.preferred / 5);
+        Some((lease, first, second.max(first)))
+    }
+
+    fn option(&self) -> Vec<u8> {
+        let address = [&self.address.octets()[..], &[0; 8]].concat();
+        let inside = option(ADDRESS, &address);
+        addresses(&inside)
+    }
+}
+
+fn addresses(inside: &[u8]) -> Vec<u8> {
+    let head = [&INTERFACE.to_be_bytes()[..], &[0; 8], inside].concat();
+    option(ADDRESSES, &head)
+}
+
+fn after(seconds: u32) -> u64 {
+    match seconds {
+        u32::MAX => u64::MAX,
+        seconds => ticks() + seconds as u64 * TICKS_PER_SECOND,
+    }
+}
+
+impl LongDhcp {
+    pub fn new() -> Self {
+        Self {
+            state: State::Idle,
+            transaction: 0,
+            server: Vec::new(),
+            next: 0,
+            started: 0,
+            attempts: 0,
+        }
+    }
+
+    /// Empieza otra conversación.
+    fn turn(&mut self, state: State) {
+        self.state = state;
+        self.transaction = random::next() as u32 & 0xFF_FFFF;
+        self.attempts = 0;
+        self.next = 0;
+        self.started = ticks();
+    }
+
+    pub fn tick(&mut self, link: &mut Link) {
+        let now = ticks();
+        let (all, names) = link.discovery.wants_dhcp();
+        match self.state {
+            State::Idle if all => self.turn(State::Searching),
+            State::Idle if names => self.turn(State::Asking),
+            State::Asking | State::Informed if all => self.turn(State::Searching),
+            State::Informed if now >= self.next => self.turn(State::Asking),
+            State::Bound(_, _, valid) if now >= valid => self.turn(State::Searching),
+            State::Requesting(_) if self.attempts >= ATTEMPTS && now >= self.next => {
+                self.turn(State::Searching);
+            }
+            _ => {}
+        }
+        if now < self.next || matches!(self.state, State::Idle | State::Informed) {
+            return;
+        }
+        // Se habla con la dirección que solo vale en esta red, que tarda un poco.
+        if link.discovery.source(SERVERS).is_none() {
+            return;
+        }
+        self.next = now + (FIRST_RETRY << self.attempts.min(7)).min(LAST_RETRY);
+        self.attempts += 1;
+        self.send(link);
+    }
+
+    fn send(&self, link: &mut Link) {
+        /// Una dirección física, de Ethernet.
+        const BY_MAC: [u8; 4] = [0, 3, 0, 1];
+        let server = option(SERVER, &self.server);
+        let (kind, extra) = match self.state {
+            State::Searching => (SOLICIT, addresses(&[])),
+            State::Requesting(lease) => (REQUEST, [server, lease.option()].concat()),
+            State::Bound(lease, rebind, _) if ticks() < rebind => {
+                (RENEW, [server, lease.option()].concat())
+            }
+            State::Bound(lease, ..) => (REBIND, lease.option()),
+            State::Asking => (INFORMATION, Vec::new()),
+            State::Idle | State::Informed => return,
+        };
+        let elapsed = (ticks() - self.started) * 100 / TICKS_PER_SECOND;
+        let elapsed = elapsed.min(u16::MAX as u64) as u16;
+        let message = [
+            &(self.transaction | (kind as u32) << 24).to_be_bytes()[..],
+            &option(CLIENT, &[&BY_MAC[..], &link.mac()].concat()),
+            &option(ELAPSED, &elapsed.to_be_bytes()),
+            &option(WANTED, &NAME_SERVERS.to_be_bytes()),
+            &extra,
+        ];
+        let to = SocketAddr::new(SERVERS.into(), SERVER_PORT);
+        link.send_udp(CLIENT_PORT, to, Way::with_hops(1), &message.concat());
+    }
+
+    pub fn receive(&mut self, link: &mut Link, data: &[u8]) {
+        if data.len() < 4 || u32_at(data, 0) & 0xFF_FFFF != self.transaction {
+            return;
+        }
+        let (kind, options) = (data[0], &data[4..]);
+        let own = find(options, CLIENT).is_some_and(|client| client.ends_with(&link.mac()));
+        let Some(server) = find(options, SERVER).filter(|_| own) else {
+            return;
+        };
+        match (self.state, kind) {
+            (State::Searching, ADVERTISE) => {
+                if let Some((lease, ..)) = Lease::find(options).filter(|_| is_good(options)) {
+                    self.server = server.to_vec();
+                    self.turn(State::Requesting(lease));
+                    self.tick(link);
+                }
+            }
+            (State::Requesting(_) | State::Bound(..), REPLY) => {
+                let Some((lease, renew, rebind)) =
+                    Lease::find(options).filter(|_| is_good(options))
+                else {
+                    // Lo que se pedía ya no puede ser.
+                    return self.turn(State::Searching);
+                };
+                self.server = server.to_vec();
+                discovery::set_address(link, lease.address, lease.preferred, lease.valid);
+                self.turn(State::Bound(lease, after(rebind), after(lease.valid)));
+                self.next = after(renew);
+                learn_names(link, options, lease.valid);
+            }
+            (State::Asking, REPLY) => {
+                learn_names(link, options, u32::MAX);
+                self.turn(State::Informed);
+                self.next = ticks() + DAY;
+            }
+            _ => {}
+        }
+    }
+}
+
+/// A quién se le preguntan los nombres.
+fn learn_names(link: &mut Link, options: &[u8], seconds: u32) {
+    if let Some(data) = find(options, NAME_SERVERS).filter(|data| data.len() >= 16) {
+        link.discovery
+            .set_names(long_address_at(data, 0), after(seconds));
+    }
+}

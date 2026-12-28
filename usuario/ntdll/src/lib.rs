@@ -17,6 +17,7 @@ mod heap;
 mod loader;
 mod misc;
 mod names;
+mod parse;
 mod path;
 mod rtl;
 mod strings;

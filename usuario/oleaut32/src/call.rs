@@ -11,7 +11,7 @@ use core::arch::naked_asm;
 /// también en los de decimales: cada función mira los que le tocan. Deja en `result` lo que
 /// haya en los dos registros en los que puede volver la respuesta.
 #[unsafe(naked)]
-unsafe extern "system" fn invoke(
+pub unsafe extern "system" fn invoke(
     function: u64,
     arguments: *const u64,
     count: usize,

@@ -1,7 +1,19 @@
 //! Mide, coloca y dibuja letras con `dwrite.dll`, como lo hacen los programas con GPUI.
 //!
 //! `directwrite.exe medir <carpeta> [dll]` usa las fuentes de mi-os que haya en esa carpeta,
-//! así que en Windows y en mi-os debe dar lo mismo. Sin nada, prueba las del sistema.
+//! así que en Windows y en mi-os debe dar lo mismo. `directwrite.exe colocar <carpeta> [dll]`
+//! hace otro tanto con textos en cajas, y `directwrite.exe analizar <carpeta> [dll]` con el
+//! analizador de texto, los archivos y los conjuntos. `vertical` escribe de arriba abajo y
+//! `colores` y `woff2` prueban las letras de colores y las comprimidas, igual. Sin nada, prueba las del sistema.
+
+mod analyze;
+mod builder;
+mod colors;
+mod layout;
+mod made;
+mod remote;
+mod vertical;
+mod woff2;
 
 use std::ffi::c_void;
 use std::process::ExitCode;
@@ -35,6 +47,8 @@ macro_rules! make {
         made
     }};
 }
+
+pub(crate) use {call, make};
 
 #[repr(C)]
 struct GlyphRun {
@@ -208,7 +222,7 @@ unsafe extern "system" fn draw_run(
     _measuring: u32,
     run: *const GlyphRun,
     description: *const Description,
-    _effect: Object,
+    effect: Object,
 ) -> i32 {
     unsafe {
         let (run, description) = (&*run, &*description);
@@ -225,23 +239,73 @@ unsafe extern "system" fn draw_run(
             _ => list(description.map, description.length as usize),
         };
         println!(
-            "  tramo {} {} en {x:.3} {y:.3}, tamaño {}: {:?} {} {map:?}",
+            "  tramo {} {} en {x:.3} {y:.3}, tamaño {}: {:?} {} {map:?}{}{}{}",
             description.start,
             description.length,
             run.size,
             list(run.glyphs, count),
             advances.join(" "),
+            match run.level {
+                0 => String::new(),
+                level => format!(" nivel {level}"),
+            },
+            if effect.is_null() { "" } else { " con efecto" },
+            match !run.offsets.is_null() && (0..count).any(|at| *run.offsets.add(at) != [0.0; 2]) {
+                true => {
+                    let offsets = std::slice::from_raw_parts(run.offsets, count);
+                    format!(" movidas {offsets:.2?}")
+                }
+                false => String::new(),
+            }
         );
         // Como GPUI con las tabulaciones: pregunta mientras se le está dando el texto.
-        if count == 0 {
+        if count == 0 && !layout.is_null() {
             hit(layout, description.start);
         }
     }
     0
 }
 
-extern "system" fn draw_other() -> i32 {
+/// `DWRITE_UNDERLINE` o, sin lo alto del trozo, `DWRITE_STRIKETHROUGH`.
+unsafe extern "system" fn draw_line<const IS_BELOW: bool>(
+    _: Object,
+    _: Object,
+    x: f32,
+    y: f32,
+    line: *const [f32; 6],
+    effect: Object,
+) -> i32 {
+    unsafe {
+        let [width, thickness, offset, height, ..] = *line;
+        let (name, height) = match IS_BELOW {
+            true => ("subrayado", height),
+            false => ("tachado", 0.0),
+        };
+        let has_effect = !effect.is_null();
+        println!(
+            "  {name} en {x:.2} {y:.2}: {width:.2} {thickness:.2} {offset:.2} {height:.2} {has_effect}"
+        );
+    }
     0
+}
+
+unsafe extern "system" fn draw_object(
+    _: Object,
+    context: Object,
+    x: f32,
+    y: f32,
+    object: Object,
+    is_sideways: i32,
+    is_backwards: i32,
+    effect: Object,
+) -> i32 {
+    let renderer = Renderer { table: &RENDERER.0 };
+    let target: Object = (&raw const renderer).cast_mut().cast();
+    println!("  un objeto en {x:.2} {y:.2}");
+    unsafe {
+        call!(object, 3, Object: context, Object: target, f32: x, f32: y, i32: is_sideways,
+            i32: is_backwards, Object: effect => i32)
+    }
 }
 
 static RENDERER: Table = Table([
@@ -252,9 +316,9 @@ static RENDERER: Table = Table([
     transform as *const (),
     density as *const (),
     draw_run as *const (),
-    draw_other as *const (),
-    draw_other as *const (),
-    draw_other as *const (),
+    draw_line::<true> as *const (),
+    draw_line::<false> as *const (),
+    draw_object as *const (),
 ]);
 
 struct Table([*const (); 10]);
@@ -469,6 +533,29 @@ fn main() -> ExitCode {
         match arguments[..] {
             ["medir", folder] => compare(factory("dwrite.dll"), folder),
             ["medir", folder, library] => compare(factory(library), folder),
+            ["colocar", folder, ..] => {
+                let factory = factory(arguments.get(2).unwrap_or(&"dwrite.dll"));
+                layout::run(factory, collection(factory, folder));
+            }
+            ["analizar", folder, ..] => {
+                analyze::run(factory(arguments.get(2).unwrap_or(&"dwrite.dll")), folder);
+            }
+            ["colores", folder, ..] => {
+                colors::run(factory(arguments.get(2).unwrap_or(&"dwrite.dll")), folder);
+            }
+            ["woff2", folder, ..] => {
+                woff2::run(factory(arguments.get(2).unwrap_or(&"dwrite.dll")), folder);
+            }
+            ["woff2-crudo", folder, target] => woff2::raw(folder, target),
+            ["remotas", folder, ..] => {
+                remote::run(factory(arguments.get(2).unwrap_or(&"dwrite.dll")), folder);
+            }
+            ["conjuntos", folder, ..] => {
+                builder::run(factory(arguments.get(2).unwrap_or(&"dwrite.dll")), folder);
+            }
+            ["vertical", folder, ..] => {
+                vertical::run(factory(arguments.get(2).unwrap_or(&"dwrite.dll")), folder);
+            }
             _ => system(factory("dwrite.dll")),
         }
     }

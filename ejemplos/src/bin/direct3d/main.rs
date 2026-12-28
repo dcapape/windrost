@@ -1,6 +1,6 @@
 //! Un triángulo con Direct3D 11 y otro con Direct3D 9. Con `comparar`, los dibuja en memoria y
 //! describe el resultado, que debe ser el mismo en Windows y en mi-os. Sin nada, hace girar en
-//! una ventana el de Direct3D 11.
+//! una ventana el de Direct3D 11. Con `superficie`, Direct2D dibuja encima.
 //!
 //! Las DLL de Direct3D de mi-os son las de DXVK, que lo convierte en Vulkan, y ese lo dibuja
 //! lavapipe con la CPU.
@@ -8,6 +8,7 @@
 mod com;
 mod nueve;
 mod once;
+mod superficie;
 
 use std::error::Error;
 use std::ffi::{CStr, c_char, c_void};
@@ -198,6 +199,9 @@ unsafe fn next_size(window: Handle) -> Option<[u32; 2]> {
 fn main() -> Result {
     // SAFETY: cada llamada a Direct3D recibe punteros válidos, a objetos que siguen vivos.
     unsafe {
+        if std::env::args().nth(1).as_deref() == Some("superficie") {
+            return superficie::run();
+        }
         if std::env::args().nth(1).as_deref() != Some("comparar") {
             return once::show(create_window([400, 300], true)?);
         }

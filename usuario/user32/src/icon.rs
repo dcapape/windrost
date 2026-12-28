@@ -95,6 +95,16 @@ struct Icon {
     pixels: Vec<u32>,
     hot: (i32, i32),
     is_icon: bool,
+    /// Si es animado, y entonces `pixels` es la primera imagen.
+    moving: Option<Moving>,
+}
+
+#[derive(Clone)]
+struct Moving {
+    /// Todas las imágenes, una detrás de otra.
+    pixels: Vec<u32>,
+    /// Qué imagen va en cada paso, y cuántos milisegundos dura.
+    steps: Vec<[u32; 2]>,
 }
 
 static ICONS: Lock<Vec<Option<Arc<Icon>>>> = Lock::new(Vec::new());
@@ -131,6 +141,27 @@ pub fn shape(cursor: u64) -> u32 {
     }
 }
 
+/// Pone un dibujo de un programa como puntero. Contesta si lo era.
+pub fn show_as_pointer(handle: u64) -> bool {
+    let Some(icon) = find(handle) else {
+        return false;
+    };
+    let pair = |(low, high): (i32, i32)| (high as u32 as u64) << 32 | low as u32 as u64;
+    let (size, hot) = (pair((icon.width, icon.height)), pair(icon.hot));
+    let frames: [u64; 3];
+    let values = match &icon.moving {
+        None => [icon.pixels.as_ptr() as u64, size, hot, 0],
+        Some(moving) => {
+            let count = moving.pixels.len() / icon.pixels.len();
+            let steps = &moving.steps;
+            frames = [count as u64, steps.as_ptr() as u64, steps.len() as u64];
+            let frames = &raw const frames as u64;
+            [moving.pixels.as_ptr() as u64, size, hot, frames]
+        }
+    };
+    request(operation::CURSOR_IMAGE, 0, values).is_ok()
+}
+
 /// Interpreta un icono guardado como un BMP sin cabecera de archivo: los colores
 /// y, detrás, una máscara de un bit con lo transparente.
 fn decode(data: &[u8], hot: (i32, i32), is_icon: bool) -> Option<Icon> {
@@ -145,6 +176,7 @@ fn decode(data: &[u8], hot: (i32, i32), is_icon: bool) -> Option<Icon> {
             pixels: pixels.into_iter().map(multiplied).collect(),
             hot,
             is_icon,
+            moving: None,
         });
     }
     let word =
@@ -201,6 +233,7 @@ fn decode(data: &[u8], hot: (i32, i32), is_icon: bool) -> Option<Icon> {
         pixels,
         hot,
         is_icon,
+        moving: None,
     })
 }
 
@@ -217,8 +250,17 @@ unsafe fn load_group(module: u64, name: u64, size: i32, is_icon: bool) -> u64 {
     const ICON: u64 = 3;
     const TO_GROUP: u64 = 11;
     let kind = if is_icon { ICON } else { CURSOR };
+    /// Los animados no van en grupos.
+    const ANIMATED_CURSOR: u64 = 21;
+    const ANIMATED_ICON: u64 = 22;
     let Some(group) = (unsafe { resource(module, kind + TO_GROUP, name) }) else {
-        return 0;
+        let kind = if is_icon {
+            ANIMATED_ICON
+        } else {
+            ANIMATED_CURSOR
+        };
+        let data = unsafe { resource(module, kind, name) };
+        return data.map_or(0, |data| from_file(data, size, is_icon));
     };
     from_group(group, size, is_icon, |number| unsafe {
         resource(module, kind, number as u64).map(<[u8]>::to_vec)
@@ -294,9 +336,147 @@ fn default_icon() -> u64 {
             pixels,
             hot: (0, 0),
             is_icon: true,
+            moving: None,
         });
     }
     *default
+}
+
+/// Los iconos del sistema: error, pregunta, aviso, información y el escudo. Los demás son el
+/// de un programa cualquiera.
+fn system_icon(name: u64) -> u64 {
+    const FIRST: u64 = 32513;
+    const COUNT: usize = 6;
+    static DRAWN: Lock<[u64; COUNT]> = Lock::new([0; COUNT]);
+    let Some(at) = name.checked_sub(FIRST).filter(|&at| at < COUNT as u64) else {
+        return default_icon();
+    };
+    let kind = match at {
+        0 => Sign::Wrong,
+        1 => Sign::Question,
+        2 => Sign::Warning,
+        3 => Sign::Note,
+        5 => Sign::Shield,
+        _ => return default_icon(),
+    };
+    let mut drawn = DRAWN.lock();
+    let place = &mut drawn[at as usize];
+    if *place == 0 {
+        *place = add(draw_sign(kind));
+    }
+    *place
+}
+
+#[derive(Clone, Copy, PartialEq)]
+enum Sign {
+    Wrong,
+    Question,
+    Warning,
+    Note,
+    Shield,
+}
+
+/// Dibuja uno a 32×32, con los bordes suavizados.
+fn draw_sign(sign: Sign) -> Icon {
+    const SIZE: i32 = 32;
+    /// Puntos que se miran a cada lado de un píxel.
+    const PARTS: i32 = 4;
+    let mut pixels = Vec::with_capacity((SIZE * SIZE) as usize);
+    for y in 0..SIZE {
+        for x in 0..SIZE {
+            // Cuántos caen en cada color.
+            let mut sum = [0u32; 4];
+            for part in 0..PARTS * PARTS {
+                // En octavos de píxel, y en medio de su parte.
+                let px = 8 * x + 2 * (part % PARTS) + 1;
+                let py = 8 * y + 2 * (part / PARTS) + 1;
+                let color = sign_color(sign, px, py);
+                for (at, total) in sum.iter_mut().enumerate() {
+                    *total += color >> (8 * at) & 0xFF;
+                }
+            }
+            let count = (PARTS * PARTS) as u32;
+            let color = sum.iter().enumerate();
+            pixels.push(color.fold(0, |all, (at, total)| all | (total / count) << (8 * at)));
+        }
+    }
+    Icon {
+        width: SIZE,
+        height: SIZE,
+        pixels,
+        hot: (0, 0),
+        is_icon: true,
+        moving: None,
+    }
+}
+
+/// Color de un punto, que va en octavos de píxel. Fuera del dibujo, nada.
+fn sign_color(sign: Sign, x: i32, y: i32) -> u32 {
+    const RED: u32 = 0xFFE8_1123;
+    const BLUE: u32 = 0xFF00_78D7;
+    const YELLOW: u32 = 0xFFFF_B900;
+    const WHITE: u32 = 0xFFFF_FFFF;
+    const BLACK: u32 = 0xFF00_0000;
+    const MIDDLE: i32 = 128;
+    let (dx, dy) = (x - MIDDLE, y - MIDDLE);
+    let is_in_circle = dx * dx + dy * dy <= 120 * 120;
+    let dot = |cy: i32, radius: i32| dx * dx + (y - cy) * (y - cy) <= radius * radius;
+    let bar = |top: i32, bottom: i32| dx.abs() <= 10 && (top..=bottom).contains(&y);
+    match sign {
+        Sign::Warning => {
+            // El triángulo se abre un píxel por cada dos que baja.
+            if !(12..=236).contains(&y) || dx.abs() > (y - 12) * 118 / 224 {
+                return 0;
+            }
+            match bar(92, 172) || dot(200, 13) {
+                true => BLACK,
+                false => YELLOW,
+            }
+        }
+        Sign::Shield => {
+            // Recto por los lados hasta la mitad, y en punta por debajo.
+            let half = match y {
+                16..=120 => 92,
+                121..=240 => {
+                    let down = y - 120;
+                    92 - 92 * down * down / (120 * 120)
+                }
+                _ => return 0,
+            };
+            if dx.abs() > half {
+                return 0;
+            }
+            match (dx < 0) == (y < 116) {
+                true => BLUE,
+                false => YELLOW,
+            }
+        }
+        _ if !is_in_circle => 0,
+        Sign::Wrong => {
+            let is_near = |across: i32| across.abs() <= 14;
+            let is_inside = dx.abs().max(dy.abs()) <= 48;
+            match is_inside && (is_near(dx - dy) || is_near(dx + dy)) {
+                true => WHITE,
+                false => RED,
+            }
+        }
+        Sign::Question => {
+            // Un gancho abierto por la izquierda de abajo, el palo y el punto.
+            let from = y - 92;
+            let far = dx * dx + from * from;
+            let is_hook = (26 * 26..=46 * 46).contains(&far) && (from <= 0 || dx > 0 && from <= dx);
+            let is_tail = dx.abs() <= 10 && (118..=152).contains(&y)
+                || (0..=32).contains(&dx) && from > dx && (from + dx - 46).abs() <= 16;
+            match is_hook || is_tail || dot(186, 13) {
+                true => WHITE,
+                false => BLUE,
+            }
+        }
+        Sign::Note => match bar(108, 188) || dot(74, 13) {
+            true => WHITE,
+            false => BLUE,
+        },
+    }
 }
 
 /// Icono de una ventana, sea suyo o de su clase.
@@ -352,7 +532,7 @@ pub unsafe extern "system" fn LoadCursorA(module: u64, name: u64) -> u64 {
 #[unsafe(no_mangle)]
 pub unsafe extern "system" fn LoadIconW(module: u64, name: u64) -> u64 {
     match module {
-        0 => default_icon(),
+        0 => system_icon(name),
         _ => unsafe { load_group(module, name, 32, true) },
     }
 }
@@ -489,15 +669,86 @@ pub unsafe extern "system" fn LoadImageW(
                 bitmap_from(data, None, flags & SECTION != 0)
             })
         }
-        ICON if module == 0 => default_icon(),
+        ICON if module == 0 => system_icon(name),
         ICON => unsafe { load_group(module, name, size, true) },
         _ if module == 0 => unsafe { LoadCursorW(0, name) },
         _ => unsafe { load_group(module, name, size, false) },
     }
 }
 
-/// Un archivo `.ico` o `.cur`.
+/// Un puntero animado (`.ani`): un archivo RIFF, que son trozos con su nombre y su tamaño, con
+/// un `.cur` entero por cada imagen, el orden en el que van y lo que dura cada una.
+fn animated(data: &[u8], size: i32, is_icon: bool) -> Option<Icon> {
+    /// Los tiempos van en sesentavos de segundo.
+    const PER_SECOND: u32 = 60;
+    const MOST: usize = 1024;
+    let mut rest = data
+        .strip_prefix(b"RIFF")?
+        .get(4..)?
+        .strip_prefix(b"ACON")?;
+    let numbers = |data: &[u8]| -> Vec<u32> {
+        let words = data.as_chunks::<4>().0.iter().take(MOST);
+        words.map(|&word| u32::from_le_bytes(word)).collect()
+    };
+    let (mut header, mut rates, mut order) = (Vec::new(), Vec::new(), Vec::new());
+    let mut frames: Vec<Icon> = Vec::new();
+    while let Some((kind, after)) = rest.split_first_chunk::<4>()
+        && let Some((length, after)) = after.split_first_chunk::<4>()
+    {
+        // Lo que sigue al nombre de la lista son más trozos.
+        if kind == b"LIST" && after.starts_with(b"fram") {
+            rest = &after[4..];
+            continue;
+        }
+        let length = u32::from_le_bytes(*length) as usize;
+        let body = &after[..length.min(after.len())];
+        match kind {
+            b"anih" => header = numbers(body),
+            b"rate" => rates = numbers(body),
+            b"seq " => order = numbers(body),
+            b"icon" if frames.len() < MOST => frames.extend(best_image(body, size, is_icon)),
+            _ => {}
+        }
+        // Los de tamaño impar llevan un byte de más.
+        let next = length.checked_next_multiple_of(2)?;
+        rest = after.get(next..).unwrap_or(&[]);
+    }
+    let first = frames.first()?;
+    let (width, height, hot) = (first.width, first.height, first.hot);
+    frames.retain(|frame| (frame.width, frame.height) == (width, height));
+    if order.is_empty() {
+        order = (0..frames.len() as u32).collect();
+    }
+    let usual = header.get(7).copied().unwrap_or(0);
+    let steps = order.iter().enumerate().map(|(step, &frame)| {
+        let time = rates.get(step).copied().unwrap_or(usual).clamp(1, 60_000);
+        [frame.min(frames.len() as u32 - 1), time * 1000 / PER_SECOND]
+    });
+    let steps: Vec<[u32; 2]> = steps.collect();
+    let pixels: Vec<u32> = frames.into_iter().flat_map(|frame| frame.pixels).collect();
+    let area = (width * height) as usize;
+    let start = steps[0][0] as usize * area;
+    Some(Icon {
+        width,
+        height,
+        pixels: pixels[start..start + area].to_vec(),
+        hot,
+        is_icon,
+        moving: (steps.len() > 1).then_some(Moving { pixels, steps }),
+    })
+}
+
+/// Un archivo `.ico`, `.cur` o `.ani`.
 pub fn from_file(data: &[u8], size: i32, is_icon: bool) -> u64 {
+    let icon = match data.starts_with(b"RIFF") {
+        true => animated(data, size, is_icon),
+        false => best_image(data, size, is_icon),
+    };
+    icon.map_or(0, add)
+}
+
+/// De las imágenes de un `.ico` o de un `.cur`, la que mejor sirve para un tamaño.
+fn best_image(data: &[u8], size: i32, is_icon: bool) -> Option<Icon> {
     let mut choices: Vec<(i32, [u8; 16])> = Vec::new();
     let count = data.get(4).copied().unwrap_or(0) as usize;
     let entries = data.get(6..).unwrap_or(&[]).as_chunks::<16>().0;
@@ -506,17 +757,14 @@ pub fn from_file(data: &[u8], size: i32, is_icon: bool) -> u64 {
         choices.push((width, *entry));
     }
     choices.sort_by_key(|&(width, _)| ((width < size) as i32, (width - size).abs()));
-    for (_, entry) in choices {
+    choices.into_iter().find_map(|(_, entry)| {
         let word = |at: usize| {
             u32::from_le_bytes([entry[at], entry[at + 1], entry[at + 2], entry[at + 3]])
         };
         let hot = (word(4) as u16 as i32, (word(4) >> 16) as i32);
         let image = data.get(word(12) as usize..).unwrap_or(&[]);
-        if let Some(icon) = decode(image, if is_icon { (0, 0) } else { hot }, is_icon) {
-            return add(icon);
-        }
-    }
-    0
+        decode(image, if is_icon { (0, 0) } else { hot }, is_icon)
+    })
 }
 
 #[unsafe(no_mangle)]
@@ -551,6 +799,9 @@ pub unsafe extern "system" fn CreateIconFromResourceEx(
     _: u32,
 ) -> u64 {
     let data = unsafe { core::slice::from_raw_parts(data, size as usize) };
+    if data.starts_with(b"RIFF") {
+        return from_file(data, 32, is_icon != 0);
+    }
     let (data, hot) = match (is_icon, data.split_first_chunk::<4>()) {
         (FALSE, Some((spot, rest))) => (rest, (spot[0] as i32, spot[2] as i32)),
         _ => (data, (0, 0)),
@@ -663,6 +914,7 @@ pub unsafe extern "system" fn CreateIconIndirect(info: *const IconInfo) -> u64 {
         pixels: pixels.collect(),
         hot: (info.hot_x as i32, info.hot_y as i32),
         is_icon: info.is_icon != 0,
+        moving: None,
     })
 }
 
@@ -771,6 +1023,7 @@ pub extern "system" fn CopyIcon(icon: u64) -> u64 {
             pixels: icon.pixels.clone(),
             hot: icon.hot,
             is_icon: icon.is_icon,
+            moving: icon.moving.clone(),
         }),
         None => icon,
     }
@@ -960,6 +1213,13 @@ pub unsafe extern "system" fn CopyImage(
         pixels: resize(&icon.pixels, own, size),
         hot: (icon.hot.0 * size.0 / own.0, icon.hot.1 * size.1 / own.1),
         is_icon: icon.is_icon,
+        moving: icon.moving.as_ref().map(|moving| Moving {
+            pixels: {
+                let frames = moving.pixels.chunks((own.0 * own.1) as usize);
+                frames.flat_map(|frame| resize(frame, own, size)).collect()
+            },
+            steps: moving.steps.clone(),
+        }),
     });
     if flags & DELETE_ORIGINAL != 0 {
         DestroyIcon(image);
@@ -975,7 +1235,7 @@ pub unsafe extern "system" fn DrawIconEx(
     icon: u64,
     width: i32,
     height: i32,
-    _: u32,
+    step: u32,
     brush: u64,
     flags: u32,
 ) -> Bool {
@@ -991,7 +1251,15 @@ pub unsafe extern "system" fn DrawIconEx(
         size => size,
     };
     let (width, height) = (choose(width, icon.width), choose(height, icon.height));
-    let pixels = icon.pixels.as_ptr().cast();
+    let mut pixels = &icon.pixels[..];
+    if let Some(moving) = &icon.moving {
+        let Some([frame, _]) = moving.steps.get(step as usize) else {
+            return FALSE;
+        };
+        let start = *frame as usize * pixels.len();
+        pixels = &moving.pixels[start..start + pixels.len()];
+    }
+    let pixels = pixels.as_ptr().cast();
     unsafe {
         if brush != 0 {
             let area = Rect::sized(x, y, width, height);

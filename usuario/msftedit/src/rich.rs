@@ -8,9 +8,14 @@ use crate::base::*;
 use crate::document::*;
 use crate::draw::theme;
 use crate::format::*;
+use crate::host::{
+    self, client, command, host, is_enabled, notify_with, redraw_part, system_color,
+};
 use crate::layout::*;
 use crate::links;
+use crate::model::{Model, Moved};
 use crate::native::*;
+use crate::ole;
 use crate::print::Printing;
 use crate::system::*;
 use alloc::rc::Rc;
@@ -115,6 +120,8 @@ pub struct Rich {
     pub password: u16,
     /// Lo que se separa el texto de cada borde.
     pub insets: Rect,
+    /// Lo que mide la franja de la izquierda, si la tiene.
+    pub bar_width: i32,
     /// Las barras que puede tener.
     pub bars: (bool, bool),
     pub font: u64,
@@ -123,6 +130,15 @@ pub struct Rich {
     pub typography: u32,
     pub printing: Option<Printing>,
     pub ole: u64,
+    /// El objeto de `ole.rs` que es parte de un control sin ventana, y su dueño.
+    face: u64,
+    pub owner: u64,
+    /// No avisa de los cambios.
+    pub is_silent: bool,
+    /// Los de `bUnderlineColor`, desde el 1.
+    pub effect_colors: [u32; 16],
+    /// Lo que comparte con los objetos de `ITextDocument`.
+    pub model: Rc<Model>,
     pub drag: crate::input::Drag,
     pub todo: Todo,
     last_height: i32,
@@ -130,13 +146,19 @@ pub struct Rich {
 
 impl Drop for Rich {
     fn drop(&mut self) {
+        self.model.close();
         // SAFETY: la referencia es de aquí.
-        unsafe { crate::object::release(self.ole) };
+        unsafe {
+            crate::object::release(self.ole);
+            if self.face != 0 {
+                ole::Held::release(self.face);
+            }
+        }
     }
 }
 
 /// Puntos por pulgada de la pantalla.
-fn screen_dpi() -> i32 {
+pub fn screen_dpi() -> i32 {
     const VERTICAL_DPI: i32 = 90;
     // SAFETY: el contexto se devuelve aquí.
     unsafe {
@@ -244,6 +266,12 @@ impl Rich {
             typography: 0,
             printing: None,
             ole: 0,
+            face: 0,
+            owner: 0,
+            is_silent: false,
+            effect_colors: crate::view::EFFECT_COLORS,
+            bar_width: BAR,
+            model: Model::new(window),
             drag: Default::default(),
             todo: Todo {
                 view: true,
@@ -267,7 +295,7 @@ impl Rich {
     pub fn area(&self) -> Rect {
         let all = client(self.window);
         let insets = &self.insets;
-        let (left, top) = (insets.left, insets.top);
+        let (left, top) = (all.left + insets.left, all.top + insets.top);
         Rect::new(
             left,
             top,
@@ -279,7 +307,7 @@ impl Rich {
     pub fn bar(&self) -> i32 {
         match self.options & es::SELECTION_BAR {
             0 => 0,
-            _ => BAR,
+            _ => self.bar_width,
         }
     }
 
@@ -342,22 +370,18 @@ impl Rich {
         }
         let all = client(self.window);
         let y = self.origin().y;
+        // Desde arriba del todo, o hasta el final, aunque esté desplazado.
         let area = Rect::new(
-            0,
-            if top == 0 {
-                0
-            } else {
-                top.saturating_add(y).max(0)
+            all.left,
+            match top {
+                0 => all.top,
+                _ => top.saturating_add(y).max(all.top),
             },
             all.right,
-            bottom.saturating_add(y.max(0)).min(all.bottom).max(
-                // Hasta el final, aunque esté desplazado.
-                if bottom == i32::MAX {
-                    all.bottom
-                } else {
-                    bottom + y
-                },
-            ),
+            match bottom {
+                i32::MAX => all.bottom,
+                _ => bottom.saturating_add(y).min(all.bottom),
+            },
         );
         if area.top < area.bottom {
             redraw_part(self.window, &area);
@@ -424,11 +448,13 @@ impl Rich {
 
     /// El formato con el que se escribe donde está el cursor.
     pub fn typing_letter(&self) -> Letter {
-        if let Some(letter) = self.typing {
-            return letter;
-        }
-        let document = &self.document;
         let (from, to) = self.range();
+        self.typing.unwrap_or_else(|| self.letter_between(from, to))
+    }
+
+    /// El formato con el que sigue lo que se escriba entre dos sitios.
+    pub fn letter_between(&self, from: usize, to: usize) -> Letter {
+        let document = &self.document;
         let from = from.min(document.length());
         let next = document.letter(from);
         let mut letter = match from < to || document.starts_paragraph(from) {
@@ -486,6 +512,7 @@ impl Rich {
 
     fn changed(&mut self) {
         self.is_modified = true;
+        self.model.changed();
         self.printing = None;
         self.todo.text = true;
         self.laid_out();
@@ -509,6 +536,9 @@ impl Rich {
             }
             Change::Paragraphs { first, formats } => (*first, formats.len(), formats.len(), 0),
         };
+        if let Some(moved) = change.moved() {
+            self.model.moved(moved);
+        }
         let undo = change.apply(&mut self.document);
         if self.finds_links {
             links::mark(&mut self.document, first, new);
@@ -583,6 +613,9 @@ impl Rich {
 
     /// Cambia todo por otro texto, sin vuelta atrás.
     pub fn load(&mut self, document: Document) {
+        let lengths = (self.document.length(), document.length());
+        self.model.moved((0, lengths.0, lengths.1));
+        self.model.changed();
         self.document = document;
         if self.finds_links {
             links::mark_all(&mut self.document);
@@ -617,9 +650,11 @@ impl Rich {
     }
 
     pub fn undo(&mut self, is_redo: bool) -> bool {
+        let model = self.model.clone();
+        let mut moved = |moved: Moved| model.moved(moved);
         let selection = match is_redo {
-            false => self.history.undo(&mut self.document),
-            true => self.history.redo(&mut self.document),
+            false => self.history.undo(&mut self.document, &mut moved),
+            true => self.history.redo(&mut self.document, &mut moved),
         };
         let Some((anchor, caret)) = selection else {
             return false;
@@ -660,6 +695,11 @@ impl Rich {
 
     pub fn chosen_paragraphs(&self) -> (usize, usize) {
         let (from, to) = self.range();
+        self.paragraphs_between(from, to)
+    }
+
+    /// Los párrafos que toca un trozo: el primero, y detrás del último.
+    pub fn paragraphs_between(&self, from: usize, to: usize) -> (usize, usize) {
         // El que empieza justo donde acaba lo elegido no cuenta.
         let last = if to > from { to - 1 } else { to };
         (
@@ -670,6 +710,15 @@ impl Rich {
 
     pub fn format_paragraphs(&mut self, change: impl Fn(&mut Paragraph)) {
         let (first, end) = self.chosen_paragraphs();
+        self.format_paragraphs_in(first, end, change);
+    }
+
+    pub fn format_paragraphs_in(
+        &mut self,
+        first: usize,
+        end: usize,
+        change: impl Fn(&mut Paragraph),
+    ) {
         let formats = (first..end).map(|index| {
             let mut format = (**self.document.paragraph(index)).clone();
             change(&mut format);
@@ -763,9 +812,19 @@ impl Rich {
     /// Desplaza lo justo para que se vea el cursor.
     pub fn show_caret(&mut self) {
         let caret = self.caret_box();
+        self.show_box(self.caret, self.at_end, caret.left, caret.right);
+    }
+
+    /// Lo mismo, con otro sitio del texto.
+    pub fn show_place(&mut self, at: usize) {
+        let left = self.x_of(at, false);
+        self.show_box(at, false, left, left + 1);
+    }
+
+    fn show_box(&mut self, at: usize, at_end: bool, left: i32, right: i32) {
         let area = self.area();
         let (width, height) = (area.width() - self.bar(), area.height());
-        let line = &self.layout.lines[self.layout.line_of(self.caret, self.at_end)];
+        let line = &self.layout.lines[self.layout.line_of(at, at_end)];
         let (top, bottom) = (line.top, line.top + line.height);
         let mut y = self.scroll.y;
         if bottom > y + height {
@@ -775,11 +834,11 @@ impl Rich {
             y = top;
         }
         let mut x = self.scroll.x;
-        if caret.right > x + width {
-            x = caret.right - width + width / 4;
+        if right > x + width {
+            x = right - width + width / 4;
         }
-        if caret.left < x {
-            x = caret.left - width / 4;
+        if left < x {
+            x = left - width / 4;
         }
         self.scroll_to(x, y);
     }
@@ -788,8 +847,7 @@ impl Rich {
         const WINDOW: i32 = 5;
         const FACE: i32 = 15;
         let is_off = !is_enabled(self.window);
-        // SAFETY: solo lee un color.
-        let system = |index| unsafe { GetSysColor(index) };
+        let system = |index| system_color(self.window, index);
         self.back
             .unwrap_or_else(|| system(if is_off { FACE } else { WINDOW }))
     }
@@ -797,9 +855,44 @@ impl Rich {
     pub fn text_color(&self) -> u32 {
         const WINDOW_TEXT: i32 = 8;
         match is_enabled(self.window) {
-            // SAFETY: solo lee un color.
-            true => unsafe { GetSysColor(WINDOW_TEXT) },
+            true => system_color(self.window, WINDOW_TEXT),
             false => theme::TEXT_DISABLED,
+        }
+    }
+
+    /// Cambia el formato normal, también en las letras que lo tienen.
+    pub fn renew_letters(&mut self, new: Letter) {
+        let old = core::mem::replace(&mut self.normal, new);
+        let end = self.document.text().len();
+        self.document.change_letters(0, end, |letter| {
+            if *letter == old {
+                *letter = new;
+            }
+        });
+    }
+
+    /// Cambia los párrafos que tienen el formato normal de antes por el de ahora.
+    pub fn renew_paragraphs(&mut self, old: &Rc<Paragraph>) {
+        let new = (0..self.document.paragraph_count()).map(|index| {
+            let format = self.document.paragraph(index);
+            match **format == **old {
+                true => self.normal_paragraph.clone(),
+                false => format.clone(),
+            }
+        });
+        let new = new.collect();
+        self.document.set_paragraphs(0, new);
+    }
+
+    /// El objeto de `ole.rs`, por la cara de una interfaz: uno propio de cada vez o, sin
+    /// ventana, el que es parte del control. No cuenta una referencia nueva.
+    pub fn face(&mut self, id: u128) -> u64 {
+        if self.face == 0 {
+            self.face = ole::create_in(self.model.clone(), self.owner);
+        }
+        match ole::is_document(id) {
+            true => self.face + ole::DOCUMENT_FACE as u64,
+            false => self.face,
         }
     }
 
@@ -815,17 +908,12 @@ impl Rich {
 // Avisos.
 
 pub fn rich<'a>(window: u64) -> Option<&'a mut Rich> {
-    state::<Rich>(window)
-}
-
-pub fn command(window: u64, code: u32) {
-    let id = id_of(window) & 0xFFFF;
-    send(
-        parent_of(window),
-        wm::COMMAND,
-        id | (code as u64) << 16,
-        window,
-    );
+    match host(window) {
+        // SAFETY: es de un solo hilo, como una ventana, y no se libera mientras se usa.
+        Some(host) => unsafe { (*host.control.get()).as_mut() },
+        None if window == 0 => None,
+        None => state::<Rich>(window),
+    }
 }
 
 /// `SELCHANGE`.
@@ -865,10 +953,14 @@ pub fn notify_about(
 
 /// Pregunta si se puede cambiar lo elegido, que puede estar protegido.
 pub fn may_change(window: u64, message: (u32, u64, u64)) -> bool {
+    rich(window).is_some_and(|rich| may_change_range(window, rich.range(), message))
+}
+
+/// Lo mismo, con el texto que hay entre dos sitios.
+pub fn may_change_range(window: u64, range: (usize, usize), message: (u32, u64, u64)) -> bool {
     let Some(rich) = rich(window) else {
         return false;
     };
-    let range = rich.range();
     let (from, to) = (range.0, range.1.min(rich.document.text().len()));
     let mut letters = rich.document.letters(from, to);
     let is_protected = letters.any(|(_, _, letter)| letter.has(effect::PROTECTED));
@@ -901,7 +993,7 @@ pub fn request_size(window: u64) {
     let height = rich.layout.height() + rich.insets.top + rich.insets.bottom;
     let mut asked = Asked {
         header: Header::default(),
-        area: Rect::new(0, 0, client(window).right, height),
+        area: Rect::new(0, 0, client(window).width(), height),
     };
     notify_with(window, en::RESIZE, &mut asked);
 }
@@ -928,7 +1020,12 @@ pub fn settle(window: u64) {
             crate::view::update(window, show);
         }
     }
-    let wants = |event: u32| self::rich(window).is_some_and(|rich| rich.events & event != 0);
+    if let Some(host) = host(window) {
+        host.flush();
+    }
+    let wants = |event: u32| {
+        self::rich(window).is_some_and(|rich| rich.events & event != 0 && !rich.is_silent)
+    };
     if todo.is_full {
         command(window, en::MAX_TEXT);
     }
@@ -949,8 +1046,7 @@ pub fn settle(window: u64) {
         notify_with(window, en::SELECTION, &mut change);
     }
     if todo.text {
-        // SAFETY: solo mira si la ventana se ve.
-        if wants(event::UPDATE) && unsafe { IsWindowVisible(window) } != 0 {
+        if wants(event::UPDATE) && host::is_visible(window) {
             command(window, en::UPDATE);
         }
         if wants(event::CHANGE) {

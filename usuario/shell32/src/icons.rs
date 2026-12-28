@@ -12,11 +12,13 @@ lazy! { c"user32.dll":
 
 const SIDE: usize = 16;
 
+#[derive(Clone, Copy, PartialEq)]
 pub enum Picture {
     Document,
     Folder,
     Drive,
     Program,
+    Bin,
     Warning,
     Information,
     Error,
@@ -110,6 +112,24 @@ const PROGRAM: &[u8; SIDE * SIDE] = b"\
 ................\
 ................";
 
+const BIN: &[u8; SIDE * SIDE] = b"\
+................\
+......gggg......\
+......g..g......\
+..gggggggggggg..\
+..gccccccccccg..\
+..gggggggggggg..\
+...gbbbbbbbbg...\
+...gbgbggbgbg...\
+...gbgbggbgbg...\
+...gbgbggbgbg...\
+...gbgbggbgbg...\
+...gbgbggbgbg...\
+...gbgbggbgbg...\
+...gbbbbbbbbg...\
+...gggggggggg...\
+................";
+
 const WARNING: &[u8; SIDE * SIDE] = b"\
 ................\
 .......oo.......\
@@ -182,10 +202,12 @@ const QUESTION: &[u8; SIDE * SIDE] = b"\
 .....zzzzzz.....\
 ................";
 
-/// Crea el icono, de 16 píxeles o de 32. El programa lo borra con `DestroyIcon`.
 /// El icono que trae un programa, o cero.
 pub fn own(path: &[u16], small: bool) -> u64 {
-    let side = if small { 16 } else { 32 };
+    own_sized(path, if small { 16 } else { 32 })
+}
+
+pub fn own_sized(path: &[u16], side: i32) -> u64 {
     let (path, mut icon) = (terminated(path), 0);
     // SAFETY: el texto acaba en nulo y se pide un solo icono.
     unsafe {
@@ -233,19 +255,26 @@ pub unsafe extern "system" fn ExtractIconW(_module: u64, path: *const u16, index
     icon
 }
 
+/// Crea el icono, de 16 píxeles o de 32. El programa lo borra con `DestroyIcon`.
 pub fn create(picture: Picture, small: bool) -> u64 {
+    drawn(picture, if small { 16 } else { 32 })
+}
+
+/// Lo mismo, de un tamaño que sea varias veces el del dibujo.
+pub fn drawn(picture: Picture, side: i32) -> u64 {
     let picture = match picture {
         Picture::Document => DOCUMENT,
         Picture::Folder => FOLDER,
         Picture::Drive => DRIVE,
         Picture::Program => PROGRAM,
+        Picture::Bin => BIN,
         Picture::Warning => WARNING,
         Picture::Information => INFORMATION,
         Picture::Error => ERROR,
         Picture::Question => QUESTION,
     };
-    let scale = if small { 1 } else { 2 };
-    let side = SIDE * scale;
+    let side = side as usize;
+    let scale = side / SIDE;
     // Como en un recurso: la cabecera de un BMP que cuenta el doble de alto, los colores
     // de abajo arriba y una máscara de un bit, que aquí no se usa.
     let mut data: Vec<u8> = Vec::new();

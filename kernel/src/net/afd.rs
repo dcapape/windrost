@@ -34,7 +34,7 @@ impl Entry {
     /// Los sucesos que se ven ahora mismo y, si no se ha podido conectar, por qué.
     fn events(&self, network_ready: bool) -> (u32, Status) {
         match &self.kind {
-            Kind::Idle | Kind::Waiting(_) => (0, Status::SUCCESS),
+            Kind::Idle | Kind::Waiting(_) | Kind::Listening(_) => (0, Status::SUCCESS),
             Kind::Tcp(tcp) => tcp.events(),
             Kind::Udp { queue, .. } => {
                 let receive = if queue.is_empty() { 0 } else { afd::RECEIVE };
@@ -75,7 +75,10 @@ impl Stack {
         let Some(entry) = self.sockets.get(&poll.socket) else {
             return Some((afd::LOCAL_CLOSE, Status::SUCCESS));
         };
-        let (events, status) = entry.events(self.link.config.is_ready());
+        let (mut events, status) = entry.events(self.link.reaches(entry.address) != Ok(false));
+        if self.arrived(poll.socket).is_some() {
+            events |= afd::ACCEPT;
+        }
         let events = events & poll.info.events;
         (events != 0).then_some((events, status))
     }
@@ -144,7 +147,7 @@ impl Afd {
         let poll = Poll {
             completion,
             afd: self.id,
-            socket: socket.0,
+            socket: socket.id,
             info,
             output,
             until,

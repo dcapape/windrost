@@ -8,11 +8,12 @@ use alloc::vec::Vec;
 use comun::user::Lock;
 
 pub const FORMAT: u128 = 0x9C906818_31D7_4FD3_A151_7C5E225DB55A;
-const FORMAT_1: u128 = 0x5F174B49_0D8B_4CFB_8BCA_F1CCE9D06C67;
+pub const FORMAT_1: u128 = 0x5F174B49_0D8B_4CFB_8BCA_F1CCE9D06C67;
+pub const FORMAT_2: u128 = 0xF67E0EDD_9E3D_4ECC_8C32_4183253DFE70;
 const TYPOGRAPHY: u128 = 0x55F1112B_1DC2_4B3C_9541_F46894ED85B6;
 
 /// La letra de un trozo de texto.
-#[derive(Clone)]
+#[derive(Clone, PartialEq)]
 pub struct Style {
     pub family: String,
     /// `IDWriteFontCollection`, o cero para las del sistema.
@@ -24,36 +25,97 @@ pub struct Style {
     pub typography: Reference,
 }
 
+/// `DWRITE_LINE_SPACING`.
+#[repr(C)]
+#[derive(Clone, Copy, Default)]
+pub struct Spacing {
+    method: u32,
+    height: f32,
+    baseline: f32,
+    leading: f32,
+    gap: u32,
+}
+
+impl Spacing {
+    /// Lo alto de una línea y dónde va su renglón, según lo que miden sus letras.
+    pub fn apply(&self, ascent: f32, descent: f32) -> (f32, f32) {
+        const UNIFORM: u32 = 1;
+        const PROPORTIONAL: u32 = 2;
+        let height = ascent + descent;
+        match self.method {
+            UNIFORM => (self.height, self.baseline),
+            PROPORTIONAL => (height * self.height, ascent * self.baseline),
+            _ => (height, ascent),
+        }
+    }
+
+    fn is_right(&self) -> bool {
+        self.method <= 2 && self.height >= 0.0 && (0.0..=1.0).contains(&self.leading)
+    }
+}
+
+/// Cómo se reparte un texto en su caja.
+#[derive(Clone)]
+pub struct Paragraph {
+    pub align: u32,
+    pub paragraph: u32,
+    pub wrap: u32,
+    pub reading: u32,
+    pub flow: u32,
+    pub tab: f32,
+    /// Hasta dónde se recorta, y desde qué separador se guarda el final.
+    pub trimming: [u32; 3],
+    /// `IDWriteInlineObject` que dice que falta texto.
+    pub sign: Reference,
+    pub spacing: Spacing,
+    /// Si la última línea que cabe también se parte.
+    pub last_wraps: bool,
+    /// Si en columnas se ponen de pie todas las letras que se pueda.
+    pub vertical: u32,
+    optical: u32,
+}
+
 #[derive(Clone)]
 pub struct FormatData {
     pub style: Style,
     pub locale: String,
-    pub tab: f32,
     pub fallback: Reference,
-    /// Lo que se guarda solo para contestarlo, por el número de su función en la tabla.
-    kept: [u32; 5],
-    trimming: [u32; 3],
-    sign: Reference,
-    spacing: (u32, f32, f32),
+    pub paragraph: Paragraph,
+    /// Cuántas veces ha cambiado, para saber si lo ya colocado sigue valiendo.
+    pub changes: u32,
+}
+
+impl Paragraph {
+    /// Si se escribe en columnas.
+    pub fn is_vertical(&self) -> bool {
+        self.reading >= 2
+    }
+}
+
+impl FormatData {
+    fn change(&mut self) -> &mut Paragraph {
+        self.changes = self.changes.wrapping_add(1);
+        &mut self.paragraph
+    }
 }
 
 pub type Format = Object<Lock<FormatData>>;
 
 /// Las funciones que comparten el formato y la colocación.
 pub const COMMON: [*const (); 25] = [
-    keep::<0> as *const (), // SetTextAlignment
-    keep::<1> as *const (), // SetParagraphAlignment
-    keep::<2> as *const (), // SetWordWrapping
-    keep::<3> as *const (), // SetReadingDirection
-    keep::<4> as *const (), // SetFlowDirection
+    set_align as *const (),
+    set_paragraph as *const (),
+    set_wrap as *const (),
+    set_reading as *const (),
+    set_flow as *const (),
     set_tab as *const (),
     set_trimming as *const (),
     set_spacing as *const (),
-    kept::<0> as *const (),
-    kept::<1> as *const (),
-    kept::<2> as *const (),
-    kept::<3> as *const (),
-    kept::<4> as *const (),
+    align as *const (),
+    paragraph as *const (),
+    wrap as *const (),
+    reading as *const (),
+    flow as *const (),
     tab as *const (),
     trimming as *const (),
     spacing as *const (),
@@ -68,18 +130,23 @@ pub const COMMON: [*const (); 25] = [
     locale as *const (),
 ];
 
-static TABLE: Table<36> = {
-    let own = [
-        crate::not_done as *const (), // SetVerticalGlyphOrientation
-        crate::nothing as *const (),
-        crate::accepted as *const (), // SetLastLineWrapping
-        crate::nothing as *const (),
-        crate::accepted as *const (), // SetOpticalAlignment
-        crate::nothing as *const (),
-        set_fallback as *const (),
-        fallback as *const (),
-    ];
-    let mut table = [query_format as *const (); 36];
+/// Las de `IDWriteTextFormat1`, que también tiene la colocación.
+pub const MORE: [*const (); 8] = [
+    set_vertical as *const (),
+    vertical as *const (),
+    set_last_wraps as *const (),
+    last_wraps as *const (),
+    set_optical as *const (),
+    optical as *const (),
+    set_fallback as *const (),
+    fallback as *const (),
+];
+
+/// Y las de `IDWriteTextFormat2`.
+pub const SPACING: [*const (); 2] = [set_whole_spacing as *const (), whole_spacing as *const ()];
+
+static TABLE: Table<38> = {
+    let mut table = [query_format as *const (); 38];
     table[1] = Format::add_reference as *const ();
     table[2] = Format::release as *const ();
     let mut at = 0;
@@ -88,10 +155,12 @@ static TABLE: Table<36> = {
         at += 1;
     }
     let mut at = 0;
-    while at < own.len() {
-        table[3 + COMMON.len() + at] = own[at];
+    while at < MORE.len() {
+        table[3 + COMMON.len() + at] = MORE[at];
         at += 1;
     }
+    table[36] = SPACING[0];
+    table[37] = SPACING[1];
     Table(table)
 };
 
@@ -100,14 +169,35 @@ pub fn create(style: Style, locale: String) -> u64 {
     let data = FormatData {
         style,
         locale,
-        tab,
         fallback: Reference(0),
-        kept: [0; 5],
-        trimming: [0; 3],
-        sign: Reference(0),
-        spacing: (0, 0.0, 0.0),
+        paragraph: Paragraph {
+            align: 0,
+            paragraph: 0,
+            wrap: 0,
+            reading: 0,
+            flow: 0,
+            tab,
+            trimming: [0; 3],
+            sign: Reference(0),
+            spacing: Spacing::default(),
+            last_wraps: true,
+            vertical: 0,
+            optical: 0,
+        },
+        changes: 0,
     };
     Format::create(&TABLE, Lock::new(data))
+}
+
+/// Otro con la misma letra y lo demás como recién hecho, en una sola línea.
+pub unsafe fn plain(format: u64) -> u64 {
+    let (style, locale) = {
+        let data = unsafe { data(format) }.lock();
+        (data.style.clone(), data.locale.clone())
+    };
+    let made = create(style, locale);
+    unsafe { set_wrap(made, 1) };
+    made
 }
 
 /// Vale para un formato y para una colocación, que empieza por el suyo.
@@ -116,35 +206,67 @@ pub unsafe fn data<'a>(this: u64) -> &'a Lock<FormatData> {
 }
 
 unsafe extern "system" fn query_format(this: u64, id: *const u8, target: *mut u64) -> i32 {
-    unsafe { query(this, id, target, &[FORMAT, FORMAT_1]) }
+    unsafe { query(this, id, target, &[FORMAT, FORMAT_1, FORMAT_2]) }
 }
 
-unsafe extern "system" fn keep<const WHICH: usize>(this: u64, value: u32) -> i32 {
-    unsafe { data(this) }.lock().kept[WHICH] = value;
+/// Las que guardan un número, hasta el mayor que vale, y las que lo dicen.
+macro_rules! numbers {
+    ($($set:ident $get:ident $field:ident $highest:expr;)*) => {$(
+        unsafe extern "system" fn $set(this: u64, value: u32) -> i32 {
+            if value > $highest {
+                return E_INVALIDARG;
+            }
+            unsafe { data(this) }.lock().change().$field = value;
+            S_OK
+        }
+
+        unsafe extern "system" fn $get(this: u64) -> u32 {
+            unsafe { data(this) }.lock().paragraph.$field
+        }
+    )*};
+}
+
+numbers! {
+    set_align align align 3;
+    set_paragraph paragraph paragraph 2;
+    set_wrap wrap wrap 4;
+    set_vertical vertical vertical 1;
+    set_optical optical optical 1;
+    set_reading reading reading 3;
+    set_flow flow flow 3;
+}
+
+unsafe extern "system" fn set_last_wraps(this: u64, value: i32) -> i32 {
+    unsafe { data(this) }.lock().change().last_wraps = value != 0;
     S_OK
 }
 
-unsafe extern "system" fn kept<const WHICH: usize>(this: u64) -> u32 {
-    unsafe { data(this) }.lock().kept[WHICH]
+unsafe extern "system" fn last_wraps(this: u64) -> i32 {
+    unsafe { data(this) }.lock().paragraph.last_wraps as i32
 }
 
 unsafe extern "system" fn set_tab(this: u64, width: f32) -> i32 {
     if width <= 0.0 {
         return E_INVALIDARG;
     }
-    unsafe { data(this) }.lock().tab = width;
+    unsafe { data(this) }.lock().change().tab = width;
     S_OK
 }
 
 unsafe extern "system" fn tab(this: u64) -> f32 {
-    unsafe { data(this) }.lock().tab
+    unsafe { data(this) }.lock().paragraph.tab
 }
 
 unsafe extern "system" fn set_trimming(this: u64, options: *const [u32; 3], sign: u64) -> i32 {
     unsafe {
+        if options.is_null() || (*options)[0] > 2 {
+            return E_INVALIDARG;
+        }
+        let sign = Reference::new(sign);
         let mut data = data(this).lock();
-        data.trimming = *options;
-        data.sign = Reference::new(sign);
+        let paragraph = data.change();
+        paragraph.trimming = *options;
+        paragraph.sign = sign;
     }
     S_OK
 }
@@ -152,14 +274,34 @@ unsafe extern "system" fn set_trimming(this: u64, options: *const [u32; 3], sign
 unsafe extern "system" fn trimming(this: u64, options: *mut [u32; 3], sign: *mut u64) -> i32 {
     unsafe {
         let data = data(this).lock();
-        *options = data.trimming;
-        data.sign.give(sign);
+        *options = data.paragraph.trimming;
+        data.paragraph.sign.give(sign);
     }
     S_OK
 }
 
 unsafe extern "system" fn set_spacing(this: u64, method: u32, line: f32, baseline: f32) -> i32 {
-    unsafe { data(this) }.lock().spacing = (method, line, baseline);
+    let spacing = Spacing {
+        method,
+        height: line,
+        baseline,
+        ..Spacing::default()
+    };
+    unsafe { set_whole_spacing(this, &spacing) }
+}
+
+unsafe extern "system" fn set_whole_spacing(this: u64, spacing: *const Spacing) -> i32 {
+    unsafe {
+        if spacing.is_null() || !(*spacing).is_right() {
+            return E_INVALIDARG;
+        }
+        data(this).lock().change().spacing = *spacing;
+    }
+    S_OK
+}
+
+unsafe extern "system" fn whole_spacing(this: u64, target: *mut Spacing) -> i32 {
+    unsafe { *target = data(this).lock().paragraph.spacing };
     S_OK
 }
 
@@ -169,7 +311,10 @@ unsafe extern "system" fn spacing(
     line: *mut f32,
     baseline: *mut f32,
 ) -> i32 {
-    unsafe { (*method, *line, *baseline) = data(this).lock().spacing };
+    unsafe {
+        let spacing = data(this).lock().paragraph.spacing;
+        (*method, *line, *baseline) = (spacing.method, spacing.height, spacing.baseline);
+    }
     S_OK
 }
 
@@ -211,7 +356,12 @@ unsafe extern "system" fn locale(this: u64, target: *mut u16, size: u32) -> i32 
 }
 
 unsafe extern "system" fn set_fallback(this: u64, fallback: u64) -> i32 {
-    unsafe { data(this).lock().fallback = Reference::new(fallback) };
+    unsafe {
+        let fallback = Reference::new(fallback);
+        let mut data = data(this).lock();
+        data.change();
+        data.fallback = fallback;
+    }
     S_OK
 }
 
@@ -246,17 +396,20 @@ pub fn typography() -> u64 {
     Typography::create(&TYPOGRAPHY_TABLE, Lock::new(Vec::new()))
 }
 
-/// Si las letras se acercan por parejas: siempre, salvo que se pida que no.
-pub unsafe fn is_kerned(typography: u64) -> bool {
-    const NOT_KERNED: Feature = Feature {
-        name: *b"kern",
-        value: 0,
-    };
+/// Las opciones que pide, para todo el texto al que se le aplican.
+pub unsafe fn features(typography: u64) -> Vec<harfrust::Feature> {
     if typography == 0 {
-        return true;
+        return Vec::new();
     }
     let features = unsafe { Typography::at(typography) }.data.lock();
-    !features.contains(&NOT_KERNED)
+    features.iter().map(|own| own.over(0..usize::MAX)).collect()
+}
+
+impl Feature {
+    /// Solo para ese trozo del texto.
+    pub fn over(&self, range: core::ops::Range<usize>) -> harfrust::Feature {
+        harfrust::Feature::new(harfrust::Tag::new(&self.name), self.value, range)
+    }
 }
 
 unsafe extern "system" fn query_typography(this: u64, id: *const u8, target: *mut u64) -> i32 {

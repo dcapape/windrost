@@ -1,0 +1,158 @@
+quien baja: 0x0 true
+dirección selawk.ttf: 0x80070057 false
+apuntar: 0x0
+dirección selawk.ttf: 0x0 true
+dirección http://127.0.0.1:80/selawk.ttf: 0x0 true
+dirección ftp://127.0.0.1/a.ttf: 0x0 true
+dirección : 0x0 true
+  cola al empezar: vacía 1, va por la 0
+la misma cola: true
+avisar: 0x0
+bajar nada: 0x0
+  avisa 0x0
+--- selawk.ttf
+dirección selawk.ttf: 0x0 true
+  sitio de la clave: 0x0 0
+  archivo sin bajar: 0x8898500d 0 0 6 0
+  cola tras mirarlo: vacía 1, va por la 1
+  letra sin bajar: aquí hay 0, ocupa 0, fecha 0x8898500d false, sitio 0
+    abrir: 0x8898500d false
+  cola tras abrirla: vacía 0, va por la 1
+  pedirla: 0x0
+  cola tras pedirla: vacía 0, va por la 1
+  bajar: 0x0, avisa ["0x0 true", "0x0 true"]
+  cola al acabar: vacía 1, va por la 2
+  letra bajada: aquí hay 44224, ocupa 44224, fecha 0x0 false, sitio 2
+    abrir: 0x0 true
+    [2, 147]
+  archivo bajado: 0x0 1 2 1 1
+  sitio de la clave: 0x0 2
+--- no-hay.ttf
+dirección no-hay.ttf: 0x0 true
+  sitio de la clave: 0x0 0
+  archivo sin bajar: 0x8898500d 0 0 6 0
+  cola tras mirarlo: vacía 1, va por la 2
+  letra sin bajar: aquí hay 0, ocupa 0, fecha 0x8898500d false, sitio 0
+    abrir: 0x8898500d false
+  cola tras abrirla: vacía 0, va por la 2
+  pedirla: 0x0
+  cola tras pedirla: vacía 0, va por la 2
+  bajar: 0x0, avisa ["0x80190194 true", "0x80190194 true"]
+  cola al acabar: vacía 1, va por la 3
+  letra bajada: aquí hay 0, ocupa 0, fecha 0x8898500d false, sitio 0
+    abrir: 0x8898500d false
+  archivo bajado: 0x8898500d 0 0 6 0
+  sitio de la clave: 0x0 0
+--- texto.ttf
+dirección texto.ttf: 0x0 true
+  sitio de la clave: 0x0 0
+  archivo sin bajar: 0x8898500d 0 0 6 0
+  cola tras mirarlo: vacía 0, va por la 3
+  letra sin bajar: aquí hay 0, ocupa 0, fecha 0x8898500d false, sitio 0
+    abrir: 0x8898500d false
+  cola tras abrirla: vacía 0, va por la 3
+  pedirla: 0x0
+  cola tras pedirla: vacía 0, va por la 3
+  bajar: 0x0, avisa ["0x88985000 true", "0x88985000 true"]
+  cola al acabar: vacía 1, va por la 4
+  letra bajada: aquí hay 20, ocupa 20, fecha 0x0 false, sitio 2
+    abrir: 0x88985000 false
+  archivo bajado: 0x0 0 0 6 0
+  sitio de la clave: 0x0 2
+--- letra.woff2
+dirección letra.woff2: 0x0 true
+  sitio de la clave: 0x0 0
+  archivo sin bajar: 0x8898500d 0 0 6 0
+  cola tras mirarlo: vacía 1, va por la 4
+  letra sin bajar: aquí hay 0, ocupa 0, fecha 0x8898500d false, sitio 0
+    abrir: 0x8898500d false
+  cola tras abrirla: vacía 0, va por la 4
+  pedirla: 0x0
+  cola tras pedirla: vacía 0, va por la 4
+  bajar: 0x0, avisa ["0x0 true", "0x0 true"]
+  cola al acabar: vacía 1, va por la 5
+  letra bajada: aquí hay 45048, ocupa 45048, fecha 0x0 false, sitio 2
+    abrir: 0x0 true
+    [2, 147]
+  archivo bajado: 0x0 1 2 1 1
+  sitio de la clave: 0x0 2
+--- quién se entera
+  bajar: 0x0, avisa ["0x0 true"]
+  cola sin nada: vacía 1, va por la 6
+--- trozo suelto
+dirección Cousine-Bold.ttf: 0x0 true
+  bajar [0, 12]: 0x80070057 false
+  bajar [0, 1000]: 0x80070057 false
+  bajar [30000, 100]: 0x80070057 false
+--- lector suelto
+dirección Cousine-Regular.ttf: 0x0 true
+  crearlo: 0x0 true
+  lector sin bajar: 0x8898500d 0, 0x0 0, 0x80004001, sitio 0
+    trozo 0 12: 0x80070057 0 0, leer 0x8898500d
+    trozo 0 100: 0x80070057 0 0, leer 0x8898500d
+    trozo 30000 100: 0x80070057 0 0, leer 0x8898500d
+    trozo 1099511627776 4: 0x80070057 0 0, leer 0x8898500d
+  bajar []: 0x0 true
+    esperar 0x0
+    acaba 0x0
+  lector después: 0x0 296856, 0x0 296856, 0x80004001, sitio 2
+    trozo 0 12: 0x0 1 12, leer 0x0
+      [0, 1, 0, 0]
+    trozo 0 100: 0x0 1 100, leer 0x0
+      [0, 1, 0, 0]
+    trozo 30000 100: 0x0 1 100, leer 0x0
+      [148, 148, 254, 0]
+    trozo 1099511627776 4: 0x80070057 0 0, leer 0x80070057
+  bajar [[0, 0]]: 0x0 false
+  bajar [[0, 12]]: 0x0 false
+  bajar [[30000, 100]]: 0x0 false
+  bajar [[0, 100], [30000, 100]]: 0x0 false
+  bajar [[0, 1073741824]]: 0x80070057 false
+  bajar [[0, 18446744073709551615]]: 0x80070057 false
+--- con cabeceras
+quien baja: 0x0 true
+apuntar: 0x0
+dirección marcada.ttf: 0x0 true
+pedir una letra: 0x0
+bajar: 0x0, avisa ["0x0 false"]
+  letra de marcada: aquí hay 44224, ocupa 44224, fecha 0x0 false, sitio 2
+    abrir: 0x0 true
+    [2, 147]
+--- en un conjunto
+dirección selawkb.ttf: 0x0 true
+añadir archivo: 0x8898500d
+añadir letra: 0x0
+conjunto: 0x8898500d false
+  cola con el conjunto: vacía 1, va por la 7
+con nombre: 0x0
+conjunto de 1
+familia de 4
+  letra 0: sitio 0
+  pedirla: 0x8898500d false
+  letra 1: sitio 0
+  pedirla: 0x8898500d false
+  letra 2: sitio 0
+  pedirla: 0x8898500d false
+  letra 3: sitio 0
+  pedirla: 0x8898500d false
+  cola con la colección: vacía 0, va por la 7
+  la más parecida: 0x8898500d false
+  escribir: 0x0 [54.658203, 54.658203, 26.601563]
+  cola tras escribir: vacía 0, va por la 7
+bajar: 0x0, avisa ["0x0 false"]
+familia de 4
+  pedirla: 0x0 true
+  letra de la colección: aquí hay 44068, ocupa 44068, fecha 0x0 false, sitio 2
+    abrir: 0x0 true
+    [2, 147]
+  escribir: 0x0 [58.10547, 58.10547, 26.601563]
+dirección selawkb.ttf?otra: 0x0 true
+trozo: 0x0
+letra: 0x0
+nada: 0x0
+  cola con otra: vacía 0, va por la 8
+cancelar: 0x0
+  cola cancelada: vacía 0, va por la 8
+dejar de avisar: 0x0, otra vez 0x80070057
+quitar: 0x0
+directwrite: hecho

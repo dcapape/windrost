@@ -616,7 +616,13 @@ fn links(folder: &Path) {
         [("real.txt".into(), false), ("enlace.txt".into(), true)]
     );
     assert!(symlink_file(&real, &link).is_err());
-    assert!(symlink_dir(folder, folder.join("carpeta")).is_err());
+    let inside = folder.join("carpeta");
+    symlink_dir(folder, &inside).unwrap();
+    assert_eq!(
+        fs::read_to_string(inside.join("real.txt")).unwrap(),
+        "contenido"
+    );
+    fs::remove_dir(&inside).unwrap();
 
     // Al cambiarlo de nombre o borrarlo, el archivo sigue ahí.
     let other = folder.join("otro.txt");

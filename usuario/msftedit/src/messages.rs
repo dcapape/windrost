@@ -5,6 +5,7 @@ use crate::clipboard::{self, with_feeds};
 use crate::document::{END, Kind};
 use crate::draw::theme;
 use crate::format::*;
+use crate::host::{command, host, otherwise, pointer_in, redraw, set_style, style_of};
 use crate::input;
 use crate::native::*;
 use crate::pages;
@@ -132,6 +133,12 @@ impl Control for Rich {
     }
 
     fn message(window: u64, message: u32, wparam: u64, lparam: u64) -> u64 {
+        let mut given = (message, wparam, lparam);
+        let model = rich(window).map(|rich| rich.model.clone());
+        if let Some(answer) = model.and_then(|model| model.filtered(&mut given)) {
+            return answer;
+        }
+        let (message, wparam, lparam) = given;
         // SAFETY: los datos son los que manda el programa con cada mensaje.
         let result = unsafe {
             match filter(window, message, wparam, lparam) {
@@ -193,7 +200,7 @@ unsafe fn handle(window: u64, message: u32, wparam: u64, lparam: u64) -> u64 {
             // Teclado.
             wm::KEY_DOWN => {
                 if !input::press(window, wparam, lparam) {
-                    return DefWindowProcW(window, message, wparam, lparam);
+                    return otherwise(window, message, wparam, lparam);
                 }
                 return 0;
             }
@@ -322,7 +329,7 @@ unsafe fn handle(window: u64, message: u32, wparam: u64, lparam: u64) -> u64 {
                 return 0;
             }
             more::NC_PAINT => {
-                let result = DefWindowProcW(window, message, wparam, lparam);
+                let result = otherwise(window, message, wparam, lparam);
                 view::paint_edge(window);
                 return result;
             }
@@ -384,7 +391,7 @@ unsafe fn handle(window: u64, message: u32, wparam: u64, lparam: u64) -> u64 {
             }
             _ => {}
         }
-        DefWindowProcW(window, message, wparam, lparam)
+        otherwise(window, message, wparam, lparam)
     }
 }
 
@@ -446,7 +453,10 @@ fn scroll_bar(window: u64, is_vertical: bool, wparam: u64) {
         ..ScrollInfo::default()
     };
     // SAFETY: el puntero es válido.
-    unsafe { GetScrollInfo(window, is_vertical as i32, &mut info) };
+    match host(window) {
+        Some(_) => info.tracked = high(wparam) & 0xFFFF,
+        None => _ = unsafe { GetScrollInfo(window, is_vertical as i32, &mut info) },
+    }
     let Some(rich) = rich(window) else { return };
     let old = rich.scroll;
     if is_vertical {
@@ -1182,7 +1192,15 @@ impl Rich {
                     self.display_band(&*(lparam as *const Rect)) as u64
                 }
                 em::GET_OLE_INTERFACE => {
-                    *(lparam as *mut u64) = ole::create();
+                    *(lparam as *mut u64) = match host(self.window) {
+                        Some(_) => {
+                            const ANY: u128 = 0;
+                            let face = self.face(ANY);
+                            object::add_reference(face);
+                            face
+                        }
+                        None => ole::create(self.model.clone()),
+                    };
                     1
                 }
                 em::SET_OLE_CALLBACK => {

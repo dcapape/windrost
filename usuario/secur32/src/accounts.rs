@@ -100,6 +100,33 @@ pub extern "system" fn TranslateNameW(
     fail(NONE_MAPPED)
 }
 
+#[unsafe(no_mangle)]
+pub extern "system" fn TranslateNameA(name: u64, from: i32, to: i32, target: u64, size: u64) -> u8 {
+    TranslateNameW(name, from, to, target, size)
+}
+
+/// El equipo no es de ningún dominio.
+#[unsafe(no_mangle)]
+pub unsafe extern "system" fn GetComputerObjectNameA(
+    form: i32,
+    _target: *mut u8,
+    size: *mut u32,
+) -> u8 {
+    // SAFETY: lo garantiza quien llama. El destino no se toca.
+    unsafe { GetComputerObjectNameW(form, core::ptr::null_mut(), size) }
+}
+
+/// Los cambios de las normas de seguridad: no cambian.
+#[unsafe(no_mangle)]
+pub extern "system" fn LsaRegisterPolicyChangeNotification(_kind: u32, _event: u64) -> u32 {
+    0
+}
+
+#[unsafe(no_mangle)]
+pub extern "system" fn LsaUnregisterPolicyChangeNotification(_kind: u32, _event: u64) -> u32 {
+    0
+}
+
 // --- La autoridad de seguridad local ---
 
 const NO_SUCH_PACKAGE: u32 = 0xC000_00FE;

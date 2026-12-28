@@ -3,15 +3,30 @@
 //! con Windows; ahí no se usa el registro. Con `propias`, prueba lo que mi-os hace a su
 //! manera y las del registro: solo se deja en mi-os.
 
+// Tiene sus propias estructuras, distintas de las de los demás.
+#[allow(clashing_extern_declarations)]
+mod added;
 mod automation;
 mod base;
 mod com;
 mod drawing;
 mod last;
+// Tiene sus propias estructuras, distintas de las de `network`.
+#[allow(clashing_extern_declarations)]
+mod long;
+// Lo mismo: aquí las direcciones son solo de IPv4.
+#[allow(clashing_extern_declarations)]
 mod network;
+// Lo mismo.
+#[allow(clashing_extern_declarations)]
+mod options;
 mod own;
 mod rest;
 mod security;
+// Tiene sus propias estructuras, distintas de las de `network`.
+#[allow(clashing_extern_declarations)]
+mod servers;
+mod storage;
 mod windows;
 
 #[link(name = "kernel32", kind = "raw-dylib")]
@@ -84,14 +99,30 @@ fn main() {
             automation::run();
             println!("--- ole32");
             com::run();
+            storage::compare();
             println!("--- ws2_32");
             network::run(server.parse().expect("dirección y puerto"));
+            servers::compare();
+            println!("--- IPv6");
+            long::run();
+            println!("--- opciones");
+            options::run();
             println!("--- advapi32");
             security::run();
         }
-        ["propias"] if is_mi_os() => own::run(),
+        ["documentos"] => storage::compare(),
+        ["seis"] => long::run(),
+        ["opciones"] => options::run(),
+        ["servidores"] => servers::compare(),
+        ["propias"] if is_mi_os() => {
+            long::everywhere();
+            options::own();
+            own::run();
+        }
         ["propias"] => println!("Esto usa el registro: solo se prueba en mi-os."),
         ["internet"] => rest::internet(),
-        _ => println!("Uso: completas.exe comparar <dirección>:<puerto> | propias | internet"),
+        _ => println!(
+            "Uso: completas.exe comparar <dirección>:<puerto> | documentos | servidores | seis | opciones | propias | internet"
+        ),
     }
 }

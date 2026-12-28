@@ -74,6 +74,16 @@ impl Document {
         self.letters[self.run_of(at)].1
     }
 
+    /// El trozo de letras iguales en el que está un sitio.
+    pub fn run(&self, at: usize) -> (usize, usize) {
+        let index = self.run_of(at);
+        let next = self.letters.get(index + 1);
+        (
+            self.letters[index].0,
+            next.map_or(self.text.len(), |next| next.0),
+        )
+    }
+
     /// Los trozos de letras iguales entre dos sitios.
     pub fn letters(
         &self,
@@ -275,6 +285,14 @@ pub enum Change {
 }
 
 impl Change {
+    /// Si cambia lo que mide el texto: dónde, lo que quita y lo que pone.
+    pub fn moved(&self) -> Option<(usize, usize, usize)> {
+        match self {
+            Self::Text { at, length, piece } => Some((*at, *length, piece.text.len())),
+            _ => None,
+        }
+    }
+
     /// Lo hace y devuelve el contrario.
     pub fn apply(self, document: &mut Document) -> Self {
         match self {
@@ -330,10 +348,22 @@ pub struct Step {
     pub after: Selection,
 }
 
+/// Si se apunta lo que se hace.
+#[derive(Clone, Copy, PartialEq)]
+pub enum Keeping {
+    On,
+    /// Un rato, mientras el programa hace lo suyo.
+    Suspended,
+    Off,
+}
+
 pub struct History {
     past: Vec<Step>,
     future: Vec<Step>,
     limit: usize,
+    pub keeping: Keeping,
+    /// Lo que se está juntando en un solo cambio, y si ya hay algo.
+    group: Option<bool>,
     /// Lo siguiente se puede juntar con lo último.
     open: bool,
 }
@@ -344,6 +374,8 @@ impl History {
             past: Vec::new(),
             future: Vec::new(),
             limit: 100,
+            keeping: Keeping::On,
+            group: None,
             open: false,
         }
     }
@@ -385,8 +417,45 @@ impl History {
         self.future.last().map_or(0, |step| step.kind.name())
     }
 
+    /// Lo que se haga hasta `end_group` se deshace de una vez.
+    pub fn start_group(&mut self) {
+        self.group = Some(false);
+        self.open = false;
+    }
+
+    pub fn end_group(&mut self) {
+        self.group = None;
+        self.open = false;
+    }
+
+    /// Añade unos cambios a los últimos.
+    fn join(&mut self, step: Step) {
+        self.open = false;
+        if let Some(last) = self.past.last_mut() {
+            last.changes.extend(step.changes);
+            last.kind = Kind::Other;
+            last.after = step.after;
+        }
+    }
+
     pub fn record(&mut self, step: Step) {
         self.future.clear();
+        match self.keeping {
+            Keeping::On => {}
+            Keeping::Off => return,
+            Keeping::Suspended => {
+                // Va con lo último, que si no ya no encajaría con el texto.
+                self.join(step);
+                return;
+            }
+        }
+        if let Some(is_started) = &mut self.group
+            && core::mem::replace(is_started, true)
+            && !self.past.is_empty()
+        {
+            self.join(step);
+            return;
+        }
         let was_open = core::mem::replace(&mut self.open, true);
         if was_open
             && let Some(last) = self.past.last_mut()
@@ -400,16 +469,24 @@ impl History {
         self.trim();
     }
 
-    pub fn undo(&mut self, document: &mut Document) -> Option<Selection> {
-        let step = self.past.pop()?.reverse(document);
+    pub fn undo(
+        &mut self,
+        document: &mut Document,
+        moved: &mut dyn FnMut((usize, usize, usize)),
+    ) -> Option<Selection> {
+        let step = self.past.pop()?.reverse(document, moved);
         let selection = step.before;
         self.future.push(step);
         self.open = false;
         Some(selection)
     }
 
-    pub fn redo(&mut self, document: &mut Document) -> Option<Selection> {
-        let step = self.future.pop()?.reverse(document);
+    pub fn redo(
+        &mut self,
+        document: &mut Document,
+        moved: &mut dyn FnMut((usize, usize, usize)),
+    ) -> Option<Selection> {
+        let step = self.future.pop()?.reverse(document, moved);
         let selection = step.after;
         self.past.push(step);
         self.open = false;
@@ -418,10 +495,18 @@ impl History {
 }
 
 impl Step {
-    fn reverse(self, document: &mut Document) -> Self {
+    fn reverse(
+        self,
+        document: &mut Document,
+        moved: &mut dyn FnMut((usize, usize, usize)),
+    ) -> Self {
         let changes = self.changes.into_iter().rev();
+        let undo = |change: Change| {
+            change.moved().into_iter().for_each(&mut *moved);
+            change.apply(document)
+        };
         Self {
-            changes: changes.map(|change| change.apply(document)).collect(),
+            changes: changes.map(undo).collect(),
             ..self
         }
     }

@@ -1,0 +1,363 @@
+== modelo2
+-- documento
+  ITextDocument2: 0x0 true
+  cursor: 0
+  lenguas de oriente: 0
+  avisos: -1
+  tipografía: 0
+  versión: 0
+  fórmulas: 0
+  ventana: 0x0 true
+  pantallas: 0x80004001 false
+  letra normal: 0x0 true
+  párrafo normal: 0x0 true
+  elegido: 0x0 true
+  historias: 0x0 true
+  historia activa: 0x0 true
+  la principal: 0x0 true
+  una nueva: 0x80004001 false
+  historia 0: 0x80070057 false
+  historia 1: 0x80070057 false
+  historia 2: 0x80070057 false
+  historia 3: 0x80070057 false
+  historia 4: 0x80070057 false
+  historia 127: 0x80070057 false
+  llamadas: 0x0 true 0x0
+  caben 0: 0x0 0
+  caben 5: 0x0 0
+  caben 1000: 0x0 0
+  caben 40000: 0x0 7353
+  área 0x0: 0x0 [400, 300]
+  área 0x1: 0x0 [398, 300]
+  área 0x20: 0x0 [400, 300]
+  área 0x100: 0x0 [400, 300]
+  color de efecto 0: varios 0x80070057
+  color de efecto 1: 0
+  color de efecto 2: 16711680
+  color de efecto 15: 8421504
+  color de efecto 16: 12632256
+  color de efecto 17: varios 0x80070057
+  cambiar color: 0x0
+  color de efecto 1: 1193046
+  propiedad 0: 0 0x80070057
+  propiedad 3: 0 0x80070057
+  propiedad 125: 0 0x80070057
+  propiedad 126: 0 0x80070057
+  propiedad 127: 0 0x80070057
+  propiedad 129: 0
+  propiedad 130: 0
+  propiedad 131: 0
+  propiedad 132: 1440
+  propiedad 133: 0
+  propiedad 134: 0
+  propiedad 135: 0
+  propiedad 136: 0
+  propiedad 137: -1
+  propiedad 138: 0
+  propiedad 139: 0
+  propiedad 140: 0
+  propiedad 141: 0
+  propiedad 142: 0
+  propiedad 143: 0
+  propiedad 144: 0
+  propiedad 1073741825: …
+  poner 140: 0x0 7
+  poner 141: 0x0 1
+  poner 138: 0x80070057 0
+  poner 0: 0x80070057 0 0x80070057
+  tipografía 1 1: 0x0 (0, 1)
+  tipografía 2 2: 0x0 (0, 3)
+  tipografía 0 1: 0x0 (0, 2)
+  tipografía 16 16: 0x80004005 (0, 2)
+  tipografía 0 -1: 0x0 (0, 0)
+  cursor 1: 0x0 (0, 1)
+  cursor 0: 0x0 (0, 0)
+  cursor 2: 0x0 (0, 2)
+  cursor 5: 0x80070057 (0, 2)
+  avisar 0: 0x0 (0, 0)
+  avisar 1: 0x80070057 (0, 0)
+  avisar -1: 0x0 (0, -1)
+  avisar 5: 0x80070057 (0, -1)
+  actualizar: 0x0
+  dibujar: 0x0
+  avisa: 0x0
+  escribiendo: 0x0
+-- de fábrica
+  ITextDocument2: 0x0 true
+  letra: (0, Some("Segoe UI")) (0, 9.75) (0, 0)
+  párrafo: (0, 0) (0, 0.0)
+  negrita: 0x0 (0, -1)
+  en el texto: (0, 0)
+  de nuevo: (0, 0)
+  copia: 0x0 true
+  tamaño: 0x0 (0, 20.0)
+  poner: 0x0
+  de nuevo: (0, 20.0) (0, -1)
+  en el texto: (0, 20.0)
+  copia: 0x0 true
+  centrado: 0x0 (0, 1)
+  poner: 0x0
+  de nuevo: (0, 1)
+  en el texto: (0, 1)
+-- trozos
+  ITextDocument2: 0x0 true
+  ITextRange2: 0x0
+  ITextRange2: 0x0
+  ITextSelection2: 0x80004002
+  ITextSelection2: 0x0
+  letras: -3
+  cuenta: 1
+  hacia dónde: 0
+  primer párrafo: 0
+  flags: 17
+  tipo: -77 0x80004001
+  celdas: 0x80004001 false
+  columna: 0x80004001 false
+  tabla: 0x80004001 false
+  copia: 0x0 true
+  copia: 4..7 Some("dos")
+  con formato: 0x0 true
+  con formato: 4..7 Some("dos")
+  letra: 0x0 true
+  párrafo: 0x0 true
+  enlace: (1, None)
+  primer párrafo: 0
+  primer párrafo: 0
+  primer párrafo: 0
+  primer párrafo: 35
+  primer párrafo: 110
+  hacia 0: 0x0 (0, 0)
+  hacia 1: 0x0 (0, 1)
+  hacia 2: 0x0 (0, 2)
+  hacia 3: 0x0 (0, 3)
+  hacia 4: 0x0 (0, 0)
+  hacia 5: 0x80070057 (0, 0)
+  letra 0: 0x0 44
+  letra 1: 0x0 32
+  letra -1: 0x0 115
+  letra 2: 0x0 116
+  letra 3: 0x0 114
+  letra 4: 0x0 101
+  letra -4: 0x0 32
+  letra -5: 0x0 111
+  letra 100: 0x0 101
+  letra -100: 0x1 0
+  inicial: (-2147467263, -77, -77)
+  poner inicial: 0x80004001
+  rectángulo 0x0: 0x0 22 17 0
+  rectángulo 0x100: 0x0 22 17 0
+  rectángulo 0x20: 0x0 22 17 0
+  rectángulo 0x8: 0x0 22 17 0
+  objeto: 0x80004005 [-77, -77, -77, -77, -77, -77, -77, -77, -77]
+  propiedad 0: 0 0x80004001
+  propiedad 1: 0 0x80004001
+  propiedad 2059: 0 0x80004001
+  poner propiedad: 0x80004001
+-- textos
+  ITextDocument2: 0x0 true
+  leer 0x0: 0x0 Some(" Seis\rsie")
+  leer 0x1: 0x0 Some(" Seis\rsie")
+  leer 0x2: 0x0 Some(" Seis\r\nsie")
+  leer 0x4: 0x0 Some(" Seis\rsie")
+  leer 0x8: 0x0 Some(" Seis\rsie")
+  leer 0x20: 0x0 Some(" Seis\rsie")
+  leer 0x40: 0x0 Some(" Seis\rsie")
+  leer 0x80: 0x0 Some(" Seis\rsie")
+  leer 0x400: 0x0 Some(" Seis\rsie")
+  final 0x0: 0x0 Some(" quince dieciséis diecisiete\r\rfin-al (x)\r")
+  final 0x2: 0x0 Some(" quince dieciséis diecisiete\r\n\r\nfin-al (x)")
+  final 0x8: 0x0 Some(" quince dieciséis diecisiete\r\rfin-al (x)\r")
+  escribir 0x0: 0x0 "aunoc" (1, 4)
+  escribir 0x1: 0x1 "aa\rbc" (1, 4)
+  escribir 0x4: 0x0 "acuatroc" (1, 7)
+  escribir 0x10: 0x0 "axc" (1, 2)
+  escribir 0x20: 0x0 "ayc" (1, 2)
+  escribir 0x2000: 0x0 "aun dosc" (1, 7)
+  de número vale 41: 0x0 "vale A" (6, 6)
+  a número: 0x0 "vale 41" (5, 7)
+  de número vale 41: 0x0 "vale A" (6, 6)
+  a número: 0x0 "vale 41" (5, 7)
+  de número vale U+E1: 0x0 "vale á" (6, 6)
+  a número: 0x0 "vale E1" (5, 7)
+  de número 1F600: 0x0 "😀" (2, 2)
+  a número: 0x0 "1F600" (0, 5)
+  de número nada: 0x0 "n\u{ada}" (2, 2)
+  a número: 0x0 "nADA" (1, 4)
+  de número x110000: 0x1 "x110000" (7, 7)
+  a número: 0x0 "x1100030" (6, 8)
+-- enlaces
+  ITextDocument2: 0x0 true
+  poner http://uno.es: 0x80070057 "ver la página de hoy"
+  trozo: (7, 13) Some("página")
+  leer: (1, None)
+  es un enlace: (0, 0)
+  poner "http://uno.es": 0x0 "ver la HYPERLINK \"http://uno.es\"página de hoy"
+  trozo: (7, 38) Some("HYPERLINK \"http://uno.es\"página")
+  leer: (0, Some("\"http://uno.es\""))
+  es un enlace: (0, 3)
+  delante: (1, None)
+  poner nada: 0x0 "ver la página de hoy"
+-- buscar
+  ITextDocument2: 0x0 true
+  4 4 1073741823 0: 0x0 3 (8, 11)
+  4 4 1073741823 4: 0x0 3 (8, 11)
+  12 12 1073741823 2: 0x0 3 (17, 20)
+  12 12 -1073741823 0: 0x0 3 (8, 11)
+  0 29 0 0: 0x0 0 (0, 29)
+  4 7 0 0: 0x0 0 (4, 7)
+  4 4 3 0: 0x1 0 (4, 4)
+  cuenta: 1
+-- letras
+  ITextDocument2: 0x0 true
+  ITextFont2: 0x0
+  ITextFont: 0x0
+  enlace: 0
+  ligaduras: -77 0x80004001
+    ligaduras -1, 0x80004001: -77 0x80004001
+    ligaduras 0, 0x80004001: -77 0x80004001
+    ligaduras -9999998, 0x80004001: -77 0x80004001
+    ligaduras 5, 0x80004001: -77 0x80004001
+  hueco con letras: 0
+    hueco con letras -1, 0x0: 0
+    hueco con letras 0, 0x0: 0
+  hueco con números: 0
+    hueco con números -1, 0x0: 0
+    hueco con números 0, 0x0: 0
+  hueco con paréntesis: 0
+    hueco con paréntesis -1, 0x0: 0
+    hueco con paréntesis 0, 0x0: 0
+  juego de letras: 0
+    juego de letras 1, 0x0: 1
+    juego de letras 8, 0x0: 8
+    juego de letras 0, 0x0: 0
+  comprimir: varios
+    comprimir 1, 0x0: varios
+    comprimir 2, 0x0: varios
+    comprimir 3, 0x80070057: varios
+    comprimir 0, 0x0: varios
+  dato: 0
+    dato 5, 0x0: 5
+    dato 0, 0x0: 0
+  doble tachado: 0
+    doble tachado -1, 0x0: -1
+    doble tachado -9999998, 0x0: 0
+    doble tachado 1, 0x80070057: 0
+  fórmula: 0
+    fórmula -1, 0x0: 0
+    fórmula 0, 0x0: 0
+  ancho por pares: 0
+    ancho por pares -1, 0x0: 0
+    ancho por pares 0, 0x0: 0
+  ancho del espacio: 0
+    ancho del espacio -1, 0x0: 0
+    ancho del espacio 0, 0x0: 0
+  números antiguos: -77 0x80004001
+    números antiguos -1, 0x80004001: -77 0x80004001
+    números antiguos 0, 0x80004001: -77 0x80004001
+  encima: 0
+    encima -1, 0x0: -1
+    encima 0, 0x0: 0
+  alto: 0
+    alto 1, 0x0: 1
+    alto 2, 0x0: 2
+    alto 0, 0x0: 0
+  escala: varios
+    escala 150, 0x0: varios
+    escala 100, 0x0: varios
+    escala 0, 0x0: varios
+    escala 1000, 0x80070057: varios
+  subrayado: varios
+    subrayado 1, 0x0: varios
+    subrayado 2, 0x0: varios
+    subrayado 3, 0x80070057: varios
+    subrayado 0, 0x0: varios
+  negrita: 0
+    negrita -1, 0x0: -1
+    negrita 0, 0x0: 0
+  hueco: (0, -9999999.0)
+  poner hueco: 0x0 (0, -9999999.0)
+  efectos 100: 0x0 0x44000000 0x7e977fff
+  efectos 101: 0x0 0x0 0x40000ff
+  poner: 0x0
+  puestos 100: 0x0 0x44000003 0x7e977fff
+  puestos 101: 0x0 0x0 0x40000ff
+  negrita: (0, -1) (0, -1)
+  varios 100: 0x0 0x44000003 0x7e977ffc
+  varios 101: 0x0 0x0 0x40000ff
+  propiedad 0x0: -77 0x80070057
+  poner: 0x80070057 -77 0x80070057
+  propiedad 0x1: -77 0x80070057
+  poner: 0x80070057 -77 0x80070057
+  propiedad 0x331: -77 0x80070057
+  poner: 0x80070057 -77 0x80070057
+  propiedad 0x340: -77 0x80070057
+  poner: 0x80070057 -77 0x80070057
+  propiedad número 0: 0x80004001 -77 -77
+  propiedad número 1: 0x80004001 -77 -77
+-- párrafos
+  ITextDocument2: 0x0 true
+  ITextPara2: 0x0
+  bordes: 0x80004001 false
+  altura: 0
+    altura 1, 0x0: 1
+    altura 2, 0x0: 2
+    altura 3, 0x0: 3
+    altura 4, 0x0: 4
+    altura 5, 0x80070057: 4
+    altura 0, 0x0: 0
+  puntuación fuera: -1
+    puntuación fuera -1, 0x0: -1
+    puntuación fuera 0, 0x0: -1
+  cuadrícula: 0
+    cuadrícula -1, 0x0: -1
+    cuadrícula 0, 0x0: 0
+  recortar: 0
+    recortar -1, 0x0: 0
+    recortar 0, 0x0: 0
+  efectos: 0x0 0x0 0xd0ff
+  poner: 0x0
+  puestos: 0x0 0xa 0xd0ff
+  varios: 0x0 0x0 0xd0f5
+  junto: (0, -1) (0, 0)
+  propiedad 0: -77 0x80070057
+  poner: 0x80070057 -77 0x80070057
+  propiedad 1: -77 0x80070057
+  poner: 0x80070057 -77 0x80070057
+-- bordes
+  ITextDocument2: 0x0 true
+  0 en 4: (4, 9) (4, 4)
+  ITextDocument2: 0x0 true
+  0 en 7: (4, 7) (7, 7)
+  ITextDocument2: 0x0 true
+  1 en 4: (4, 9) (4, 4)
+  ITextDocument2: 0x0 true
+  1 en 7: (4, 7) (7, 7)
+  ITextDocument2: 0x0 true
+  2 en 4: (4, 9) (4, 4)
+  ITextDocument2: 0x0 true
+  2 en 7: (4, 7) (7, 7)
+  ITextDocument2: 0x0 true
+  3 en 4: (4, 9) (4, 4)
+  ITextDocument2: 0x0 true
+  3 en 7: (4, 7) (7, 7)
+  ITextDocument2: 0x0 true
+  mover 61: 0x80004001 (4, 7)
+  mover 62: 0x80004001 (4, 7)
+  mover 63: 0x80004001 (4, 7)
+  mover 64: 0x80004001 (4, 7)
+  escribir: 0x80004001 "uno dos tres"
+  opciones: 0x80004001
+  alto: (0, 0.15) (0, 9.75) (0, -1)
+  activa: 3
+  número: 0
+  tipo: 1
+  poner activa: 0x1
+  propiedad: -77 0x80004001
+  trozo: 0x0
+  trozo: 0..3 Some("uno")
+  texto: 0x0 Some("uno dos tres\r")
+  poner texto: 0x0 "nuevo"
+-- filtro
+  ITextDocument2: 0x0 true
+  atender: 0x0 "azuno"
+  guardado: true

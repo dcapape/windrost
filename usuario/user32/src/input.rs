@@ -6,6 +6,7 @@ use crate::window::{root, with};
 use crate::{Bool, FALSE, TRUE, class, frame, notice, text};
 use alloc::vec::Vec;
 use comun::keyboard::{LAYOUT, NONE, dead};
+use comun::nt::Status;
 use comun::user::Lock;
 use core::sync::atomic::{AtomicU32, AtomicU64, Ordering::Relaxed};
 
@@ -571,15 +572,38 @@ pub unsafe extern "system" fn GetLastInputInfo(target: *mut LastInput) -> Bool {
     TRUE
 }
 
-/// Teclas del sistema: no hay forma de registrarlas.
+/// Un atajo que vale esté donde esté el teclado. Llega como `WM_HOTKEY`.
 #[unsafe(no_mangle)]
-pub extern "system" fn RegisterHotKey(_: u64, _: i32, _: u32, _: u32) -> Bool {
-    FALSE
+pub extern "system" fn RegisterHotKey(window: u64, id: i32, with: u32, key: u32) -> Bool {
+    const ALREADY_THERE: u32 = 1409;
+    let values = [id as u32 as u64, with as u64, key as u64, 0];
+    match request(operation::ADD_HOT_KEY, window, values) {
+        Ok(()) => TRUE,
+        Err(status) => {
+            if status == Status::OBJECT_NAME_COLLISION {
+                set_error(ALREADY_THERE);
+            }
+            FALSE
+        }
+    }
 }
 
 #[unsafe(no_mangle)]
-pub extern "system" fn UnregisterHotKey(_: u64, _: i32) -> Bool {
-    FALSE
+pub extern "system" fn UnregisterHotKey(window: u64, id: i32) -> Bool {
+    const NOT_THERE: u32 = 1419;
+    match request(
+        operation::REMOVE_HOT_KEY,
+        window,
+        [id as u32 as u64, 0, 0, 0],
+    ) {
+        Ok(()) => TRUE,
+        Err(status) => {
+            if status == Status::NOT_FOUND {
+                set_error(NOT_THERE);
+            }
+            FALSE
+        }
+    }
 }
 
 /// Veces que se ha pedido ver el puntero menos las que se ha pedido esconderlo.
@@ -591,9 +615,14 @@ pub fn is_cursor_shown() -> bool {
 }
 
 fn show_shape() {
-    let shape = match (SHOWN.load(Relaxed) as i32) < 0 {
-        true => cursor::NONE,
-        false => crate::icon::shape(CURRENT.load(Relaxed)),
+    let current = CURRENT.load(Relaxed);
+    let is_shown = is_cursor_shown();
+    if is_shown && crate::icon::show_as_pointer(current) {
+        return;
+    }
+    let shape = match is_shown {
+        true => crate::icon::shape(current),
+        false => cursor::NONE,
     };
     let _ = request(operation::SET_CURSOR, 0, [shape as u64, 0, 0, 0]);
 }

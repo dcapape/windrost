@@ -525,19 +525,6 @@ pub extern "system" fn OleNoteObjectVisible(_object: u64, _is_visible: i32) -> i
     S_OK
 }
 
-/// Lo de los archivos con carpetas dentro, que aquí no se abren.
-macro_rules! no_storages {
-    ($($name:ident)*) => { $(
-        #[unsafe(no_mangle)]
-        pub extern "system" fn $name() -> i32 {
-            const NOT_FOUND: i32 = 0x8003_0002_u32 as i32;
-            NOT_FOUND
-        }
-    )* };
-}
-
-no_storages! { StgSetTimes }
-
 /// Los documentos de OLE 1, los vínculos y sus iconos.
 macro_rules! not_done {
     ($($name:ident)*) => { $(

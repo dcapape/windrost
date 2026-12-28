@@ -7,8 +7,8 @@ use alloc::string::String;
 use alloc::vec::Vec;
 use core::ptr::{null, null_mut};
 
-const CURRENT_USER: u64 = 0xFFFF_FFFF_8000_0001;
-const LOCAL_MACHINE: u64 = 0xFFFF_FFFF_8000_0002;
+pub const CURRENT_USER: u64 = 0xFFFF_FFFF_8000_0001;
+pub const LOCAL_MACHINE: u64 = 0xFFFF_FFFF_8000_0002;
 const ANY_KIND: u32 = 0xFFFF;
 const FILE_NOT_FOUND: u32 = 2;
 const INVALID_PARAMETER: u32 = 87;
@@ -103,7 +103,17 @@ unsafe extern "system" {
 }
 
 /// Una clave abierta aquí, que se cierra sola.
-struct Key(u64);
+pub struct Key(pub u64);
+
+impl Key {
+    /// Guarda un valor de datos sueltos. El nombre acaba en nulo.
+    pub fn put(&self, name: &[u16], data: &[u8]) {
+        const BINARY: u32 = 3;
+        let (name, size) = (name.as_ptr(), data.len() as u32);
+        // SAFETY: se dice cuánto hay.
+        unsafe { RegSetValueExW(self.0, name, 0, BINARY, data.as_ptr(), size) };
+    }
+}
 
 impl Drop for Key {
     fn drop(&mut self) {
@@ -112,7 +122,7 @@ impl Drop for Key {
     }
 }
 
-unsafe fn open(key: u64, path: *const u16, access: u32) -> Result<Key, u32> {
+pub unsafe fn open(key: u64, path: *const u16, access: u32) -> Result<Key, u32> {
     let mut opened = 0;
     match unsafe { RegOpenKeyExW(key, path, 0, access, &mut opened) } {
         0 => Ok(Key(opened)),
@@ -120,7 +130,7 @@ unsafe fn open(key: u64, path: *const u16, access: u32) -> Result<Key, u32> {
     }
 }
 
-unsafe fn create(key: u64, path: *const u16, access: u32) -> Result<Key, u32> {
+pub unsafe fn create(key: u64, path: *const u16, access: u32) -> Result<Key, u32> {
     let mut opened = 0;
     let (none, target) = (null_mut(), &mut opened);
     match unsafe { RegCreateKeyExW(key, path, 0, null(), 0, access, null(), target, none) } {
@@ -158,11 +168,11 @@ pub fn text(key: u64, path: &[u16]) -> Option<Vec<u16>> {
 
 // --- Letras de un byte ---
 
-unsafe fn given(text: *const u8) -> Option<Vec<u16>> {
+pub unsafe fn given(text: *const u8) -> Option<Vec<u16>> {
     (!text.is_null()).then(|| terminated(&unsafe { from_narrow(text) }))
 }
 
-fn pointer(text: &Option<Vec<u16>>) -> *const u16 {
+pub fn pointer(text: &Option<Vec<u16>>) -> *const u16 {
     text.as_ref().map_or(null(), |text| text.as_ptr())
 }
 
@@ -410,6 +420,14 @@ pub unsafe extern "system" fn SHCopyKeyW(
 struct Both {
     user: Option<Key>,
     machine: Option<Key>,
+}
+
+/// Las dos claves de una de esas: la del usuario y la del equipo.
+pub unsafe fn parts(key: u64) -> Option<(Option<u64>, Option<u64>)> {
+    // SAFETY: es cero o la creó una de las de abajo.
+    let both = unsafe { (key as *const Both).as_ref() }?;
+    let own = |key: &Option<Key>| key.as_ref().map(|key| key.0);
+    Some((own(&both.user), own(&both.machine)))
 }
 
 /// Quita el principio que dice dónde está, si lo lleva.

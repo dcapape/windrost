@@ -9,9 +9,13 @@
 extern crate alloc;
 
 use alloc::vec::Vec;
-use comun::nt::{ConnectionInformation, NetworkInformation, Status, Traffic, network, system};
+use comun::nt::{
+    ConnectionInformation, Endpoint, LongInformation, NetworkInformation, Status, Traffic, network,
+    system,
+};
 use core::alloc::Layout;
 use core::mem::offset_of;
+use core::net::{IpAddr, Ipv6Addr, SocketAddr};
 use core::ptr;
 
 comun::runtime!();
@@ -19,6 +23,7 @@ comun::runtime!();
 mod changes;
 mod echo;
 mod interfaces;
+mod leftover;
 mod old;
 mod routes;
 
@@ -65,14 +70,85 @@ pub extern "system" fn inicio_iphlpapi(_module: u64, _reason: u32, _reserved: u6
     1
 }
 
-/// `SOCKADDR_IN`.
-#[repr(C)]
-#[derive(Clone, Copy)]
-struct Address {
+/// `SOCKADDR_INET`: caben las dos versiones.
+#[repr(C, align(4))]
+#[derive(Clone, Copy, Default)]
+pub struct Address {
     family: u16,
-    port: u16,
-    address: [u8; 4],
-    zero: [u8; 8],
+    port: [u8; 2],
+    data: [u8; 24],
+}
+
+impl Address {
+    const SHORT: u32 = 16;
+    const LONG: u32 = 28;
+
+    /// Lo que ocupa la suya.
+    fn size(&self) -> u32 {
+        match self.family {
+            Endpoint::V6 => Self::LONG,
+            _ => Self::SHORT,
+        }
+    }
+
+    /// `None` si no es de ninguna de las dos.
+    ///
+    /// # Safety
+    ///
+    /// Tiene que poderse leer lo que ocupe la de su familia.
+    unsafe fn read(from: *const Self) -> Option<Endpoint> {
+        let mut read = Self::default();
+        // SAFETY: lo garantiza quien llama.
+        unsafe {
+            read.family = from.cast::<u16>().read_unaligned();
+            if ![Endpoint::V4, Endpoint::V6].contains(&read.family) {
+                return None;
+            }
+            let size = read.size() as usize;
+            ptr::from_mut(&mut read)
+                .cast::<u8>()
+                .copy_from_nonoverlapping(from.cast(), size);
+        }
+        let mut endpoint = Endpoint {
+            port: u16::from_be_bytes(read.port),
+            family: read.family,
+            ..Endpoint::default()
+        };
+        if read.family == Endpoint::V6 {
+            endpoint.address.copy_from_slice(&read.data[4..20]);
+            let scope = read.data[20..].first_chunk().expect("quedan cuatro bytes");
+            endpoint.scope = u32::from_ne_bytes(*scope);
+        } else {
+            endpoint.address[..4].copy_from_slice(&read.data[..4]);
+        }
+        Some(endpoint)
+    }
+}
+
+impl From<Endpoint> for Address {
+    fn from(from: Endpoint) -> Self {
+        let mut data = [0; 24];
+        if from.family == Endpoint::V6 {
+            data[4..20].copy_from_slice(&from.address);
+            data[20..].copy_from_slice(&from.scope.to_ne_bytes());
+        } else {
+            data[..4].copy_from_slice(&from.address[..4]);
+        }
+        Self {
+            family: from.family,
+            port: from.port.to_be_bytes(),
+            data,
+        }
+    }
+}
+
+/// Una dirección sin puerto. Las que solo valen en su red dicen de qué tarjeta son.
+fn endpoint(address: IpAddr, card: u32) -> Endpoint {
+    let is_near = matches!(address, IpAddr::V6(address) if address.is_unicast_link_local());
+    Endpoint {
+        scope: if is_near { card } else { 0 },
+        ..SocketAddr::new(address, 0).into()
+    }
 }
 
 /// `SOCKET_ADDRESS`.
@@ -163,18 +239,42 @@ const _: () = {
     assert!(offset_of!(Adapter, luid) == 224 && offset_of!(Adapter, gateway) == 208);
 };
 
+/// Cuántas direcciones caben: la de IPv4, la de la propia red y las del encaminador.
+const UNICASTS: usize = 6;
+
 /// Una tarjeta con todo lo que señala, que viaja junto en la memoria del programa.
 #[repr(C)]
 #[derive(Clone, Copy)]
 struct Entry {
     adapter: Adapter,
-    unicast: Unicast,
-    dns: Server,
-    gateway: Server,
-    addresses: [Address; 3],
+    unicast: [Unicast; UNICASTS],
+    dns: [Server; 2],
+    gateways: [Server; 2],
+    /// Las de los de arriba, en ese orden.
+    addresses: [Address; UNICASTS + 4],
     /// El identificador de la tarjeta, con forma de GUID.
     name: [u8; 40],
     text: [u16; 24],
+}
+
+/// Una dirección de una tarjeta, y de dónde ha salido.
+#[derive(Clone, Copy)]
+struct Own {
+    address: IpAddr,
+    /// Cuántos bits son de la red.
+    length: u8,
+    prefix_origin: u32,
+    suffix_origin: u32,
+    valid: u32,
+    preferred: u32,
+}
+
+mod origin {
+    pub const MANUAL: u32 = 1;
+    pub const WELL_KNOWN: u32 = 2;
+    pub const DHCP: u32 = 3;
+    pub const ROUTER: u32 = 4;
+    pub const PHYSICAL_ADDRESS: u32 = 4;
 }
 
 /// Lo que se cuenta de cada tarjeta.
@@ -183,10 +283,15 @@ struct Card {
     kind: u32,
     text: &'static str,
     mac: Option<[u8; 6]>,
+    /// Ceros si aún no la hay.
     address: [u8; 4],
     mask: [u8; 4],
     dns: Option<[u8; 4]>,
     gateway: Option<[u8; 4]>,
+    /// Las de IPv6.
+    long: Vec<Own>,
+    long_dns: Option<Ipv6Addr>,
+    long_gateway: Option<Ipv6Addr>,
     traffic: Traffic,
 }
 
@@ -197,6 +302,32 @@ fn luid(kind: u32, index: u32) -> u64 {
 /// Al arrancar, la dirección puede tardar un poco en llegar. Unidades de 100 ns.
 const PATIENT: i64 = -5 * 10_000_000;
 const NO_WAIT: i64 = 0;
+
+fn known_long(address: [u8; 16]) -> Option<Ipv6Addr> {
+    (address != [0; 16]).then(|| address.into())
+}
+
+/// La de la propia red y las que haya permitido el encaminador.
+fn long_addresses(found: &LongInformation) -> Vec<Own> {
+    let near = known_long(found.local).map(|address| Own {
+        address: address.into(),
+        length: 64,
+        prefix_origin: origin::WELL_KNOWN,
+        suffix_origin: origin::PHYSICAL_ADDRESS,
+        valid: u32::MAX,
+        preferred: u32::MAX,
+    });
+    let given = found.addresses.iter().filter(|one| one.length != 0);
+    let given = given.map(|one| Own {
+        address: Ipv6Addr::from(one.address).into(),
+        length: one.length as u8,
+        prefix_origin: origin::ROUTER,
+        suffix_origin: origin::PHYSICAL_ADDRESS,
+        valid: one.valid,
+        preferred: one.preferred,
+    });
+    near.into_iter().chain(given).collect()
+}
 
 fn cards(limit: i64) -> Vec<Card> {
     let mut found = NetworkInformation::default();
@@ -213,6 +344,9 @@ fn cards(limit: i64) -> Vec<Card> {
             mask: found.mask,
             dns: known(found.dns),
             gateway: known(found.gateway),
+            long: long_addresses(&found.long),
+            long_dns: known_long(found.long.dns),
+            long_gateway: known_long(found.long.gateway),
             traffic: found.traffic,
         });
     }
@@ -225,6 +359,17 @@ fn cards(limit: i64) -> Vec<Card> {
         mask: [255, 0, 0, 0],
         dns: None,
         gateway: None,
+        long: [Own {
+            address: Ipv6Addr::LOCALHOST.into(),
+            length: 128,
+            prefix_origin: origin::WELL_KNOWN,
+            suffix_origin: origin::WELL_KNOWN,
+            valid: u32::MAX,
+            preferred: u32::MAX,
+        }]
+        .into(),
+        long_dns: None,
+        long_gateway: None,
         traffic: Traffic::default(),
     });
     cards
@@ -236,46 +381,122 @@ impl Card {
         alloc::format!("{{00000000-0000-0000-0000-{:012X}}}", self.index)
     }
 
+    /// La de IPv4, si ya la hay.
+    fn short(&self) -> Option<Own> {
+        let origin = match self.kind {
+            TYPE_LOOPBACK => origin::MANUAL,
+            _ => origin::DHCP,
+        };
+        (self.address != [0; 4]).then(|| Own {
+            address: self.address.into(),
+            length: u32::from_be_bytes(self.mask).count_ones() as u8,
+            prefix_origin: origin,
+            suffix_origin: origin,
+            valid: u32::MAX,
+            preferred: u32::MAX,
+        })
+    }
+
     /// `base` es dónde quedará, para calcular los punteros.
-    fn entry(&self, base: u64, next: u64, flags: u32) -> Entry {
+    fn entry(&self, base: u64, next: u64, family: u32, flags: u32) -> Entry {
         const SKIP_UNICAST: u32 = 0x1;
         const SKIP_DNS: u32 = 0x8;
         const INCLUDE_GATEWAYS: u32 = 0x80;
         const DHCP_ENABLED: u32 = 0x4;
         const IPV4_ENABLED: u32 = 0x80;
+        const IPV6_ENABLED: u32 = 0x100;
         const UP: u32 = 1;
         const DEDICATED: u32 = 1;
-        const FROM_DHCP: u32 = 3;
-        const MANUAL: u32 = 1;
         const PREFERRED: u32 = 4;
+        /// Lo que solo vale en su red.
+        const LINK: usize = 2;
         let at = |offset: usize| base + offset as u64;
-        let socket = |index: usize| Pointer {
-            address: at(offset_of!(Entry, addresses) + index * size_of::<Address>()),
-            length: size_of::<Address>() as u32,
+        let wants_short = family != AF_INET6;
+        let wants_long = family != AF_INET as u32;
+
+        // Las direcciones van juntas, y cada elemento señala la de su mismo número.
+        let mut addresses = [Address::default(); UNICASTS + 4];
+        let mut put = |index: usize, address: IpAddr| {
+            let address = Address::from(endpoint(address, self.index));
+            addresses[index] = address;
+            Pointer {
+                address: at(offset_of!(Entry, addresses) + index * size_of::<Address>()),
+                length: address.size(),
+            }
         };
-        let address = |address: Option<[u8; 4]>| Address {
-            family: AF_INET,
-            port: 0,
-            address: address.unwrap_or_default(),
-            zero: [0; 8],
+
+        let own = self.long.iter().copied().filter(|_| wants_long);
+        let own = own.chain(self.short().filter(|_| wants_short));
+        let own = own.filter(|_| flags & SKIP_UNICAST == 0).take(UNICASTS);
+        let mut unicast = [NO_UNICAST; UNICASTS];
+        let mut unicast_count = 0;
+        for (index, own) in own.enumerate() {
+            unicast_count = index + 1;
+            unicast[index] = Unicast {
+                length: size_of::<Unicast>() as u32,
+                flags: 0,
+                next: 0,
+                address: put(index, own.address),
+                prefix_origin: own.prefix_origin,
+                suffix_origin: own.suffix_origin,
+                state: PREFERRED,
+                valid_lifetime: own.valid,
+                preferred_lifetime: own.preferred,
+                lease_lifetime: own.valid,
+                prefix_length: own.length,
+            };
+        }
+        for index in 1..unicast_count {
+            let place = offset_of!(Entry, unicast) + index * size_of::<Unicast>();
+            unicast[index - 1].next = at(place);
+        }
+
+        // Uno de cada versión como mucho.
+        let mut servers = |start: usize,
+                           offset: usize,
+                           short: Option<[u8; 4]>,
+                           long: Option<Ipv6Addr>,
+                           wanted: bool| {
+            let mut list = [NO_SERVER; 2];
+            let long = long.filter(|_| wants_long).map(IpAddr::from);
+            let short = short.filter(|_| wants_short).map(IpAddr::from);
+            let all = short.into_iter().chain(long).filter(|_| wanted);
+            let mut count = 0;
+            for (index, address) in all.enumerate() {
+                list[index].address = put(start + index, address);
+                count = index + 1;
+            }
+            if count == 2 {
+                list[0].next = at(offset + size_of::<Server>());
+            }
+            (list, if count > 0 { at(offset) } else { 0 })
         };
-        let server = |index| Server {
-            length: size_of::<Server>() as u32,
-            reserved: 0,
-            next: 0,
-            address: socket(index),
-        };
-        let dns = self.dns.filter(|_| flags & SKIP_DNS == 0);
-        let gateway = self.gateway.filter(|_| flags & INCLUDE_GATEWAYS != 0);
-        let shown = |shown: bool, offset| if shown { at(offset) } else { 0 };
+        let (dns, first_dns) = servers(
+            UNICASTS,
+            offset_of!(Entry, dns),
+            self.dns,
+            self.long_dns,
+            flags & SKIP_DNS == 0,
+        );
+        let (gateways, first_gateway) = servers(
+            UNICASTS + 2,
+            offset_of!(Entry, gateways),
+            self.gateway,
+            self.long_gateway,
+            flags & INCLUDE_GATEWAYS != 0,
+        );
+
         let mut physical_address = [0; 8];
         if let Some(mac) = self.mac {
             physical_address[..6].copy_from_slice(&mac);
         }
-        let (origin, dhcp, speed, mtu) = match self.kind {
-            TYPE_ETHERNET => (FROM_DHCP, DHCP_ENABLED, 1_000_000_000, 1500),
-            _ => (MANUAL, 0, 1_073_741_824, u32::MAX),
+        let (dhcp, speed, mtu) = match self.kind {
+            TYPE_ETHERNET => (DHCP_ENABLED, 1_000_000_000, 1500),
+            _ => (0, 1_073_741_824, u32::MAX),
         };
+        let has_long = !self.long.is_empty();
+        let mut zones = [0; 16];
+        zones[LINK] = if has_long { self.index } else { 0 };
 
         let mut name = [0; 40];
         let id = self.id();
@@ -294,28 +515,31 @@ impl Card {
                 index: self.index,
                 next,
                 name: at(offset_of!(Entry, name)),
-                unicast: shown(flags & SKIP_UNICAST == 0, offset_of!(Entry, unicast)),
+                unicast: match unicast_count {
+                    0 => 0,
+                    _ => at(offset_of!(Entry, unicast)),
+                },
                 anycast: 0,
                 multicast: 0,
-                dns: shown(dns.is_some(), offset_of!(Entry, dns)),
+                dns: first_dns,
                 dns_suffix: empty,
                 description: at(offset_of!(Entry, text)),
                 friendly_name: at(offset_of!(Entry, text)),
                 physical_address,
                 physical_length: if self.mac.is_some() { 6 } else { 0 },
-                flags: IPV4_ENABLED | dhcp,
+                flags: IPV4_ENABLED | dhcp | if has_long { IPV6_ENABLED } else { 0 },
                 mtu,
                 kind: self.kind,
                 status: UP,
-                index_v6: 0,
-                zones: [0; 16],
+                index_v6: if has_long { self.index } else { 0 },
+                zones,
                 prefix: 0,
                 transmit_speed: speed,
                 receive_speed: speed,
                 wins: 0,
-                gateway: shown(gateway.is_some(), offset_of!(Entry, gateway)),
+                gateway: first_gateway,
                 metric: 25,
-                metric_v6: 0,
+                metric_v6: if has_long { 25 } else { 0 },
                 luid: luid(self.kind, self.index),
                 dhcp_server: NOWHERE,
                 compartment: 1,
@@ -328,27 +552,36 @@ impl Card {
                 dhcp_v6_association: 0,
                 dns_suffixes: 0,
             },
-            unicast: Unicast {
-                length: size_of::<Unicast>() as u32,
-                flags: 0,
-                next: 0,
-                address: socket(0),
-                prefix_origin: origin,
-                suffix_origin: origin,
-                state: PREFERRED,
-                valid_lifetime: u32::MAX,
-                preferred_lifetime: u32::MAX,
-                lease_lifetime: u32::MAX,
-                prefix_length: u32::from_be_bytes(self.mask).count_ones() as u8,
-            },
-            dns: server(1),
-            gateway: server(2),
-            addresses: [address(Some(self.address)), address(dns), address(gateway)],
+            unicast,
+            dns,
+            gateways,
+            addresses,
             name,
             text,
         }
     }
 }
+
+const NO_UNICAST: Unicast = Unicast {
+    length: size_of::<Unicast>() as u32,
+    flags: 0,
+    next: 0,
+    address: NOWHERE,
+    prefix_origin: 0,
+    suffix_origin: 0,
+    state: 0,
+    valid_lifetime: 0,
+    preferred_lifetime: 0,
+    lease_lifetime: 0,
+    prefix_length: 0,
+};
+
+const NO_SERVER: Server = Server {
+    length: size_of::<Server>() as u32,
+    reserved: 0,
+    next: 0,
+    address: NOWHERE,
+};
 
 /// Una lista enlazada con las tarjetas, dentro del bloque que da el programa.
 #[unsafe(no_mangle)]
@@ -362,13 +595,16 @@ pub unsafe extern "system" fn GetAdaptersAddresses(
     if size.is_null() {
         return error::INVALID_PARAMETER;
     }
-    match family {
-        AF_UNSPEC => {}
-        family if family == AF_INET as u32 => {}
-        AF_INET6 => return error::NO_DATA,
-        _ => return error::INVALID_PARAMETER,
+    if ![AF_UNSPEC, AF_INET as u32, AF_INET6].contains(&family) {
+        return error::INVALID_PARAMETER;
     }
-    let cards = cards(PATIENT);
+    let mut cards = cards(PATIENT);
+    if family == AF_INET6 {
+        cards.retain(|card| !card.long.is_empty());
+        if cards.is_empty() {
+            return error::NO_DATA;
+        }
+    }
     let needed = (cards.len() * size_of::<Entry>()) as u32;
     // SAFETY: lo garantiza quien llama, que dice cuánto le cabe.
     unsafe {
@@ -382,7 +618,7 @@ pub unsafe extern "system" fn GetAdaptersAddresses(
                 true => place.wrapping_add(1) as u64,
                 false => 0,
             };
-            place.write_unaligned(card.entry(place as u64, next, flags));
+            place.write_unaligned(card.entry(place as u64, next, family, flags));
         }
     }
     0
@@ -460,7 +696,7 @@ impl Card {
             *unit = c;
         }
         // Los mismos datos que en `GetAdaptersAddresses`.
-        let adapter = self.entry(0, 0, 0).adapter;
+        let adapter = self.entry(0, 0, AF_UNSPEC, 0).adapter;
         Row {
             luid: adapter.luid,
             index: self.index,
@@ -595,8 +831,8 @@ enum Detail {
     Module,
 }
 
-/// Todas las de un tipo, por puerto.
-fn connections(kind: u32) -> Vec<ConnectionInformation> {
+/// Todas las de un tipo y una versión, por puerto.
+fn connections(kind: u32, family: u16) -> Vec<ConnectionInformation> {
     const SIZE: usize = size_of::<ConnectionInformation>();
     let mut needed = 0;
     let mut list: Vec<ConnectionInformation> = Vec::new();
@@ -616,8 +852,8 @@ fn connections(kind: u32) -> Vec<ConnectionInformation> {
         }
     }
     list.truncate(needed as usize / SIZE);
-    list.retain(|connection| connection.kind == kind);
-    list.sort_by_key(|c| (c.address, c.port, c.peer_address, c.peer_port));
+    list.retain(|connection| connection.kind == kind && connection.local.family == family);
+    list.sort_by_key(|c| (c.local.address, c.local.port, c.peer.address, c.peer.port));
     list
 }
 
@@ -649,31 +885,50 @@ fn add_module(row: &mut Vec<u8>, connection: &ConnectionInformation, size: usize
     row.resize(size, 0);
 }
 
+/// Un extremo: la dirección, en IPv6 su tarjeta, y el puerto.
+fn put_endpoint(row: &mut Vec<u8>, endpoint: &Endpoint) {
+    match endpoint.family {
+        Endpoint::V6 => {
+            row.extend(endpoint.address);
+            row.extend(endpoint.scope.to_le_bytes());
+        }
+        _ => row.extend(&endpoint.address[..4]),
+    }
+    row.extend(network_order(endpoint.port).to_le_bytes());
+}
+
 fn tcp_row(connection: &ConnectionInformation, detail: Detail) -> Vec<u8> {
+    let is_long = connection.local.family == Endpoint::V6;
+    let state = connection.state.to_le_bytes();
+    // En las de IPv6 con dueño, el estado va detrás.
+    let is_last = is_long && detail != Detail::Basic;
     let mut row = Vec::new();
-    row.extend(connection.state.to_le_bytes());
-    row.extend(connection.address);
-    row.extend(network_order(connection.port).to_le_bytes());
-    row.extend(connection.peer_address);
-    row.extend(network_order(connection.peer_port).to_le_bytes());
+    if !is_last {
+        row.extend(state);
+    }
+    put_endpoint(&mut row, &connection.local);
+    put_endpoint(&mut row, &connection.peer);
+    if is_last {
+        row.extend(state);
+    }
     if detail != Detail::Basic {
         row.extend((connection.process as u32).to_le_bytes());
     }
     if detail == Detail::Module {
-        add_module(&mut row, connection, 160);
+        add_module(&mut row, connection, if is_long { 192 } else { 160 });
     }
     row
 }
 
 fn udp_row(connection: &ConnectionInformation, detail: Detail) -> Vec<u8> {
+    let is_long = connection.local.family == Endpoint::V6;
     let mut row = Vec::new();
-    row.extend(connection.address);
-    row.extend(network_order(connection.port).to_le_bytes());
+    put_endpoint(&mut row, &connection.local);
     if detail != Detail::Basic {
         row.extend((connection.process as u32).to_le_bytes());
     }
     if detail == Detail::Module {
-        add_module(&mut row, connection, 160);
+        add_module(&mut row, connection, if is_long { 176 } else { 160 });
     }
     row
 }
@@ -682,37 +937,42 @@ fn alignment(detail: Detail) -> usize {
     if detail == Detail::Module { 8 } else { 4 }
 }
 
-#[unsafe(no_mangle)]
-pub unsafe extern "system" fn GetTcpTable(target: *mut u32, size: *mut u32, _sorted: i32) -> u32 {
-    let rows = connections(network::TCP);
-    let rows: Vec<_> = rows.iter().map(|c| tcp_row(c, Detail::Basic)).collect();
-    // SAFETY: lo garantiza quien llama.
-    unsafe { give_table(&rows, 4, target, size) }
+/// Las tablas sin dueño, y las que además dicen si la tarjeta se ocupa de la conexión, que
+/// nunca.
+macro_rules! tables {
+    ($($name:ident: $kind:ident $family:ident $row:expr;)*) => { $(
+        #[unsafe(no_mangle)]
+        pub unsafe extern "system" fn $name(
+            target: *mut u32,
+            size: *mut u32,
+            _sorted: i32,
+        ) -> u32 {
+            if size.is_null() {
+                return error::INVALID_PARAMETER;
+            }
+            let rows = connections(network::$kind, Endpoint::$family);
+            let rows: Vec<_> = rows.iter().map($row).collect();
+            // SAFETY: lo garantiza quien llama.
+            unsafe { give_table(&rows, 4, target, size) }
+        }
+    )* };
 }
 
-#[unsafe(no_mangle)]
-pub unsafe extern "system" fn GetUdpTable(target: *mut u32, size: *mut u32, _sorted: i32) -> u32 {
-    let rows = connections(network::UDP);
-    let rows: Vec<_> = rows.iter().map(|c| udp_row(c, Detail::Basic)).collect();
-    // SAFETY: lo garantiza quien llama.
-    unsafe { give_table(&rows, 4, target, size) }
+tables! {
+    GetTcpTable: TCP V4 |c| tcp_row(c, Detail::Basic);
+    GetTcp6Table: TCP V6 |c| tcp_row(c, Detail::Basic);
+    GetTcpTable2: TCP V4 |c| [tcp_row(c, Detail::Owner), [0; 4].to_vec()].concat();
+    GetTcp6Table2: TCP V6 |c| [tcp_row(c, Detail::Owner), [0; 4].to_vec()].concat();
+    GetUdpTable: UDP V4 |c| udp_row(c, Detail::Basic);
+    GetUdp6Table: UDP V6 |c| udp_row(c, Detail::Basic);
 }
 
-/// Como la del dueño, y además si la tarjeta se ocupa de ella, que nunca.
-#[unsafe(no_mangle)]
-pub unsafe extern "system" fn GetTcpTable2(target: *mut u32, size: *mut u32, _sorted: i32) -> u32 {
-    let rows = connections(network::TCP);
-    let row = |connection| [tcp_row(connection, Detail::Owner), [0; 4].to_vec()].concat();
-    let rows: Vec<_> = rows.iter().map(row).collect();
-    // SAFETY: lo garantiza quien llama.
-    unsafe { give_table(&rows, 4, target, size) }
-}
-
-/// No hay IPv6.
-#[unsafe(no_mangle)]
-pub unsafe extern "system" fn GetTcp6Table2(target: *mut u32, size: *mut u32, _sorted: i32) -> u32 {
-    // SAFETY: lo garantiza quien llama.
-    unsafe { give_table(&[], 4, target, size) }
+/// La versión con la que se cuenta una familia.
+fn version(family: u32) -> Option<u16> {
+    let family = family as u16;
+    [Endpoint::V4, Endpoint::V6]
+        .contains(&family)
+        .then_some(family)
 }
 
 #[unsafe(no_mangle)]
@@ -726,19 +986,24 @@ pub unsafe extern "system" fn GetExtendedTcpTable(
 ) -> u32 {
     // De cada detalle hay tres clases seguidas: quien escucha, lo conectado y todo.
     const LISTENING: u32 = 0;
+    const CONNECTED: u32 = 1;
+    /// El estado de quien escucha.
+    const WAITS: u32 = 2;
     let detail = match class / 3 {
         0 => Detail::Basic,
         1 => Detail::Owner,
         2 => Detail::Module,
         _ => return error::INVALID_PARAMETER,
     };
-    let rows = match family {
-        // Nadie escucha: solo hay conexiones salientes.
-        _ if class % 3 == LISTENING => Vec::new(),
-        family if family == AF_INET as u32 => connections(network::TCP),
-        AF_INET6 => Vec::new(),
-        _ => return error::INVALID_PARAMETER,
+    let (Some(version), false) = (version(family), size.is_null()) else {
+        return error::INVALID_PARAMETER;
     };
+    let mut rows = connections(network::TCP, version);
+    rows.retain(|connection| match class % 3 {
+        LISTENING => connection.state == WAITS,
+        CONNECTED => connection.state != WAITS,
+        _ => true,
+    });
     let rows: Vec<_> = rows.iter().map(|c| tcp_row(c, detail)).collect();
     // SAFETY: lo garantiza quien llama.
     unsafe { give_table(&rows, alignment(detail), target, size) }
@@ -759,11 +1024,10 @@ pub unsafe extern "system" fn GetExtendedUdpTable(
         2 => Detail::Module,
         _ => return error::INVALID_PARAMETER,
     };
-    let rows = match family {
-        family if family == AF_INET as u32 => connections(network::UDP),
-        AF_INET6 => Vec::new(),
-        _ => return error::INVALID_PARAMETER,
+    let (Some(version), false) = (version(family), size.is_null()) else {
+        return error::INVALID_PARAMETER;
     };
+    let rows = connections(network::UDP, version);
     let rows: Vec<_> = rows.iter().map(|c| udp_row(c, detail)).collect();
     // SAFETY: lo garantiza quien llama.
     unsafe { give_table(&rows, alignment(detail), target, size) }

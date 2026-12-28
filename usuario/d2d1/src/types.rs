@@ -1,0 +1,301 @@
+//! Lo que se pasa entre el programa y la DLL, y los identificadores de las interfaces.
+
+use tiny_skia::Transform;
+
+#[repr(C)]
+#[derive(Clone, Copy, Default, PartialEq)]
+pub struct Point {
+    pub x: f32,
+    pub y: f32,
+}
+
+#[repr(C)]
+#[derive(Clone, Copy, Default, PartialEq)]
+pub struct Size {
+    pub width: f32,
+    pub height: f32,
+}
+
+#[repr(C)]
+#[derive(Clone, Copy, Default, PartialEq)]
+pub struct Pixels {
+    pub width: u32,
+    pub height: u32,
+}
+
+#[repr(C)]
+#[derive(Clone, Copy, Default, PartialEq)]
+pub struct Rect {
+    pub left: f32,
+    pub top: f32,
+    pub right: f32,
+    pub bottom: f32,
+}
+
+impl Rect {
+    pub const INFINITE: Self = Self {
+        left: f32::NEG_INFINITY,
+        top: f32::NEG_INFINITY,
+        right: f32::INFINITY,
+        bottom: f32::INFINITY,
+    };
+
+    pub fn is_empty(&self) -> bool {
+        !(self.left < self.right && self.top < self.bottom)
+    }
+
+    /// Sin llegar al infinito, con el que no se pueden hacer cuentas.
+    pub fn limited(&self) -> Self {
+        self.map(|value| value.clamp(-1e6, 1e6))
+    }
+
+    pub fn map(&self, change: impl Fn(f32) -> f32) -> Self {
+        Self {
+            left: change(self.left),
+            top: change(self.top),
+            right: change(self.right),
+            bottom: change(self.bottom),
+        }
+    }
+
+    /// Lo que tienen en común. Nada, si no se tocan.
+    pub fn within(&self, other: &Self) -> Self {
+        let both = Self {
+            left: self.left.max(other.left),
+            top: self.top.max(other.top),
+            right: self.right.min(other.right),
+            bottom: self.bottom.min(other.bottom),
+        };
+        if both.is_empty() {
+            Self::default()
+        } else {
+            both
+        }
+    }
+
+    /// Lo que ocupan los dos.
+    pub fn joined(&self, other: &Self) -> Self {
+        if self.is_empty() {
+            return *other;
+        }
+        if other.is_empty() {
+            return *self;
+        }
+        Self {
+            left: self.left.min(other.left),
+            top: self.top.min(other.top),
+            right: self.right.max(other.right),
+            bottom: self.bottom.max(other.bottom),
+        }
+    }
+
+    pub fn grown(&self, x: f32, y: f32) -> Self {
+        Self {
+            left: self.left - x,
+            top: self.top - y,
+            right: self.right + x,
+            bottom: self.bottom + y,
+        }
+    }
+
+    pub fn moved(&self, x: f32, y: f32) -> Self {
+        Self {
+            left: self.left + x,
+            top: self.top + y,
+            right: self.right + x,
+            bottom: self.bottom + y,
+        }
+    }
+
+    /// Lo que ocupan unos puntos.
+    pub fn of(points: &[Point]) -> Self {
+        let mut all = Self {
+            left: f32::INFINITY,
+            top: f32::INFINITY,
+            right: f32::NEG_INFINITY,
+            bottom: f32::NEG_INFINITY,
+        };
+        for point in points {
+            all.left = all.left.min(point.x);
+            all.top = all.top.min(point.y);
+            all.right = all.right.max(point.x);
+            all.bottom = all.bottom.max(point.y);
+        }
+        all
+    }
+}
+
+#[repr(C)]
+#[derive(Clone, Copy)]
+pub struct Area {
+    pub left: u32,
+    pub top: u32,
+    pub right: u32,
+    pub bottom: u32,
+}
+
+#[repr(C)]
+#[derive(Clone, Copy)]
+pub struct Rounded {
+    pub rect: Rect,
+    pub x: f32,
+    pub y: f32,
+}
+
+#[repr(C)]
+#[derive(Clone, Copy)]
+pub struct Ellipse {
+    pub center: Point,
+    pub x: f32,
+    pub y: f32,
+}
+
+/// `D2D1_ARC_SEGMENT`.
+#[repr(C)]
+pub struct Arc {
+    pub to: Point,
+    pub size: Size,
+    pub rotation: f32,
+    pub is_clockwise: u32,
+    pub is_large: u32,
+}
+
+/// Rojo, verde, azul y opacidad, sin multiplicar.
+pub type Color = [f32; 4];
+
+/// Los puntos son filas: `x' = x·m[0] + y·m[2] + m[4]`.
+pub type Matrix = [f32; 6];
+
+pub const SAME: Matrix = [1.0, 0.0, 0.0, 1.0, 0.0, 0.0];
+
+pub fn transform(matrix: &Matrix) -> Transform {
+    let [a, b, c, d, x, y] = *matrix;
+    Transform::from_row(a, b, c, d, x, y)
+}
+
+/// Y al revés.
+pub fn matrix_of(transform: &Transform) -> Matrix {
+    let Transform {
+        sx,
+        ky,
+        kx,
+        sy,
+        tx,
+        ty,
+    } = *transform;
+    [sx, ky, kx, sy, tx, ty]
+}
+
+/// La que hace una y luego la otra.
+pub fn multiplied(first: &Matrix, second: &Matrix) -> Matrix {
+    matrix_of(&transform(first).post_concat(transform(second)))
+}
+
+/// La matriz de un puntero, que puede ser nulo.
+pub unsafe fn matrix_at(matrix: *const Matrix) -> Matrix {
+    // SAFETY: lo garantiza quien llama.
+    unsafe { matrix.as_ref() }.copied().unwrap_or(SAME)
+}
+
+/// `D2D1_PIXEL_FORMAT`: el de DXGI y qué significa la opacidad.
+#[repr(C)]
+#[derive(Clone, Copy, Default, PartialEq)]
+pub struct Format {
+    pub kind: u32,
+    pub alpha: u32,
+}
+
+impl Format {
+    pub const RGBA_32F: u32 = 2;
+    pub const RGBA_16F: u32 = 10;
+    pub const RGBA_16: u32 = 11;
+    pub const RGB_10: u32 = 24;
+    pub const RGBA: u32 = 28;
+    pub const RGBA_SRGB: u32 = 29;
+    pub const RED_GREEN: u32 = 49;
+    pub const RED: u32 = 61;
+    pub const ALPHA_ONLY: u32 = 65;
+    pub const BGRA: u32 = 87;
+    /// Sin opacidad.
+    pub const BGRX: u32 = 88;
+    pub const BGRA_SRGB: u32 = 91;
+
+    pub const PREMULTIPLIED: u32 = 1;
+    /// Sin multiplicar: ninguna imagen la admite.
+    pub const STRAIGHT: u32 = 2;
+    /// Todo es opaco, diga lo que diga.
+    pub const IGNORED: u32 = 3;
+}
+
+/// `D2D1_RENDER_TARGET_PROPERTIES`.
+#[repr(C)]
+#[derive(Clone, Copy)]
+pub struct TargetProperties {
+    pub kind: u32,
+    pub format: Format,
+    pub dpi: [f32; 2],
+    pub usage: u32,
+    pub level: u32,
+}
+
+/// `D2D1_BRUSH_PROPERTIES`.
+#[repr(C)]
+#[derive(Clone, Copy)]
+pub struct BrushProperties {
+    pub opacity: f32,
+    pub matrix: Matrix,
+}
+
+pub const FACTORY: u128 = 0x06152247_6F50_465A_9245_118BFD3B6007;
+pub const FACTORY_1: u128 = 0xBB12D362_DAEE_4B9A_AA1D_14BA401CFA1F;
+pub const IMAGE: u128 = 0x65019F75_8DA2_497C_B32C_DFA34E48EDE6;
+pub const BITMAP: u128 = 0xA2296057_EA42_4099_983B_539FB6505426;
+pub const STATE: u128 = 0x28506E39_EBF6_46A1_BB47_FD85565AB957;
+pub const STROKE_1: u128 = 0x10A72A66_E91C_43F4_993F_DDF4B82B0B4A;
+pub const GDI_INTEROP: u128 = 0xE0DB51C3_6F77_4BAE_B3D5_E47509B35838;
+pub const DC_TARGET: u128 = 0x1C51BC64_DE61_46FD_9899_63A5D8F03950;
+
+pub const CONTEXT: u128 = 0xE8F7FE7A_191C_466D_AD95_975678BDA998;
+pub const CONTEXT_1: u128 = 0xD37F57E4_6908_459F_A199_E72F24F79987;
+pub const DEVICE: u128 = 0x47DD575D_AC05_4CDD_8049_9B02CD16F44C;
+pub const BITMAP_1: u128 = 0xA898A84C_3873_4588_B08B_EBBF978DF041;
+pub const COMMANDS: u128 = 0xB4F34A19_2383_4D76_94F6_EC343657C3DC;
+pub const IMAGE_BRUSH: u128 = 0xFE9E984D_3F95_407C_B5DB_CB94D4E8F87C;
+pub const BITMAP_BRUSH_1: u128 = 0x41343A53_E41A_49A2_91CD_21793BBB62E5;
+pub const STOPS_1: u128 = 0xAE1572F4_5DD0_4777_998B_9279472AE63B;
+pub const STATE_1: u128 = 0x689F1F85_C72E_4E33_8F19_85754EFD5ACE;
+pub const PATH_1: u128 = 0x62BAA2D2_AB54_41B7_B872_787E0106A421;
+pub const COLOR_CONTEXT: u128 = 0x1C4820BB_5771_4518_A581_2FE4DD0EC657;
+pub const REALIZATION: u128 = 0xA16907D7_BC02_4801_99E8_8CF7F485F774;
+pub const MULTITHREAD: u128 = 0x31E6E7BC_E0FF_4D46_8C64_A0A8C41C15D3;
+pub const PROPERTIES: u128 = 0x483473D7_CD46_4F9D_9D3A_3112AA80159D;
+pub const EFFECT: u128 = 0x28211A43_7D89_476F_8181_2D6159B220AD;
+
+/// Las demás solo cambian en el primer número.
+const fn own(number: u32) -> u128 {
+    (number as u128) << 96 | 0x12E2_11DC_9FED_0011_43A0_55F9
+}
+
+pub const RESOURCE: u128 = own(0x2CD90691);
+pub const TARGET: u128 = own(0x2CD90694);
+pub const BITMAP_TARGET: u128 = own(0x2CD90695);
+pub const WINDOW_TARGET: u128 = own(0x2CD90698);
+pub const LAYER: u128 = own(0x2CD9069B);
+pub const STROKE: u128 = own(0x2CD9069D);
+pub const SIMPLE_SINK: u128 = own(0x2CD9069E);
+pub const SINK: u128 = own(0x2CD9069F);
+pub const GEOMETRY: u128 = own(0x2CD906A1);
+pub const RECTANGLE: u128 = own(0x2CD906A2);
+pub const ROUNDED: u128 = own(0x2CD906A3);
+pub const ELLIPSE: u128 = own(0x2CD906A4);
+pub const PATH: u128 = own(0x2CD906A5);
+pub const GROUP: u128 = own(0x2CD906A6);
+pub const TRANSFORMED: u128 = own(0x2CD906BB);
+pub const STOPS: u128 = own(0x2CD906A7);
+pub const BRUSH: u128 = own(0x2CD906A8);
+pub const SOLID: u128 = own(0x2CD906A9);
+pub const BITMAP_BRUSH: u128 = own(0x2CD906AA);
+pub const LINEAR: u128 = own(0x2CD906AB);
+pub const RADIAL: u128 = own(0x2CD906AC);
+pub const TESSELLATION_SINK: u128 = own(0x2CD906C1);
+pub const MESH: u128 = own(0x2CD906C2);

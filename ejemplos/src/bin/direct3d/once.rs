@@ -7,21 +7,21 @@ use std::mem::transmute;
 use std::ptr;
 
 const R8G8B8A8: u32 = 28;
-const B8G8R8A8: u32 = 87;
+pub const B8G8R8A8: u32 = 87;
 
 /// `D3D11_TEXTURE2D_DESC`.
 #[repr(C)]
 #[derive(Clone, Copy)]
-struct Texture {
-    size: [u32; 2],
-    levels: u32,
-    count: u32,
-    format: u32,
-    samples: [u32; 2],
-    usage: u32,
-    binding: u32,
-    access: u32,
-    others: u32,
+pub struct Texture {
+    pub size: [u32; 2],
+    pub levels: u32,
+    pub count: u32,
+    pub format: u32,
+    pub samples: [u32; 2],
+    pub usage: u32,
+    pub binding: u32,
+    pub access: u32,
+    pub others: u32,
 }
 
 /// `D3D11_BUFFER_DESC`.
@@ -45,10 +45,10 @@ struct Viewport {
 
 /// `D3D11_MAPPED_SUBRESOURCE`.
 #[repr(C)]
-struct Mapped {
-    data: *mut u8,
-    pitch: u32,
-    depth_pitch: u32,
+pub struct Mapped {
+    pub data: *mut u8,
+    pub pitch: u32,
+    pub depth_pitch: u32,
 }
 
 /// `DXGI_SWAP_CHAIN_DESC`.
@@ -67,9 +67,9 @@ struct SwapChain {
     flags: u32,
 }
 
-struct Renderer {
-    device: Object,
-    context: Object,
+pub struct Renderer {
+    pub device: Object,
+    pub context: Object,
     vertices: Object,
     pixels: Object,
     /// El giro y la escala, para los vértices.
@@ -78,7 +78,7 @@ struct Renderer {
 
 impl Renderer {
     /// Con una ventana, también las imágenes que se van enseñando en ella.
-    unsafe fn new(window: Option<Handle>) -> Result<(Self, Option<Object>)> {
+    pub unsafe fn new(window: Option<Handle>) -> Result<(Self, Option<Object>)> {
         const HARDWARE: u32 = 1;
         const BGRA: u32 = 0x20;
         const LEVELS: [u32; 2] = [0xB100, 0xB000];
@@ -185,7 +185,7 @@ impl Renderer {
         }
     }
 
-    unsafe fn texture(&self, description: &Texture) -> Result<Object> {
+    pub unsafe fn texture(&self, description: &Texture) -> Result<Object> {
         unsafe {
             Object::create("CreateTexture2D", |target| {
                 call!(self.device, 5, (
@@ -197,7 +197,7 @@ impl Renderer {
     }
 
     /// Dibuja el triángulo girado un ángulo, sin deformarlo en una imagen alargada.
-    unsafe fn draw(&self, image: &Object, angle: f32, size: [u32; 2]) -> Result {
+    pub unsafe fn draw(&self, image: &Object, angle: f32, size: [u32; 2]) -> Result {
         const TRIANGLES: u32 = 4;
         let [width, height] = size.map(|side| side as f32);
         let shortest = width.min(height);

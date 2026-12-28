@@ -3,9 +3,10 @@
 
 use crate::associations::notepad;
 use crate::explorer::choose_program;
-use crate::items::{Place, resolve};
+use crate::items::{COMPUTER_NAME, Place, resolve};
+use crate::more::open_folder;
 use crate::text::*;
-use crate::{link, paths};
+use crate::{bin, link, paths};
 use alloc::vec::Vec;
 use core::ptr::{null, null_mut};
 
@@ -20,7 +21,7 @@ const NO_ASSOCIATION: u32 = 1155;
 /// `STARTUPINFOW`.
 #[repr(C)]
 #[derive(Default)]
-struct Startup {
+pub struct Startup {
     size: u32,
     reserved: u64,
     desktop: u64,
@@ -38,7 +39,7 @@ const _: () = assert!(size_of::<Startup>() == 104);
 /// `PROCESS_INFORMATION`.
 #[repr(C)]
 #[derive(Default)]
-struct Created {
+pub struct Created {
     process: u64,
     thread: u64,
     process_id: u32,
@@ -48,7 +49,7 @@ struct Created {
 #[link(name = "kernel32")]
 unsafe extern "system" {
     fn CloseHandle(handle: u64) -> i32;
-    fn CreateProcessW(
+    pub fn CreateProcessW(
         program: *const u16,
         line: *mut u16,
         process_security: u64,
@@ -271,9 +272,6 @@ fn filled(line: &[u16], path: &[u16], arguments: &[u16]) -> Vec<u16> {
 /// El programa y la línea de órdenes con los que se abre un archivo. Sin programa, es el
 /// primero de la línea.
 fn command(path: &[u16], arguments: &[u16]) -> Result<(Vec<u16>, Vec<u16>)> {
-    if attributes(path) & DIRECTORY != 0 {
-        return Err(NO_ASSOCIATION); // no hay explorador
-    }
     let mut line = [&[QUOTE], path, &[QUOTE]].concat();
     if !arguments.is_empty() {
         line.push(b' ' as u16);
@@ -363,6 +361,23 @@ pub fn open_file(window: u64, verb: &str, file: &[u16]) -> Result<()> {
     unsafe { open(&information) }.map(close)
 }
 
+/// El cuadro de propiedades de lo que se pide.
+unsafe fn show_properties(information: &Information) -> Result<u64> {
+    const BY_LIST: u32 = 4;
+    let path = match information.mask & BY_LIST {
+        0 => unsafe { units(information.file) }.to_vec(),
+        _ => match unsafe { resolve(information.list.cast()) } {
+            Some(Place::Path(path)) => path,
+            _ => return Err(NO_ASSOCIATION),
+        },
+    };
+    let path = crate::operation::full(&path)?;
+    match crate::sheet::properties(information.window, &path) {
+        true => Ok(0),
+        false => Err(FILE_NOT_FOUND),
+    }
+}
+
 /// Lo abre y devuelve el proceso, que hay que cerrar, o cero si no ha hecho falta ninguno.
 unsafe fn open(information: &Information) -> Result<u64> {
     const BY_LIST: u32 = 4;
@@ -374,7 +389,10 @@ unsafe fn open(information: &Information) -> Result<u64> {
     let verb = unsafe { units(information.verb) };
     let chooses = same(&wide("openas"), verb);
     // Sin permisos de usuario, ejecutar como administrador es lo mismo.
-    let known = ["", "open", "runas"].map(wide);
+    let known = ["", "open", "explore", "runas"].map(wide);
+    if same(&wide("properties"), verb) {
+        return unsafe { show_properties(information) };
+    }
     if !chooses && !known.iter().any(|known| same(known, verb)) {
         return Err(NO_ASSOCIATION);
     }
@@ -389,16 +407,23 @@ unsafe fn open(information: &Information) -> Result<u64> {
     if information.mask & BY_LIST != 0
         && let Some(place) = unsafe { resolve(information.list.cast()) }
     {
-        let Place::Path(path) = place else {
-            return Err(NO_ASSOCIATION);
+        name = match place {
+            Place::Path(path) => path,
+            // Se abren en la misma ventana que una carpeta.
+            Place::Desktop => crate::items::desktop(),
+            Place::Computer => return open_folder(&wide(COMPUTER_NAME), information.show),
+            Place::Bin => return open_folder(&wide(bin::PARSING_NAME), information.show),
         };
-        name = path;
     }
     if let [QUOTE, inside @ .., QUOTE] = &name[..] {
         name = inside.to_vec();
     }
     if name.is_empty() {
-        return Err(NO_ASSOCIATION); // sería abrir la carpeta
+        name = folder.clone();
+    }
+    let shell = name.starts_with(&[COLON, COLON]) || starts_with(&name, "shell:");
+    if name.is_empty() || shell {
+        return open_folder(&name, information.show);
     }
     let choose = |path: &[u16]| {
         let path = terminated(path);
@@ -426,6 +451,17 @@ unsafe fn open(information: &Information) -> Result<u64> {
         }
     }
     let is_file = attributes(&path) & DIRECTORY == 0;
+    if !is_file {
+        let own = class_command(&wide("Directory"));
+        // Un explorador que se haya instalado va delante.
+        return match own {
+            Some(line) => {
+                let line = filled(&line, &path, &[]);
+                launch(&[], &line, &folder, show, false)
+            }
+            None => open_folder(&crate::operation::full(&path)?, show),
+        };
+    }
     let (program, line) = match command(&path, &arguments) {
         Err(NO_ASSOCIATION) if is_file && information.mask & SILENT == 0 => {
             // Quien lo pide ya ha terminado: que el usuario no elija ninguno no es un fallo.

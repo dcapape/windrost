@@ -14,6 +14,7 @@ extern crate alloc;
 
 mod block;
 mod file;
+mod install;
 
 use alloc::vec::Vec;
 use block::{Found, find};
@@ -273,4 +274,24 @@ pub extern "system" fn GetFileVersionInfoByHandle(
     // SAFETY: no tiene requisitos.
     unsafe { SetLastError(NOT_SUPPORTED) };
     0
+}
+
+#[unsafe(no_mangle)]
+pub unsafe extern "system" fn GetFileVersionInfoSizeExA(
+    _flags: u32,
+    name: *const u8,
+    handle: *mut u32,
+) -> u32 {
+    unsafe { size(to_wide(name).as_ptr(), handle) }
+}
+
+#[unsafe(no_mangle)]
+pub unsafe extern "system" fn GetFileVersionInfoExA(
+    _flags: u32,
+    name: *const u8,
+    _handle: u32,
+    size: u32,
+    target: *mut u8,
+) -> Bool {
+    unsafe { copy(to_wide(name).as_ptr(), size, target) }
 }
