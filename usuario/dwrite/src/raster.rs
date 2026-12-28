@@ -1,7 +1,5 @@
 //! Pasa el contorno de una letra a píxeles, con lo que tapa de cada uno.
 
-use crate::bold;
-use crate::fonts::Font;
 use alloc::vec::Vec;
 use ttf_parser::OutlineBuilder;
 
@@ -48,10 +46,9 @@ impl Outline {
         }
     }
 
-    /// Añade una letra con la pluma en ese punto.
-    pub fn add(&mut self, font: &Font, glyph: u16, pen: (f32, f32)) {
+    /// Pone la pluma en ese punto, para la letra que se dibuje luego.
+    pub fn start_at(&mut self, pen: (f32, f32)) {
         self.pen = pen;
-        bold::outline(font, glyph, self);
     }
 
     fn place(&self, x: f32, y: f32) -> (f32, f32) {

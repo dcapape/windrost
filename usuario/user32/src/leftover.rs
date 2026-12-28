@@ -5,7 +5,6 @@ use crate::icon::{GetIconInfoExW, IconInfoEx};
 use crate::input::{GetCursorPos, SetCursorPos};
 use crate::menu;
 use crate::native::*;
-use crate::window::WindowFromPoint;
 use crate::{Bool, FALSE, TRUE};
 use alloc::string::String;
 use alloc::vec::Vec;
@@ -413,19 +412,8 @@ macro_rules! dialog_changes {
 dialog_changes! { SetDialogDpiChangeBehavior SetDialogControlDpiChangeBehavior }
 
 #[unsafe(no_mangle)]
-pub unsafe extern "system" fn GetPhysicalCursorPos(point: *mut Point) -> Bool {
-    // SAFETY: lo garantiza quien llama.
-    unsafe { GetCursorPos(point) }
-}
-
-#[unsafe(no_mangle)]
 pub extern "system" fn SetPhysicalCursorPos(x: i32, y: i32) -> Bool {
     SetCursorPos(x, y)
-}
-
-#[unsafe(no_mangle)]
-pub extern "system" fn WindowFromPhysicalPoint(point: Point) -> u64 {
-    WindowFromPoint(point)
 }
 
 /// `MOUSEMOVEPOINT`.

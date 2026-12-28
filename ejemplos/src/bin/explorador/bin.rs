@@ -403,6 +403,17 @@ fn windows(root: &Path) {
         println!("cuadro 1");
         let done = SHObjectProperties(0, 2, name.as_ptr(), 0);
         println!("propiedades: {done}");
+        // Tiene su propio hilo: se espera a que la cierren.
+        let title = w("Propiedades: datos.txt");
+        let is_open = || FindWindowW(ptr::null(), title.as_ptr()) != 0;
+        let wait = |open: bool| {
+            let mut turns = (0..400).take_while(|_| is_open() != open);
+            turns
+                .by_ref()
+                .for_each(|_| std::thread::sleep(std::time::Duration::from_millis(50)));
+            is_open() == open
+        };
+        println!("se abre y se cierra: {}", wait(true) && wait(false));
         println!("cuadro 2");
         let (application, other) = (w("Prueba"), w("Una prueba de mi-os"));
         println!(

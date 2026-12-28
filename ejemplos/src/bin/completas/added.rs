@@ -137,7 +137,6 @@ unsafe extern "system" {
         target: *mut u8,
         size: *mut u32,
     ) -> i32;
-    fn IsDomainLegalCookieDomainW(domain: *const u16, host: *const u16) -> i32;
 }
 
 #[link(name = "urlmon", kind = "raw-dylib")]
@@ -555,8 +554,19 @@ unsafe fn addresses() {
             (done, text.unwrap()),
             (1, "http://ejemplo.es:8080/a b"),
         );
-        let legal =
-            |domain, host| IsDomainLegalCookieDomainW(wide(domain).as_ptr(), wide(host).as_ptr());
+        #[link(name = "kernel32")]
+        unsafe extern "system" {
+            fn GetModuleHandleA(name: *const u8) -> u64;
+            fn GetProcAddress(module: u64, name: *const u8) -> u64;
+        }
+        // Windows solo la da por su número: enlazada por su nombre, el programa no se abriría.
+        // Aquí es de `shell32`, que hace de `wininet`.
+        type Legal = unsafe extern "system" fn(*const u16, *const u16) -> i32;
+        let library = GetModuleHandleA(c"shell32.dll".as_ptr().cast());
+        let is_legal = GetProcAddress(library, c"IsDomainLegalCookieDomainW".as_ptr().cast());
+        assert_ne!(is_legal, 0);
+        let is_legal: Legal = transmute(is_legal);
+        let legal = |domain, host| is_legal(wide(domain).as_ptr(), wide(host).as_ptr());
         let found = [
             legal("ejemplo.es", "www.ejemplo.es"),
             legal("es", "www.ejemplo.es"),

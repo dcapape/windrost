@@ -354,6 +354,9 @@ pub unsafe extern "system" fn RtlExitUserProcess(status: u32) -> ! {
     // Primero acaban los demás hilos: las DLL se despiden sin nadie más.
     unsafe { NtTerminateProcess(0, status) };
     sync::shut_down();
+    // Su memoria ya no está, y al despedirse muchas DLL sueltan sus ranuras de TLS.
+    let current = teb();
+    STATE.lock().threads.retain(|&thread| thread == current);
     unsafe { run_fls_callbacks(current_fls()) };
     loader::shut_down();
     unsafe { NtTerminateProcess(CURRENT_PROCESS, status) };

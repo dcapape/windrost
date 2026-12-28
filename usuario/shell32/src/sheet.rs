@@ -1,12 +1,12 @@
-//! Los cuadros que enseña el explorador: las propiedades de un archivo, «Acerca de» y las
+//! Los cuadros que enseña el explorador: las propiedades de varios archivos, «Acerca de» y las
 //! preguntas de reiniciar y de crear una carpeta.
 
+use crate::columns;
 use crate::info;
-use crate::items::{Place, find};
+use crate::items::find;
 use crate::lazy::lazy;
 use crate::operation::*;
 use crate::text::*;
-use crate::{bin, columns, paths, system_images};
 use alloc::format;
 use alloc::string::String;
 use alloc::vec::Vec;
@@ -36,19 +36,11 @@ lazy! { c"comctl32.dll":
 }
 
 lazy! { c"user32.dll":
-    fn DestroyIcon(icon: u64) -> i32;
     fn ExitWindowsEx(how: u32, reason: u32) -> i32;
     fn MessageBoxW(window: u64, text: *const u16, title: *const u16, kind: u32) -> i32;
 }
 
-#[link(name = "kernel32")]
-unsafe extern "system" {
-    fn SetFileAttributesW(path: *const u16, attributes: u32) -> i32;
-}
-
-const OK: i32 = 1;
 const OK_BUTTON: u32 = 1;
-const CANCEL_BUTTON: u32 = 8;
 
 /// Lo que se enseña en un cuadro.
 struct Shown<'a> {
@@ -56,46 +48,34 @@ struct Shown<'a> {
     icon: u64,
     instruction: &'a [u16],
     content: &'a [u16],
-    /// Una casilla, con su texto y cómo está.
-    check: Option<(&'a str, bool)>,
 }
 
-/// Lo enseña. Devuelve el botón y cómo ha quedado la casilla.
-fn show(owner: u64, shown: &Shown) -> (i32, bool) {
+/// Lo enseña. Devuelve el botón.
+fn show(owner: u64, shown: &Shown) -> i32 {
     const ICON_HANDLE: u32 = 2;
     const CAN_CANCEL: u32 = 8;
-    const CHECKED: u32 = 0x100;
     let (title, instruction) = (terminated(shown.title), terminated(shown.instruction));
     let content = terminated(shown.content);
-    let check = shown.check.map(|(text, _)| terminated(&wide(text)));
-    let is_checked = shown.check.is_some_and(|(_, is_checked)| is_checked);
-    let mut flags = CAN_CANCEL | ICON_HANDLE;
-    if is_checked {
-        flags |= CHECKED;
-    }
     let config = Config {
         size: size_of::<Config>() as u32,
         owner,
         instance: 0,
-        flags,
-        buttons: match check {
-            Some(_) => OK_BUTTON | CANCEL_BUTTON,
-            None => OK_BUTTON,
-        },
+        flags: CAN_CANCEL | ICON_HANDLE,
+        buttons: OK_BUTTON,
         title: title.as_ptr(),
         icon: shown.icon,
         instruction: instruction.as_ptr(),
         content: content.as_ptr(),
         own_buttons: [0; 4],
         radios: [0; 4],
-        verification: check.as_ref().map_or(ptr::null(), |text| text.as_ptr()),
+        verification: ptr::null(),
         rest: [0; 7],
         width: 0,
     };
-    let (mut button, mut checked) = (0, is_checked as i32);
+    let mut button = 0;
     // SAFETY: los textos acaban en nulo y duran toda la llamada.
-    unsafe { TaskDialogIndirect(&config, &mut button, ptr::null_mut(), &mut checked) };
-    (button, checked != 0)
+    unsafe { TaskDialogIndirect(&config, &mut button, ptr::null_mut(), ptr::null_mut()) };
+    button
 }
 
 /// Lo que ocupa algo y cuántas cosas tiene dentro: archivos y carpetas.
@@ -114,92 +94,11 @@ fn measure(path: &[u16], found: u32, total: &mut (u64, u32, u32)) {
     }
 }
 
-/// El cuadro de propiedades de algo del disco.
-pub fn properties(owner: u64, path: &[u16]) -> bool {
-    const READ_ONLY: u32 = 1;
-    const HIDDEN: u32 = 2;
-    let found = info::attributes(path);
-    if found == u32::MAX {
-        return false;
-    }
-    let is_drive = path.len() == paths::root_length(path);
-    let is_folder = found & DIRECTORY != 0;
-    let text = |units: &[u16]| String::from_utf16_lossy(units);
-    let name = match bin::about(path) {
-        Some(deleted) => deleted.name().to_vec(),
-        None => info::shown_name(path),
-    };
-    let mut lines = Vec::new();
-    lines.push(format!("Tipo: {}", text(&info::kind_name(path, found))));
-    let facts = columns::Facts::of(path);
-    if is_drive {
-        if let Some(facts) = &facts {
-            let used = facts.size.saturating_sub(facts.time);
-            lines.push(format!("Espacio usado: {}", text(&columns::size(used))));
-            lines.push(format!(
-                "Espacio libre: {}",
-                text(&columns::size(facts.time))
-            ));
-            lines.push(format!("Capacidad: {}", text(&columns::size(facts.size))));
-        }
-    } else {
-        let folder = match bin::about(path) {
-            Some(deleted) => deleted.folder(),
-            None => split(path).0.to_vec(),
-        };
-        lines.push(format!("Ubicación: {}", text(&folder)));
-        let mut total = (0, 0, 0);
-        measure(path, found, &mut total);
-        let (size, files, folders) = total;
-        lines.push(format!("Tamaño: {}", text(&columns::size(size))));
-        if is_folder {
-            lines.push(format!("Contiene: {files} archivos, {folders} carpetas"));
-        }
-        if let Some(found) = find(path) {
-            for (at, title) in ["Creado", "Último acceso", "Modificado"].iter().enumerate() {
-                let time = (found.times[at * 2 + 1] as u64) << 32 | found.times[at * 2] as u64;
-                if time != 0 {
-                    lines.push(format!("{title}: {}", text(&columns::date(time))));
-                }
-            }
-        }
-        if let Some(deleted) = bin::about(path) {
-            lines.push(format!("Eliminado: {}", text(&columns::date(deleted.time))));
-        }
-        if found & HIDDEN != 0 {
-            lines.push("Está oculto".into());
-        }
-    }
-    let index = info::image_of(&Place::Path(path.to_vec()));
-    let icon = system_images::icon(index, system_images::side::LARGE);
-    let can_change = !is_drive && !is_folder && !bin::holds(path);
-    let was_read_only = found & READ_ONLY != 0;
-    let shown = Shown {
-        title: &[&wide("Propiedades: ")[..], &name].concat(),
-        icon,
-        instruction: &name,
-        content: &wide(&lines.join("\n")),
-        check: can_change.then_some(("Solo lectura", was_read_only)),
-    };
-    let (button, is_read_only) = show(owner, &shown);
-    // SAFETY: el icono es la copia de aquí, y el texto acaba en nulo.
-    unsafe {
-        DestroyIcon(icon);
-        if button == OK && can_change && is_read_only != was_read_only {
-            let wanted = (found ^ READ_ONLY) & !DIRECTORY;
-            SetFileAttributesW(
-                terminated(path).as_ptr(),
-                wanted.max(0x80 * (wanted == 0) as u32),
-            );
-        }
-    }
-    true
-}
-
-/// Las de varias cosas a la vez: cuántas son y lo que ocupan.
+/// Las propiedades de varias cosas a la vez: cuántas son y lo que ocupan. Las de una sola van
+/// en su ventana.
 pub fn properties_of(owner: u64, files: &[Vec<u16>]) -> bool {
     if let [one] = files {
-        return properties(owner, one);
+        return crate::property_sheet::open(one);
     }
     let mut total = (0, 0, 0);
     for path in files {
@@ -220,7 +119,6 @@ pub fn properties_of(owner: u64, files: &[Vec<u16>]) -> bool {
             icon: 0,
             instruction: &count,
             content: &wide(&format!("Tamaño: {size}")),
-            check: None,
         },
     );
     true
@@ -254,9 +152,8 @@ pub unsafe extern "system" fn ShellAboutW(
         icon,
         instruction: &first,
         content: &wide(&content),
-        check: None,
     };
-    (show(owner, &shown).0 != 0) as i32
+    (show(owner, &shown) != 0) as i32
 }
 
 #[unsafe(no_mangle)]
@@ -292,7 +189,6 @@ pub fn warns(owner: u64, title: &str, text: &str) {
 comun::numbered! {
     RestartDialog: RestartDialog = 59;
     RestartDialogEx: RestartDialogEx = 730;
-    SHObjectProperties: SHObjectProperties = 178;
 }
 
 /// Pregunta si se reinicia el equipo, o si se cierra la sesión, y lo hace.
@@ -325,21 +221,6 @@ unsafe extern "system" fn RestartDialogEx(
 
 unsafe extern "system" fn RestartDialog(owner: u64, reason: *const u16, how: u32) -> i32 {
     unsafe { RestartDialogEx(owner, reason, how, 0) }
-}
-
-/// Las propiedades de un archivo. No hay de impresoras ni de volúmenes por su nombre.
-unsafe extern "system" fn SHObjectProperties(
-    owner: u64,
-    kind: u32,
-    name: *const u16,
-    _page: *const u16,
-) -> i32 {
-    const FILE: u32 = 2;
-    let name = unsafe { units(name) };
-    match full(name) {
-        Ok(path) if kind == FILE => properties(owner, &path) as i32,
-        _ => 0,
-    }
 }
 
 /// El único disco es el del sistema, y ese no se puede formatear mientras se usa.

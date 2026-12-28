@@ -50,7 +50,7 @@ static IMAGES: Lock<Images> = Lock::new(Images {
 impl Images {
     fn add(list: u64, source: &Source, side: i32) {
         let own = match source {
-            Source::Own(path, _) => icons::own_sized(path, side),
+            Source::Own(path, _) => icons::own_sized(path, 0, side),
             Source::Drawn(_) => 0,
         };
         let (Source::Drawn(picture) | Source::Own(_, picture)) = source;

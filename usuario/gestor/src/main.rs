@@ -25,7 +25,7 @@ mod zip;
 
 use alloc::string::{String, ToString};
 use alloc::vec::Vec;
-use catalog::App;
+use catalog::{App, Elsewhere};
 use core::fmt::Write;
 use http::Client;
 use json::Json;
@@ -292,6 +292,11 @@ fn release(client: &Client, app: &App, version: Option<&str>) -> Result<Release>
     if let Some(known) = store::remembered(app, &version) {
         return Ok(known);
     }
+    if let Some(place) = app.elsewhere {
+        let release = release_elsewhere(client, app, place, version)?;
+        store::remember(app, &release)?;
+        return Ok(release);
+    }
     if app.is_source() {
         let release = source(client, app, version)?;
         store::remember(app, &release)?;
@@ -322,6 +327,57 @@ fn release(client: &Client, app: &App, version: Option<&str>) -> Result<Release>
     };
     store::remember(app, &release)?;
     Ok(release)
+}
+
+/// Una versión que se baja de la web de su autor, según la ficha de winget.
+fn release_elsewhere(
+    client: &Client,
+    app: &App,
+    place: Elsewhere,
+    version: String,
+) -> Result<Release> {
+    // En GitHub puede llevar algo detrás, como «3.6.1rel».
+    let number = version.trim_end_matches(|c: char| !c.is_ascii_digit());
+    let text = client.manifest(place.package, number)?;
+    let (mut date, mut files) = ("", Vec::new());
+    for line in text.lines() {
+        let line = line.trim_start().trim_start_matches("- ");
+        let Some((key, value)) = line.split_once(": ") else {
+            continue;
+        };
+        let value = value.trim();
+        match key {
+            "ReleaseDate" => date = value,
+            // Cada dirección lleva su suma en la línea siguiente.
+            "InstallerUrl" => files.push((value, None)),
+            "InstallerSha256" => {
+                if let Some((_, hash)) = files.last_mut() {
+                    *hash = Some(value);
+                }
+            }
+            _ => {}
+        }
+    }
+    let names = files.iter().map(|(url, _)| file_name(url));
+    let chosen = catalog::choose(app, names).ok_or_else(|| {
+        alloc::format!("la versión {version} no trae un programa para Windows de 64 bits")
+    })?;
+    let (url, hash) = files[chosen];
+    let hash = hash.ok_or("winget no da el SHA-256 de este archivo: no se baja")?;
+    Ok(Release {
+        date: date.to_string(),
+        asset: Asset {
+            name: file_name(url).to_string(),
+            url: url.to_string(),
+            size: client.size(url, place.domain)?,
+            hash: Some(hash.to_ascii_lowercase()),
+        },
+        version,
+    })
+}
+
+fn file_name(url: &str) -> &str {
+    url.rsplit('/').next().unwrap_or_default()
 }
 
 fn megabytes(size: usize) -> String {
@@ -395,7 +451,8 @@ fn put(client: &Client, app: &App, release: &Release) -> Result<Installed> {
     check_space(&root, asset.size)?;
 
     print!("{} {version}: bajando {}", app.id, megabytes(asset.size));
-    let data = client.download(&asset.url, asset.size)?;
+    let domain = app.elsewhere.map(|place| place.domain);
+    let data = client.download(&asset.url, asset.size, domain)?;
     let hash = digest(app, &data);
     let kind = if app.is_source() { "SHA-1" } else { "SHA-256" };
     match &asset.hash {
@@ -406,6 +463,8 @@ fn put(client: &Client, app: &App, release: &Release) -> Result<Installed> {
             let text = alloc::format!("la descarga no coincide con su {kind}: no se instala");
             return Err(text.into());
         }
+        // Fuera de GitHub, la suma es lo único que dice que es el archivo revisado.
+        None if domain.is_some() => return Err("no se sabe su SHA-256: no se instala".into()),
         None => say!("  Aviso: GitHub no publica el SHA-256 de este archivo"),
     }
 
@@ -502,6 +561,18 @@ fn unpack(app: &App, asset: &Asset, data: Vec<u8>, folder: &str) -> Result<Strin
         system::write(&alloc::format!("{folder}\\{name}"), &data)?;
         name.to_string()
     };
+    // El que lleva la versión en el nombre se instala siempre con el mismo.
+    let program = match app.published.is_some() {
+        true => {
+            let fixed = commands::beside(&program, name);
+            let [from, to] = [&program, &fixed].map(|path| alloc::format!("{folder}\\{path}"));
+            if from != to {
+                system::rename(&from, &to)?;
+            }
+            fixed
+        }
+        false => program,
+    };
     // Lo bajado ya no hace falta, y el programa puede ser igual de grande.
     drop(data);
     check_program(&system::read(&alloc::format!("{folder}\\{program}"))?)?;
@@ -511,17 +582,13 @@ fn unpack(app: &App, asset: &Asset, data: Vec<u8>, folder: &str) -> Result<Strin
 /// De lo que hay en un ZIP, un 7z o un tar (ruta, si es una carpeta y lo que ocupa), dice cuál es el
 /// programa y qué archivos hay que sacar. Crea ya las carpetas.
 fn select(app: &App, items: Vec<(&str, bool, usize)>, folder: &str) -> Result<(String, Vec<bool>)> {
-    // Puede llevar delante su carpeta, si hay varios que se llaman igual.
-    let name = app.program.unwrap_or_default().replace('/', "\\");
-    let is_main = |&&(path, is_folder, _): &&(&str, bool, usize)| {
-        let start = path.len().checked_sub(name.len());
-        let end = start.and_then(|start| path.get(start..));
-        !is_folder
-            && end.is_some_and(|end| end.eq_ignore_ascii_case(&name))
-            && (path.len() == name.len() || path[..path.len() - name.len()].ends_with('\\'))
-    };
-    let main = items.iter().find(is_main);
-    let &(main, ..) = main.ok_or_else(|| alloc::format!("lo bajado no trae {name}"))?;
+    let main = items
+        .iter()
+        .find(|(path, is_folder, _)| !is_folder && app.is_main(path));
+    let &(main, ..) = main.ok_or_else(|| {
+        let name = app.published.or(app.program.ok()).unwrap_or_default();
+        alloc::format!("lo bajado no trae {name}")
+    })?;
     let others = app.libraries().skip(1);
     let others: Vec<_> = others.map(|name| commands::beside(main, name)).collect();
     if let Some(missing) = others

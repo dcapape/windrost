@@ -322,8 +322,7 @@ pub mod operation {
     /// uno. El movimiento, si lo hay, son tres números de 64: cuántas imágenes lleva, dónde
     /// están los pasos y cuántos son. Cada paso es el número de su imagen y sus milisegundos.
     pub const CURSOR_IMAGE: u32 = 45;
-    /// La forma de la ventana, respecto a su esquina. `(*Rect, cuántos)`. Con un puntero
-    /// nulo vuelve a ser un rectángulo.
+    /// Lo único que se ve de la ventana, respecto a su esquina. `(*Rect, cuántos, recortarla)`
     pub const SET_REGION: u32 = 46;
     /// Un atajo para todo el sistema. `(número, teclas que lo acompañan, tecla)`
     pub const ADD_HOT_KEY: u32 = 47;

@@ -1,0 +1,282 @@
+# Compatibility
+
+What mi-os supports and what it lacks. The libraries implement what the tested programs need, not
+everything in Windows. When a feature is missing, they return the error that a Windows system without
+that feature would return, so that programs can continue without it.
+
+- [Libraries](#libraries)
+- [Library details](#library-details)
+- [3D graphics](#3d-graphics)
+- [Fonts and icons](#fonts-and-icons)
+- [Notes on specific applications](#notes-on-specific-applications)
+- [System limitations](#system-limitations)
+
+## Libraries
+
+| Area | Libraries |
+|---|---|
+| System | `ntdll`, `kernel32`, `advapi32`, `version`, `dbghelp` |
+| C runtime | `msvcrt`, `ucrtbase`, `VCRUNTIME140` |
+| Windows and drawing | `user32`, `gdi32`, `gdiplus`, `msimg32`, `d2d1`, `dwrite`, `uxtheme`, `dwmapi`, `imm32` |
+| Controls and dialogs | `comctl32`, `comdlg32`, `msftedit` |
+| Shell and COM | `shell32`, `shlwapi`, `combase`, `ole32`, `oleaut32`, `propsys` |
+| Network and security | `ws2_32`, `iphlpapi`, `wininet`, `secur32`, `crypt32`, `bcrypt`, `wintrust` |
+| 3D graphics | `d3d8`, `d3d9`, `d3d10core`, `d3d11`, `dxgi`, `vulkan-1`, `opengl32` |
+| Multimedia | `winmm` |
+
+Some of them are provided by another library. For example, `advapi32` is part of `kernel32`, and
+`ole32` is part of `combase`.
+
+## Library details
+
+### System
+
+**`advapi32`**
+- There is no credential store (`CredWriteW` fails), no services and no event log. ETW events are
+  accepted, but nothing listens to them.
+- Access control lists can be created and read, but mi-os does not enforce them.
+- The old cryptography functions (`Crypt*`) provide hashes and random numbers, but no keys.
+- Loading or saving part of the registry as a file (`RegLoadKeyW`, `RegSaveKeyW`) and
+  `InitiateShutdownW` fail with a missing-privilege error.
+- `CreateRestrictedToken` **always fails**. mi-os cannot confine a program, and claiming otherwise
+  would be misleading.
+
+**`kernel32`**
+- Job objects group processes, limit their memory, processor time and number, and end them together.
+- Memory can be shared between programs, by name or through a file (`CreateFileMapping`).
+- Pseudoconsoles (`CreatePseudoConsole`) are supported.
+- Global atoms are only visible to the program that creates them, and there is no DDE.
+- Timers (`SetWaitableTimer`) can also call a function in the program. Their resolution is 10
+  milliseconds.
+
+**`dbghelp`**
+- Walks the stack, but only knows the names of functions exported by each DLL. It does not read
+  symbol files.
+- Memory dumps (`MiniDumpWriteDump`) contain threads, modules, the exception and, if requested, all
+  the memory and its map.
+
+### Windows and drawing
+
+**`user32`**
+- Provides window classes, messages, frames, menus, dialogs and the basic controls.
+- Windows can have any shape (`SetWindowRgn`), without smoothed edges, or use per-pixel transparency
+  (`UpdateLayeredWindow`).
+- Programs can register global hotkeys (`RegisterHotKey`) and use their own mouse pointers, including
+  animated ones. The only system-wide hooks are the low-level keyboard and mouse ones.
+- `Edit` only undoes the last change and does not support right-to-left text.
+- If a program stops responding, its window cannot be moved.
+
+**`gdiplus`**
+- Draws shapes, text and images. Opens PNG, JPEG, GIF, BMP and TIFF, and saves PNG and BMP. It does
+  not open icons or metafiles.
+
+**`dwrite`**
+- Measures, lays out and draws text with the same metrics as Windows for the same fonts. Edges differ
+  slightly.
+- Supports ligatures, right-to-left and vertical text, underlining, strikethrough and line wrapping.
+- Opens WOFF and WOFF2 files, downloads fonts through the program's own loaders, and draws color fonts
+  made of layers or PNG images. Gradient color fonts (`COLR` version 1) and fonts with JPEG or TIFF
+  images are not supported.
+
+**`d2d1`**
+- Draws shapes, brushes, layers, images and text in a window, a GDI context, memory or a Direct3D
+  surface. The processor does the drawing.
+- Includes device contexts (`ID2D1DeviceContext`), command lists and effects. Some photo effects do not
+  produce the same colors as Windows. Colors are stored with 8 bits.
+- Effects with the program's own shaders, SVG, metafiles, printing and compressed images (BC1 to BC3)
+  are not supported, and requesting them fails.
+
+**`dwmapi`, `uxtheme` and `imm32`**
+- There is no desktop composition, so there are no transparent frames or dark title bars.
+- There are no visual styles, and programs draw in the classic way.
+- There is no input method editor for Chinese, Japanese or Korean.
+
+### Controls and dialogs
+
+**`comctl32`**
+- Provides lists, trees, tabs, toolbars, status bars, progress bars, rebars, sliders, up-down
+  controls, tooltips, links, image lists, calendars, date pickers, IP addresses, hot keys, extended
+  combo boxes, pagers, property sheets and wizards.
+- Uses version 6 behavior even if the program has no manifest, with a flat Windows 10 look.
+- Lists can have groups, tabs can be vertical, and users can customize toolbars. Group descriptions and
+  subsets are not drawn.
+- Provides task dialogs (`TaskDialogIndirect`).
+- Animations must be silent AVI files, uncompressed or in `BI_RLE8`. Calendars are Gregorian only.
+
+**`comdlg32`**
+- Provides the open, save, folder, color, font, find and replace dialogs, both in the classic form and
+  through `IFileDialog`. Programs can add controls to the open and save dialogs.
+- `IFileDialog` and `IFileDialog2` lack file properties. The color, font and find dialogs accept
+  program templates.
+- `SHBrowseForFolderW` opens the same dialog used to choose folders. It ignores the root folder and the
+  callback function.
+- Printing dialogs report that there are no printers.
+
+**`msftedit`**
+- The rich text control (`RICHEDIT50W`) supports fonts, colors, paragraphs, lists, tabs, links,
+  multi-level undo, zoom, search and RTF.
+- It does not store images or objects, and tables become tab-separated text.
+- It provides the text object model (`ITextDocument2`) and the windowless control
+  (`CreateTextServices`), without formulas, drop caps or multiple selections.
+- Selected text cannot be dragged. The old classes in `riched20.dll` are not available.
+
+### Shell and COM
+
+**`shell32`**
+- Copies, moves, renames and deletes with `SHFileOperationW` and `IFileOperation`. If the program asks
+  to be able to undo it, deleted files go to the Recycle Bin, which stores them like the Windows one.
+  They can be restored from there.
+- Creates, reads and changes shortcuts (`IShellLink`), compatible with Windows in both directions. If the
+  target of a shortcut moves, mi-os does not search for it.
+- `ShellExecute` opens programs, scripts, shortcuts and documents with the program registered in
+  `HKEY_CLASSES_ROOT`. For unknown types, it asks which program to use. Folders open in `explorer`, unless
+  another file manager is registered. It does not open Internet addresses.
+- `IShellFolder` lists, names, opens and renames the contents of folders. Its view (`IShellView`,
+  `IFolderView2`) sorts and groups by any column, and programs can place it in their own windows with
+  `ExplorerBrowser`. The columns are name, size, type and date.
+- Item properties (`IPropertyStore`) are limited to those columns, program versions and little else.
+- `SHObjectProperties` shows the properties of a file, folder or disk.
+- Change notifications (`SHChangeNotifyRegister`) report changes made on the disk by any program. What a
+  program announces with `SHChangeNotify` only reaches its own windows.
+- There is no notification area (`Shell_NotifyIconW` fails).
+
+**`combase` and `ole32`**
+- COM objects can be created from mi-os libraries and from classes that the program registers itself.
+  They can be used from other threads of the same program, but not from other programs.
+- The clipboard works. Drag and drop only works between windows of the same thread.
+- Memory streams, monikers and `HSTRING` are supported. WinRT classes and embedding objects from other
+  programs are not. The running object table is separate for each program.
+- Compound documents (`StgOpenStorage`), such as old `.doc` files, can be opened and created. They are
+  kept entirely in memory while open.
+
+**`oleaut32` and `propsys`**
+- Support `VARIANT`, `SAFEARRAY`, dates, `PROPVARIANT`, conversions and arithmetic. Numbers and dates
+  always use US formats.
+- Type libraries can be read, created and registered (`LoadTypeLib`, `CreateTypeLib2`), and used to call
+  objects by function name (`IDispatch`).
+- `OleLoadPicture` opens BMP, GIF, JPEG, icons and metafiles.
+- There are no property descriptions.
+
+### Network and security
+
+**`ws2_32`**
+- IPv4 and IPv6, with outgoing and incoming connections (`listen`, `accept`), also within the computer
+  itself. One socket can serve both (`IPV6_V6ONLY`).
+- Overlapped operations can report through an event, a completion port or a function. `AcceptEx`,
+  `ConnectEx`, `TransmitFile` and the other extensions are available, except registered I/O (RIO).
+- Raw sockets are supported and see whole packets.
+- Programs based on `tokio` work.
+
+**`crypt32`, `bcrypt` and `wintrust`**
+- Server certificates are validated against Mozilla's root certificates: signature, dates, usage and
+  name. Revocation is not checked, and programs that ask are told so.
+- The `ROOT` store cannot be opened, and there is nowhere to keep private keys, so `.pfx` files cannot
+  be imported.
+- `CryptProtectData` uses a key stored in the user's folder. It protects an encrypted file that is
+  copied elsewhere, but not from other programs on mi-os.
+- `bcrypt` provides hashes, AES, RSA and elliptic curves.
+- `WinVerifyTrust` distinguishes unsigned, modified and intact programs, but **never reports a
+  signature as trusted**, because mi-os does not have the root certificates used for signing software.
+
+**`secur32`**
+- TLS through Schannel. Kerberos and NTLM are not available.
+
+**`wininet`**
+- HTTP and HTTPS downloads, without a cache, saved cookies or FTP.
+
+### Multimedia and printing
+
+- `winmm` provides timers, with a resolution of 10 milliseconds. There is no sound or video.
+- There are no printers: lists are empty and `StartDoc` always fails.
+
+## 3D graphics
+
+mi-os does not use the graphics card. The processor draws everything:
+
+| API | Implementation |
+|---|---|
+| Direct3D 8, 9, 10 and 11 | [DXVK](https://github.com/doitsujin/dxvk), which translates it to Vulkan |
+| Vulkan 1.4 | lavapipe, from Mesa, through mi-os's own `vulkan-1.dll` |
+| OpenGL 4.6 | llvmpipe, from Mesa |
+
+There is a test program for each one, which draws a rotating triangle:
+
+```powershell
+cargo xtask build
+cargo xtask run target\x86_64-pc-windows-gnu\usuario\direct3d.exe
+cargo xtask run target\x86_64-pc-windows-gnu\usuario\vulkan.exe
+cargo xtask run target\x86_64-pc-windows-gnu\usuario\opengl.exe
+```
+
+- Direct3D 12, `d3d10.dll` and `d3dcompiler_47.dll` are missing. A program that compiles its shaders
+  at startup must include the compiler. Direct3D 8 and 10 have not been tested.
+- Libraries placed next to a program, or installed with `gestor`, take priority over the included ones.
+- mi-os sets `GALLIVM_PERF=nopt`, which halves shader compilation time so that programs open sooner.
+  In exchange, drawing was 6 to 10% slower in the triangle tests. To favor drawing speed, run
+  `set GALLIVM_PERF=` in the console before starting the program.
+- For DXVK messages, set `DXVK_LOG_LEVEL=info`. They are written to a file in the current folder.
+- The Mesa binaries come from [build-mesa](https://github.com/mmozeiko/build-mesa), which builds them
+  on GitHub.
+
+## Fonts and icons
+
+- Windows use Selawik, with the metrics of Segoe UI. The console and fixed-width text use Cousine, with
+  the metrics of Courier New. Symbols that they lack come from Noto Sans Symbols. There are no color
+  emoji.
+- Italics are drawn by slanting the regular font.
+- Programs can add their own fonts (`AddFontResource`), which only they can see.
+- Programs that use "Segoe Fluent Icons" or "Segoe MDL2 Assets" get equivalents from
+  [Fluent UI System Icons](https://github.com/microsoft/fluentui-system-icons). Only the icons listed in
+  `usuario/gestor/iconos.txt` are included, and `dwrite` does not use this font.
+
+## Notes on specific applications
+
+The [README](../README.md#application-compatibility) has the summary of results.
+
+- **arke:** creates, copies, renames, deletes and opens files, and lets you choose the program to open
+  them with. It uses about 110 MB of memory.
+- **SumatraPDF:** opens PDF files, changes pages, searches and shows its menus. It cannot print. Other
+  formats have not been tested.
+- **PhotoCraft:** can be installed from Rustyard as an `.msi` and takes up about half a gigabyte. When
+  it warns "Switched to CPU rendering", close the message with Escape. If you choose "Keep Using CPU",
+  it will no longer open, because that mode needs Direct3D 12. To fix it, delete
+  `AppData\Roaming\Photocraft`.
+- **skim:** needs a list from another command, so use it from a shell such as `brush`: `ls | sk`.
+- **just:** add `set shell := ["brush", "-c"]` to your `justfile`, because mi-os does not include `sh`.
+- **procs and bottom:** show processes and usage, but not which program owns each network connection,
+  temperatures or the activity of each disk.
+
+## System limitations
+
+**Processors and scheduling**
+- Up to 64 processors, in a single group. All threads share one table and one lock, which would slow
+  down machines with many more processors than the usual four.
+- The first processor handles all device interrupts.
+- There is no priority inheritance for mutexes. Instead, a thread that has waited one second runs
+  briefly ahead of the others. The real-time class is limited to high priority.
+
+**Memory**
+- Memory is only used when it is touched, and programs share the pages they read from executables.
+  There is no page file: when memory runs out, requests fail.
+- mi-os keeps using Limine's page tables and does not reclaim their memory.
+
+**Disk and files**
+- The disk handles one request at a time, with DMA when available.
+- There are symbolic links to files and folders, and junctions, which file listings show as links. There
+  are no hard links. Other systems see the links as ordinary files, because FAT does not support them.
+- Named pipes only connect programs on the same computer, cannot be listed, and do not support
+  impersonation.
+
+**Network**
+- Only the Intel e1000 network card is supported. It is checked one hundred times per second, without
+  interrupts.
+- IPv6 addresses come from the router or from DHCPv6. The VirtualBox network has no IPv6, so outside the
+  computer itself it has only been tested in the kernel, between two simulated computers.
+- There is no firewall: anyone on the network can reach a program that listens outside `127.0.0.1` and
+  `::1`.
+
+**Security**
+- There are no user permissions. Running as administrator is the same as running normally.
+
+**Consoles**
+- Console windows have no menu of their own and a fixed font size.

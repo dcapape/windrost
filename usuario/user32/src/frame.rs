@@ -320,6 +320,10 @@ fn paint(window: u64, pressed: i32) {
         return;
     }
     let context = GetWindowDC(window);
+    // La zona de dibujo es del programa, aunque se quede con la parte del título.
+    let own = info.client.offset(-info.frame.left, -info.frame.top);
+    // SAFETY: solo cambia el recorte.
+    unsafe { ExcludeClipRect(context, own.left, own.top, own.right, own.bottom) };
     let whole = Rect::sized(0, 0, info.frame.width(), info.frame.height());
     // Con las barras de desplazamiento, que van dentro del borde.
     let client = scroll::with_bars(&info).offset(-info.frame.left, -info.frame.top);
@@ -360,7 +364,8 @@ fn paint(window: u64, pressed: i32) {
         let inner = Rect::new(edge.left + 1, edge.top + 1, edge.right - 1, edge.bottom - 1);
         graphics::frame(context, &inner, 0x69_6969);
     }
-    if title {
+    // Con `WM_NCCALCSIZE`, un programa puede quitar la barra y dibujar ahí.
+    if title && client.top > 0 {
         let maximized = info.style & ws::MAXIMIZED != 0;
         let top = if maximized { border } else { 1 };
         let bottom = border + CAPTION;

@@ -961,6 +961,9 @@ pub fn read_file(path: &str) -> Result<Vec<u8>> {
     Ok(data)
 }
 
+/// El lanzador del administrador de tareas, que ahora se abre directamente.
+const OLD_TASKS_LAUNCHER: &str = r"C:\Windows\Unix\taskman.exe";
+
 /// Carpetas que los programas dan por hechas: están en las variables de entorno.
 const FOLDERS: [&str; 2] = [r"C:\Temp", r"C:\Users\usuario"];
 const TESTS_FOLDER: &str = r"C:\Pruebas";
@@ -1011,6 +1014,10 @@ fn create_folders(path: &str) -> Result {
     Ok(())
 }
 
+/// Rustyard se actualiza a sí mismo, y en el otro archivo va la versión que trae la ISO.
+const UPDATED_PROGRAM: &str = r"C:\Windows\Rustyard\rustyard.exe";
+const UPDATED_ORIGIN: &str = r"C:\Windows\Rustyard\ORIGEN.txt";
+
 /// Borra de la raíz los programas de las versiones anteriores, que ahora van en otra
 /// carpeta. Solo la primera vez: lo que se ponga ahí después no es de mi-os.
 fn clean_root() {
@@ -1018,17 +1025,22 @@ fn clean_root() {
         return;
     }
     for name in ONCE_IN_ROOT {
-        let options = OpenOptions {
-            access: file::DELETE,
-            share: 0,
-            disposition: file::OPEN,
-            options: file::NON_DIRECTORY_FILE | file::DELETE_ON_CLOSE,
-            attributes: 0,
-        };
-        match open(&alloc::format!(r"\??\C:\{name}"), &options) {
-            Ok(_) | Err(Status::OBJECT_NAME_NOT_FOUND) => {}
-            Err(error) => println!("No se puede borrar C:\\{name}: {:#x}", error.0),
-        }
+        erase(&alloc::format!(r"C:\{name}"));
+    }
+}
+
+/// Borra un archivo de una versión anterior, si está.
+fn erase(path: &str) {
+    let options = OpenOptions {
+        access: file::DELETE,
+        share: 0,
+        disposition: file::OPEN,
+        options: file::NON_DIRECTORY_FILE | file::DELETE_ON_CLOSE,
+        attributes: 0,
+    };
+    match open(&alloc::format!(r"\??\{path}"), &options) {
+        Ok(_) | Err(Status::OBJECT_NAME_NOT_FOUND | Status::OBJECT_PATH_NOT_FOUND) => {}
+        Err(error) => println!("No se puede borrar {path}: {:#x}", error.0),
     }
 }
 
@@ -1051,6 +1063,11 @@ fn holds(path: &str, data: &[u8]) -> Result<bool> {
     Ok(true)
 }
 
+/// Si está en el disco, aunque no sea como el de la ISO.
+fn exists(path: &str) -> bool {
+    open(&alloc::format!(r"\??\{path}"), &OpenOptions::read_only()).is_ok()
+}
+
 /// Prepara las carpetas del disco y copia los archivos que vienen en la ISO, si han
 /// cambiado. Devuelve cuántos ha escrito.
 pub fn install(files: impl Iterator<Item = (&'static str, &'static [u8])>) -> Result<usize> {
@@ -1058,9 +1075,16 @@ pub fn install(files: impl Iterator<Item = (&'static str, &'static [u8])>) -> Re
     for folder in FOLDERS {
         create_folders(folder)?;
     }
+    erase(OLD_TASKS_LAUNCHER);
+    // El que se actualiza solo se deja como esté mientras la ISO traiga la misma versión. Ese
+    // archivo se escribe después del programa, así que si es igual, el programa ya se puso.
+    let files: Vec<_> = files.collect();
+    let mut origin = files.iter().filter(|file| file.0 == UPDATED_ORIGIN);
+    let same_version = origin.any(|&(path, data)| holds(path, data).unwrap_or(false));
     let mut written = 0;
     for (path, data) in files {
-        if holds(path, data).unwrap_or(false) {
+        let updated = same_version && path == UPDATED_PROGRAM && exists(path);
+        if updated || holds(path, data).unwrap_or(false) {
             continue;
         }
         let nt_path = alloc::format!(r"\??\{path}");

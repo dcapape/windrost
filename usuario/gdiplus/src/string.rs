@@ -1,0 +1,564 @@
+//! Textos: partirlos en líneas, medirlos y dibujarlos.
+//!
+//! Las medidas son, como en Windows, las del archivo de letras multiplicadas por el tamaño,
+//! sin redondear a píxeles.
+
+use crate::brush::Brush;
+use crate::faces;
+use crate::font::{Font, STRIKEOUT, UNDERLINE};
+use crate::format::*;
+use crate::graphics::Graphics;
+use crate::matrix::{Matrix, round};
+use crate::outline::Outline;
+use crate::path::{Path, WINDING};
+use crate::raster::Area;
+use crate::region::{Region, edge};
+use crate::{Failure, Point, Rect, Result, api, at, put};
+use alloc::vec::Vec;
+use core::ops::Range;
+use ttf_parser::GlyphId;
+
+struct Letter {
+    /// Dónde está en el texto del programa.
+    unit: usize,
+    code: u32,
+    face: &'static faces::Font,
+    glyph: u16,
+    /// Lo que avanza la pluma, en píxeles.
+    advance: f32,
+    /// La sigue un «&»: va subrayada.
+    is_hot: bool,
+}
+
+const NEW_LINE: u32 = b'\n' as u32;
+const RETURN: u32 = b'\r' as u32;
+const TAB: u32 = b'\t' as u32;
+const SPACE: u32 = b' ' as u32;
+const DOTS: u32 = 0x2026;
+
+impl Letter {
+    fn new(unit: usize, code: u32, font: &Font, size: f32, tracking: f32) -> Self {
+        let own = font.face;
+        let (face, glyph) = match own.glyph(code) {
+            // Si la letra no lo tiene, quizá lo tenga otra.
+            0 if code > SPACE => {
+                let others = faces::system().iter().map(|&face| (face, face.glyph(code)));
+                let mut found = others.filter(|&(_, glyph)| glyph != 0);
+                found.next().unwrap_or((own, 0))
+            }
+            glyph => (own, glyph),
+        };
+        // Se estiran en unidades del archivo, sin decimales.
+        let advance = face.advance(glyph) as f32 * tracking;
+        let advance = match code {
+            NEW_LINE | RETURN => 0.0,
+            _ => libm::floorf(advance + 0.5) * size / face.units(),
+        };
+        Self {
+            unit,
+            code,
+            face,
+            glyph,
+            advance,
+            is_hot: false,
+        }
+    }
+
+    fn is_blank(&self) -> bool {
+        matches!(self.code, SPACE | NEW_LINE | RETURN | TAB)
+    }
+}
+
+struct Line {
+    letters: Vec<Letter>,
+    /// Dónde empieza, desde la izquierda de la caja.
+    x: f32,
+    y: f32,
+    width: f32,
+}
+
+struct Layout {
+    lines: Vec<Line>,
+    /// Lo que ocupa.
+    bounds: Rect,
+    /// Cuántos caracteres del texto se ven.
+    fitted: usize,
+    size: f32,
+    height: f32,
+}
+
+/// Lee el texto. Los «&» desaparecen si el formato lo pide.
+fn letters(text: &[u16], font: &Font, size: f32, format: &Format) -> Vec<Letter> {
+    let mut letters: Vec<Letter> = Vec::with_capacity(text.len());
+    let mut unit = 0;
+    let mut is_hot = false;
+    for decoded in char::decode_utf16(text.iter().copied()) {
+        // Media letra suelta ocupa uno.
+        let length = decoded.as_ref().map_or(1, |c| c.len_utf16());
+        let c = decoded.unwrap_or(char::REPLACEMENT_CHARACTER);
+        if c == '&' && format.hotkey != 0 && !is_hot {
+            is_hot = true;
+        } else {
+            let mut letter = Letter::new(unit, c as u32, font, size, format.tracking);
+            // `HotkeyPrefixShow`; con el otro solo se quita.
+            letter.is_hot = is_hot && format.hotkey == 1 && c != '&';
+            is_hot = false;
+            letters.push(letter);
+        }
+        unit += length;
+    }
+    letters
+}
+
+/// Las tabulaciones llegan hasta la siguiente parada. Si no queda ninguna, no ocupan nada.
+fn place_tabs(letters: &mut [Letter], format: &Format) {
+    let mut x = 0.0;
+    for letter in letters {
+        match letter.code {
+            NEW_LINE => x = 0.0,
+            TAB => {
+                let mut stop = 0.0;
+                let mut stops = format.tabs.iter().filter(|&&tab| tab > 0.0);
+                let next = stops.find_map(|tab| {
+                    stop += tab;
+                    (stop > x).then_some(stop)
+                });
+                let next = next.unwrap_or(x);
+                letter.advance = next - x;
+                x = next;
+            }
+            _ => x += letter.advance,
+        }
+    }
+}
+
+/// Lo que mide un trozo. Los espacios del final solo cuentan si se pide.
+fn measure(letters: &[Letter], flags: i32) -> f32 {
+    let kept = match flags & TRAILING_SPACES {
+        0 => letters
+            .iter()
+            .rposition(|letter| !letter.is_blank())
+            .map_or(0, |last| last + 1),
+        _ => letters.len(),
+    };
+    letters[..kept].iter().map(|letter| letter.advance).sum()
+}
+
+/// Los principios y finales de las líneas, si caben `width` píxeles en cada una.
+fn split(letters: &[Letter], width: Option<f32>) -> Vec<Range<usize>> {
+    let mut lines = Vec::new();
+    let (mut start, mut space) = (0, None);
+    let mut used = 0.0;
+    let mut at = 0;
+    while at < letters.len() {
+        let letter = &letters[at];
+        if letter.code == NEW_LINE {
+            lines.push(start..at + 1);
+            (start, space, used) = (at + 1, None, 0.0);
+            at += 1;
+            continue;
+        }
+        used += letter.advance;
+        /// Que una suma no dé justo lo mismo no es motivo para partir.
+        const SLACK: f32 = 0.01;
+        let is_over = width.is_some_and(|width| used > width + SLACK);
+        if is_over && !letter.is_blank() && at > start {
+            let end = space.unwrap_or(at);
+            lines.push(start..end);
+            (start, space, used) = (end, None, 0.0);
+            at = end;
+            continue;
+        }
+        at += 1;
+        if letter.is_blank() {
+            space = Some(at);
+        }
+    }
+    if start < letters.len() || letters.last().is_some_and(|last| last.code == NEW_LINE) {
+        lines.push(start..letters.len());
+    }
+    lines
+}
+
+/// Recorta una línea para que quepa, con puntos suspensivos si el formato los pide.
+fn trim(line: &mut Vec<Letter>, width: f32, font: &Font, size: f32, format: &Format) {
+    let has_dots = matches!(format.trimming, ELLIPSIS | ELLIPSIS_WORD | ELLIPSIS_PATH);
+    let is_by_word = matches!(format.trimming, TRIM_WORD | ELLIPSIS_WORD);
+    let unit = line.last().map_or(0, |last| last.unit);
+    let mut dots = Letter::new(unit, DOTS, font, size, format.tracking);
+    let room = width - if has_dots { dots.advance } else { 0.0 };
+    let mut used = 0.0;
+    let fits = |letter: &Letter| {
+        used += letter.advance;
+        used <= room
+    };
+    let mut kept = line.iter().map(fits).take_while(|&fits| fits).count();
+    if is_by_word && kept < line.len() && !line[kept].is_blank() {
+        let space = line[..kept].iter().rposition(Letter::is_blank);
+        kept = space.map_or(kept, |space| space + 1);
+    }
+    line.truncate(kept.max(!has_dots as usize));
+    if has_dots {
+        while line.last().is_some_and(Letter::is_blank) {
+            line.pop();
+        }
+        dots.unit = line.last().map_or(dots.unit, |last| last.unit);
+        line.push(dots);
+    }
+}
+
+impl Layout {
+    fn new(text: &[u16], font: &Font, density: f32, area: Rect, format: &Format) -> Self {
+        let size = font.pixels(density);
+        let height = font.spacing() * size;
+        let margin = format.margin * size;
+        // Un ancho de cero es no tener límite.
+        let has_limit = area.width > 0.0;
+        let room = (area.width - margin * 2.0).max(0.0);
+        let mut letters = letters(text, font, size, format);
+        place_tabs(&mut letters, format);
+        let is_wrapped = has_limit && format.flags & NO_WRAP == 0;
+        let ranges = split(&letters, is_wrapped.then_some(room));
+
+        // Las que caben a lo alto. Sin recorte van todas; con él, también una que asome más de
+        // la cuarta parte.
+        let count = ranges.len();
+        let is_free = area.height <= 0.0 || format.trimming == NO_TRIM;
+        let visible = match is_free {
+            true if area.height <= 0.0 || format.flags & LINE_LIMIT == 0 => count,
+            _ if format.flags & LINE_LIMIT != 0 => {
+                /// Para que lo que mide justo una línea quepa.
+                const SLACK: f32 = 0.01;
+                ((area.height + SLACK) / height) as usize
+            }
+            _ => (libm::ceilf(area.height / height - 0.25) as usize).max(1),
+        }
+        .min(count);
+
+        let mut left = letters.into_iter();
+        let mut lines = Vec::with_capacity(visible);
+        let mut fitted = 0;
+        for (index, range) in ranges.into_iter().take(visible).enumerate() {
+            let mut line: Vec<Letter> = left.by_ref().take(range.len()).collect();
+            let is_cut = is_wrapped && index + 1 == visible && visible < count;
+            let is_wide = has_limit && !is_wrapped && measure(&line, format.flags) > room;
+            if format.trimming != NO_TRIM && (is_cut || is_wide) {
+                // En la última línea se aprovecha el sitio con la palabra que ya no cabe.
+                if is_cut {
+                    line.extend(left.by_ref().take_while(|letter| letter.code != NEW_LINE));
+                }
+                trim(&mut line, room, font, size, format);
+                fitted = line.last().map_or(fitted, |last| last.unit + 1);
+            } else {
+                fitted = left
+                    .as_slice()
+                    .first()
+                    .map_or(text.len(), |letter| letter.unit);
+            }
+            let width = measure(&line, format.flags);
+            let free = area.width - width;
+            let is_mirrored = format.flags & RIGHT_TO_LEFT != 0;
+            let x = match format.align {
+                CENTER => free / 2.0,
+                FAR if is_mirrored => margin,
+                0 if !is_mirrored => margin,
+                _ => free - margin,
+            };
+            lines.push(Line {
+                letters: line,
+                x,
+                y: index as f32 * height,
+                width,
+            });
+        }
+
+        // El tamaño lleva además un poco de aire por debajo, cuando hay márgenes.
+        let below = if format.margin > 0.0 { size / 8.0 } else { 0.0 };
+        let widest = lines.iter().map(|line| line.width).fold(0.0, f32::max);
+        let mut whole = (0.0, 0.0);
+        if lines.iter().any(|line| !line.letters.is_empty()) {
+            whole = (widest + margin * 2.0, lines.len() as f32 * height + below);
+        }
+        let shift = |align: i32, free: f32| match align {
+            CENTER => free / 2.0,
+            FAR => free,
+            _ => 0.0,
+        };
+        let down = shift(format.line_align, area.height - whole.1);
+        for line in &mut lines {
+            line.x += area.x;
+            line.y += area.y + down;
+        }
+        let limit = |size: f32, most: f32| if most > 0.0 { size.min(most) } else { size };
+        let (wide, high) = (limit(whole.0, area.width), limit(whole.1, area.height));
+        let is_mirrored = format.flags & RIGHT_TO_LEFT != 0;
+        let align = match format.align {
+            CENTER => CENTER,
+            align if (align == FAR) != is_mirrored => FAR,
+            _ => 0,
+        };
+        let bounds = Rect::new(
+            area.x + shift(align, area.width - wide),
+            area.y + shift(format.line_align, area.height - high),
+            wide,
+            high,
+        );
+        Self {
+            lines,
+            bounds,
+            fitted,
+            size,
+            height,
+        }
+    }
+
+    /// Lo que ocupan unos caracteres. GDI+ lo dice en píxeles enteros, con cada letra
+    /// redondeada por su lado.
+    fn region(&self, [first, count]: [i32; 2], area: Rect, format: &Format) -> Region {
+        let first = first.max(0) as usize;
+        let range = match count {
+            // Desde ahí hasta el final.
+            ..0 => first..usize::MAX,
+            _ => first..first + count as usize,
+        };
+        let mut rects = Vec::new();
+        for line in &self.lines {
+            let last = line.letters.iter().rposition(|letter| !letter.is_blank());
+            let kept = match format.flags & TRAILING_SPACES {
+                0 => last.map_or(0, |last| last + 1),
+                _ => line.letters.len(),
+            };
+            let (mut x, advances) = self.fit(line, kept, format);
+            let mut edges: Option<(f32, f32)> = None;
+            for (letter, advance) in line.letters[..kept].iter().zip(advances) {
+                let next = x + advance;
+                if range.contains(&letter.unit) {
+                    edges = Some((edges.map_or(x as f32, |(left, _)| left), next as f32));
+                }
+                x = next;
+            }
+            if let Some((left, right)) = edges {
+                let [top, bottom] = [line.y, line.y + self.height].map(|y| edge(y) as f32);
+                rects.push(Rect::new(left, top, right - left, bottom - top));
+            }
+        }
+        let region = Region::of(rects);
+        match format.flags & NO_CLIP {
+            0 => region.within(&Region::of([area])),
+            _ => region,
+        }
+    }
+
+    /// Dónde empieza una línea y lo que avanza cada letra, ajustado todo a los píxeles. Solo
+    /// cuentan las primeras `kept`.
+    fn fit(&self, line: &Line, kept: usize, format: &Format) -> (i32, Vec<i32>) {
+        let size = round(self.size).max(1) as f32;
+        let advance = |letter: &Letter| match letter.code {
+            NEW_LINE | RETURN => 0,
+            TAB => round(letter.advance),
+            _ => {
+                let units = letter.face.advance(letter.glyph) as f32;
+                round(units * size / letter.face.units())
+            }
+        };
+        let mut advances: Vec<i32> = line.letters.iter().map(advance).collect();
+        // Lo que el redondeo tenga de más se quita de los espacios.
+        let whole: i32 = advances[..kept].iter().sum();
+        let extra = (whole - libm::ceilf(line.width) as i32).max(0) as usize;
+        let spaces = line.letters[..kept].iter().zip(&mut advances);
+        let spaces = spaces.filter(|(letter, _)| letter.code == SPACE);
+        spaces.take(extra).for_each(|(_, advance)| *advance -= 1);
+        let spare = line.width - advances[..kept].iter().sum::<i32>() as f32;
+        let start = round(match format.align {
+            CENTER => line.x + spare / 2.0,
+            FAR => line.x + spare,
+            _ => line.x,
+        });
+        (start, advances)
+    }
+
+    fn draw(&self, graphics: &mut Graphics, font: &Font, format: &Format, brush: &Brush) -> Result {
+        let ascent = font.face.line().0 as f32 / font.face.units() * self.size;
+        for line in &self.lines {
+            let baseline = line.y + ascent;
+            let mut view = graphics.view();
+            // La línea sobre la que se apoyan las letras cae en un píxel entero, para que no
+            // salgan borrosas.
+            let [a, b, c, d, _, _] = view.0;
+            let is_fitted = graphics.is_text_fitted() && b == 0.0 && c == 0.0;
+            if is_fitted {
+                let place = view.apply(Point::new(0.0, baseline)).y;
+                view.0[5] += round(place) as f32 - place;
+            }
+            let mut x = line.x;
+            let mut advances: Vec<f32> = line.letters.iter().map(|letter| letter.advance).collect();
+            // Y sin ampliar nada, cada letra empieza también en un píxel entero.
+            if is_fitted && a == 1.0 && d == 1.0 {
+                let last = line.letters.iter().rposition(|letter| !letter.is_blank());
+                let (start, fitted) = self.fit(line, last.map_or(0, |last| last + 1), format);
+                x = start as f32;
+                advances = fitted.into_iter().map(|advance| advance as f32).collect();
+            }
+            let mut run: Option<(&faces::Font, Outline)> = None;
+            let mut marks = Path::new(WINDING);
+            for (letter, advance) in line.letters.iter().zip(advances) {
+                let scale = self.size / letter.face.units();
+                // Los contornos se juntan mientras no cambie el archivo de letras.
+                let is_same = |face: &faces::Font| core::ptr::eq(face, letter.face);
+                if !run.as_ref().is_some_and(|(face, _)| is_same(face)) {
+                    if let Some((_, outline)) = run.take() {
+                        graphics.cover_text(&outline, brush)?;
+                    }
+                    let outline = Outline::new(scale, letter.face.is_simulated, false, view.0);
+                    run = Some((letter.face, outline));
+                }
+                if let (Some((face, outline)), false) = (&mut run, letter.is_blank()) {
+                    let mut add = |x: f32| {
+                        outline.start_at((x, baseline));
+                        face.face.outline_glyph(GlyphId(letter.glyph), outline);
+                    };
+                    add(x);
+                    if font.is_bold {
+                        /// Lo que se ensancha una negrita fingida.
+                        const EXTRA: f32 = 1.0 / 24.0;
+                        add(x + self.size * EXTRA);
+                    }
+                }
+                let mark = letter.is_hot || font.style & UNDERLINE != 0;
+                let metrics = letter.face.face.underline_metrics().filter(|_| mark);
+                let struck = letter.face.face.strikeout_metrics();
+                let struck = struck.filter(|_| font.style & STRIKEOUT != 0);
+                for metrics in [metrics, struck].into_iter().flatten() {
+                    let thick = (metrics.thickness as f32 * scale).max(1.0);
+                    let y = baseline - metrics.position as f32 * scale;
+                    marks.rectangle(Rect::new(x, y, advance, thick));
+                }
+                x += advance;
+            }
+            if let Some((_, outline)) = run {
+                graphics.cover_text(&outline, brush)?;
+            }
+            graphics.fill_path(&marks, brush)?;
+        }
+        Ok(())
+    }
+}
+
+impl Graphics {
+    /// Las letras se ajustan a los píxeles, salvo que el programa pida lo contrario.
+    fn is_text_fitted(&self) -> bool {
+        /// `SingleBitPerPixel` y `AntiAlias`.
+        const NOT_FITTED: [i32; 2] = [2, 4];
+        !NOT_FITTED.contains(&self.state.hint)
+    }
+
+    fn cover_text(&mut self, outline: &Outline, brush: &Brush) -> Result {
+        let is_sharp = matches!(self.state.hint, 1 | 2);
+        let [left, top, right, bottom] = outline.bounds();
+        let area = Area {
+            left,
+            top,
+            right,
+            bottom,
+        };
+        self.draw(area, |surface, state, area| {
+            let edges = [area.left, area.top, area.right, area.bottom];
+            let covered = outline.cover(edges, 1);
+            let mut mask = alloc::vec![0; area.width()];
+            for (row, y) in covered.chunks_exact(area.width()).zip(area.top..) {
+                for (mask, &covered) in mask.iter_mut().zip(row) {
+                    *mask = match is_sharp {
+                        true => (covered >= 0.5) as u8 * 255,
+                        false => (covered * 255.0 + 0.5) as u8,
+                    };
+                }
+                state.clip.clip(y, area.left, &mut mask);
+                let color = |x: usize| brush.color(area.left + x as i32, y);
+                // SAFETY: la fila está dentro de `area`.
+                unsafe { surface.paint(area.left, y, &mask, state.mode, color) };
+            }
+        })
+    }
+}
+
+/// El texto que da un programa: con su longitud, o con -1 si acaba en cero.
+unsafe fn units<'a>(text: *const u16, length: i32) -> Result<&'a [u16]> {
+    if text.is_null() {
+        return Err(Failure::InvalidParameter);
+    }
+    let most = if length < 0 {
+        usize::MAX
+    } else {
+        length as usize
+    };
+    let ends = |&at: &usize| unsafe { *text.add(at) } == 0;
+    // También se para en un cero que haya antes.
+    let length = (0..most).find(ends).unwrap_or(most);
+    Ok(unsafe { core::slice::from_raw_parts(text, length) })
+}
+
+/// El que vale si el programa no da ninguno. Se diferencia del normal en que no parte palabras
+/// para llenar la última línea.
+static USUAL: Format = {
+    let mut format = Format::new(0, 0);
+    format.trimming = TRIM_WORD;
+    format
+};
+
+api! {
+    fn GdipMeasureString(
+        graphics: *mut Graphics, text: *const u16, length: i32, font: *mut Font,
+        area: *const Rect, format: *const Format, bounds: *mut Rect, fitted: *mut i32,
+        lines: *mut i32,
+    ) {
+        let (graphics, font) = (at(graphics)?, at(font)?);
+        let area = *area.as_ref().ok_or(Failure::InvalidParameter)?;
+        let format = format.as_ref().unwrap_or(&USUAL);
+        let layout = Layout::new(units(text, length)?, font, graphics.density, area, format);
+        put(bounds, layout.bounds)?;
+        if !fitted.is_null() {
+            put(fitted, layout.fitted as i32)?;
+        }
+        if !lines.is_null() {
+            put(lines, layout.lines.len() as i32)?;
+        }
+    }
+
+    fn GdipMeasureCharacterRanges(
+        graphics: *mut Graphics, text: *const u16, length: i32, font: *mut Font,
+        area: *const Rect, format: *const Format, count: i32, regions: *const *mut Region,
+    ) {
+        let (graphics, font) = (at(graphics)?, at(font)?);
+        let area = *area.as_ref().ok_or(Failure::InvalidParameter)?;
+        let format = format.as_ref().unwrap_or(&USUAL);
+        let regions = crate::list(regions, count)?;
+        if regions.len() < format.ranges.len() {
+            return Err(Failure::InvalidParameter);
+        }
+        let layout = Layout::new(units(text, length)?, font, graphics.density, area, format);
+        for (&region, &range) in regions.iter().zip(&format.ranges) {
+            *at(region)? = layout.region(range, area, format);
+        }
+    }
+
+    fn GdipDrawString(
+        graphics: *mut Graphics, text: *const u16, length: i32, font: *mut Font,
+        area: *const Rect, format: *const Format, brush: *mut Brush,
+    ) {
+        let (graphics, font, brush) = (at(graphics)?, at(font)?, at(brush)?);
+        let area = *area.as_ref().ok_or(Failure::InvalidParameter)?;
+        let format = format.as_ref().unwrap_or(&USUAL);
+        let layout = Layout::new(units(text, length)?, font, graphics.density, area, format);
+        let is_clipped = area.width > 0.0 && area.height > 0.0 && format.flags & NO_CLIP == 0;
+        let before = is_clipped.then(|| graphics.state.clip.clone());
+        if let Some(clip) = &before {
+            let view: Matrix = graphics.view();
+            graphics.state.clip = clip.within(&Region::of_rect(area, &view));
+        }
+        let answer = layout.draw(graphics, font, format, brush);
+        if let Some(clip) = before {
+            graphics.state.clip = clip;
+        }
+        answer?;
+    }
+}

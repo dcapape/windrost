@@ -202,16 +202,25 @@ const QUESTION: &[u8; SIDE * SIDE] = b"\
 .....zzzzzz.....\
 ................";
 
-/// El icono que trae un programa, o cero.
-pub fn own(path: &[u16], small: bool) -> u64 {
-    own_sized(path, if small { 16 } else { 32 })
+/// Uno de los iconos que trae un programa, o cero.
+pub fn own(path: &[u16], index: i32, small: bool) -> u64 {
+    own_sized(path, index, if small { 16 } else { 32 })
 }
 
-pub fn own_sized(path: &[u16], side: i32) -> u64 {
+pub fn own_sized(path: &[u16], index: i32, side: i32) -> u64 {
     let (path, mut icon) = (terminated(path), 0);
     // SAFETY: el texto acaba en nulo y se pide un solo icono.
     unsafe {
-        PrivateExtractIconsW(path.as_ptr(), 0, side, side, &mut icon, null_mut(), 1, 0);
+        PrivateExtractIconsW(
+            path.as_ptr(),
+            index,
+            side,
+            side,
+            &mut icon,
+            null_mut(),
+            1,
+            0,
+        );
     }
     icon
 }

@@ -85,7 +85,7 @@ refusals! {
         FreePrinterNotifyInfo GetDefaultPrinterA GetFormA GetFormW GetJobA GetJobW
         GetPrintExecutionData GetPrintProcessorDirectoryA GetPrintProcessorDirectoryW
         GetPrinterA GetPrinterDriver2A GetPrinterDriver2W GetPrinterDriverA
-        GetPrinterDriverDirectoryA GetPrinterDriverDirectoryW GetPrinterDriverW
+        GetPrinterDriverDirectoryA GetPrinterDriverDirectoryW
         IsValidDevmodeA IsValidDevmodeW OpenPrinter2A OpenPrinter2W OpenPrinterA
         PlayGdiScriptOnPrinterIC PrinterProperties ReadPrinter ResetPrinterA ResetPrinterW
         ScheduleJob SetDefaultPrinterA SetDefaultPrinterW SetFormA SetFormW SetJobA SetJobW

@@ -29,9 +29,35 @@ fn main() -> io::Result<()> {
             writer.join().unwrap()?;
         }
         ["espera"] => thread::sleep(Duration::from_secs(60)),
+        ["sale"] => leave(),
         _ => parent()?,
     }
     Ok(())
+}
+
+#[link(name = "kernel32")]
+unsafe extern "system" {
+    fn TlsAlloc() -> u32;
+    fn TlsFree(index: u32) -> i32;
+    fn FlsAlloc(callback: extern "system" fn(usize)) -> u32;
+    fn FlsSetValue(index: u32, value: usize) -> i32;
+}
+
+/// Lo llama el sistema al salir, cuando ya no quedan más hilos.
+extern "system" fn say_goodbye(index: usize) {
+    // SAFETY: la ranura es la que se reservó para esto.
+    println!("ranura suelta: {}", unsafe { TlsFree(index as u32) });
+}
+
+/// Sale con otros hilos en marcha y, al despedirse, suelta una ranura de su memoria.
+fn leave() {
+    for _ in 0..3 {
+        thread::spawn(|| thread::sleep(Duration::from_secs(60)));
+    }
+    // Para que hayan empezado.
+    thread::sleep(Duration::from_millis(200));
+    // SAFETY: son índices recién reservados.
+    unsafe { FlsSetValue(FlsAlloc(say_goodbye), TlsAlloc() as usize) };
 }
 
 fn child(arguments: &[&str]) -> io::Result<Command> {
@@ -47,6 +73,10 @@ fn parent() -> io::Result<()> {
     println!("{:?}", output.status.code());
     println!("{:?}", String::from_utf8_lossy(&output.stdout));
     println!("{:?}", String::from_utf8_lossy(&output.stderr));
+
+    let output = child(&["sale"])?.output()?;
+    println!("al salir: {:?}", output.status.code());
+    println!("{:?}", String::from_utf8_lossy(&output.stdout));
 
     let mut filter = child(&["repite"])?
         .stdin(Stdio::piped())

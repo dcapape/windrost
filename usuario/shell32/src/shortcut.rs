@@ -2,11 +2,13 @@
 //! `IShellLinkW`, `IShellLinkA`, `IPersistFile`, `IShellLinkDataList` y las propiedades
 //! (`IPropertyStore`), que es donde va el nombre con el que se agrupan las ventanas.
 
-use crate::link::{self, Link};
+use crate::link;
+use crate::link_file::{Link, PARTS};
 use crate::object::{UNKNOWN, guid, interface};
 use crate::text::*;
 use crate::words::from_narrow;
-use crate::{E_FAIL, E_INVALIDARG, E_NOTIMPL, E_OUTOFMEMORY, S_FALSE, S_OK, items, paths};
+use crate::{E_FAIL, E_INVALIDARG, E_NOTIMPL, E_OUTOFMEMORY, S_FALSE, S_OK};
+use crate::{execute, items, paths};
 use alloc::boxed::Box;
 use alloc::string::String;
 use alloc::vec::Vec;
@@ -48,12 +50,19 @@ pub struct Key {
     id: u32,
 }
 
-#[derive(Default)]
 struct State {
     link: Link,
     properties: Vec<Property>,
-    path: Vec<u16>,
+    /// Dónde se guardó o de dónde se leyó.
+    file: Vec<u16>,
     is_changed: bool,
+}
+
+impl State {
+    /// Lo que abre, sin variables.
+    fn whole_path(&self) -> Vec<u16> {
+        execute::expanded(&self.link.path)
+    }
 }
 
 /// Una función de una tabla.
@@ -166,11 +175,10 @@ pub unsafe extern "system" fn create(_: u64, id: *const u8, target: *mut u64) ->
         tables: tables.map(<[Method]>::as_ptr),
         references: AtomicU32::new(1),
         state: Lock::new(State {
-            link: Link {
-                show: 1,
-                ..Link::default()
-            },
-            ..State::default()
+            link: Link::new(),
+            properties: Vec::new(),
+            file: Vec::new(),
+            is_changed: false,
         }),
     };
     let this = Box::into_raw(Box::new(whole)) as u64;
@@ -239,45 +247,42 @@ unsafe fn change<const AT: usize>(this: u64, action: impl FnOnce(&mut State)) ->
     S_OK
 }
 
-/// Copia un texto en el sitio del programa, cortado si no cabe.
+const NO_ROOM: i32 = 0x8007_007A_u32 as i32;
+
+/// Copia un texto en el sitio del programa. Si no cabe, da lo que quepa y lo dice.
 unsafe fn copy(text: &[u16], target: *mut u16, room: i32) -> i32 {
-    if target.is_null() {
-        return E_POINTER;
+    if target.is_null() || room <= 0 {
+        return E_INVALIDARG;
     }
-    if room > 0 {
-        let count = text.len().min(room as usize - 1);
-        // SAFETY: cabe, con su nulo.
-        unsafe { put(target, &text[..count]) };
-    }
-    S_OK
+    let count = text.len().min(room as usize - 1);
+    // SAFETY: cabe, con su nulo.
+    unsafe { put(target, &text[..count]) };
+    if count < text.len() { NO_ROOM } else { S_OK }
 }
 
 unsafe fn copy_narrow(text: &[u16], target: *mut u8, room: i32) -> i32 {
-    if target.is_null() {
-        return E_POINTER;
+    if target.is_null() || room <= 0 {
+        return E_INVALIDARG;
     }
     let text = String::from_utf16_lossy(text);
-    if room > 0 {
-        let mut count = text.len().min(room as usize - 1);
-        while !text.is_char_boundary(count) {
-            count -= 1;
-        }
-        // SAFETY: cabe, con su nulo.
-        unsafe {
-            target.copy_from(text.as_ptr(), count);
-            *target.add(count) = 0;
-        }
+    let mut count = text.len().min(room as usize - 1);
+    while !text.is_char_boundary(count) {
+        count -= 1;
     }
-    S_OK
+    // SAFETY: cabe, con su nulo.
+    unsafe {
+        target.copy_from(text.as_ptr(), count);
+        *target.add(count) = 0;
+    }
+    if count < text.len() { NO_ROOM } else { S_OK }
 }
 
 /// Lo que da `GetPath`: el texto, y si había algo.
 fn wanted_path(state: &State, flags: u32) -> (Vec<u16>, i32) {
     const RAW: u32 = 4;
-    let link = &state.link;
-    let path = match flags & RAW != 0 && !link.variables.is_empty() {
-        true => link.variables.clone(),
-        false => link.target.clone(),
+    let path = match flags & RAW {
+        0 => state.whole_path(),
+        _ => state.link.path.clone(),
     };
     let result = if path.is_empty() { S_FALSE } else { S_OK };
     (path, result)
@@ -294,7 +299,7 @@ unsafe extern "system" fn get_path(
         let state = whole::<WIDE>(this).state.lock();
         let (path, result) = wanted_path(&state, flags);
         if !found.is_null() {
-            *found = items::find(&state.link.target).unwrap_or(items::Found::new());
+            *found = items::find(&state.whole_path()).unwrap_or(items::Found::new());
         }
         match copy(&path, target, room) {
             S_OK => result,
@@ -318,7 +323,7 @@ unsafe extern "system" fn get_path_narrow(
         let (path, result) = wanted_path(&state, flags);
         if !found.is_null() {
             found.write_bytes(0, SIZE);
-            if let Some(data) = items::find(&state.link.target) {
+            if let Some(data) = items::find(&state.whole_path()) {
                 found.copy_from((&raw const data).cast(), BEFORE);
                 copy_narrow(data.name(), found.add(BEFORE), MAX_PATH as i32);
             }
@@ -330,22 +335,22 @@ unsafe extern "system" fn get_path_narrow(
     }
 }
 
-/// Pone la ruta. Con variables guarda las dos formas; entre comillas, lo de dentro.
+/// Pone la ruta, con comillas o sin ellas. Un nombre suelto se busca como en una línea de
+/// órdenes y, si no está, se da por hecho que es del escritorio.
 fn put_path(state: &mut State, path: &[u16]) {
     const QUOTE: u16 = b'"' as u16;
     let path = match path {
         [QUOTE, inside @ .., QUOTE] => inside,
         path => path,
     };
-    let whole = crate::execute::expanded(path);
-    state.link.variables = match whole == path {
-        true => Vec::new(),
-        false => path.to_vec(),
+    let has_place = [BACKSLASH, COLON, SLASH].iter().any(|c| path.contains(c));
+    state.link.path = match path {
+        [] => Vec::new(),
+        _ if has_place => path.to_vec(),
+        _ => execute::search(None, path)
+            .unwrap_or_else(|| [&items::desktop()[..], &[BACKSLASH], path].concat()),
     };
-    state.link.target = match whole.is_empty() {
-        true => whole,
-        false => paths::canonical(&whole),
-    };
+    state.link.others = Vec::new();
     state.link.list = Vec::new();
     state.link.relative = Vec::new();
 }
@@ -371,11 +376,11 @@ unsafe extern "system" fn get_list<const AT: usize>(this: u64, target: *mut *mut
     unsafe {
         *target = core::ptr::null_mut();
         let state = whole::<AT>(this).state.lock();
-        if state.link.target.is_empty() {
+        if state.link.path.is_empty() {
             return S_FALSE;
         }
         // Vale también para una ruta que ya no existe.
-        let path = terminated(&state.link.target);
+        let path = terminated(&state.whole_path());
         *target = items::SHSimpleIDListFromPath(path.as_ptr());
         if (*target).is_null() { S_FALSE } else { S_OK }
     }
@@ -531,15 +536,21 @@ unsafe extern "system" fn set_relative_narrow(this: u64, text: *const u8, _: u32
     }
 }
 
-/// Mira si sigue ahí. No lo busca por el disco si no está.
+/// Mira si sigue ahí, o en otra de las rutas que trae el archivo. No lo busca por el disco.
 unsafe extern "system" fn resolve<const AT: usize>(this: u64, _window: u64, _flags: u32) -> i32 {
-    const NOT_FOUND: i32 = 0x8007_0002_u32 as i32;
-    let state = unsafe { whole::<AT>(this) }.state.lock();
-    let link = &state.link;
-    match link.target.is_empty() && !link.list.is_empty() || paths::exists(&link.target) {
-        true => S_OK,
-        false => NOT_FOUND,
+    let mut state = unsafe { whole::<AT>(this) }.state.lock();
+    if state.link.path.is_empty() && !state.link.list.is_empty() {
+        return S_OK;
     }
+    let found = link::target(&state.link, &state.file);
+    if found.is_empty() || !paths::exists(&found) {
+        return S_FALSE;
+    }
+    if found != state.whole_path() {
+        state.link.path = found;
+        state.is_changed = true;
+    }
+    S_OK
 }
 
 // Guardar y leer.
@@ -570,10 +581,11 @@ unsafe extern "system" fn is_changed(this: u64) -> i32 {
 }
 
 unsafe extern "system" fn load(this: u64, path: *const u16, _mode: u32) -> i32 {
-    if path.is_null() {
+    let path = unsafe { units(path) };
+    if path.is_empty() {
         return E_INVALIDARG;
     }
-    let path = full_path(unsafe { units(path) });
+    let path = full_path(path);
     let mut link = match link::load(&path) {
         Ok(link) => link,
         Err(error) => return error,
@@ -585,36 +597,38 @@ unsafe extern "system" fn load(this: u64, path: *const u16, _mode: u32) -> i32 {
     *state = State {
         link,
         properties: properties.map_or(Vec::new(), |block| read_properties(&block[8..])),
-        path,
+        file: path,
         is_changed: false,
     };
     S_OK
 }
 
+/// Sin ruta, en el mismo archivo; si no hay ninguno, no hace nada.
 unsafe extern "system" fn save(this: u64, path: *const u16, remember: i32) -> i32 {
     let mut state = unsafe { whole::<FILE>(this) }.state.lock();
-    let path = match path.is_null() {
-        true if state.path.is_empty() => return E_FAIL,
-        true => state.path.clone(),
-        false => full_path(unsafe { units(path) }),
+    let path = match unsafe { units(path) } {
+        [] if state.file.is_empty() => return S_OK,
+        [] => state.file.clone(),
+        path => full_path(path),
     };
     let mut link = state.link.clone();
     if !state.properties.is_empty() {
         link.blocks.push(property_block(&state.properties));
     }
-    let folder = &path[..paths::name_start(&path).saturating_sub(1)];
-    let result = link::store(&path, &link::written(&link, folder));
-    if result == S_OK && remember != 0 {
-        state.path = path;
+    if let Err(status) = link::save(&link, &path) {
+        return status;
+    }
+    if remember != 0 || state.file == path {
+        state.file = path;
         state.is_changed = false;
     }
-    result
+    S_OK
 }
 
 unsafe extern "system" fn saved(this: u64, path: *const u16) -> i32 {
     if !path.is_null() {
         let path = unsafe { units(path) }.to_vec();
-        unsafe { whole::<FILE>(this) }.state.lock().path = path;
+        unsafe { whole::<FILE>(this) }.state.lock().file = path;
     }
     S_OK
 }
@@ -624,17 +638,17 @@ unsafe extern "system" fn current_file(this: u64, target: *mut *mut u16) -> i32 
         return E_POINTER;
     }
     let state = unsafe { whole::<FILE>(this) }.state.lock();
-    let (text, result) = match state.path.is_empty() {
-        true => (wide("*.lnk"), S_FALSE),
-        false => (state.path.clone(), S_OK),
-    };
     unsafe {
-        *target = allocated(&text);
-        if (*target).is_null() {
-            return E_OUTOFMEMORY;
+        *target = core::ptr::null_mut();
+        if state.file.is_empty() {
+            return S_FALSE;
+        }
+        *target = allocated(&state.file);
+        match (*target).is_null() {
+            true => E_OUTOFMEMORY,
+            false => S_OK,
         }
     }
-    result
 }
 
 // Propiedades. Se guardan como dice [MS-PROPSTORE].
@@ -913,7 +927,7 @@ unsafe extern "system" fn get_options(this: u64, target: *mut u32) -> i32 {
 unsafe extern "system" fn set_options(this: u64, options: u32) -> i32 {
     unsafe {
         change::<BLOCKS>(this, |state| {
-            state.link.options = options & !link::PARTS;
+            state.link.options = options & !PARTS;
         })
     }
 }

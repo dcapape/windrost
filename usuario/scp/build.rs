@@ -18,6 +18,8 @@ const DRIVE_LETTERS: &str = "    \
 fn library() -> PathBuf {
     let output = Command::new(env::var("CARGO").unwrap())
         .args(["metadata", "--format-version=1", "--locked", "--offline"])
+        // Sin lo de otros sistemas, que cargo no ha bajado.
+        .args(["--filter-platform", &env::var("TARGET").unwrap()])
         .output()
         .expect("no se pudo ejecutar cargo");
     let metadata = String::from_utf8(output.stdout).unwrap();

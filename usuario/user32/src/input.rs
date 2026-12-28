@@ -472,6 +472,12 @@ pub unsafe extern "system" fn GetCursorPos(point: *mut Point) -> Bool {
     TRUE
 }
 
+/// En mi-os un punto de la pantalla es siempre un píxel.
+#[unsafe(no_mangle)]
+pub unsafe extern "system" fn GetPhysicalCursorPos(point: *mut Point) -> Bool {
+    unsafe { GetCursorPos(point) }
+}
+
 #[unsafe(no_mangle)]
 pub extern "system" fn SetCursorPos(x: i32, y: i32) -> Bool {
     crate::raw::placed(x, y);

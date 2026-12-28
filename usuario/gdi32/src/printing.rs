@@ -83,6 +83,18 @@ pub extern "system" fn GetPrinterW(
 }
 
 #[unsafe(no_mangle)]
+pub extern "system" fn GetPrinterDriverW(
+    _printer: u64,
+    _environment: u64,
+    _level: u32,
+    _target: u64,
+    _size: u32,
+    _needed: u64,
+) -> Bool {
+    fail(INVALID_HANDLE)
+}
+
+#[unsafe(no_mangle)]
 pub extern "system" fn DocumentPropertiesW(
     _window: u64,
     _printer: u64,

@@ -1,0 +1,157 @@
+//! Pasa lo que hay en un disco de mi-os a otro más grande. El formato es el que crea
+//! `kernel/src/fs/fat.rs`, con el diario de `kernel/src/fs/journal.rs`.
+//!
+//! Los grupos conservan su número, así que ni los archivos ni las carpetas cambian. Solo crece
+//! la tabla que hay delante, y todos se mueven lo mismo.
+
+use crate::Result;
+use std::collections::BTreeMap;
+use std::fs::File;
+use std::io::{Read, Seek, SeekFrom, Write};
+use std::path::Path;
+
+const SECTOR: usize = 512;
+/// Un VHD fijo es el contenido del disco y, al final, esto.
+const FOOTER: u64 = 512;
+const MAKER: &[u8] = b"MI-OS   ";
+const JOURNAL: &[u8] = b"MIOSDIAR";
+const JOURNAL_SECTOR: u64 = 1;
+const CHECKSUM: usize = 24;
+/// La tabla de particiones y la primera entrada.
+const PARTITION: usize = 446;
+/// Los sectores que se copian de una vez.
+const CHUNK: usize = 2048;
+
+fn u32_at(data: &[u8], at: usize) -> u32 {
+    u32::from_le_bytes(data[at..at + 4].try_into().unwrap())
+}
+
+fn put32(data: &mut [u8], at: usize, value: u32) {
+    data[at..at + 4].copy_from_slice(&value.to_le_bytes());
+}
+
+fn sectors(disk: &File) -> Result<u32> {
+    Ok(((disk.metadata()?.len() - FOOTER) / SECTOR as u64) as u32)
+}
+
+/// El disco de antes, con el cambio que hubiera apuntado en el diario ya hecho.
+struct Old {
+    file: File,
+    changed: BTreeMap<u64, Vec<u8>>,
+}
+
+impl Old {
+    fn open(path: &Path) -> Result<Self> {
+        let mut old = Self {
+            file: File::open(path)?,
+            changed: BTreeMap::new(),
+        };
+        let header = old.read(JOURNAL_SECTOR, 1)?;
+        let count = u32_at(&header, 16) as usize;
+        if !header.starts_with(JOURNAL) || !(1..=2000).contains(&count) {
+            return Ok(old);
+        }
+        let table = count.div_ceil(SECTOR / 4);
+        let mut data = old.read(JOURNAL_SECTOR, 1 + table + count)?;
+        let expected = data[CHECKSUM..CHECKSUM + 8].to_vec();
+        data[CHECKSUM..CHECKSUM + 8].fill(0);
+        if checksum(&data).to_le_bytes() != *expected {
+            return Ok(old);
+        }
+        let (numbers, contents) = data[SECTOR..].split_at(table * SECTOR);
+        for (i, content) in contents.chunks(SECTOR).enumerate() {
+            let number = u32_at(numbers, i * 4) as u64;
+            old.changed.insert(number, content.to_vec());
+        }
+        Ok(old)
+    }
+
+    fn read(&mut self, sector: u64, count: usize) -> Result<Vec<u8>> {
+        let mut data = vec![0; count * SECTOR];
+        self.file.seek(SeekFrom::Start(sector * SECTOR as u64))?;
+        self.file.read_exact(&mut data)?;
+        for (number, changed) in self.changed.range(sector..sector + count as u64) {
+            let at = (number - sector) as usize * SECTOR;
+            data[at..at + SECTOR].copy_from_slice(changed);
+        }
+        Ok(data)
+    }
+}
+
+/// La suma del diario, como la hace el núcleo.
+fn checksum(data: &[u8]) -> u64 {
+    let (words, _) = data.as_chunks();
+    words.iter().fold(0xCBF2_9CE4_8422_2325, |hash, &word| {
+        let word = u64::from_le_bytes(word);
+        let mixed = (hash ^ word).wrapping_mul(0x0000_0100_0000_01B3);
+        mixed ^ mixed >> 32
+    })
+}
+
+fn write(disk: &mut File, sector: u64, data: &[u8]) -> Result {
+    // El nuevo está a cero: lo que no tiene nada no hace falta escribirlo.
+    if data.iter().any(|&byte| byte != 0) {
+        disk.seek(SeekFrom::Start(sector * SECTOR as u64))?;
+        disk.write_all(data)?;
+    }
+    Ok(())
+}
+
+/// Copia el disco `from` en `to`, que está en blanco y es mayor. Si `from` no es de mi-os, no
+/// hace nada y devuelve `false`.
+pub fn grow(from: &Path, to: &Path) -> Result<bool> {
+    let mut old = Old::open(from)?;
+    let mut new = File::options().read(true).write(true).open(to)?;
+    let mut table = old.read(0, 1)?;
+    let start = u32_at(&table, PARTITION + 8);
+    if table[510..] != [0x55, 0xAA] || start < 2048 {
+        return Ok(false);
+    }
+    let mut boot = old.read(start as u64, 1)?;
+    let total = sectors(&new)?
+        .checked_sub(start)
+        .ok_or("el disco nuevo es pequeño")?;
+    if boot[3..11] != *MAKER || total < u32_at(&boot, 32) {
+        return Ok(false);
+    }
+
+    let reserved = u16::from_le_bytes([boot[14], boot[15]]) as u32;
+    let (per_cluster, copies) = (boot[13] as u32, boot[16] as u32);
+    let old_table = u32_at(&boot, 36);
+    let old_data = reserved + copies * old_table;
+    let clusters = (u32_at(&boot, 32) - old_data) / per_cluster;
+    // La misma cuenta que hace el núcleo al dar formato.
+    let new_table = (total - reserved).div_ceil((256 * per_cluster + copies) / 2);
+    let new_data = reserved + copies * new_table;
+    let place = |sector: u32| (start + sector) as u64;
+
+    // Las entradas de los grupos que había. Detrás, las nuevas están libres.
+    let mut entries = old.read(place(reserved), old_table as usize)?;
+    entries.truncate((clusters as usize + 2) * 4);
+    for copy in 0..copies {
+        write(&mut new, place(reserved + copy * new_table), &entries)?;
+    }
+    let mut done = 0;
+    while done < clusters * per_cluster {
+        let count = (clusters * per_cluster - done).min(CHUNK as u32);
+        let data = old.read(place(old_data + done), count as usize)?;
+        write(&mut new, place(new_data + done), &data)?;
+        done += count;
+    }
+
+    put32(&mut boot, 32, total);
+    put32(&mut boot, 36, new_table);
+    let mut info = old.read(place(1), 1)?;
+    // El espacio libre, sin calcular.
+    info[488..496].fill(0xFF);
+    for copy in [0, 6] {
+        write(&mut new, place(copy), &boot)?;
+        write(&mut new, place(copy + 1), &info)?;
+    }
+    // Lo último: hasta aquí, el disco nuevo sigue pareciendo en blanco.
+    new.sync_all()?;
+    put32(&mut table, PARTITION + 12, total);
+    write(&mut new, 0, &table)?;
+    new.sync_all()?;
+    Ok(true)
+}

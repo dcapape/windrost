@@ -1,0 +1,610 @@
+//! Imágenes: mapas de bits en memoria, propios o del programa.
+
+use crate::codec::{self, Source};
+use crate::properties::Property;
+use crate::raster::Area;
+use crate::surface::{self, ARGB, RGB_32, Surface};
+use crate::{Failure, Rect, Result, WholeRect, api, at, discard, gdi, give, put};
+use alloc::rc::Rc;
+use alloc::vec::Vec;
+
+pub struct Image {
+    pub width: i32,
+    pub height: i32,
+    /// De una fila a la siguiente. Negativo si la primera es la de abajo.
+    stride: i32,
+    pub format: i32,
+    data: *mut u8,
+    /// Los píxeles, si no son del programa. Solo se guarda para soltarlos al final.
+    own: Vec<u32>,
+    pub palette: Vec<u32>,
+    /// Puntos por pulgada, a lo ancho y a lo alto.
+    pub density: (f32, f32),
+    pub properties: Vec<Property>,
+    /// El archivo del que salió, por si tiene más imágenes.
+    pub source: Option<Rc<Source>>,
+    lock: Option<Lock>,
+}
+
+/// Lo que tiene el programa entre `LockBits` y `UnlockBits`.
+struct Lock {
+    rect: WholeRect,
+    data: Data,
+    is_written: bool,
+    /// Es una copia en otro formato: al acabar hay que traerla.
+    is_copy: bool,
+    _own: Vec<u32>,
+}
+
+/// `BitmapData`.
+#[repr(C)]
+#[derive(Clone, Copy)]
+pub struct Data {
+    width: u32,
+    height: u32,
+    stride: i32,
+    format: i32,
+    start: *mut u8,
+    reserved: u64,
+}
+
+const SCREEN: (f32, f32) = (96.0, 96.0);
+
+impl Image {
+    pub fn new(width: i32, height: i32, format: i32) -> Result<Self> {
+        if width <= 0 || height <= 0 || !surface::is_known(format) {
+            return Err(Failure::InvalidParameter);
+        }
+        let stride = surface::stride(width, format);
+        let mut own = codec::room(stride as usize / 4 * height as usize)?;
+        Ok(Self {
+            data: own.as_mut_ptr().cast(),
+            own,
+            ..Self::over(width, height, stride, format, core::ptr::null_mut())
+        })
+    }
+
+    /// Con los píxeles del programa.
+    fn over(width: i32, height: i32, stride: i32, format: i32, data: *mut u8) -> Self {
+        Self {
+            width,
+            height,
+            stride,
+            format,
+            data,
+            own: Vec::new(),
+            palette: Vec::new(),
+            density: SCREEN,
+            properties: Vec::new(),
+            source: None,
+            lock: None,
+        }
+    }
+
+    /// Con esos colores, de arriba abajo.
+    pub fn from_colors(width: i32, height: i32, format: i32, colors: &[u32]) -> Result<Self> {
+        let mut image = Self::new(width, height, format)?;
+        for (row, colors) in colors.chunks_exact(width as usize).enumerate() {
+            image.set_row(0, row as i32, colors);
+        }
+        Ok(image)
+    }
+
+    pub fn area(&self) -> Area {
+        Area {
+            left: 0,
+            top: 0,
+            right: self.width,
+            bottom: self.height,
+        }
+    }
+
+    pub fn bounds(&self) -> Rect {
+        Rect::new(0.0, 0.0, self.width as f32, self.height as f32)
+    }
+
+    pub fn surface(&self) -> Surface {
+        Surface {
+            data: self.data,
+            stride: self.stride as isize,
+            format: self.format,
+            left: 0,
+            top: 0,
+        }
+    }
+
+    fn start_of(&self, y: i32) -> *mut u8 {
+        debug_assert!((0..self.height).contains(&y));
+        // SAFETY: la fila es de la imagen.
+        unsafe { self.data.offset(y as isize * self.stride as isize) }
+    }
+
+    /// Los colores de una fila.
+    pub fn row(&self, y: i32) -> impl Iterator<Item = u32> + '_ {
+        let row = self.start_of(y);
+        // SAFETY: los puntos son de esa fila.
+        (0..self.width as usize)
+            .map(move |x| unsafe { surface::read(self.format, &self.palette, row, x) })
+    }
+
+    pub fn get(&self, x: i32, y: i32) -> u32 {
+        // SAFETY: quien llama ha comprobado que está dentro.
+        unsafe { surface::read(self.format, &self.palette, self.start_of(y), x as usize) }
+    }
+
+    pub fn set(&mut self, x: i32, y: i32, color: u32) {
+        let row = self.start_of(y);
+        // SAFETY: quien llama ha comprobado que está dentro.
+        unsafe { surface::write(self.format, &self.palette, row, x as usize, color) };
+    }
+
+    fn set_row(&mut self, x: i32, y: i32, colors: &[u32]) {
+        for (index, &color) in colors.iter().enumerate() {
+            self.set(x + index as i32, y, color);
+        }
+    }
+
+    fn contains(&self, rect: &WholeRect) -> bool {
+        let fits = |start: i32, size: i32, whole: i32| {
+            start >= 0 && size > 0 && start.checked_add(size).is_some_and(|end| end <= whole)
+        };
+        fits(rect.x, rect.width, self.width) && fits(rect.y, rect.height, self.height)
+    }
+
+    /// Un trozo, en otro formato.
+    fn copy(&self, rect: WholeRect, format: i32) -> Result<Self> {
+        if !self.contains(&rect) {
+            // Es lo que contesta GDI+.
+            return Err(Failure::OutOfMemory);
+        }
+        let mut copy = Self::new(rect.width, rect.height, format)?;
+        copy.density = self.density;
+        copy.properties = self.properties.clone();
+        copy.palette = self.palette.clone();
+        for y in 0..rect.height {
+            let colors = self.row(rect.y + y);
+            let colors = colors.skip(rect.x as usize).take(rect.width as usize);
+            for (x, color) in colors.enumerate() {
+                copy.set(x as i32, y, color);
+            }
+        }
+        // Entera, se le puede pedir otra de las imágenes del archivo.
+        if rect.width == self.width && rect.height == self.height {
+            copy.source = self.source.clone();
+        }
+        Ok(copy)
+    }
+
+    /// Pone los píxeles de otra, y deja lo demás como estaba.
+    fn take_pixels(&mut self, other: Self) {
+        let Self {
+            width,
+            height,
+            stride,
+            format,
+            data,
+            own,
+            palette,
+            ..
+        } = other;
+        (self.width, self.height, self.stride) = (width, height, stride);
+        (self.format, self.data, self.own) = (format, data, own);
+        self.palette = palette;
+    }
+
+    /// `RotateFlipType`: cuartos de vuelta, y 4 más si luego se cambia la izquierda por la
+    /// derecha.
+    fn turn(&mut self, kind: i32) -> Result {
+        if !(0..8).contains(&kind) {
+            return Err(Failure::InvalidParameter);
+        }
+        let (quarters, is_flipped) = (kind & 3, kind & 4 != 0);
+        let (width, height) = (self.width, self.height);
+        let (new_width, new_height) = match quarters & 1 {
+            0 => (width, height),
+            _ => (height, width),
+        };
+        let mut turned = Self::new(new_width, new_height, self.format)?;
+        turned.palette = self.palette.clone();
+        for y in 0..new_height {
+            for x in 0..new_width {
+                let from = if is_flipped { new_width - 1 - x } else { x };
+                let (old_x, old_y) = match quarters {
+                    0 => (from, y),
+                    1 => (y, height - 1 - from),
+                    2 => (width - 1 - from, height - 1 - y),
+                    _ => (width - 1 - y, from),
+                };
+                turned.set(x, y, self.get(old_x, old_y));
+            }
+        }
+        if quarters & 1 != 0 {
+            self.density = (self.density.1, self.density.0);
+        }
+        self.take_pixels(turned);
+        Ok(())
+    }
+
+    fn lock(&mut self, rect: WholeRect, flags: u32, format: i32, data: &mut Data) -> Result {
+        const READ: u32 = 1;
+        const WRITE: u32 = 2;
+        const USER: u32 = 4;
+        if self.lock.is_some() {
+            return Err(Failure::WrongState);
+        }
+        if !self.contains(&rect) || !surface::is_known(format) {
+            return Err(Failure::InvalidParameter);
+        }
+        let first_bit = rect.x * surface::bits(format);
+        let mut own = Vec::new();
+        let is_direct = format == self.format && flags & USER == 0 && first_bit % 8 == 0;
+        if is_direct {
+            data.stride = self.stride;
+            // SAFETY: el rectángulo es de la imagen.
+            data.start = unsafe { self.start_of(rect.y).add(first_bit as usize / 8) };
+        } else if flags & USER == 0 {
+            data.stride = surface::stride(rect.width, format);
+            own = codec::room(data.stride as usize / 4 * rect.height as usize)?;
+            data.start = own.as_mut_ptr().cast();
+        }
+        (data.width, data.height) = (rect.width as u32, rect.height as u32);
+        data.format = format;
+        let lock = Lock {
+            rect,
+            data: *data,
+            is_written: flags & WRITE != 0,
+            is_copy: !is_direct,
+            _own: own,
+        };
+        if lock.is_copy && flags & READ != 0 {
+            let mut copy = lock.image(&self.palette);
+            for y in 0..rect.height {
+                for x in 0..rect.width {
+                    copy.set(x, y, self.get(rect.x + x, rect.y + y));
+                }
+            }
+        }
+        self.lock = Some(lock);
+        Ok(())
+    }
+
+    fn unlock(&mut self) -> Result {
+        let lock = self.lock.take().ok_or(Failure::WrongState)?;
+        if lock.is_copy && lock.is_written {
+            let copy = lock.image(&self.palette);
+            for y in 0..copy.height {
+                for x in 0..copy.width {
+                    self.set(lock.rect.x + x, lock.rect.y + y, copy.get(x, y));
+                }
+            }
+        }
+        Ok(())
+    }
+}
+
+impl Lock {
+    /// Lo que tiene el programa, como otra imagen.
+    fn image(&self, palette: &[u32]) -> Image {
+        let Data {
+            stride,
+            format,
+            start,
+            ..
+        } = self.data;
+        Image {
+            palette: palette.to_vec(),
+            ..Image::over(self.rect.width, self.rect.height, stride, format, start)
+        }
+    }
+}
+
+/// `BITMAPINFOHEADER`, con lo que hace falta de ella.
+#[repr(C)]
+pub struct Header {
+    size: u32,
+    width: i32,
+    height: i32,
+    planes: u16,
+    bits: u16,
+    compression: u32,
+    image_size: u32,
+    density: [i32; 2],
+    used: u32,
+    important: u32,
+}
+
+/// El formato de los mapas de bits de Windows que tienen esos bits por píxel.
+pub fn format_of(bits: u16) -> Result<i32> {
+    Ok(match bits {
+        1 => surface::BIT_1,
+        4 => surface::BIT_4,
+        8 => surface::BIT_8,
+        16 => surface::RGB_555,
+        24 => surface::RGB_24,
+        32 => RGB_32,
+        _ => return Err(Failure::NotImplemented),
+    })
+}
+
+/// Una imagen con los píxeles de un `BITMAPINFO` del programa.
+unsafe fn from_information(information: *const Header, data: *mut u8) -> Result<Image> {
+    let header = unsafe { information.as_ref() }.ok_or(Failure::InvalidParameter)?;
+    if header.compression != 0 {
+        return Err(Failure::NotImplemented);
+    }
+    let format = format_of(header.bits)?;
+    let (width, height) = (header.width, header.height.checked_abs().unwrap_or(0));
+    if width <= 0 || height == 0 || data.is_null() {
+        return Err(Failure::InvalidParameter);
+    }
+    let stride = surface::stride(width, format);
+    let mut image = match header.height < 0 {
+        true => Image::over(width, height, stride, format, data),
+        // La primera es la de abajo.
+        false => {
+            let top = unsafe { data.add((height as usize - 1) * stride as usize) };
+            Image::over(width, height, -stride, format, top)
+        }
+    };
+    if surface::is_indexed(format) {
+        let most = 1 << header.bits;
+        let count = if header.used == 0 {
+            most
+        } else {
+            header.used.min(most)
+        };
+        let colors = unsafe { information.cast::<u8>().add(header.size as usize) };
+        let color = |at: u32| unsafe { colors.cast::<u32>().add(at as usize).read_unaligned() };
+        image.palette = (0..count).map(|at| color(at) | 0xFF00_0000).collect();
+    }
+    Ok(image)
+}
+
+/// `ColorPalette`: qué clase de colores tiene, cuántos son y los colores.
+#[repr(C)]
+pub struct Palette {
+    flags: u32,
+    count: u32,
+    colors: [u32; 0],
+}
+
+/// La que lleva una imagen con paleta si no se le pone otra: blanco, negro y los que quepan.
+fn first_palette(format: i32) -> Vec<u32> {
+    let count = 1u32 << surface::bits(format);
+    let gray = |index: u32| 0xFF00_0000 | index * 255 / (count - 1) * 0x1_0101;
+    (0..count).map(gray).collect()
+}
+
+fn rect_of(rect: Option<&WholeRect>, image: &Image) -> WholeRect {
+    rect.copied().unwrap_or(WholeRect {
+        x: 0,
+        y: 0,
+        width: image.width,
+        height: image.height,
+    })
+}
+
+api! {
+    fn GdipCreateBitmapFromScan0(
+        width: i32, height: i32, stride: i32, format: i32, data: *mut u8, target: *mut *mut Image,
+    ) {
+        let mut image = match data.is_null() {
+            true => Image::new(width, height, format)?,
+            false => {
+                let is_right = stride % 4 == 0 && surface::is_known(format);
+                if width <= 0 || height <= 0 || !is_right {
+                    return Err(Failure::InvalidParameter);
+                }
+                Image::over(width, height, stride, format, data)
+            }
+        };
+        if surface::is_indexed(format) {
+            image.palette = first_palette(format);
+        }
+        give(target, image)?;
+    }
+
+    fn GdipCreateBitmapFromGraphics(
+        width: i32, height: i32, graphics: *mut crate::graphics::Graphics, target: *mut *mut Image,
+    ) {
+        let density = at(graphics)?.density;
+        let mut image = Image::new(width, height, surface::PREMULTIPLIED)?;
+        image.density = (density, density);
+        give(target, image)?;
+    }
+
+    fn GdipCreateBitmapFromGdiDib(
+        information: *const Header, data: *mut u8, target: *mut *mut Image,
+    ) {
+        give(target, from_information(information, data)?)?;
+    }
+
+    fn GdipCreateBitmapFromHBITMAP(bitmap: u64, _palette: u64, target: *mut *mut Image) {
+        let (width, height, colors) = gdi::pixels(bitmap)?;
+        give(target, Image::from_colors(width, height, RGB_32, &colors)?)?;
+    }
+
+    /// Lo transparente deja ver el color de fondo.
+    fn GdipCreateHBITMAPFromBitmap(image: *mut Image, target: *mut u64, background: u32) {
+        let image = at(image)?;
+        put(target, 0)?;
+        let (bitmap, bits) = gdi::bitmap(image.width, image.height)?;
+        let below = background | 0xFF00_0000;
+        let mut next = bits.cast::<u32>();
+        for y in 0..image.height {
+            for color in image.row(y) {
+                next.write(surface::over(below, color));
+                next = next.add(1);
+            }
+        }
+        put(target, bitmap)?;
+    }
+
+    fn GdipCloneImage(image: *mut Image, target: *mut *mut Image) {
+        let image = at(image)?;
+        give(target, image.copy(rect_of(None, image), image.format)?)?;
+    }
+
+    fn GdipCloneBitmapArea(
+        x: f32, y: f32, width: f32, height: f32, format: i32, image: *mut Image,
+        target: *mut *mut Image,
+    ) {
+        let [x, y, width, height] = [x, y, width, height].map(crate::matrix::round);
+        give(target, at(image)?.copy(WholeRect { x, y, width, height }, format)?)?;
+    }
+
+    fn GdipCloneBitmapAreaI(
+        x: i32, y: i32, width: i32, height: i32, format: i32, image: *mut Image,
+        target: *mut *mut Image,
+    ) {
+        give(target, at(image)?.copy(WholeRect { x, y, width, height }, format)?)?;
+    }
+
+    fn GdipDisposeImage(image: *mut Image) {
+        discard(image)?;
+    }
+
+    fn GdipGetImageType(image: *mut Image, target: *mut i32) {
+        /// `ImageTypeBitmap`.
+        const BITMAP: i32 = 1;
+        at(image)?;
+        put(target, BITMAP)?;
+    }
+
+    fn GdipGetImageWidth(image: *mut Image, target: *mut u32) {
+        put(target, at(image)?.width as u32)?;
+    }
+
+    fn GdipGetImageHeight(image: *mut Image, target: *mut u32) {
+        put(target, at(image)?.height as u32)?;
+    }
+
+    fn GdipGetImageDimension(image: *mut Image, width: *mut f32, height: *mut f32) {
+        let bounds = at(image)?.bounds();
+        put(width, bounds.width)?;
+        put(height, bounds.height)?;
+    }
+
+    fn GdipGetImageBounds(image: *mut Image, target: *mut Rect, unit: *mut i32) {
+        put(target, at(image)?.bounds())?;
+        put(unit, 2)?;
+    }
+
+    fn GdipGetImageHorizontalResolution(image: *mut Image, target: *mut f32) {
+        put(target, at(image)?.density.0)?;
+    }
+
+    fn GdipGetImageVerticalResolution(image: *mut Image, target: *mut f32) {
+        put(target, at(image)?.density.1)?;
+    }
+
+    fn GdipBitmapSetResolution(image: *mut Image, across: f32, down: f32) {
+        if across <= 0.0 || down <= 0.0 {
+            return Err(Failure::InvalidParameter);
+        }
+        at(image)?.density = (across, down);
+    }
+
+    fn GdipGetImagePixelFormat(image: *mut Image, target: *mut i32) {
+        put(target, at(image)?.format)?;
+    }
+
+    fn GdipImageRotateFlip(image: *mut Image, kind: i32) {
+        at(image)?.turn(kind)?;
+    }
+
+    fn GdipBitmapGetPixel(image: *mut Image, x: i32, y: i32, target: *mut u32) {
+        let image = at(image)?;
+        if !image.contains(&WholeRect { x, y, width: 1, height: 1 }) {
+            return Err(Failure::InvalidParameter);
+        }
+        put(target, image.get(x, y))?;
+    }
+
+    fn GdipBitmapSetPixel(image: *mut Image, x: i32, y: i32, color: u32) {
+        let image = at(image)?;
+        let is_inside = image.contains(&WholeRect { x, y, width: 1, height: 1 });
+        if !is_inside || surface::is_indexed(image.format) {
+            return Err(Failure::InvalidParameter);
+        }
+        image.set(x, y, color);
+    }
+
+    fn GdipBitmapLockBits(
+        image: *mut Image, rect: *const WholeRect, flags: u32, format: i32, data: *mut Data,
+    ) {
+        let image = at(image)?;
+        let rect = rect_of(rect.as_ref(), image);
+        image.lock(rect, flags, format, at(data)?)?;
+    }
+
+    fn GdipBitmapUnlockBits(image: *mut Image, _data: *mut Data) {
+        at(image)?.unlock()?;
+    }
+
+    fn GdipGetImagePaletteSize(image: *mut Image, target: *mut i32) {
+        let count = at(image)?.palette.len().max(1);
+        put(target, (size_of::<Palette>() + count * 4) as i32)?;
+    }
+
+    fn GdipGetImagePalette(image: *mut Image, palette: *mut Palette, size: i32) {
+        let colors = &at(image)?.palette;
+        if (size as usize) < size_of::<Palette>() + colors.len() * 4 {
+            return Err(Failure::InvalidParameter);
+        }
+        let palette = at(palette)?;
+        (palette.flags, palette.count) = (0, colors.len() as u32);
+        (&raw mut palette.colors).cast::<u32>().copy_from(colors.as_ptr(), colors.len());
+    }
+
+    fn GdipSetImagePalette(image: *mut Image, palette: *const Palette) {
+        let count = palette.as_ref().ok_or(Failure::InvalidParameter)?.count.min(256);
+        let colors = (&raw const (*palette).colors).cast::<u32>();
+        at(image)?.palette = (0..count as usize).map(|index| *colors.add(index)).collect();
+    }
+
+    fn GdipGetImageFlags(image: *mut Image, target: *mut u32) {
+        /// `ImageFlagsHasRealPixelSize` y `ImageFlagsHasAlpha`.
+        const REAL_SIZE: u32 = 0x2000;
+        const ALPHA: u32 = 2;
+        let has_alpha = surface::has_alpha(at(image)?.format);
+        put(target, REAL_SIZE | if has_alpha { ALPHA } else { 0 })?;
+    }
+
+    fn GdipImageForceValidation(image: *mut Image) {
+        at(image)?;
+    }
+
+    fn GdipGetImageThumbnail(
+        image: *mut Image, width: u32, height: u32, target: *mut *mut Image, _stop: u64, _data: u64,
+    ) {
+        /// Lo que mide si el programa no lo dice.
+        const SIDE: u32 = 120;
+        let side = |size: u32| if size == 0 { SIDE } else { size } as i32;
+        let (width, height) = (side(width), side(height));
+        let mut small = Image::new(width, height, ARGB)?;
+        let mut graphics = core::ptr::null_mut();
+        let answers = [
+            crate::graphics::GdipGetImageGraphicsContext(&mut small, &mut graphics),
+            crate::graphics::GdipSetInterpolationMode(graphics, 7),
+            crate::sample::GdipDrawImageRectI(graphics, image, 0, 0, width, height),
+            crate::graphics::GdipDeleteGraphics(graphics),
+        ];
+        if answers != [0; 4] {
+            return Err(Failure::Generic);
+        }
+        give(target, small)?;
+    }
+}
+
+impl Image {
+    /// Cambia a otra de las imágenes de su archivo.
+    pub fn select(&mut self, index: u32) -> Result {
+        let source = self.source.clone().ok_or(Failure::Win32)?;
+        let mut other = source.decode(index)?;
+        self.density = other.density;
+        self.properties = core::mem::take(&mut other.properties);
+        self.take_pixels(other);
+        Ok(())
+    }
+}

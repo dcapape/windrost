@@ -11,6 +11,8 @@ use comun::window::{NewWindow, Placement, Present, Rect};
 /// Ningún texto ni lista del programa puede ser mayor.
 const MAXIMUM: usize = 1 << 16;
 const MAXIMUM_CLIPBOARD: usize = 16 << 20;
+/// Rectángulos de una ventana con forma.
+const MAXIMUM_REGION: usize = 1 << 14;
 
 impl Call<'_> {
     // Propia de mi-os: (operación, ventana, a, b, c, d)
@@ -55,6 +57,7 @@ impl Call<'_> {
                     present.pixels as u64,
                     size,
                     &present.changed,
+                    b as u32 != 0,
                 )?;
             }
             INVALIDATE => window::invalidate(window, self.optional_rect(a)?, b as u32 != 0)?,
@@ -173,10 +176,10 @@ impl Call<'_> {
                 window::set_cursor_image(pixels, (width, height), hot, steps);
             }
             SET_REGION => {
-                let region = match (a, b as usize) {
-                    (0, _) => None,
-                    (_, 0) => Some(Vec::new()),
-                    (_, count @ 1..=MAXIMUM) => Some(self.read_many(a, count)?),
+                let region = match (c as u32 != 0, b as u32 as usize) {
+                    (false, _) => None,
+                    (true, 0) => Some(Vec::new()),
+                    (true, count @ 1..=MAXIMUM_REGION) => Some(self.read_many(a, count)?),
                     _ => return Err(Status::INVALID_PARAMETER),
                 };
                 window::set_region(thread, window, region)?;

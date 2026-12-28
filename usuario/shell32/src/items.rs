@@ -21,13 +21,6 @@ pub const COMPUTER: [u8; 20] = [
 pub const COMPUTER_NAME: &str = "::{20D04FE0-3AEA-1069-A2D8-08002B30309D}";
 /// Lo que lleva cada nombre delante, para no leer uno hecho por otro.
 const MARK: [u8; 4] = *b"mios";
-/// Los atributos, las tres fechas y el tamaño de un archivo, o ceros si no existe.
-pub fn about(path: &[u16]) -> (u32, [u32; 6], u32) {
-    match find(path) {
-        Some(found) => (found.attributes, found.times, found.size[1]),
-        None => (0, [0; 6], 0),
-    }
-}
 
 /// Lo que dice el disco de un archivo.
 pub fn find(path: &[u16]) -> Option<Found> {

@@ -109,6 +109,31 @@ struct Segment {
     length: usize,
 }
 
+/// Todos los grupos de un archivo.
+struct Chain {
+    clusters: Arc<Vec<u32>>,
+    /// El menor y el mayor.
+    limits: (u32, u32),
+}
+
+impl Chain {
+    fn new(clusters: Arc<Vec<u32>>) -> Self {
+        let limits = clusters
+            .iter()
+            .fold((u32::MAX, 0), |(low, high), &cluster| {
+                (low.min(cluster), high.max(cluster))
+            });
+        Self { clusters, limits }
+    }
+
+    fn has(&self, cluster: u32) -> bool {
+        // Al alargar o borrar un archivo, es el último.
+        self.clusters.last() == Some(&cluster)
+            || (self.limits.0..=self.limits.1).contains(&cluster)
+                && self.clusters.contains(&cluster)
+    }
+}
+
 pub struct Volume {
     journal: Journal,
     sectors_per_cluster: u32,
@@ -120,9 +145,10 @@ pub struct Volume {
     fat_cache: (u32, [u8; SECTOR]),
     /// La caché tiene cambios que aún no están en el disco.
     fat_dirty: bool,
-    /// Últimos grupos recorridos de un archivo grande, y el primero de ellos. Sin
-    /// esto, cada lectura pequeña recorrería la tabla desde el principio.
-    last_chain: Option<(u32, Arc<Vec<u32>>)>,
+    /// Los grupos de los últimos archivos que se han usado; el último, al final. Sin esto, cada
+    /// lectura pequeña recorrería la tabla desde el principio. Son varios porque un programa
+    /// que arranca lee a la vez de todas sus DLL.
+    chains: Vec<Chain>,
     /// Por dónde empezar a buscar grupos libres.
     next_free: u32,
     /// Grupos que se han soltado y aún no se ha guardado: principio y final de cada
@@ -326,7 +352,7 @@ impl Volume {
             root,
             fat_cache: (0, [0; SECTOR]),
             fat_dirty: false,
-            last_chain: None,
+            chains: Vec::new(),
             next_free: FIRST_CLUSTER,
             released: BTreeMap::new(),
         };
@@ -454,10 +480,13 @@ impl Volume {
     fn set_fat(&mut self, cluster: u32, value: u32) -> Result {
         let at = self.load_fat(cluster)?;
         // Los cuatro bits altos están reservados y hay que conservarlos.
-        let old = u32_at(&self.fat_cache.1, at) & 0xF000_0000;
-        put32(&mut self.fat_cache.1, at, old | value);
+        let old = u32_at(&self.fat_cache.1, at);
+        put32(&mut self.fat_cache.1, at, old & 0xF000_0000 | value);
         self.fat_dirty = true;
-        self.last_chain = None;
+        // Uno libre no es de ningún archivo.
+        if old & 0x0FFF_FFFF != 0 {
+            self.chains.retain(|chain| !chain.has(cluster));
+        }
         Ok(())
     }
 
@@ -495,24 +524,36 @@ impl Volume {
         Ok(clusters)
     }
 
-    /// Lo mismo, sin volver a recorrerla si es la última que se usó.
+    /// Lo mismo, sin volver a recorrerla si es de los últimos que se han usado.
     fn known_chain(&mut self, first: u32) -> Result<Arc<Vec<u32>>> {
-        if let Some((known, chain)) = &self.last_chain
-            && *known == first
-        {
-            return Ok(chain.clone());
+        let mut chains = self.chains.iter();
+        if let Some(at) = chains.rposition(|chain| chain.clusters.first() == Some(&first)) {
+            self.chains[at..].rotate_left(1);
+            return Ok(self.chains[self.chains.len() - 1].clusters.clone());
         }
-        let chain = Arc::new(self.chain(first)?);
-        self.remember(first, &chain);
-        Ok(chain)
+        let clusters = Arc::new(self.chain(first)?);
+        self.remember(&clusters);
+        Ok(clusters)
     }
 
-    /// Las cadenas cortas, como las de las carpetas, no merecen ocupar el sitio.
-    fn remember(&mut self, first: u32, chain: &Arc<Vec<u32>>) {
-        const SHORT: usize = 64;
-        if chain.len() > SHORT {
-            self.last_chain = Some((first, chain.clone()));
-        }
+    /// Recuerda los grupos de un archivo, y olvida los que llevan más tiempo sin usarse.
+    fn remember(&mut self, clusters: &Arc<Vec<u32>>) {
+        const FILES: usize = 32;
+        /// Entre todos, salvo que el último ya tenga más: es 1 MB.
+        const CLUSTERS: usize = 256 << 10;
+        let Some(first) = clusters.first() else {
+            return;
+        };
+        self.chains
+            .retain(|chain| chain.clusters.first() != Some(first));
+        self.chains.push(Chain::new(clusters.clone()));
+        let mut total = 0;
+        let kept = self.chains.iter().rev().take(FILES).take_while(|chain| {
+            total += chain.clusters.len();
+            total <= CLUSTERS
+        });
+        let kept = kept.count().max(1);
+        self.chains.drain(..self.chains.len() - kept);
     }
 
     /// Reserva un grupo y lo engancha detrás de `previous`.
@@ -629,6 +670,17 @@ impl Volume {
     }
 
     fn read_segment(&mut self, segment: &Segment, part: &mut [u8]) -> Result {
+        /// Lo que se puede leer de más para no pedir los bordes aparte: cada orden al disco
+        /// cuesta casi lo mismo, mueva un sector o cien.
+        const TOGETHER: usize = 256 << 10;
+        let end = segment.skip + part.len();
+        let aligned = segment.skip == 0 && end.is_multiple_of(SECTOR);
+        if !aligned && (SECTOR + 1..=TOGETHER).contains(&end) {
+            let mut whole = alloc::vec![0; end.next_multiple_of(SECTOR)];
+            self.journal.read(segment.sector, &mut whole)?;
+            part.copy_from_slice(&whole[segment.skip..end]);
+            return Ok(());
+        }
         let mut sector = [0; SECTOR];
         let (mut number, mut part) = (segment.sector, part);
         if segment.skip != 0 {
@@ -762,7 +814,7 @@ impl Volume {
         self.cut_chain(entry, &mut chain, wanted)?;
         entry.first = if wanted == 0 { 0 } else { chain[0] };
         let chain = Arc::new(chain);
-        self.remember(entry.first, &chain);
+        self.remember(&chain);
 
         let mut at = entry.size as u64;
         let zero_end = zero_until.min(size);

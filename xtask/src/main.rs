@@ -5,6 +5,7 @@ extern crate alloc;
 mod apps;
 mod benchmark;
 mod components;
+mod disk;
 mod folder;
 // La misma conversión que hace el gestor.
 #[path = "../../usuario/gestor/src/icons.rs"]
@@ -33,7 +34,7 @@ type Result<T = ()> = std::result::Result<T, Box<dyn Error + Send + Sync>>;
 
 const WINDOWS: &str = "x86_64-pc-windows-gnu";
 /// Paquetes que se compilan, en orden: cada uno usa los anteriores.
-const PACKAGES: [&str; 30] = [
+const PACKAGES: [&str; 31] = [
     "ntdll",
     "kernel32",
     "msvcrt",
@@ -56,6 +57,7 @@ const PACKAGES: [&str; 30] = [
     "uxtheme",
     "dwrite",
     "d2d1",
+    "gdiplus",
     "winmm",
     "dxgi",
     "vulkan-1",
@@ -76,13 +78,15 @@ const ORDERS: &str = "ordenes";
 const EDITOR: &str = "regedit";
 /// La ventana de las carpetas, que está con él.
 const EXPLORER: &str = "explorer";
+/// Y el que instala los paquetes `.msi`, que también necesita `dlltool`.
+const INSTALLER: &str = "msiexec";
 const WINDOWS_FOLDER: &str = r"C:\Windows";
 const SYSTEM: &str = r"C:\Windows\System32";
 /// Los programas de prueba, y el que se le da a `run`.
 const TESTS: &str = r"C:\Pruebas";
 const MANAGER: &str = r"C:\Windows\System32\gestor.exe";
 /// Nombre y carpeta de destino.
-const PROGRAMS: [(&str, &str); 83] = [
+const PROGRAMS: [(&str, &str); 87] = [
     ("consola.exe", SYSTEM),
     ("ntdll.dll", SYSTEM),
     ("kernel32.dll", SYSTEM),
@@ -106,6 +110,7 @@ const PROGRAMS: [(&str, &str); 83] = [
     ("uxtheme.dll", SYSTEM),
     ("dwrite.dll", SYSTEM),
     ("d2d1.dll", SYSTEM),
+    ("gdiplus.dll", SYSTEM),
     ("winmm.dll", SYSTEM),
     ("minimo.exe", TESTS),
     ("hola-nt.exe", TESTS),
@@ -126,6 +131,7 @@ const PROGRAMS: [(&str, &str); 83] = [
     ("reg.exe", SYSTEM),
     ("regedit.exe", WINDOWS_FOLDER),
     ("explorer.exe", WINDOWS_FOLDER),
+    ("msiexec.exe", SYSTEM),
     ("procesos.exe", TESTS),
     ("esfuerzo.exe", TESTS),
     ("monitor.exe", TESTS),
@@ -135,6 +141,7 @@ const PROGRAMS: [(&str, &str); 83] = [
     ("letras.exe", TESTS),
     ("directwrite.exe", TESTS),
     ("direct2d.exe", TESTS),
+    ("gdiplus.exe", TESTS),
     ("moderno.exe", TESTS),
     ("operaciones.exe", TESTS),
     ("controles.exe", TESTS),
@@ -152,6 +159,7 @@ const PROGRAMS: [(&str, &str); 83] = [
     ("apagado.exe", TESTS),
     ("extras.exe", TESTS),
     ("registro.exe", TESTS),
+    ("paquetes.exe", TESTS),
     ("permisos.exe", TESTS),
     ("nombres.exe", TESTS),
     ("interprete.exe", TESTS),
@@ -192,6 +200,7 @@ const SHELL: &str = r"C:\Apps\brush\brush.exe";
 const STARTUP: &str = "arranque";
 /// Prueba en la que se enciende con el escritorio.
 const DESKTOP: &str = "escritorio";
+const TASKBAR: &str = "barra";
 /// Línea del núcleo que indica que los programas han terminado.
 const PROGRAMS_DONE: &str = "[ok] programas completados";
 /// Pruebas en las que se corta la corriente mientras se escribe: en el disco, donde además
@@ -336,7 +345,9 @@ fn vm_name() -> String {
     }
 }
 
-const DISK_MEGABYTES: u32 = 1024;
+const DISK_MEGABYTES: u32 = 4096;
+/// El de cada prueba, que se crea y se borra.
+const TEST_DISK_MEGABYTES: u32 = 1024;
 /// El de una de las pruebas, con otro tamaño de grupo y que se puede llenar.
 const SMALL_DISK_MEGABYTES: u32 = 64;
 /// Con 512 funciona hasta arke, un explorador de archivos que dibuja con Direct3D, pero al
@@ -529,6 +540,7 @@ fn build_programs() -> Result<Vec<Installed>> {
     build(ORDERS, &[], "unwind")?;
     build(EDITOR, &[], "unwind")?;
     build(EXPLORER, &dlltool, "unwind")?;
+    build(INSTALLER, &dlltool, "unwind")?;
     let install = |(name, folder): &(&str, &str)| {
         Ok(Installed {
             destination: format!("{folder}\\{name}"),
@@ -667,7 +679,9 @@ type Bundled = ([PathBuf; 2], String);
 /// administrador de tareas, Pinget, que es el `winget`, y Rustyard.
 fn separate() -> Result<Vec<Installed>> {
     let notepad = bundled("Notepad0", "notepad0", components::notepad()?)?;
-    let tasks = bundled("Taskman", "taskman", components::tasks()?)?;
+    // El escritorio y `taskmgr` lo abren de su carpeta, sin lanzador.
+    let mut tasks = bundled("Taskman", "taskman", components::tasks()?)?;
+    tasks.retain(|file| !file.destination.starts_with(UNIX));
     // Solo pregunta qué tarjetas hay: con la de DXVK gastaría el triple de memoria.
     let no_adapters = Installed {
         destination: r"C:\Windows\Taskman\dxgi.dll".into(),
@@ -694,7 +708,7 @@ fn desktop() -> Result<Vec<Installed>> {
 }
 
 /// Un programa ajeno en su carpeta, con su licencia, y un lanzador donde lo encuentran
-/// `notepad`, `taskmgr`, `winget` y la consola si el gestor no ha instalado otra versión.
+/// `notepad`, `winget` y la consola si el gestor no ha instalado otra versión.
 fn bundled(
     folder: &str,
     name: &str,
@@ -799,6 +813,40 @@ fn run_installed(program: &str, arguments: &[&str]) -> Result {
 }
 
 /// Genera una ISO que arranca el núcleo con la línea de órdenes indicada.
+/// Junta los archivos en unos pocos, que es lo que carga Limine: si se le dan más de unos
+/// 245, llena su tabla de memoria y no arranca, sin decir nada.
+///
+/// Cada uno empieza por una línea por archivo, con su tamaño y su destino, y un byte nulo.
+/// Detrás van los archivos, cada uno al principio de una página. Lo lee `kernel/src/limine.rs`.
+fn packs(files: &[Installed]) -> Vec<Vec<u8>> {
+    const PAGE: usize = 4096;
+    /// Los archivos más grandes van solos.
+    const SIZE: usize = 16 << 20;
+    let mut groups: Vec<(usize, Vec<&Installed>)> = Vec::new();
+    for file in files {
+        match groups.last_mut() {
+            Some((size, group)) if *size + file.data.len() <= SIZE => {
+                *size += file.data.len();
+                group.push(file);
+            }
+            _ => groups.push((file.data.len(), vec![file])),
+        }
+    }
+    let pack = |(_, group): (usize, Vec<&Installed>)| {
+        let lines = group
+            .iter()
+            .map(|file| format!("{} {}\n", file.data.len(), file.destination));
+        let mut pack = lines.collect::<String>().into_bytes();
+        pack.push(0);
+        for file in group {
+            pack.resize(pack.len().next_multiple_of(PAGE), 0);
+            pack.extend(&file.data);
+        }
+        pack
+    };
+    groups.into_iter().map(pack).collect()
+}
+
 fn write_iso(iso: &Path, build: &Build, command_line: &str) -> Result {
     let limine = root().join("third_party/limine");
     if !limine.exists() {
@@ -809,12 +857,10 @@ fn write_iso(iso: &Path, build: &Build, command_line: &str) -> Result {
     if !command_line.is_empty() {
         config += &format!("    cmdline: {command_line}\n");
     }
-    for (index, file) in build.files.iter().enumerate() {
-        // En cada carpeta de la ISO caben unos cuarenta.
-        let path = format!("boot/modulos/{}/{index}", index / 32);
+    for (index, pack) in packs(&build.files).into_iter().enumerate() {
+        let path = format!("boot/archivos/{index}");
         config += &format!("    module_path: boot():/{path}\n");
-        config += &format!("    module_string: {}\n", file.destination);
-        image.add(&path, file.data.clone());
+        image.add(&path, pack);
     }
     image.add("boot/kernel.elf", build.kernel.clone());
     image.add("boot/limine/limine.conf", config.into_bytes());
@@ -861,7 +907,7 @@ fn start(firmware: Firmware, build: impl FnOnce() -> Result<PathBuf>) -> Result 
     let iso = build()?;
     // El disco se conserva de una vez para otra.
     let disk = folder.join("disco.vhd");
-    set_small_disk_aside(&vm, &disk)?;
+    enlarge_disk(Some(&vm), &disk)?;
     if !disk.exists() {
         vbox::create_disk(&disk, DISK_MEGABYTES)?;
     }
@@ -871,9 +917,14 @@ fn start(firmware: Firmware, build: impl FnOnce() -> Result<PathBuf>) -> Result 
     Ok(())
 }
 
-/// Los discos de versiones anteriores eran más pequeños. Se guardan con otro nombre,
-/// y se empieza con uno nuevo.
-fn set_small_disk_aside(vm: &Vm, disk: &Path) -> Result {
+/// Los discos de versiones anteriores eran más pequeños. Lo que tenían pasa a uno del tamaño
+/// de ahora, y ellos se guardan con otro nombre.
+fn enlarge_disk(vm: Option<&Vm>, disk: &Path) -> Result {
+    let new = disk.with_extension("nuevo.vhd");
+    if !disk.exists() && new.exists() {
+        // Se cortó justo entre los dos cambios de nombre.
+        return vbox::move_disk(&new, disk);
+    }
     // El archivo lleva 512 bytes además del contenido.
     let megabytes = match fs::metadata(disk) {
         Ok(data) => data.len() >> 20,
@@ -882,17 +933,27 @@ fn set_small_disk_aside(vm: &Vm, disk: &Path) -> Result {
     if megabytes >= DISK_MEGABYTES as u64 {
         return Ok(());
     }
-    let old = disk.with_file_name(format!("disco-{megabytes}.vhd"));
+    let name = disk.file_stem().and_then(|name| name.to_str());
+    let old = disk.with_file_name(format!("{}-{megabytes}.vhd", name.unwrap_or("disco")));
     if old.exists() {
         return Err(format!("{} ya existe: cámbiale el nombre", old.display()).into());
     }
-    vm.remove_disk()?;
+    if new.exists() {
+        // Lo que quedó a medias. Puede no estar en la lista de VirtualBox.
+        let _ = vbox::forget_disk(&new);
+        fs::remove_file(&new)?;
+    }
+    println!("El disco pasa de {megabytes} a {DISK_MEGABYTES} MB…");
+    if let Some(vm) = vm {
+        vm.remove_disk()?;
+    }
+    vbox::create_disk(&new, DISK_MEGABYTES)?;
+    if !disk::grow(disk, &new)? {
+        println!("No es un disco de mi-os: se empieza con uno vacío");
+    }
     vbox::move_disk(disk, &old)?;
-    println!(
-        "El disco pasa de {megabytes} a {DISK_MEGABYTES} MB. El anterior queda en {}; \
-         las apps hay que volver a instalarlas",
-        old.display()
-    );
+    vbox::move_disk(&new, disk)?;
+    println!("El anterior queda en {}", old.display());
     Ok(())
 }
 
@@ -925,7 +986,7 @@ struct Scenario<'a> {
     expected: &'static [&'static str],
 }
 
-const SCENARIOS: [Scenario; 58] = [
+const SCENARIOS: [Scenario; 61] = [
     Scenario {
         name: REGISTRY,
         firmware: Firmware::Bios,
@@ -1013,10 +1074,50 @@ const SCENARIOS: [Scenario; 58] = [
         ],
     },
     Scenario {
+        name: "paquetes",
+        firmware: Firmware::Bios,
+        command_line: r"ejecutar=C:\Pruebas\paquetes.exe",
+        disk: true,
+        network: false,
+        keys: &[],
+        expected: &[
+            "sin paquete: 1619",
+            "mal escrita: 1605",
+            "Prueba no quiere: por esto.",
+            "instalar: 0",
+            r#"primera: ["accion.txt", "datos", "grande.txt", "programa de prueba.exe"] ["dos.txt", "suelto.txt"]"#,
+            "Número 4 [fe, ff, ff, ff]",
+            "Bytes 3 [a, ff]",
+            r#"claves Ok(["vacía"])"#,
+            r#"tipo Some("MiOs.Prueba") Some("\"C:\\Users"#,
+            "acceso directo true",
+            r#"apuntado [Some("Prueba"), Some("1.0.0")"#,
+            "funciona: Ok(Some(0))",
+            "igual: true",
+            "actualizar: 0",
+            r#""programa de prueba.exe", "tres.txt"] []"#,
+            "apuntado [None, None, None]",
+            r#"apuntado [Some("Prueba"), Some("2.0.0")"#,
+            "acción: \"Prueba-{11111111-2222-3333-4444-555555555501}\"",
+            "diario: true",
+            "quitar: 0",
+            "quitado: [] []",
+            "acceso directo false",
+            "queda la carpeta: false",
+            "falla: 1603",
+            // Lo que hace un programa del paquete no lo sabe nadie más que él.
+            r#"deshecho: ["accion.txt"] []"#,
+            "otra carpeta: 0",
+            "quitar con el paquete: 0",
+            r#"["accion.txt"]"#,
+            PROGRAMS_DONE,
+        ],
+    },
+    Scenario {
         name: WITH_COREUTILS,
         firmware: Firmware::Bios,
         // `env` busca las otras por el `PATH`, y `where` dice dónde están.
-        command_line: r"ejecutar=C:\Windows\Unix\env.exe ls C:\Windows;C:\Windows\Unix\env.exe seq 41 42;C:\Windows\System32\where.exe sort;C:\Windows\System32\gestor.exe lista coreutils;C:\Windows\System32\where.exe notepad0;C:\Windows\System32\gestor.exe lista notepad0;C:\Windows\System32\where.exe taskman;C:\Windows\System32\gestor.exe lista taskman;C:\Windows\System32\taskmgr.exe --selfcheck;C:\Windows\System32\where.exe pinget;C:\Windows\System32\gestor.exe lista pinget;C:\Windows\System32\winget.exe --version;C:\Windows\System32\where.exe rustyard;C:\Windows\System32\gestor.exe lista rustyard;C:\Windows\Unix\rustyard.exe --version",
+        command_line: r"ejecutar=C:\Windows\Unix\env.exe ls C:\Windows;C:\Windows\Unix\env.exe seq 41 42;C:\Windows\System32\where.exe sort;C:\Windows\System32\gestor.exe lista coreutils;C:\Windows\System32\where.exe notepad0;C:\Windows\System32\gestor.exe lista notepad0;C:\Windows\System32\gestor.exe lista taskman;C:\Windows\System32\taskmgr.exe --selfcheck;C:\Windows\System32\where.exe pinget;C:\Windows\System32\gestor.exe lista pinget;C:\Windows\System32\winget.exe --version;C:\Windows\System32\where.exe rustyard;C:\Windows\System32\gestor.exe lista rustyard;C:\Windows\Unix\rustyard.exe --version",
         disk: true,
         network: false,
         keys: &[],
@@ -1028,7 +1129,6 @@ const SCENARIOS: [Scenario; 58] = [
             "[ya viene en el sistema]",
             r"C:\Windows\Unix\notepad0.exe",
             "[ya viene en el sistema]",
-            r"C:\Windows\Unix\taskman.exe",
             "[ya viene en el sistema]",
             "\"error\":null",
             r"C:\Windows\Unix\pinget.exe",
@@ -1343,8 +1443,69 @@ const SCENARIOS: [Scenario; 58] = [
                 "\nhola desde su ventana",
                 "<foto escritorio-consola><win><esperar 1500><esc><esperar 1500>echo de vuelta<intro>",
             ),
+            // El menú del escritorio, que no tapa la consola, el de una carpeta, cambiarle el nombre
+            // y lo que se resalta al pasar.
+            (
+                "\nde vuelta",
+                "<ir 1000,700><derecho><esperar 1000><foto escritorio-esquina><esc><ir 400,300><clic>exit<intro><esperar 1500><ir 300,100><derecho><esperar 1000><foto escritorio-derecho><arriba><arriba><arriba><arriba><arriba><arriba><arriba><arriba><derecha><intro><esperar 2000><ir 60,60><esperar 500><foto escritorio-encima><derecho><esperar 1000><foto escritorio-carpeta><arriba><arriba><intro><esperar 1000>Cosas<foto escritorio-nombre><intro><esperar 1500><f2><esperar 1000>Mis cosas<intro><esperar 1500><foto escritorio-nombrada><derecho><esperar 1000><abajo><abajo><intro>",
+            ),
+            (
+                r"Desktop\Mis cosas>",
+                "echo hola> carta.txt<intro>exit<intro>",
+            ),
+            // Copiar y pegar al lado, comprimir, crear un acceso directo, cortar la copia y pegarla
+            // en la carpeta, y las propiedades de la carpeta y del acceso directo.
+            (
+                "carta.txt",
+                "<esperar 2000><ir 60,60><derecho><esperar 1000><abajo><abajo><abajo><abajo><intro><esperar 500><ctrl+v><esperar 2000><ir 60,60><derecho><esperar 1000><arriba><arriba><arriba><arriba><arriba><intro><esperar 2000><ir 60,60><derecho><esperar 1000><arriba><arriba><arriba><arriba><intro><esperar 1500><foto escritorio-copias><ir 60,155><clic><ctrl+x><esperar 500><ir 60,60><derecho><esperar 1000><foto escritorio-pegar><arriba><arriba><arriba><arriba><arriba><arriba><intro><esperar 2000><ir 60,60><derecho><esperar 1000><arriba><intro><esperar 2500><foto escritorio-propiedades><esc><esperar 1000><ir 60,250><derecho><esperar 1000><arriba><intro><esperar 2500><foto escritorio-acceso><esc><esperar 1000><ir 300,100><derecho><esperar 1000><arriba><arriba><arriba><arriba><arriba><intro>",
+            ),
+            (r"Desktop>", "dir /b /s<intro>exit<intro>"),
+            (
+                "\\Mis cosas - copia\\carta.txt",
+                "<esperar 2000><ir 300,100><derecho><esperar 1000><arriba><arriba><arriba><derecha><abajo><esperar 500><foto escritorio-efectos><intro><esperar 1000><derecho><esperar 1000><arriba><arriba><intro><esperar 1500><foto escritorio-tiempo><esc><esperar 1000><ir 672,744><esperar 500><foto escritorio-barra><win><esperar 1500><ir 400,280><esperar 500><foto escritorio-anclado>terminal<esperar 1000><intro>",
+            ),
+            // Sus ajustes, en la carpeta del usuario.
+            (r"C:\>", r"dir /b %LOCALAPPDATA%\RustShell<intro>"),
         ],
-        expected: &["\nhola desde su ventana", "\nde vuelta"],
+        expected: &[
+            "\nhola desde su ventana",
+            "\nde vuelta",
+            "\\Mis cosas - copia\\carta.txt",
+            "\ndesktop-effects.json",
+        ],
+    },
+    Scenario {
+        name: TASKBAR,
+        firmware: Firmware::Bios,
+        command_line: "",
+        disk: true,
+        network: false,
+        keys: &[
+            (
+                r"> C:\Windows\RustShell\rust-shell.exe",
+                "<esperar 8000><win><esperar 1500>terminal<esperar 1000><intro>",
+            ),
+            (
+                r"C:\>",
+                "echo la primera<intro><esperar 1000><win><esperar 1500>terminal<esperar 1000><intro><esperar 3000>echo la segunda<intro>",
+            ),
+            // El administrador de tareas, cada opción de su menú y los cuatro lados de la
+            // pantalla.
+            (
+                "\nla segunda",
+                r"<foto barra-dos><ir 581,744><clic><esperar 1000><foto barra-elegir><ir 200,744><derecho><esperar 1000><foto barra-menu><arriba><intro><esperar 8000><foto barra-tareas><ir 400,300><ctrl+mayús+esc><esperar 2500><foto barra-tareas-otra><alt+f4><esperar 2000><win><esperar 1500>administrador<esperar 1000><foto barra-tareas-buscar><intro><esperar 8000><foto barra-tareas-inicio><alt+f4><esperar 2000><win><esperar 1500>bloc<esperar 1000><intro><esperar 5000><foto barra-notas><alt+f4><esperar 2000><ir 200,744><derecho><esperar 1000><abajo><derecha><esperar 400><abajo><abajo><foto barra-buscar><intro><esperar 1500><foto barra-etiqueta><ir 200,744><derecho><esperar 1000><abajo><abajo><abajo><derecha><esperar 400><derecha><esperar 400><abajo><foto barra-lados><intro><esperar 1500><foto barra-arriba><win><esperar 1500><foto barra-arriba-inicio><esc><esperar 1000><ir 200,24><derecho><esperar 1000><abajo><abajo><abajo><derecha><esperar 400><derecha><esperar 400><abajo><abajo><intro><esperar 1500><foto barra-izquierda><win><esperar 1500><foto barra-izquierda-inicio><esc><esperar 1000><ir 35,150><derecho><esperar 1000><abajo><abajo><abajo><derecha><esperar 400><derecha><esperar 400><abajo><abajo><abajo><intro><esperar 1500><foto barra-derecha><ir 989,735><clic><esperar 1500><foto barra-derecha-calendario><ir 500,650><clic><esperar 1000><ir 989,150><derecho><esperar 1000><abajo><abajo><abajo><derecha><esperar 400><derecha><esperar 400><intro><esperar 1500><ir 200,744><derecho><esperar 1000><abajo><abajo><abajo><derecha><esperar 400><abajo><derecha><esperar 400><intro><esperar 1500><foto barra-alineada><ir 600,744><derecho><esperar 1000><abajo><abajo><abajo><derecha><esperar 400><abajo><abajo><abajo><abajo><derecha><esperar 400><intro><esperar 1500><foto barra-etiquetas><ir 680,744><derecho><esperar 1000><abajo><abajo><abajo><derecha><esperar 400><abajo><abajo><derecha><esperar 400><abajo><foto barra-tamano><intro><esperar 1500><foto barra-pequena><ir 680,751><derecho><esperar 1000><abajo><abajo><derecha><esperar 400><abajo><abajo><intro><esperar 1500><foto barra-bandeja><ir 680,751><derecho><esperar 1000><abajo><abajo><abajo><derecha><esperar 400><abajo><abajo><abajo><intro><esperar 1500><ir 600,650><clic><esperar 2500><foto barra-escondida><ir 600,767><esperar 1500><foto barra-asomada><ir 400,300><clic><esperar 500>type %LOCALAPPDATA%\RustShell\settings.json<intro>",
+            ),
+        ],
+        expected: &[
+            "\nla segunda",
+            "\"side\": \"Bottom\"",
+            "\"search\": \"Label\"",
+            "\"left\": true",
+            "\"small\": true",
+            "\"hide\": true",
+            "\"combine\": \"Never\"",
+            "\"hidden_icons\": false",
+        ],
     },
     Scenario {
         name: STARTUP,
@@ -1420,10 +1581,12 @@ const SCENARIOS: [Scenario; 58] = [
         network: true,
         keys: &[],
         expected: &[
+            "abrir acceso: 1 \"uno dos\"",
             "enlaces: bien",
             "cadena del portapapeles: bien",
             "ratón fingido y última ventana activa: bien",
             "ventana de otro programa: bien",
+            "ventana con forma: bien",
             "dibujos de los menús: bien",
             "atajos del registro: bien",
             "teclado en la ventana activa: bien",
@@ -1519,6 +1682,42 @@ const SCENARIOS: [Scenario; 58] = [
             "directwrite: hecho",
             "familia Segoe UI",
             "directwrite: hecho",
+            "[código de salida: 0x0]",
+            PROGRAMS_DONE,
+        ],
+    },
+    Scenario {
+        name: "gdiplus",
+        firmware: Firmware::Bios,
+        command_line: r"ejecutar=C:\Pruebas\gdiplus.exe",
+        disk: true,
+        network: false,
+        keys: &[],
+        // Lo que da Windows con las mismas fuentes.
+        expected: &[
+            "borde suavizado: [0, 0, 64, 128, 128, 128, 64, 0] 0xffff0000",
+            "mezcla: 0xc05500aa",
+            "sustituye: 0x400000ff",
+            "prestado: 4 0xff00ff00",
+            "región 3: [5.0, 5.0, 45.0, 40.0], de GDI 3 [5, 5, 50, 45]",
+            "al revés: [1.0, -0.0, -0.0, 0.125, -2.5, -2.25]",
+            "familia que no está: 14",
+            "Selawik 16: 2048 2210 514 2724",
+            "  \"Hola que tal, mundo\" normal: 154.0 23.3, 19 en 1",
+            "  \"una\\ndos\" ajustado: 26.2 42.6, 7 en 2",
+            "  trozo [36.0, 0.0, 26.0, 22.0]",
+            "  se dibuja: true",
+            "vuelta 5: 2x3 000055 001055 100055 101055 200055 201055",
+            "al doble: ff001055 ff001055 ff101055 ff101055 ff201055 ff201055",
+            "cambiada: 0xff1000ee",
+            "en GDI: 0x302010 0xffffff",
+            "dibujado en GDI: 0xff",
+            "png: 20 iguales, 200 100 ppp",
+            "bmp: (5, 4), 200 100 ppp",
+            "cuadro 1 de 2: 0 0xff0000ff 0xffff0000",
+            "propiedad 0x5100: 4 [10, 0, 0, 0, 20, 0, 0, 0]",
+            "lo que no es una imagen: 2",
+            "gdiplus: hecho",
             "[código de salida: 0x0]",
             PROGRAMS_DONE,
         ],
@@ -2280,7 +2479,7 @@ fn test_scenario(scenario: &Scenario, build: &Build, folder: &Path) -> Result {
     if [WITH_COREUTILS, WATCHING].contains(&scenario.name) {
         build.files.extend(separate()?);
     }
-    if scenario.name == DESKTOP {
+    if [DESKTOP, TASKBAR].contains(&scenario.name) {
         build.files.extend(desktop()?);
         build.files.extend(separate()?);
     }
@@ -2456,10 +2655,14 @@ fn run_temporary(
     write_iso(&iso, build, scenario.command_line)?;
     vm.create()?;
     let result = (|| {
+        if kept_disk.is_some() {
+            enlarge_disk(None, disk)?;
+        }
         if scenario.disk && !disk.exists() {
             let megabytes = match scenario.name {
                 "bios-disco" => SMALL_DISK_MEGABYTES,
-                _ => DISK_MEGABYTES,
+                _ if kept_disk.is_some() => DISK_MEGABYTES,
+                _ => TEST_DISK_MEGABYTES,
             };
             vbox::create_disk(disk, megabytes)?;
         }

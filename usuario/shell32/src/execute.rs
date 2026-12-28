@@ -6,7 +6,7 @@ use crate::explorer::choose_program;
 use crate::items::{COMPUTER_NAME, Place, resolve};
 use crate::more::open_folder;
 use crate::text::*;
-use crate::{bin, link, paths};
+use crate::{bin, link, paths, property_sheet};
 use alloc::vec::Vec;
 use core::ptr::{null, null_mut};
 
@@ -237,6 +237,9 @@ pub fn associated(extension: &[u16]) -> Option<Vec<u16>> {
         if same(extension, &wide(".reg")) {
             return Some(wide(r#""C:\Windows\regedit.exe" "%1""#));
         }
+        if same(extension, &wide(".msi")) {
+            return Some(wide(r#""C:\Windows\System32\msiexec.exe" /i "%1""#));
+        }
         let texts = [".txt", ".log", ".ini"];
         let is_text = texts.iter().any(|kind| same(extension, &wide(kind)));
         let notepad = is_text.then(notepad).flatten()?;
@@ -361,23 +364,6 @@ pub fn open_file(window: u64, verb: &str, file: &[u16]) -> Result<()> {
     unsafe { open(&information) }.map(close)
 }
 
-/// El cuadro de propiedades de lo que se pide.
-unsafe fn show_properties(information: &Information) -> Result<u64> {
-    const BY_LIST: u32 = 4;
-    let path = match information.mask & BY_LIST {
-        0 => unsafe { units(information.file) }.to_vec(),
-        _ => match unsafe { resolve(information.list.cast()) } {
-            Some(Place::Path(path)) => path,
-            _ => return Err(NO_ASSOCIATION),
-        },
-    };
-    let path = crate::operation::full(&path)?;
-    match crate::sheet::properties(information.window, &path) {
-        true => Ok(0),
-        false => Err(FILE_NOT_FOUND),
-    }
-}
-
 /// Lo abre y devuelve el proceso, que hay que cerrar, o cero si no ha hecho falta ninguno.
 unsafe fn open(information: &Information) -> Result<u64> {
     const BY_LIST: u32 = 4;
@@ -390,10 +376,8 @@ unsafe fn open(information: &Information) -> Result<u64> {
     let chooses = same(&wide("openas"), verb);
     // Sin permisos de usuario, ejecutar como administrador es lo mismo.
     let known = ["", "open", "explore", "runas"].map(wide);
-    if same(&wide("properties"), verb) {
-        return unsafe { show_properties(information) };
-    }
-    if !chooses && !known.iter().any(|known| same(known, verb)) {
+    let properties = same(&wide("properties"), verb);
+    if !chooses && !properties && !known.iter().any(|known| same(known, verb)) {
         return Err(NO_ASSOCIATION);
     }
     let text = |text: *const u16| {
@@ -409,6 +393,7 @@ unsafe fn open(information: &Information) -> Result<u64> {
     {
         name = match place {
             Place::Path(path) => path,
+            _ if properties => return Err(NO_ASSOCIATION),
             // Se abren en la misma ventana que una carpeta.
             Place::Desktop => crate::items::desktop(),
             Place::Computer => return open_folder(&wide(COMPUTER_NAME), information.show),
@@ -437,14 +422,23 @@ unsafe fn open(information: &Information) -> Result<u64> {
         return choose(&name);
     }
     let mut path = locate(&name, &folder)?;
+    if properties {
+        return match property_sheet::open(&crate::operation::full(&path)?) {
+            true => Ok(0),
+            false => Err(FILE_NOT_FOUND),
+        };
+    }
     let (mut arguments, mut show) = (text(information.arguments), information.show);
-    if let Some(link) = link::open(&path) {
-        path = locate(&link.target, &link.folder)?;
-        let space = !link.arguments.is_empty() && !arguments.is_empty();
+    if link::is_link(&path) {
+        let link = link::load(&path).map_err(|status| status as u32 & 0xFFFF)?;
+        let start = expanded(&link.folder);
+        path = locate(&link::target(&link, &path), &start)?;
+        let own = expanded(&link.arguments);
+        let space = !own.is_empty() && !arguments.is_empty();
         let space = if space { &[b' ' as u16][..] } else { &[] };
-        arguments = [&link.arguments[..], space, &arguments[..]].concat();
-        if folder.is_empty() && attributes(&link.folder) & DIRECTORY != 0 {
-            folder = link.folder;
+        arguments = [&own[..], space, &arguments[..]].concat();
+        if folder.is_empty() && attributes(&start) & DIRECTORY != 0 {
+            folder = start;
         }
         if show == SHOW_NORMAL {
             show = link.show;

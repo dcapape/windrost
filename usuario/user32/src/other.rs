@@ -465,18 +465,6 @@ pub extern "system" fn SetWindowContextHelpId(window: u64, _id: u32) -> Bool {
     window::IsWindow(window)
 }
 
-#[unsafe(no_mangle)]
-pub unsafe extern "system" fn GetWindowRgnBox(window: u64, area: *mut Rect) -> i32 {
-    #[link(name = "gdi32")]
-    unsafe extern "system" {
-        fn GetRgnBox(region: u64, area: *mut Rect) -> i32;
-    }
-    match window::region(window) {
-        0 => 0,
-        region => unsafe { GetRgnBox(region, area) },
-    }
-}
-
 /// Las ventanas no se pegan a los lados.
 #[unsafe(no_mangle)]
 pub extern "system" fn IsWindowArranged(_window: u64) -> Bool {
@@ -630,10 +618,6 @@ pub unsafe extern "system" fn CalculatePopupWindowPosition(
 /// Quita del recorte de un contexto lo que la ventana tiene sin dibujar.
 #[unsafe(no_mangle)]
 pub extern "system" fn ExcludeUpdateRgn(context: u64, window: u64) -> i32 {
-    #[link(name = "gdi32")]
-    unsafe extern "system" {
-        fn ExcludeClipRect(context: u64, left: i32, top: i32, right: i32, bottom: i32) -> i32;
-    }
     let area = info(window).map_or(Rect::default(), |info| info.update);
     // SAFETY: solo cambia el recorte.
     unsafe { ExcludeClipRect(context, area.left, area.top, area.right, area.bottom) }

@@ -5,6 +5,7 @@
 //! fecha fija: así el resultado no cambia con los años.
 
 use std::ffi::{CStr, c_char};
+use std::io::{self, Read, Write};
 use std::ptr;
 
 type Handle = usize;
@@ -776,6 +777,43 @@ unsafe fn texts() {
     }
 }
 
+/// Alguien que escucha y no contesta.
+struct Silent(Vec<u8>);
+
+impl Read for Silent {
+    fn read(&mut self, _: &mut [u8]) -> io::Result<usize> {
+        Err(io::ErrorKind::WouldBlock.into())
+    }
+}
+
+impl Write for Silent {
+    fn write(&mut self, data: &[u8]) -> io::Result<usize> {
+        self.0.write(data)
+    }
+
+    fn flush(&mut self) -> io::Result<()> {
+        Ok(())
+    }
+}
+
+/// Empieza una conexión cifrada con Schannel, como los programas de Rust que la usan.
+fn greeting() {
+    use schannel::schannel_cred::{Direction, SchannelCred};
+    use schannel::tls_stream::{Builder, HandshakeError};
+    let credential = SchannelCred::builder().acquire(Direction::Outbound);
+    let mut builder = Builder::new();
+    let stream = builder.domain("prueba.example");
+    match stream.connect(credential.unwrap(), Silent(Vec::new())) {
+        Err(HandshakeError::Interrupted(waiting)) => {
+            let sent = &waiting.get_ref().0;
+            let named = sent.windows(14).any(|part| part == b"prueba.example");
+            println!("saludo de TLS: {:?} con nombre: {named}", &sent[..2]);
+        }
+        Err(HandshakeError::Failure(error)) => println!("saludo de TLS: {error}"),
+        Ok(_) => println!("saludo de TLS: conectado"),
+    }
+}
+
 fn main() {
     // SAFETY: igual que en las cadenas.
     unsafe {
@@ -784,4 +822,5 @@ fn main() {
         texts();
     }
     chains();
+    greeting();
 }

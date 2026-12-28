@@ -1,0 +1,351 @@
+# User guide
+
+How to use mi-os once it is running. To build and start it, see
+[Getting started](../README.md#getting-started).
+
+- [Virtual machine](#virtual-machine)
+- [Desktop](#desktop)
+- [Console windows](#console-windows)
+- [Command line](#command-line)
+- [Installing software](#installing-software)
+- [Registry](#registry)
+- [Disk](#disk)
+- [Time zone](#time-zone)
+- [Copying files over SSH](#copying-files-over-ssh)
+- [Shutting down and restarting](#shutting-down-and-restarting)
+
+## Virtual machine
+
+- `cargo xtask run` creates the machine the first time. If it is already on, it is turned off before
+  the new version starts.
+- It uses up to four processors. Change that with `--cpu`, placed right after the command:
+  `cargo xtask run --cpu 1`.
+- The system log is also written to `vm/serie.log`.
+- In a git worktree, the machine is called `mi-os-<folder>`, so it does not affect the main one.
+- To start without the desktop, give `run` the path of a program.
+
+If the desktop closes, mi-os opens it again. If it fails as soon as it starts, mi-os opens `brush` in
+the full-screen console instead, provided that it is installed
+(`cargo xtask gestor instalar brush`).
+
+## Desktop
+
+The desktop is [RustShell](https://github.com/Alttrest/RustShell), built from
+[a fork](https://github.com/dcapape/RustShell/tree/mi-os) that uses the mi-os programs and does not
+contact the Internet unless you ask it to. Its interface is in Spanish, and its settings also offer
+English and Turkish.
+
+| Action | Result |
+|---|---|
+| Windows key | Opens the Start menu, which lists shortcuts and installed programs with windows |
+| Alt+Tab | Switches between windows |
+| Alt+F4 | Closes the window |
+| Ctrl+Shift+Esc | Opens the task manager |
+| Click the active program on the taskbar | Minimizes it |
+| Click the right edge of the taskbar | Shows the desktop |
+
+- **Pinned programs:** files, terminal, text editor, Rustyard and registry editor. The terminal is
+  `brush` if it is installed, and otherwise `cmd`.
+- **Right-click a desktop icon** to open, cut, copy, compress to `.zip`, delete or rename it (F2),
+  create a shortcut or see its properties. On a folder, you can also open a terminal or paste into it.
+- **Right-click an empty part of the taskbar** to change the search box, tray icons, position on the
+  screen, alignment, size, auto-hide and grouping of windows.
+- **Weather** is only requested, from `wttr.in`, if you choose a city.
+- Settings are stored in `C:\Users\usuario\AppData\Local\RustShell`.
+
+### Recycle Bin
+
+Files deleted from the desktop go to the Recycle Bin. Open it with
+`explorer ::{645FF040-5081-101B-9F08-00AA002F954E}` to restore them or empty it.
+
+> [!WARNING]
+> Commands such as `del`, `rd` and `rm` delete permanently.
+
+The Windows settings pages (display, network, sound and so on) do not exist, and there are no window
+previews on the taskbar.
+
+### File manager
+
+The pinned "files" icon opens [arke](compatibility.md#notes-on-specific-applications), which is not
+included. Install it with `gestor instalar arke`.
+
+mi-os includes a simpler one, `explorer`, without a folder tree or search:
+
+```
+explorer C:\folder                 open a folder
+explorer /select,C:\folder\file    open its folder with the file selected
+```
+
+## Console windows
+
+Each console program started from a window gets its own console window. The full-screen console stays
+in the background.
+
+- The mouse wheel scrolls through up to 3,000 lines of history. Typing returns to the end.
+- Drag to select text. Right-click copies the selection, or pastes if nothing is selected.
+  Ctrl+Shift+C and Ctrl+Shift+V also work.
+- Resizing the window resizes the console, and the program is notified.
+- When you close the window, its programs receive `CTRL_CLOSE_EVENT` and have one second to finish.
+
+## Command line
+
+### Windows commands
+
+These are included and can be run from any folder. They accept the most common Windows options and
+return the same exit codes.
+
+| Command | What it does |
+|---|---|
+| `cls`, `clear`, `limpiar` | Clear the screen |
+| `dir` | List a folder: `/b`, `/s`, `/w`, `/a`, `/o`… |
+| `copy`, `move`, `ren` (`rename`) | Copy, move and rename; `/y` does not ask |
+| `del` (`erase`) | Delete files: `/s`, `/q`, `/f`, `/p` |
+| `md`, `rd` | Create and delete folders; `rd /s /q` deletes their contents too |
+| `type`, `where`, `ver` | Show a file, find a program and show the version |
+| `tasklist`, `taskkill` | List and end processes: `/fo`, `/fi`, `/im`, `/pid`, `/t` |
+| `reg` | Read and change the registry: `query`, `add`, `delete`, `copy`, `compare`, `export`, `import` |
+| `autoria` | Show who created and changed a registry entry. Specific to mi-os; see [Registry](#registry) |
+| `winget` | Install programs from the Windows catalog; see [winget](#winget) |
+| `notepad` | Open the text editor, [notepad0](https://github.com/claudehenchoz/notepad0) |
+| `taskmgr` | Open the task manager, [taskman](https://github.com/aufkrawall/taskman) |
+
+`ipconfig`, `ping`, `findstr` and `xcopy` are not available.
+
+The task manager lists, ends and suspends processes, and shows processor, memory, disk and network
+usage. It does not show the graphics card or the disk and network usage of each program.
+
+### `cmd.exe`
+
+mi-os has its own `cmd.exe`, written from scratch, because many Windows programs run commands with
+`cmd /c`. It supports:
+
+- `&`, `&&`, `||`, `|`, redirection and parentheses.
+- `if`, and `for` with `/d`, `/r`, `/l` and `/f`.
+- `set /a`, `set /p`, `%VARIABLE:~2,3%`, `%~nxi` and, with `/v:on`, `!VARIABLE!`.
+- `.bat` and `.cmd` files, with `%1`, `%~dp0`, `goto`, `call`, `shift`, `exit /b` and `setlocal`.
+  Save them as UTF-8 if they contain accented characters.
+
+Not supported: `assoc`, `ftype`, `mklink` and the `/?` help. `date` and `time` show the date and time
+but cannot change them. `copy one+two three` does not add the final character 26 that Windows adds
+without `/b`.
+
+### Unix commands
+
+`ls`, `cp`, `cat`, `rm`, `sort` and the rest of
+[uutils coreutils](https://github.com/uutils/coreutils) are included. `find` is installed with
+`gestor instalar findutils`.
+
+If you use `brush`:
+
+- Write `\` twice or inside quotes, or use `/`: `dir C:/Windows`.
+- `type` is a `brush` command that identifies other commands. Use `cat` to show a file.
+- `dir` is the Windows command, not the coreutils one.
+
+## Installing software
+
+| Tool | Best for |
+|---|---|
+| [`gestor`](#gestor-the-package-manager) | Programs selected for mi-os, from their official sources |
+| [`winget`](#winget) | Portable programs from the Windows catalog |
+| [Rustyard](#rustyard) | Browsing programs written in Rust, in a window |
+| [`msiexec`](#msi-packages) | Windows Installer packages (`.msi`) |
+
+Being able to install a program does not guarantee that it works on mi-os.
+
+### `gestor`, the package manager
+
+`gestor` downloads apps from their official sources and installs them in `C:\Apps`. Its commands are
+in Spanish:
+
+| Command | What it does |
+|---|---|
+| `gestor lista [text]` | List the catalog and what is installed |
+| `gestor info <app>` | Show the source, license and latest version |
+| `gestor instalar <app>...` | Install the latest version, or a specific one with `app@version` |
+| `gestor ejecutar <app> ...` | Run an app, installing it first if necessary |
+| `gestor novedades` | List installed apps with a new version |
+| `gestor actualizar [app]...` | Update apps |
+| `gestor quitar <app>...` | Remove apps |
+| `gestor revisar <app>` | List what mi-os lacks to run an app |
+
+From Windows, use `cargo xtask gestor <command>`.
+
+- Installed apps are run by the name of their program, such as `rg` or `bat`.
+- Downloads use HTTPS, with certificate validation. The SHA-256 published by GitHub is checked; if an
+  old file does not have one, `gestor` warns you.
+- If the author does not publish on GitHub, the address and SHA-256 come from the winget repository,
+  and only the domain named in the catalog is accepted.
+- After installing an app, `gestor` lists the libraries or functions that mi-os lacks. The app may
+  still work if it does not use them.
+- If an installation or update is interrupted, the previous version remains intact.
+- GitHub allows 60 requests per hour without an account. `gestor` stores the answers to use fewer.
+- It needs a processor with `RDRAND`. Without it, `gestor` cannot encrypt connections and refuses to
+  continue.
+
+It also installs newer versions of what mi-os already includes, such as `coreutils`, `notepad0`,
+`mesa`, `lavapipe` or `dxvk`. Your version takes priority, and removing it restores the original.
+
+### `winget`
+
+`winget` is [Pinget](https://github.com/Devolutions/pinget), a Rust implementation that understands
+the same commands:
+
+```
+winget search hexyl
+winget install --id sharkdp.hexyl --exact
+winget uninstall --id sharkdp.hexyl --exact
+```
+
+- It installs programs distributed as a `.zip` or as a portable `.exe`. It cannot install `.msi` or
+  `.msix` packages or 32-bit installers. No 64-bit `.exe` installers have been tested.
+- mi-os reports the Visual C++ package as installed, because it provides `VCRUNTIME140.dll`. Programs
+  that also need `MSVCP140.dll` do not work.
+
+### Rustyard
+
+[Rustyard](https://github.com/rustyardorg/rustyard) is a store for programs written in Rust. Open its
+window with `rustyard`, or use it from the command line: `rustyard install hexyl`.
+
+mi-os includes [a modified build](https://github.com/dcapape/rustyard/tree/mi-os), identified by
+version numbers such as `0.55.0-mios.1`. An automated job checks daily for new Rustyard versions,
+applies the changes and publishes the result. These builds are not tested on mi-os before they are
+published. The changes are:
+
+- Shadows are no longer drawn repeatedly over themselves when part of the window is repainted.
+- "Open" works with programs installed from an `.msi`. This has been proposed to the authors in
+  [PR 702](https://github.com/rustyardorg/rustyard/pull/702).
+- It updates itself from the modified build. The program catalog is still the official one.
+- To remove a program installed from an `.msi`, it opens the `msiexec` list.
+
+Update it with `rustyard update rustyard` or, if you installed it with the package manager, with
+`gestor actualizar rustyard`. The included copy stays updated after a restart, unless you start an
+ISO that contains a different version.
+
+### `.msi` packages
+
+`msiexec` opens automatically with `.msi` files:
+
+```
+msiexec /i app.msi                      install, or offer to remove it if already installed
+msiexec /i app.msi /qn PROPERTY=value   install without windows
+msiexec /x {product code}               remove
+msiexec /i app.msi /l*v log.txt         write a log
+msiexec                                 list installed products
+```
+
+- It copies files, writes to the registry, creates shortcuts, environment variables and file types,
+  replaces earlier versions and checks the package conditions and the free space.
+- If something fails or you cancel, it undoes the changes. It returns the Windows exit codes.
+- It never replaces a file that already exists in `C:\Windows`.
+- It does not show the package's own windows. To choose the folder, set its property, usually
+  `INSTALLFOLDER` or `INSTALLDIR`.
+- It does not run custom actions written as DLLs or scripts, and it does not register services, fonts
+  or COM objects. If the package contains any, it tells you which ones at the end.
+- Environment variables are saved in the registry, but new programs do not receive them yet.
+- The package itself is not kept, so you need the `.msi` file to install it again.
+
+## Registry
+
+Programs can read and write `HKEY_LOCAL_MACHINE`, `HKEY_CURRENT_USER`, `HKEY_CLASSES_ROOT` and
+`HKEY_USERS`. Changes are visible to other programs immediately and are kept between restarts.
+
+Unlike Windows, mi-os records **when each key and value was created and last changed, and by which
+program and user**.
+
+- `regedit` opens the registry editor, which shows that information in columns you can sort by.
+  `regedit /s file.reg` imports without asking, and `regedit /e file.reg [key]` exports.
+- `.reg` files are compatible with Windows in both directions. They do not contain authorship:
+  imported entries belong to whoever imports them.
+- `autoria` shows the same information on the command line:
+
+| Command | What it shows |
+|---|---|
+| `autoria HKCU/Software/Arke` | A key and its values; with `/s`, its subkeys too |
+| `autoria HKCU/Software/Arke /v Width` | A single value; with `/ve`, the default one |
+
+Each program records its own changes, so this is useful for guidance but is not proof against a
+program that lies. There is no change history, and deleting an entry deletes its information.
+
+The registry is stored in `C:\Windows\System32\config`, as a journal: an interrupted write only loses
+that change. A power cut can lose the last second, except for what a program saved with
+`RegFlushKey`. To empty the registry, delete those files while no program is open.
+
+Not supported: permissions on keys, links between keys, `HKEY_CURRENT_CONFIG` and performance data.
+
+## Disk
+
+Drive `C:` is the file `vm/disco.vhd`, a 4 GB FAT32 disk. mi-os formats it if it is blank and keeps
+its system files up to date.
+
+| Folder | Contents |
+|---|---|
+| `C:\Windows` | The system: libraries in `System32` and fonts in `Fonts` |
+| `C:\Apps` | Apps installed with `gestor`, and their commands in `bin` |
+| `C:\Users\usuario` | User files: `AppData`, `Documents`… |
+| `C:\Temp` | Temporary files. mi-os does not empty it |
+| `C:\Pruebas` | Test programs, and those started with `cargo xtask run` |
+
+If your disk is smaller, from an earlier version, `cargo xtask run` copies its contents to a 4 GB one
+and keeps the original with its size in the name, such as `vm/disco-1024.vhd`. You can delete it once
+you have checked that everything is there.
+
+To start from scratch, turn off the machine, remove the disk in VirtualBox (File > Tools > Media) and
+delete the file.
+
+### Power cuts
+
+mi-os groups changes and saves them once per second. It writes them to a journal first and then to
+their final place. After a power cut, it either completes the recorded changes or leaves things as
+they were:
+
+- You can lose the last second of changes, except for what a program saved with `FlushFileBuffers`.
+- A file that replaces another, which is how many programs save, is always complete: either the old
+  one or the new one.
+- If a program modifies a file in place, the result can be a mix of old and new contents. The same
+  happens on Windows.
+
+The journal is stored in the gap before the partition, so other systems see a normal FAT32 disk.
+mi-os does not use a journal on disks that it did not prepare.
+
+## Time zone
+
+mi-os starts with the time zone of the Windows computer it was built on.
+
+| Command | What it does |
+|---|---|
+| `tzutil /g` | Show the current time zone |
+| `tzutil /l argentina` | Search the list; without text, show all of them |
+| `tzutil /s Madrid` | Choose one, by a city in its description or by its full name |
+
+Open programs notice the change immediately, except those that use the C library's time functions,
+which need to be reopened. Daylight saving time changes automatically.
+
+File times are stored in universal time. If you open the disk from Windows, which expects local time,
+they appear shifted by that difference.
+
+## Copying files over SSH
+
+`scp` is included. `ssh` is installed with `gestor instalar puressh`.
+
+```
+ssh user@host                              the first time, to accept the server
+scp C:\file.txt user@host:/path/           upload
+scp user@host:/path/file.txt C:\copy       download
+```
+
+`scp` needs a private key without a passphrase in `C:\Users\usuario\.ssh\id_ed25519`, created on
+another system. It does not support passwords. Check the server's fingerprint before accepting it: if
+`scp` does not know the server, or its key has changed, it refuses to connect.
+
+## Shutting down and restarting
+
+Use the power button in the Start menu, or a command:
+
+| Command | What it does |
+|---|---|
+| `shutdown /s`, `halt`, `poweroff` | Shut down |
+| `shutdown /r`, `reboot` | Restart |
+| `shutdown /s /t 60` | Shut down in 60 seconds; Ctrl+C cancels it |
+
+mi-os finishes pending writes first. **Open programs are not notified**, so save your work before
+shutting down.

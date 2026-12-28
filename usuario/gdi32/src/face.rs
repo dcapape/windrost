@@ -26,12 +26,14 @@ pub struct Face {
 
 /// Unidades del tamaño de la letra en todas ellas.
 pub const UNITS: i32 = 2048;
-/// Los de ancho fijo van detrás, y cada negrita detrás de su normal. La de iconos, la última,
-/// es solo una.
+/// Los de ancho fijo van detrás, y cada negrita detrás de su normal. La de iconos es
+/// solo una.
 const FIXED: usize = 2;
 const BOLD: usize = 1;
 const ICONS: usize = 4;
-const COUNT: usize = 5;
+/// Los signos (★, ✓, ⚙…), que solo se usan para lo que no tienen las demás.
+const SYMBOLS: [usize; 2] = [5, 6];
+const COUNT: usize = 7;
 /// La hacen el gestor y `xtask`: ver `usuario/gestor/src/icons.rs`.
 const ICONS_FILE: &str = "iconos.ttf";
 
@@ -48,6 +50,8 @@ static FACES: [Face; COUNT] = [
         average: UNITS,
         widest: UNITS,
     },
+    Face::symbols("NotoSansSymbols2-Regular.ttf"),
+    Face::symbols("NotoSansSymbols[wght].ttf"),
 ];
 
 impl Face {
@@ -71,6 +75,11 @@ impl Face {
             average: 1229,
             widest: 1229,
         }
+    }
+
+    /// Van en líneas de otra letra, así que sus medidas no se usan.
+    const fn symbols(file: &'static str) -> Self {
+        Self::selawik(file, 0, 0)
     }
 }
 
@@ -313,7 +322,7 @@ impl Shape {
     }
 }
 
-/// Una de las fuentes, a un tamaño.
+/// Una de las fuentes, menos las de signos, a un tamaño.
 #[derive(Clone, Copy)]
 pub struct Sized {
     /// Las propias y, detrás, las del programa.
@@ -423,7 +432,9 @@ impl Sized {
         if matches!(c, '\u{2500}'..='\u{259F}') {
             return None;
         }
-        self.find_exact(c).or_else(|| self.find_exact(similar(c)?))
+        self.find_exact(c)
+            .or_else(|| self.find_exact(similar(c)?))
+            .or_else(|| find_symbol(c))
     }
 
     /// En la fuente o, si no la tiene, en la de ancho fijo.
@@ -433,13 +444,7 @@ impl Sized {
             ..COUNT => [self.index | FIXED; 2],
             _ => [self.bold as usize, FIXED | self.bold as usize],
         };
-        core::iter::once(self.index).chain(others).find_map(|face| {
-            let file = load(face)?;
-            match file.font.lookup_glyph_index(c) {
-                0 => None,
-                index => Some((file, index)),
-            }
-        })
+        find_in(core::iter::once(self.index).chain(others), c)
     }
 
     /// El número del dibujo de una letra en su propia fuente.
@@ -570,7 +575,26 @@ impl Sized {
     }
 }
 
-/// Signos que no están en ninguna de las letras y que los programas usan en sus botones.
+fn find_in(faces: impl IntoIterator<Item = usize>, c: char) -> Option<(&'static File, u16)> {
+    faces.into_iter().find_map(|face| {
+        let file = load(face)?;
+        match file.font.lookup_glyph_index(c) {
+            0 => None,
+            index => Some((file, index)),
+        }
+    })
+}
+
+/// Solo se buscan los que son signos: cargar sus archivos ocupa memoria, y no tienen letras
+/// de otros alfabetos.
+fn find_symbol(c: char) -> Option<(&'static File, u16)> {
+    match c {
+        '\u{2000}'..='\u{2BFF}' | '\u{1F000}'..='\u{1FBFF}' => find_in(SYMBOLS, c),
+        _ => None,
+    }
+}
+
+/// Signos que se dibujan con otro de las letras de siempre, que ya están cargadas.
 fn similar(c: char) -> Option<char> {
     /// De los anchos, que se usan con las letras chinas, a los de siempre.
     const WIDE: u32 = 0xFEE0;

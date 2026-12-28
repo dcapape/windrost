@@ -444,14 +444,19 @@ pub fn matching(
 
 /// Las de `C:\Windows\Fonts`, que se leen la primera vez que hacen falta.
 pub fn system() -> &'static [&'static Font] {
-    /// Cada letra tiene dos nombres: el de siempre en Windows, que es el que piden los
+    /// Cada letra, menos la última, tiene dos nombres: el de siempre en Windows, que es el que piden los
     /// programas, y el del archivo con el que se dibuja.
-    const FAMILIES: [([&str; 2], [&str; 2]); 2] = [
-        (["Segoe UI", "Selawik"], ["selawk.ttf", "selawkb.ttf"]),
+    const FAMILIES: [(&[&str], &[&str]); 4] = [
+        (&["Segoe UI", "Selawik"], &["selawk.ttf", "selawkb.ttf"]),
         (
-            ["Courier New", "Cousine"],
-            ["Cousine-Regular.ttf", "Cousine-Bold.ttf"],
+            &["Courier New", "Cousine"],
+            &["Cousine-Regular.ttf", "Cousine-Bold.ttf"],
         ),
+        (
+            &["Segoe UI Symbol", "Noto Sans Symbols 2"],
+            &["NotoSansSymbols2-Regular.ttf"],
+        ),
+        (&["Noto Sans Symbols"], &["NotoSansSymbols[wght].ttf"]),
     ];
     static LOADED: Lock<Option<&'static [&'static Font]>> = Lock::new(None);
     let mut loaded = LOADED.lock();
@@ -460,7 +465,7 @@ pub fn system() -> &'static [&'static Font] {
     }
     let mut fonts = Vec::new();
     for (names, files) in FAMILIES {
-        let files = files.into_iter().filter_map(|name| {
+        let files = files.iter().filter_map(|name| {
             let path = ["C:\\Windows\\Fonts\\", name].concat();
             File::open(&path).ok()
         });

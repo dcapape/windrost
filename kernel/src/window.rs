@@ -95,12 +95,14 @@ struct Window {
     /// Lo que se ve de la ventana. Mide lo que `size`.
     pixels: Vec<u32>,
     size: (i32, i32),
+    /// El programa aún no ha dibujado nada. Si tampoco tiene hijas, no se ve.
+    blank: bool,
     /// La consola que se ve en su zona de dibujo.
     console: Option<Shared>,
     layer: Layer,
-    /// Los trozos que se ven, respecto a su esquina. Si no hay, es un rectángulo.
-    region: Option<Vec<Rect>>,
     margin: i32,
+    /// Si tiene forma, lo que se ve de ella, respecto a la esquina de la ventana.
+    region: Option<Vec<Rect>>,
     /// Respecto a la zona de dibujo.
     update: Rect,
     erase: bool,
@@ -430,15 +432,15 @@ impl Desktop {
         self.siblings(parent).insert(at, handle);
     }
 
-    /// Si un punto de la pantalla es de una ventana, según su forma.
-    fn has_point(&self, window: &Window, x: i32, y: i32) -> bool {
+    /// Si un punto de la pantalla cae en la ventana, sin lo que recorta su forma.
+    fn is_over(&self, window: &Window, x: i32, y: i32) -> bool {
         let frame = self.frame(window);
-        let is_in = |part: &Rect| part.contains(x - frame.left, y - frame.top);
+        let region = window.region.as_ref();
         frame.contains(x, y)
-            && window
-                .region
-                .as_ref()
-                .is_none_or(|parts| parts.iter().any(is_in))
+            && region.is_none_or(|region| {
+                let (x, y) = (x - frame.left, y - frame.top);
+                region.iter().any(|part| part.contains(x, y))
+            })
     }
 
     /// La ventana más interior que hay en un punto de la pantalla.
@@ -456,7 +458,7 @@ impl Desktop {
                 if window.style & style::VISIBLE != 0
                     && window.style & style::MINIMIZED == 0
                     && window.ex_style & style::EX_TRANSPARENT == 0
-                    && self.has_point(window, x, y)
+                    && self.is_over(window, x, y)
                     && (window.style & style::DISABLED == 0 || found == 0)
                 {
                     found = handle;
@@ -492,20 +494,20 @@ impl Desktop {
         if window.style & style::VISIBLE == 0 || window.style & style::MINIMIZED != 0 {
             return;
         }
-        let Some(parts) = &window.region else {
-            return self.draw_part(canvas, window, (x, y), area);
+        let frame = window.frame.offset(x, y);
+        let Some(region) = &window.region else {
+            return self.draw_part(canvas, window, frame, area);
         };
-        let (left, top) = (window.frame.left + x, window.frame.top + y);
-        for part in parts {
-            let area = part.offset(left, top).intersect(area);
-            if !area.is_empty() {
-                self.draw_part(canvas, window, (x, y), &area);
+        for part in region {
+            let part = part.offset(frame.left, frame.top).intersect(area);
+            if !part.is_empty() {
+                self.draw_part(canvas, window, frame, &part);
             }
         }
     }
 
-    fn draw_part(&self, canvas: &mut Canvas, window: &Window, (x, y): (i32, i32), area: &Rect) {
-        let frame = window.frame.offset(x, y);
+    /// Dibuja lo que cae en `area` de una ventana y de sus hijas.
+    fn draw_part(&self, canvas: &mut Canvas, window: &Window, frame: Rect, area: &Rect) {
         let (width, height) = window.size;
         let shown = frame
             .intersect(area)
@@ -521,6 +523,9 @@ impl Desktop {
         }
         let corner = (frame.left, frame.top);
         let Layer { flags, alpha, key } = window.layer;
+        if window.blank && window.children.is_empty() {
+            return;
+        }
         if flags == 0 {
             canvas.copy(&window.pixels, width, corner, &shown);
         } else {
@@ -739,6 +744,13 @@ impl Desktop {
         if let Some(side) = side {
             self.set_key(side, down);
         }
+        // Windows lo cuenta como Control izquierdo y Alt derecho, al pulsar y al soltar.
+        let is_alt_gr = record.key == key::MENU && right;
+        if is_alt_gr {
+            for key in [key::CONTROL as usize, key::LEFT_CONTROL] {
+                self.set_key(key, down);
+            }
+        }
         let alt = record.state & (LEFT_ALT | RIGHT_ALT) != 0;
         let control = record.state & (LEFT_CONTROL | RIGHT_CONTROL) != 0;
         if record.key == key::MENU && !down {
@@ -767,9 +779,7 @@ impl Desktop {
         let queue = self.queue_of(self.foreground)?;
         let focus = queue.focus;
         let target = if focus != 0 { focus } else { self.foreground };
-        let is_alt_gr = record.key == key::MENU && right && record.state & LEFT_CONTROL != 0;
         if is_alt_gr {
-            // Windows lo cuenta como Control izquierdo y Alt derecho.
             self.push_key(
                 target,
                 key::CONTROL,
@@ -1595,14 +1605,15 @@ pub fn create(thread: &UserThread, new: Creation) -> Result<u32> {
         title: new.title,
         pixels: alloc::vec![0; (size.0 * size.1) as usize],
         size,
+        blank: true,
         console: None,
-        region: None,
         layer: Layer {
             flags: 0,
             alpha: 255,
             key: 0,
         },
         margin: 0,
+        region: None,
         update: Rect::default(),
         erase: true,
         repaint: false,
@@ -1732,13 +1743,15 @@ pub fn place(thread: &UserThread, handle: u32, placement: &Placement) -> Result 
     Ok(())
 }
 
-/// Copia en la ventana píxeles de la memoria del programa.
+/// Copia en la ventana píxeles de la memoria del programa. `by_itself` es que solo son el marco o
+/// el fondo, que se dibujan sin que el programa haga nada.
 pub fn present(
     thread: &UserThread,
     handle: u32,
     pixels: u64,
     (width, height): (u32, u32),
     changed: &Rect,
+    by_itself: bool,
 ) -> Result {
     let mut desktop = DESKTOP.lock();
     let window = desktop.owned(thread, handle)?;
@@ -1761,6 +1774,15 @@ pub fn present(
         })?;
     }
     drop(space);
+    // Los programas que quitan la barra del título suelen dibujar con la tarjeta gráfica y poner
+    // el fondo negro: en Windows no se ven hasta su primera imagen.
+    let whole = Rect::new(0, 0, window.size.0, window.size.1);
+    let own_title = window.client.top == 0 && window.client != whole;
+    if window.blank && !(by_itself && own_title) {
+        window.blank = false;
+        desktop.redraw(handle);
+        return Ok(());
+    }
     let window = desktop.find(handle).expect("se acaba de encontrar");
     let frame = desktop.frame(window);
     let shown = changed.offset(frame.left, frame.top);
@@ -2086,15 +2108,6 @@ pub fn set_cursor_image(pixels: Vec<u32>, size: (i32, i32), hot: (i32, i32), ste
     });
 }
 
-/// Da forma a una ventana, o se la quita.
-pub fn set_region(thread: &UserThread, handle: u32, region: Option<Vec<Rect>>) -> Result {
-    let mut desktop = DESKTOP.lock();
-    desktop.redraw(handle);
-    desktop.owned(thread, handle)?.region = region;
-    desktop.redraw(handle);
-    Ok(())
-}
-
 /// Un atajo para todo el sistema. Dos programas no pueden tener el mismo.
 pub fn add_hot_key(thread: &UserThread, window: u32, id: u32, with: u32, key: u16) -> Result {
     let mut desktop = DESKTOP.lock();
@@ -2205,6 +2218,16 @@ pub fn set_layer(thread: &UserThread, handle: u32, alpha: u32, key: u32, flags: 
         alpha: if has_alpha { alpha.min(255) } else { 255 },
         key: key & 0xFF_FFFF,
     };
+    // Estas llevan lo dibujado en la misma llamada.
+    window.blank &= flags & operation::LAYER_PIXELS == 0;
+    desktop.redraw(handle);
+    Ok(())
+}
+
+/// Recorta la ventana. Sin forma, se ve entera.
+pub fn set_region(thread: &UserThread, handle: u32, region: Option<Vec<Rect>>) -> Result {
+    let mut desktop = DESKTOP.lock();
+    desktop.owned(thread, handle)?.region = region;
     desktop.redraw(handle);
     Ok(())
 }

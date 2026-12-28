@@ -4,7 +4,7 @@ use crate::icons::{self, Picture};
 use crate::items::{Place, resolve};
 use crate::system_images::{self, Source, side};
 use crate::text::*;
-use crate::{E_FAIL, E_INVALIDARG, S_OK, bin, paths};
+use crate::{E_FAIL, E_INVALIDARG, S_OK, bin, execute, link, paths};
 use alloc::vec::Vec;
 
 #[path = "../../gestor/src/shortcut.rs"]
@@ -168,6 +168,9 @@ pub fn kind_name(path: &[u16], attributes: u32) -> Vec<u16> {
     if is_program(path) {
         return wide("Aplicación");
     }
+    if link::is_link(path) {
+        return wide("Acceso directo");
+    }
     let extension = extension(path);
     if extension.is_empty() {
         return wide("Archivo");
@@ -200,7 +203,7 @@ pub fn image(path: &[u16], attributes: u32, exists: bool) -> i32 {
     let picture = picture(path, attributes);
     system_images::index(match exists && has_own_icon(path) {
         true => Source::Own(
-            match icons::own(path, true) {
+            match icons::own(path, 0, true) {
                 0 => launched(path).unwrap_or_else(|| path.to_vec()),
                 _ => path.to_vec(),
             },
@@ -248,9 +251,9 @@ pub fn launched(path: &[u16]) -> Option<Vec<u16>> {
 }
 
 /// Icono que trae un programa, o cero. Un lanzador enseña el del suyo.
-fn own_icon(path: &[u16], small: bool) -> u64 {
-    match icons::own(path, small) {
-        0 => launched(path).map_or(0, |program| icons::own(&program, small)),
+fn own_icon(path: &[u16], index: i32, small: bool) -> u64 {
+    match icons::own(path, index, small) {
+        0 => launched(path).map_or(0, |program| icons::own(&program, 0, small)),
         icon => icon,
     }
 }
@@ -357,6 +360,18 @@ pub unsafe extern "system" fn SHGetFileInfoW(
         return 0;
     }
     let target = unsafe { &mut *target };
+    let (mut shown, mut index) = (path.clone(), 0);
+    if flags & (ICON | PRETEND) == ICON
+        && link::is_link(&path)
+        && let Ok(link) = link::load(&path)
+    {
+        // El de un acceso directo es el que diga o, si no, el de lo que abre.
+        shown = link::target(&link, &path);
+        if !link.icon.is_empty() {
+            shown = execute::expanded(&link.icon);
+            index = link.icon_index;
+        }
+    }
     if flags & NAME != 0 {
         let name = name.map_or_else(|| shown_name(&path), wide);
         copy_into(&mut target.name, &name);
@@ -384,13 +399,22 @@ pub unsafe extern "system" fn SHGetFileInfoW(
         let small = flags & SMALL != 0;
         // El propio, si el programa trae alguno y existe.
         target.icon = match flags & PRETEND {
-            0 if name.is_none() && has_own_icon(&path) => own_icon(&path, small),
+            0 if name.is_none() && (has_own_icon(&shown) || index != 0) => {
+                own_icon(&shown, index, small)
+            }
             _ => 0,
         };
         if target.icon == 0 {
             let picture = match place {
                 Place::Bin => Picture::Bin,
-                _ => picture(&path, found),
+                _ if shown == path => picture(&path, found),
+                _ => picture(
+                    &shown,
+                    match self::attributes(&shown) {
+                        INVALID_ATTRIBUTES => NORMAL,
+                        found => found,
+                    },
+                ),
             };
             target.icon = icons::create(picture, small);
         }

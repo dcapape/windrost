@@ -391,7 +391,28 @@ impl Simulation {
                 saved = true;
             }
         }
-        self.settle(saved)
+        self.settle(saved)?;
+        self.read_part()
+    }
+
+    /// Lee un trozo de un archivo: lo que el volumen recuerda de él tiene que seguir valiendo.
+    fn read_part(&mut self) -> Result<(), Failure> {
+        let Some(path) = self.pick(|_, folder| !folder) else {
+            return Ok(());
+        };
+        let (at, length) = (self.random.below(9000), 1 + self.random.below(5000));
+        let entry = find(&mut self.volume, &path)?;
+        let mut data = vec![0; length];
+        let read = self
+            .volume
+            .read(&entry, at as u64, &mut data)
+            .map_err(failed("al leer un trozo"))?;
+        let content = self.tree()[&path].1.as_ref().expect("es un archivo");
+        let expected = content.get(at..).unwrap_or_default();
+        if data[..read] != expected[..expected.len().min(length)] {
+            return Err(format!("{path}: mal leídos {length} bytes desde el {at}"));
+        }
+        Ok(())
     }
 
     fn rename(&mut self) -> Result<(), Failure> {

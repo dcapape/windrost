@@ -56,6 +56,7 @@ unsafe extern "system" {
     ) -> u64;
     pub fn MiosUpdateWindowDC(context: u64, bitmap: u64, area: *const Rect);
     pub fn MiosPresent(context: u64);
+    pub fn MiosBackgroundDrawn(context: u64);
     pub fn MiosCreateScreenDC(width: i32, height: i32) -> u64;
     pub fn MiosWindowOf(context: u64) -> u64;
     pub fn GdiFlush() -> i32;
@@ -63,6 +64,11 @@ unsafe extern "system" {
     pub fn DeleteDC(context: u64) -> i32;
     pub fn SelectObject(context: u64, object: u64) -> u64;
     pub fn DeleteObject(object: u64) -> i32;
+    pub fn CreateRectRgn(left: i32, top: i32, right: i32, bottom: i32) -> u64;
+    pub fn ExtCreateRegion(change: *const [f32; 6], size: u32, data: *const u32) -> u64;
+    pub fn GetRegionData(region: u64, size: u32, data: *mut u32) -> u32;
+    pub fn CombineRgn(target: u64, first: u64, second: u64, mode: i32) -> i32;
+    pub fn GetRgnBox(region: u64, area: *mut Rect) -> i32;
     pub fn GetStockObject(index: i32) -> u64;
     pub fn CreateSolidBrush(color: u32) -> u64;
     pub fn PatBlt(context: u64, x: i32, y: i32, width: i32, height: i32, rop: u32) -> i32;
@@ -82,6 +88,7 @@ unsafe extern "system" {
     pub fn SetTextColor(context: u64, color: u32) -> u32;
     pub fn SetBkColor(context: u64, color: u32) -> u32;
     pub fn SetBkMode(context: u64, mode: i32) -> i32;
+    pub fn ExcludeClipRect(context: u64, left: i32, top: i32, right: i32, bottom: i32) -> i32;
     pub fn SetTextAlign(context: u64, align: u32) -> u32;
     pub fn TextOutW(context: u64, x: i32, y: i32, text: *const u16, count: i32) -> i32;
     pub fn ExtTextOutW(

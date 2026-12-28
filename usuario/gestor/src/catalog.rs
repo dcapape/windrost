@@ -16,13 +16,47 @@ pub struct App {
     /// Si es una biblioteca y no un programa, el nombre con el que la buscan los demás. Detrás
     /// pueden ir otras que la acompañan (ver `libraries`).
     pub library: Option<&'static str>,
+    /// Cómo se llama el programa en lo que se baja, si no es como `program`. El `*` vale por
+    /// cualquier cosa.
+    pub published: Option<&'static str>,
+    /// Si su autor no pone los archivos en GitHub, dónde están.
+    pub elsewhere: Option<Elsewhere>,
     /// Trozos del nombre del archivo que hay que bajar; vacío si no hay dudas.
     pub asset: &'static str,
     pub license: &'static str,
     pub purpose: &'static str,
 }
 
+/// Un programa que se baja de la web de su autor. La dirección y el SHA-256 los da la ficha que
+/// Microsoft revisa y publica en el repositorio de winget.
+#[derive(Clone, Copy)]
+pub struct Elsewhere {
+    /// Su nombre en winget.
+    pub package: &'static str,
+    /// El dominio del autor: no se baja de ningún otro.
+    pub domain: &'static str,
+}
+
 impl App {
+    /// Si una ruta de lo que se baja es la del programa. Puede llevar delante más carpetas.
+    pub fn is_main(&self, path: &str) -> bool {
+        let wanted = self.published.or(self.program.ok()).unwrap_or_default();
+        // Puede llevar delante su carpeta, si hay varios que se llaman igual.
+        let wanted = wanted.replace('/', "\\").to_ascii_lowercase();
+        let path = path.to_ascii_lowercase();
+        match wanted.split_once('*') {
+            Some((start, end)) => {
+                let name = path.rsplit('\\').next().unwrap_or_default();
+                let rest = name.strip_prefix(start);
+                rest.is_some_and(|rest| rest.ends_with(end))
+            }
+            None => {
+                let before = path.strip_suffix(&wanted[..]);
+                before.is_some_and(|before| before.is_empty() || before.ends_with('\\'))
+            }
+        }
+    }
+
     /// Si no publica versiones y lo que se baja es un archivo de su código.
     pub fn is_source(&self) -> bool {
         self.asset.contains('/')
@@ -49,9 +83,18 @@ pub fn apps() -> impl Iterator<Item = App> {
         let mut next = || fields.next();
         let id = next().filter(|id| !id.starts_with(['#', '[']))?;
         let (repository, program, asset) = (next()?, next()?, next()?);
-        let (program, library) = match program.split_once(" = ") {
-            Some((file, name)) => (file, Some(name)),
-            None => (program, None),
+        let (program, library, published) = match program.split_once(" = ") {
+            Some((file, name)) if name.ends_with(".exe") => (name, None, Some(file)),
+            Some((file, name)) => (file, Some(name), None),
+            None => (program, None, None),
+        };
+        let (elsewhere, asset) = match asset.strip_prefix("winget ") {
+            Some(rest) => {
+                let (package, rest) = rest.split_once(' ')?;
+                let (domain, asset) = rest.split_once(' ')?;
+                (Some(Elsewhere { package, domain }), asset)
+            }
+            None => (None, asset),
         };
         Some(App {
             id,
@@ -63,6 +106,8 @@ pub fn apps() -> impl Iterator<Item = App> {
                 Ok(program)
             },
             library,
+            published,
+            elsewhere,
             asset,
             license: next()?,
             purpose: next()?,

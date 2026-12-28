@@ -3,7 +3,7 @@
 use crate::object::{Object, Table, query};
 use crate::raster::SLANT;
 use crate::raster::{Outline, SAME};
-use crate::{E_INVALIDARG, NO_ROOM, S_OK, face, parameters};
+use crate::{E_INVALIDARG, NO_ROOM, S_OK, bold, face, parameters};
 use alloc::vec::Vec;
 use core::slice;
 
@@ -98,7 +98,10 @@ pub unsafe fn outline(
         let matrix = matrix.map(|part| part * ratio);
         let scale = run.size / font.units();
         let mut outline = Outline::new(scale, font.is_simulated, run.is_sideways != 0, matrix);
-        places(run, origin, |glyph, pen| outline.add(font, glyph, pen));
+        places(run, origin, |glyph, pen| {
+            outline.start_at(pen);
+            bold::outline(font, glyph, &mut outline);
+        });
         Ok(outline)
     }
 }

@@ -32,7 +32,8 @@ const RELOCATION_64_BITS: u16 = 10;
 
 /// Donde deben caber las cabeceras, que en un programa normal no llegan a 4 KB.
 const MAX_HEADERS_SIZE: usize = 64 << 10;
-const MAX_IMAGE_SIZE: usize = 256 << 20;
+/// Los hay enormes, con todos sus datos dentro. Solo se lee lo que se toca.
+const MAX_IMAGE_SIZE: usize = 1 << 30;
 /// Lo que puede ocupar un programa de más respecto a su archivo. Sin este tope, uno
 /// diminuto y dañado podría gastar toda la memoria.
 const MAX_EXTRA_SIZE: usize = 64 << 20;
