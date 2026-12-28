@@ -172,7 +172,12 @@ pub fn run(order: &str, arguments: &[String]) -> Result<u8> {
         "taskmgr" => {
             return open(
                 order,
-                &[("taskman", "taskman"), ("bottom", "btm")],
+                &[
+                    ("taskman", "taskman"),
+                    // El que viene con mi-os, que no está en el `PATH`.
+                    ("taskman", r"C:\Windows\Taskman\taskman.exe"),
+                    ("bottom", "btm"),
+                ],
                 arguments,
             );
         }

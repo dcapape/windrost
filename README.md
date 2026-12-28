@@ -174,10 +174,10 @@ carpeta va en el `PATH` detrás de las del gestor, así que si instalas otra ver
 Lo mismo pasa con el bloc de notas, [notepad0](https://github.com/claudehenchoz/notepad0).
 Está en `C:\Windows\Notepad0`, con su licencia, y se abre con `notepad`. Y con el
 administrador de tareas, [taskman](https://github.com/aufkrawall/taskman), que está en
-`C:\Windows\Taskman` y se abre con `taskmgr`: enseña los procesos, los cierra, los para y
-dibuja lo que se usa del procesador, la memoria, el disco y la red. No ve la tarjeta gráfica,
-ni cuánto usa cada programa el disco o la red, y su lista de servicios sale vacía, porque
-mi-os no tiene.
+`C:\Windows\Taskman` y se abre con `taskmgr` o desde la barra del escritorio: enseña los
+procesos, los cierra, los para y dibuja lo que se usa del procesador, la memoria, el disco y
+la red. No ve la tarjeta gráfica, ni cuánto usa cada programa el disco o la red, y su lista
+de servicios sale vacía, porque mi-os no tiene.
 
 ## Qué programas funcionan
 
@@ -217,6 +217,9 @@ pregunta antes de reemplazar o borrar si el programa no pide lo contrario. **No 
 lo que un programa borra así se pierde aunque pida poder deshacerlo. Tampoco hay zona de
 avisos, y `Shell_NotifyIconW` falla. Las carpetas como objeto (`IShellFolder`), los avisos de
 cambios (`SHChangeNotifyRegister`) y la lista de programas con que abrir algo tampoco están.
+
+`SHObjectProperties`, y `ShellExecuteExW` con `properties`, enseñan las propiedades de un
+archivo, una carpeta o un disco, y cambian si es de solo lectura o está oculto.
 
 Los accesos directos (`.lnk`) se crean y se leen con `IShellLinkW`, y se abren con
 `ShellExecute`, desde la consola, el escritorio o arke. Los de Windows valen en mi-os, y los de
@@ -350,14 +353,26 @@ rendimiento. La vista de 32 bits de `HKLM\Software` está aparte, en `WOW6432Nod
 Es [RustShell](https://github.com/Alttrest/RustShell), hecho en Rust: una barra de tareas, un
 menú Inicio con buscador, iconos en el escritorio y Alt+Tab con las ventanas a la vista. Está
 en `C:\Windows\RustShell`, con su licencia. No se usa el programa que publica su autor: se
-compila aquí con los cambios de `xtask/parches/rustshell.patch`, que lo pasan al español, le
-hacen usar los programas de mi-os y le quitan lo que preguntaba a Internet sin pedirlo.
+compila aquí desde [una copia](https://github.com/dcapape/RustShell), en su rama `mi-os`, que
+usa los programas de mi-os y no pregunta a Internet sin pedirlo.
 
 - La **tecla Windows** abre el menú Inicio. En él salen los accesos directos y los programas
   con ventanas que se instalen con el gestor.
+- Está en español, y en sus ajustes se puede poner en inglés o en turco. Los textos están en
+  `src/es.rs` y `src/en.rs` de la copia.
+- Sus ajustes están en `C:\Users\usuario\AppData\Local\RustShell`. Si un mi-os anterior los
+  dejó en `C:\RustShell`, al abrirse los lleva allí.
 - «Terminal» abre `brush` si está instalado, y si no, `cmd`.
 - Vienen anclados Archivos, Terminal, el bloc de notas, Rustyard y el editor del registro.
 - El explorador de archivos es arke, que no viene con mi-os: `gestor instalar arke`.
+- El clic derecho en un icono del escritorio lo abre, corta, copia, comprime en un `.zip`, elimina
+  o le cambia el nombre (F2), le crea un acceso directo y enseña sus propiedades. En una carpeta,
+  también abre una terminal y pega dentro. Eliminar es para siempre, y antes pregunta.
+- El clic derecho en un hueco de la barra elige cómo se ve la búsqueda, los iconos de la bandeja,
+  el lado de la pantalla, la alineación, el tamaño, si se esconde sola, si junta las ventanas de
+  cada programa y si usa iconos más pequeños. Con varias juntas, al pulsar se elige cuál.
+  También abre el administrador de tareas, como Ctrl+Mayús+Esc: es taskman, no el que traía
+  RustShell.
 - Al pulsar en la barra el programa que está delante, se minimiza. El borde derecho enseña el
   escritorio.
 - El tiempo solo se consulta, en `wttr.in`, si se elige una ciudad.
@@ -393,6 +408,9 @@ El núcleo guarda las ventanas, reparte el teclado y el ratón y compone la pant
 `user32.dll` hace lo demás dentro de cada programa: clases, mensajes, marcos, menús,
 diálogos de recursos y controles (botones, textos, barras de desplazamiento, `ListBox`,
 `ComboBox` y `Edit`). `gdi32.dll` dibuja en la memoria del programa.
+
+Una ventana puede tener otra forma, con `SetWindowRgn`: solo se ve, y solo recibe el ratón,
+por esa zona. Los bordes no se suavizan; para eso está `UpdateLayeredWindow`.
 
 Las letras de las ventanas son Selawik, con las medidas de Segoe UI, y las de ancho fijo
 y la consola, Cousine, con las de Courier New. Están en `C:\Windows\Fonts` y las dibuja
@@ -442,6 +460,10 @@ cargo xtask run target\x86_64-pc-windows-gnu\usuario\opengl.exe
 - lavapipe ocupa 55 MB y la OpenGL de Mesa, 58, en el disco. En la memoria solo están las
   partes que se usan, una vez para todos los programas, pero para arrancar tiene que caber la
   imagen entera. La máquina «mi-os» tiene 1024 MB.
+- mi-os pone `GALLIVM_PERF=nopt`, con lo que las dos compilan los sombreadores en la mitad de
+  tiempo: arke se abre un segundo antes. A cambio dibujan algo más despacio, entre un 6 y un
+  10 % en las pruebas del triángulo. Con `set GALLIVM_PERF=` antes de abrir un programa desde
+  la consola, los optimiza.
 - Mesa no publica estas DLL compiladas. Salen de
   [build-mesa](https://github.com/mmozeiko/build-mesa), que las compila en GitHub.
 - El administrador de tareas que viene con mi-os lleva al lado, en `C:\Windows\Taskman`, una
@@ -541,7 +563,7 @@ arke es un explorador de archivos con ventana: crea carpetas, copia, pega, cambi
 borra y abre archivos, también con el programa que se elija. Ocupa unos 110 MB de memoria,
 porque aquí lo dibuja el procesador, y funciona con 512. No se entera de lo
 que cambian otros programas en la carpeta que enseña (`ReadDirectoryChangesW`): hay que pulsar
-F5. Su menú no tiene lo que añaden otros programas, y al arrancar está negro un segundo.
+F5. Su menú no tiene lo que añaden otros programas.
 
 [Rustyard](https://github.com/rustyardorg/rustyard) es una tienda de programas hechos en Rust,
 con ventana (`rustyard`) y con órdenes (`rustyard install hexyl`). Viene con mi-os, en
@@ -724,8 +746,7 @@ Sin las herramientas de C++ de Visual Studio, Rust necesita el entorno GNU:
 - `usuario/gestor/pruebas.txt` y `pruebas/`: cómo se usa cada app en `cargo xtask apps`, y
   los archivos con los que trabaja.
 - `cortes/`: simula cortes de corriente sobre un disco en memoria.
-- `xtask/`: genera la ISO de arranque y maneja VirtualBox. En `parches/`, los cambios al
-  escritorio.
+- `xtask/`: genera la ISO de arranque y maneja VirtualBox.
 - `limine.conf`: configuración del arrancador.
 
 ## Limitaciones actuales

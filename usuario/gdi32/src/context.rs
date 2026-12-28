@@ -89,6 +89,8 @@ pub struct Context {
     changed: Rect,
     /// Pasar a la ventana cada imagen en cuanto se copia.
     immediate: bool,
+    /// Solo se ha dibujado el fondo de la clase.
+    only_background: bool,
     /// El trayecto que se está haciendo o que está hecho, en las coordenadas del contexto.
     pub path: Option<Path>,
     /// Entre `BeginPath` y `EndPath`: lo que se dibuja va al trayecto.
@@ -111,6 +113,7 @@ impl Context {
             state: State::new(),
             saved: Vec::new(),
             changed: Rect::default(),
+            only_background: false,
             immediate: false,
             path: None,
             in_path: false,
@@ -258,9 +261,21 @@ impl Context {
         complexity
     }
 
+    fn take_pending(&mut self) -> Option<Pending> {
+        let changed = core::mem::take(&mut self.changed);
+        (self.window != 0 && !changed.is_empty()).then_some(Pending {
+            window: self.window,
+            bitmap: self.bitmap,
+            changed,
+            area: self.area,
+            only_background: self.only_background,
+        })
+    }
+
     pub fn mark(&mut self, area: &Rect) {
         if self.window != 0 {
             self.changed = self.changed.union(area);
+            self.only_background = false;
         }
         if self.counts_bounds {
             let area = area.offset(-self.area.left, -self.area.top);
@@ -295,24 +310,44 @@ fn present(context: u64) {
     let Some(context) = table.context(context) else {
         return;
     };
-    let (window, bitmap) = (context.window, context.bitmap);
-    let changed = core::mem::take(&mut context.changed);
-    if window != 0 && !changed.is_empty() {
-        send(&table, window, bitmap, changed);
+    if let Some(pending) = context.take_pending() {
+        send(&table, &pending);
     }
 }
 
-fn send(table: &objects::Table, window: u64, bitmap: u64, changed: Rect) {
-    if let Some(bitmap) = table.bitmap(bitmap) {
+/// Lo dibujado en una ventana que aún no tiene el núcleo.
+struct Pending {
+    window: u64,
+    bitmap: u64,
+    changed: Rect,
+    /// Donde dibuja el contexto.
+    area: Rect,
+    only_background: bool,
+}
+
+fn send(table: &objects::Table, pending: &Pending) {
+    if let Some(bitmap) = table.bitmap(pending.bitmap) {
+        // No lo ha dibujado el programa: es el fondo, o el marco, que va en toda la ventana.
+        let whole = Rect::new(0, 0, bitmap.width, bitmap.height);
+        let by_itself = pending.only_background || pending.area == whole;
         let request = Present {
             pixels: bitmap.pixels().cast(),
             width: bitmap.width as u32,
             height: bitmap.height as u32,
-            changed,
+            changed: pending.changed,
         };
         let request = &raw const request as u64;
         // SAFETY: el mapa de bits existe mientras se tenga la tabla.
-        unsafe { NtUserWindowControl(operation::PRESENT, window, request, 0, 0, 0) };
+        unsafe {
+            NtUserWindowControl(
+                operation::PRESENT,
+                pending.window,
+                request,
+                by_itself as u64,
+                0,
+                0,
+            )
+        };
     }
 }
 
@@ -359,6 +394,14 @@ pub extern "system" fn MiosPresent(context: u64) {
     present(context);
 }
 
+/// Lo que hay dibujado es el fondo de la clase, que no lo ha puesto el programa.
+#[unsafe(no_mangle)]
+pub extern "system" fn MiosBackgroundDrawn(context: u64) {
+    if let Some(context) = table().context(context) {
+        context.only_background = true;
+    }
+}
+
 /// Contexto de toda la pantalla: sirve para preguntar, no para dibujar.
 #[unsafe(no_mangle)]
 pub extern "system" fn MiosCreateScreenDC(width: i32, height: i32) -> u64 {
@@ -377,17 +420,9 @@ pub extern "system" fn MiosWindowOf(context: u64) -> u64 {
 #[unsafe(no_mangle)]
 pub extern "system" fn GdiFlush() -> Bool {
     let mut table = table();
-    let changed = |context: &mut Context| {
-        let changed = core::mem::take(&mut context.changed);
-        (context.window != 0 && !changed.is_empty()).then_some((
-            context.window,
-            context.bitmap,
-            changed,
-        ))
-    };
-    let pending: Vec<_> = table.contexts().filter_map(changed).collect();
-    for (window, bitmap, changed) in pending {
-        send(&table, window, bitmap, changed);
+    let pending: Vec<_> = table.contexts().filter_map(Context::take_pending).collect();
+    for pending in &pending {
+        send(&table, pending);
     }
     TRUE
 }

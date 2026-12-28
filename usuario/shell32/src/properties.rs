@@ -1,0 +1,584 @@
+//! La ventana de propiedades de un archivo, una carpeta o un disco (`SHObjectProperties`),
+//! con la hoja de `comctl32.dll`.
+
+use crate::info::{FileInfo, SHGetFileInfoW, shown_name};
+use crate::items::Found;
+use crate::lazy::lazy;
+use crate::link;
+use crate::operation::{DIRECTORY, REPARSE, split, within};
+use crate::text::*;
+use crate::wininet::dates::{FileTimeToSystemTime, SystemTime};
+use crate::words::StrFormatByteSizeW;
+use alloc::boxed::Box;
+use alloc::format;
+use alloc::string::String;
+use alloc::vec::Vec;
+use core::ptr;
+
+#[link(name = "kernel32")]
+unsafe extern "system" {
+    fn CloseHandle(handle: u64) -> i32;
+    fn CreateThread(
+        security: u64,
+        stack: usize,
+        start: unsafe extern "system" fn(u64) -> u32,
+        parameter: u64,
+        flags: u32,
+        id: *mut u32,
+    ) -> u64;
+    fn FindClose(search: u64) -> i32;
+    fn FindFirstFileW(path: *const u16, target: *mut Found) -> u64;
+    fn FindNextFileW(search: u64, target: *mut Found) -> i32;
+    fn GetDiskFreeSpaceExW(
+        path: *const u16,
+        usable: *mut u64,
+        total: *mut u64,
+        free: *mut u64,
+    ) -> i32;
+    fn GetFileAttributesExW(path: *const u16, level: u32, target: *mut Details) -> i32;
+    fn GetTickCount64() -> u64;
+    fn SetFileAttributesW(path: *const u16, attributes: u32) -> i32;
+    fn SystemTimeToTzSpecificLocalTime(
+        zone: u64,
+        time: *const SystemTime,
+        local: *mut SystemTime,
+    ) -> i32;
+}
+
+lazy! { c"user32.dll":
+    fn DestroyIcon(icon: u64) -> i32;
+    fn GetParent(window: u64) -> u64;
+    fn KillTimer(window: u64, id: u64) -> i32;
+    fn SendDlgItemMessageW(dialog: u64, id: i32, message: u32, wparam: u64, lparam: u64) -> i64;
+    fn SendMessageW(window: u64, message: u32, wparam: u64, lparam: u64) -> i64;
+    fn SetDlgItemTextW(dialog: u64, id: i32, text: *const u16) -> i32;
+    fn SetForegroundWindow(window: u64) -> i32;
+    fn SetTimer(window: u64, id: u64, period: u32, routine: u64) -> u64;
+    fn GetWindowLongPtrW(window: u64, index: i32) -> i64;
+    fn SetWindowLongPtrW(window: u64, index: i32, value: i64) -> i64;
+}
+
+lazy! { c"comctl32.dll":
+    fn PropertySheetW(data: *const Sheet) -> i64;
+}
+
+/// `FILETIME`: primero la mitad baja.
+type Time = [u32; 2];
+
+/// `WIN32_FILE_ATTRIBUTE_DATA`.
+#[repr(C)]
+#[derive(Default)]
+struct Details {
+    attributes: u32,
+    created: Time,
+    accessed: Time,
+    modified: Time,
+    /// Primero la mitad alta.
+    size: [u32; 2],
+}
+
+/// `PROPSHEETPAGEW`, la parte que tienen todas las versiones.
+#[repr(C)]
+pub struct Page {
+    size: u32,
+    flags: u32,
+    instance: u64,
+    template: *const u32,
+    icon: u64,
+    title: *const u16,
+    procedure: unsafe extern "system" fn(u64, u32, u64, i64) -> i64,
+    parameter: u64,
+    callback: u64,
+    users: u64,
+}
+
+/// `PROPSHEETHEADERW`.
+#[repr(C)]
+pub struct Sheet {
+    size: u32,
+    flags: u32,
+    parent: u64,
+    instance: u64,
+    icon: u64,
+    caption: *const u16,
+    count: u32,
+    start: u64,
+    pages: *const Page,
+    callback: u64,
+    pictures: [u64; 3],
+}
+
+const READ_ONLY: u32 = 1;
+const HIDDEN: u32 = 2;
+const NORMAL: u32 = 0x80;
+
+mod id {
+    pub const ICON: i32 = 101;
+    pub const NAME: i32 = 102;
+    pub const KIND: i32 = 103;
+    pub const PLACE: i32 = 104;
+    pub const SIZE: i32 = 105;
+    pub const EXTRA_LABEL: i32 = 106;
+    pub const EXTRA: i32 = 107;
+    pub const CREATED: i32 = 108;
+    pub const MODIFIED: i32 = 109;
+    pub const ACCESSED: i32 = 110;
+    pub const READ_ONLY: i32 = 111;
+    pub const HIDDEN: i32 = 112;
+}
+
+/// Lo que se ha contado de una carpeta hasta ahora.
+#[derive(Default)]
+struct Count {
+    pending: Vec<Vec<u16>>,
+    bytes: u64,
+    files: u64,
+    folders: u64,
+}
+
+struct State {
+    path: Vec<u16>,
+    attributes: u32,
+    count: Count,
+}
+
+impl Count {
+    /// Cuenta lo que hay directamente en una de las carpetas pendientes.
+    fn advance(&mut self) {
+        let Some(folder) = self.pending.pop() else {
+            return;
+        };
+        let mut found = Found::new();
+        // SAFETY: el texto acaba en nulo y `found` tiene el tamaño de la estructura.
+        unsafe {
+            let pattern = terminated(&within(&folder, &[b'*' as u16]));
+            let search = FindFirstFileW(pattern.as_ptr(), &mut found);
+            if search == u64::MAX {
+                return; // no se puede mirar: se cuenta lo demás
+            }
+            loop {
+                let name = found.name();
+                if found.attributes & DIRECTORY == 0 {
+                    self.files += 1;
+                    self.bytes += ((found.size[0] as u64) << 32) | found.size[1] as u64;
+                } else if !matches!(name, [DOT] | [DOT, DOT]) {
+                    self.folders += 1;
+                    // Lo del otro lado de un enlace no está en esta carpeta.
+                    if found.attributes & REPARSE == 0 {
+                        self.pending.push(within(&folder, name));
+                    }
+                }
+                if FindNextFileW(search, &mut found) == 0 {
+                    break;
+                }
+            }
+            FindClose(search);
+        }
+    }
+
+    fn show(&self, dialog: u64) {
+        set_text(dialog, id::SIZE, &size_text(self.bytes));
+        let count = |number, one: &str, many: &str| match number {
+            1 => format!("1 {one}"),
+            _ => format!("{} {many}", grouped(number)),
+        };
+        let files = count(self.files, "archivo", "archivos");
+        let folders = count(self.folders, "carpeta", "carpetas");
+        set_text(dialog, id::EXTRA, &wide(&format!("{files}, {folders}")));
+    }
+}
+
+/// Un número con sus puntos de los millares.
+fn grouped(number: u64) -> String {
+    let digits = format!("{number}");
+    let mut text = String::new();
+    for (at, digit) in digits.chars().enumerate() {
+        if at > 0 && (digits.len() - at).is_multiple_of(3) {
+            text.push('.');
+        }
+        text.push(digit);
+    }
+    text
+}
+
+fn short_size(bytes: u64) -> Vec<u16> {
+    let mut text = [0; 64];
+    // SAFETY: se dice cuánto cabe.
+    unsafe { StrFormatByteSizeW(bytes as i64, text.as_mut_ptr(), text.len() as u32) };
+    let text = until_end(&text).iter();
+    text.map(|&c| if c == DOT { b',' as u16 } else { c })
+        .collect()
+}
+
+fn size_text(bytes: u64) -> Vec<u16> {
+    if bytes < 1024 {
+        return short_size(bytes); // ya son los bytes
+    }
+    let all = wide(&format!(" ({} bytes)", grouped(bytes)));
+    [short_size(bytes), all].concat()
+}
+
+fn until_end(text: &[u16]) -> &[u16] {
+    let end = text.iter().position(|&c| c == 0);
+    &text[..end.unwrap_or(text.len())]
+}
+
+/// Fecha y hora de aquí. Vacío si el disco no la guarda.
+fn date_text(time: &Time) -> Vec<u16> {
+    const DAYS: [&str; 7] = [
+        "domingo",
+        "lunes",
+        "martes",
+        "miércoles",
+        "jueves",
+        "viernes",
+        "sábado",
+    ];
+    const MONTHS: [&str; 12] = [
+        "enero",
+        "febrero",
+        "marzo",
+        "abril",
+        "mayo",
+        "junio",
+        "julio",
+        "agosto",
+        "septiembre",
+        "octubre",
+        "noviembre",
+        "diciembre",
+    ];
+    if *time == [0; 2] {
+        return Vec::new();
+    }
+    let whole = time[0] as u64 | (time[1] as u64) << 32;
+    let (mut parts, mut t) = (SystemTime::default(), SystemTime::default());
+    // SAFETY: los punteros son válidos; sin zona, es la del usuario.
+    let done = unsafe {
+        FileTimeToSystemTime(&whole, &mut parts) != 0
+            && SystemTimeToTzSpecificLocalTime(0, &parts, &mut t) != 0
+    };
+    if !done {
+        return Vec::new();
+    }
+    let day = DAYS[t.week_day as usize % 7];
+    let month = MONTHS[(t.month as usize + 11) % 12];
+    wide(&format!(
+        "{day}, {} de {month} de {}, {}:{:02}:{:02}",
+        t.day, t.year, t.hour, t.minute, t.second
+    ))
+}
+
+fn set_text(dialog: u64, control: i32, text: &[u16]) {
+    // SAFETY: el texto acaba en nulo.
+    unsafe { SetDlgItemTextW(dialog, control, terminated(text).as_ptr()) };
+}
+
+fn is_checked(dialog: u64, control: i32) -> bool {
+    const GET_CHECK: u32 = 0xF0;
+    // SAFETY: no lleva punteros.
+    unsafe { SendDlgItemMessageW(dialog, control, GET_CHECK, 0, 0) == 1 }
+}
+
+fn details(path: &[u16]) -> Option<Details> {
+    let mut details = Details::default();
+    // SAFETY: el texto acaba en nulo y el nivel 0 es esa estructura.
+    let done = unsafe { GetFileAttributesExW(terminated(path).as_ptr(), 0, &mut details) };
+    (done != 0).then_some(details)
+}
+
+// --- La página ---
+
+/// Los controles, en las unidades de los diálogos, que siguen a la letra.
+fn template() -> Vec<u32> {
+    const CHILD: u32 = 0x5000_0000; // y visible
+    const FONT: u32 = 0x40;
+    const BORDER: u32 = 0x80_0000;
+    const TAB_STOP: u32 = 0x1_0000;
+    const BUTTON: u16 = 0x80;
+    const EDIT: u16 = 0x81;
+    const STATIC: u16 = 0x82;
+    /// De solo lectura, y se desplaza si no cabe: así se puede copiar.
+    const FIELD: u32 = 0x800 | 0x80 | TAB_STOP;
+    const SHOWS_ICON: u32 = 3;
+    const LINE: u32 = 0x10;
+    const ENDS_IN_DOTS: u32 = 0x4000 | 0x80; // y sin letras subrayadas
+    const CHECK: u32 = 3 | TAB_STOP;
+    const NONE: i32 = 0xFFFF;
+    let line = |y| (STATIC, LINE, [8, y, 211, 1], NONE, "");
+    let label = |y, text| (STATIC, 0, [8, y, 50, 10], NONE, text);
+    let value = |y, id| (STATIC, ENDS_IN_DOTS, [60, y, 159, 10], id, "");
+    let controls: [(u16, u32, [u16; 4], i32, &str); 23] = [
+        (STATIC, SHOWS_ICON, [8, 7, 21, 20], id::ICON, ""),
+        (EDIT, FIELD | BORDER, [60, 10, 159, 14], id::NAME, ""),
+        line(34),
+        label(42, "Tipo:"),
+        value(42, id::KIND),
+        label(56, "Ubicación:"),
+        (EDIT, FIELD, [58, 56, 161, 10], id::PLACE, ""),
+        label(70, "Tamaño:"),
+        value(70, id::SIZE),
+        (STATIC, 0, [8, 84, 50, 10], id::EXTRA_LABEL, ""),
+        value(84, id::EXTRA),
+        line(100),
+        label(108, "Creado:"),
+        value(108, id::CREATED),
+        label(122, "Modificado:"),
+        value(122, id::MODIFIED),
+        label(136, "Último acceso:"),
+        value(136, id::ACCESSED),
+        line(152),
+        label(160, "Atributos:"),
+        (
+            BUTTON,
+            CHECK,
+            [60, 159, 70, 12],
+            id::READ_ONLY,
+            "Solo lectura",
+        ),
+        (BUTTON, CHECK, [140, 159, 70, 12], id::HIDDEN, "Oculto"),
+        line(178),
+    ];
+    let mut data: Vec<u16> = Vec::new();
+    let style = CHILD | FONT;
+    data.extend([style as u16, (style >> 16) as u16, 0, 0]);
+    // Cuántos controles, sitio, tamaño, menú, clase y título.
+    data.extend([controls.len() as u16, 0, 0, 227, 200, 0, 0, 0]);
+    data.push(8);
+    data.extend(terminated(&wide("MS Shell Dlg")));
+    for (class, style, place, id, text) in controls {
+        data.resize(data.len().next_multiple_of(2), 0);
+        let style = style | CHILD;
+        data.extend([style as u16, (style >> 16) as u16, 0, 0]);
+        data.extend(place);
+        data.extend([id as u16, 0xFFFF, class]);
+        data.extend(terminated(&wide(text)));
+        data.push(0);
+    }
+    data.resize(data.len().next_multiple_of(2), 0);
+    let pairs = data.chunks_exact(2);
+    pairs
+        .map(|pair| pair[0] as u32 | (pair[1] as u32) << 16)
+        .collect()
+}
+
+const TIMER: u64 = 1;
+/// `DWLP_USER`: lo que guarda cada diálogo.
+const OWN: i32 = 16;
+
+fn start(dialog: u64, state: &mut State) {
+    const ICON_AND_KIND: u32 = 0x500;
+    const SET_ICON: u32 = 0x170;
+    const SET_CHECK: u32 = 0xF1;
+    let path = &state.path;
+    set_text(dialog, id::NAME, &shown_name(path));
+    let mut information = FileInfo::new();
+    // SAFETY: el texto acaba en nulo, y el icono pasa a ser de aquí.
+    unsafe {
+        let size = size_of::<FileInfo>() as u32;
+        let text = terminated(path);
+        SHGetFileInfoW(text.as_ptr(), 0, &mut information, size, ICON_AND_KIND);
+        SendDlgItemMessageW(dialog, id::ICON, SET_ICON, information.icon, 0);
+    }
+    set_text(dialog, id::KIND, until_end(&information.kind));
+    let Some(found) = details(path) else {
+        return;
+    };
+    state.attributes = found.attributes;
+    for (control, attribute) in [(id::READ_ONLY, READ_ONLY), (id::HIDDEN, HIDDEN)] {
+        let checked = (found.attributes & attribute != 0) as u64;
+        // SAFETY: no lleva punteros.
+        unsafe { SendDlgItemMessageW(dialog, control, SET_CHECK, checked, 0) };
+    }
+    let dates = [
+        (id::CREATED, &found.created),
+        (id::MODIFIED, &found.modified),
+        (id::ACCESSED, &found.accessed),
+    ];
+    for (control, time) in dates {
+        set_text(dialog, control, &date_text(time));
+    }
+    let folder = split(path).0;
+    if matches!(path[..], [_, COLON] | [_, COLON, BACKSLASH]) {
+        let (mut total, mut free) = (0, 0);
+        let root = terminated(&[path[0], COLON, BACKSLASH]);
+        // SAFETY: los punteros son válidos.
+        unsafe { GetDiskFreeSpaceExW(root.as_ptr(), ptr::null_mut(), &mut total, &mut free) };
+        set_text(dialog, id::PLACE, &root[..3]);
+        set_text(dialog, id::SIZE, &size_text(total));
+        set_text(dialog, id::EXTRA_LABEL, &wide("Libre:"));
+        set_text(dialog, id::EXTRA, &size_text(free));
+        return;
+    }
+    set_text(dialog, id::PLACE, folder);
+    if found.attributes & DIRECTORY != 0 {
+        set_text(dialog, id::EXTRA_LABEL, &wide("Contiene:"));
+        state.count.pending.push(path.clone());
+        // Se cuenta a ratos, para que la ventana responda aunque haya mucho.
+        // SAFETY: no lleva punteros.
+        unsafe { SetTimer(dialog, TIMER, 10, 0) };
+        return;
+    }
+    let size = ((found.size[0] as u64) << 32) | found.size[1] as u64;
+    set_text(dialog, id::SIZE, &size_text(size));
+    if link::is_link(path)
+        && let Ok(link) = link::load(path)
+    {
+        set_text(dialog, id::EXTRA_LABEL, &wide("Destino:"));
+        set_text(dialog, id::EXTRA, &link::target(&link, path));
+    }
+}
+
+/// Guarda los atributos si han cambiado.
+fn apply(dialog: u64, state: &mut State) {
+    let mut new = state.attributes & !(READ_ONLY | HIDDEN | NORMAL);
+    for (control, attribute) in [(id::READ_ONLY, READ_ONLY), (id::HIDDEN, HIDDEN)] {
+        if is_checked(dialog, control) {
+            new |= attribute;
+        }
+    }
+    if new == state.attributes & !NORMAL {
+        return;
+    }
+    let settable = match new & !(DIRECTORY | REPARSE) {
+        0 => NORMAL,
+        settable => settable,
+    };
+    // SAFETY: el texto acaba en nulo.
+    if unsafe { SetFileAttributesW(terminated(&state.path).as_ptr(), settable) } != 0 {
+        state.attributes = new;
+    }
+}
+
+unsafe extern "system" fn procedure(dialog: u64, message: u32, wparam: u64, lparam: i64) -> i64 {
+    const NC_DESTROY: u32 = 0x82;
+    const NOTIFY: u32 = 0x4E;
+    const INITIALIZE: u32 = 0x110;
+    const COMMAND: u32 = 0x111;
+    const TIMER_MESSAGE: u32 = 0x113;
+    const APPLY: i32 = -202;
+    const CHANGED: u32 = 0x400 + 104;
+    // SAFETY: el estado es de `show`, que espera a que acabe el diálogo, y se usa en un hilo.
+    unsafe {
+        if message == INITIALIZE {
+            let state = (*(lparam as *const Page)).parameter;
+            SetWindowLongPtrW(dialog, OWN, state as i64);
+            start(dialog, &mut *(state as *mut State));
+            SetForegroundWindow(GetParent(dialog));
+            return 1;
+        }
+        let Some(state) = (GetWindowLongPtrW(dialog, OWN) as *mut State).as_mut() else {
+            return 0;
+        };
+        match message {
+            TIMER_MESSAGE => {
+                const TURN: u64 = 30;
+                let end = GetTickCount64() + TURN;
+                while !state.count.pending.is_empty() && GetTickCount64() < end {
+                    state.count.advance();
+                }
+                state.count.show(dialog);
+                if state.count.pending.is_empty() {
+                    KillTimer(dialog, TIMER);
+                }
+                1
+            }
+            COMMAND if matches!(wparam as i32, id::READ_ONLY | id::HIDDEN) => {
+                SendMessageW(GetParent(dialog), CHANGED, dialog, 0);
+                1
+            }
+            // El número del aviso va detrás de la ventana y del control.
+            NOTIFY if *((lparam + 16) as *const i32) == APPLY => {
+                apply(dialog, state);
+                SetWindowLongPtrW(dialog, 0, 0);
+                1
+            }
+            NC_DESTROY => {
+                const GET_ICON: u32 = 0x171;
+                DestroyIcon(SendDlgItemMessageW(dialog, id::ICON, GET_ICON, 0, 0) as u64);
+                SetWindowLongPtrW(dialog, OWN, 0);
+                0
+            }
+            _ => 0,
+        }
+    }
+}
+
+/// Enseña la ventana y espera a que se cierre. Tiene un hilo para ella, así que quien la pide
+/// sigue con lo suyo.
+unsafe extern "system" fn show(path: u64) -> u32 {
+    const TEMPLATE_IN_MEMORY: u32 = 1;
+    const WITH_TITLE: u32 = 8;
+    const TITLE_WITH_PROPERTIES: u32 = 1;
+    const PAGES_AS_DATA: u32 = 8;
+    // SAFETY: lo ha soltado `open`, y todo vive hasta que se cierra.
+    unsafe {
+        let path = *Box::from_raw(path as *mut Vec<u16>);
+        let caption = terminated(&shown_name(&path));
+        let mut state = State {
+            path,
+            attributes: 0,
+            count: Count::default(),
+        };
+        let (template, title) = (template(), terminated(&wide("General")));
+        let page = Page {
+            size: size_of::<Page>() as u32,
+            flags: TEMPLATE_IN_MEMORY | WITH_TITLE,
+            instance: 0,
+            template: template.as_ptr(),
+            icon: 0,
+            title: title.as_ptr(),
+            procedure,
+            parameter: &raw mut state as u64,
+            callback: 0,
+            users: 0,
+        };
+        PropertySheetW(&Sheet {
+            size: size_of::<Sheet>() as u32,
+            flags: TITLE_WITH_PROPERTIES | PAGES_AS_DATA,
+            parent: 0,
+            instance: 0,
+            icon: 0,
+            caption: caption.as_ptr(),
+            count: 1,
+            start: 0,
+            pages: &page,
+            callback: 0,
+            pictures: [0; 3],
+        });
+    }
+    0
+}
+
+/// Abre la ventana de lo que hay en una ruta completa. Falso si no hay nada.
+pub fn open(path: &[u16]) -> bool {
+    if details(path).is_none() {
+        return false;
+    }
+    let path = Box::into_raw(Box::new(path.to_vec())) as u64;
+    // SAFETY: el hilo se queda con la ruta; si no nace, se suelta aquí.
+    unsafe {
+        let thread = CreateThread(0, 0, show, path, 0, ptr::null_mut());
+        if thread == 0 {
+            drop(Box::from_raw(path as *mut Vec<u16>));
+            return false;
+        }
+        CloseHandle(thread);
+    }
+    true
+}
+
+/// Solo hay una página, así que da igual por cuál se pida empezar.
+#[unsafe(no_mangle)]
+pub unsafe extern "system" fn SHObjectProperties(
+    _window: u64,
+    kind: u32,
+    name: *const u16,
+    _page: *const u16,
+) -> i32 {
+    const PATH: u32 = 2;
+    if kind != PATH {
+        return 0; // impresoras y volúmenes por su número
+    }
+    open(unsafe { units(name) }) as i32
+}

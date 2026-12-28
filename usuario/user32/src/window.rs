@@ -12,6 +12,7 @@ use alloc::collections::BTreeMap;
 use alloc::sync::Arc;
 use alloc::vec::Vec;
 use comun::user::{Guard, Lock};
+use core::ptr::{null, null_mut};
 use core::sync::atomic::{AtomicI32, Ordering::Relaxed};
 
 /// Lo que `user32` sabe de una ventana y el núcleo no.
@@ -44,6 +45,8 @@ pub struct Window {
     pub active: bool,
     pub system_menu: u64,
     pub layer: Option<(u32, u8, u32)>,
+    /// Lo que se ve de ella si tiene forma, como lo da `GetRegionData`.
+    pub region: Option<Vec<u32>>,
     /// Barras de desplazamiento: horizontal, vertical y la del control `ScrollBar`.
     pub bars: [Bar; 3],
     pub dialog: Option<Dialog>,
@@ -289,6 +292,7 @@ pub unsafe extern "system" fn CreateWindowExW(
             active: false,
             system_menu: 0,
             layer: None,
+            region: None,
             bars: [Bar::default(); 3],
             dialog: None,
             flat: false,
@@ -1989,13 +1993,71 @@ pub unsafe extern "system" fn SetWindowCompositionAttribute(
     request(operation::SET_LAYER, window, [255, 0, layer as u64, 0]).is_ok() as Bool
 }
 
-/// Las ventanas son siempre rectángulos.
+/// Lo que ocupa `RGNDATAHEADER`, en números de 32 bits. El tercero es cuántos rectángulos van
+/// detrás.
+const REGION_HEADER: usize = 8;
+
+/// Si sale bien, la región es del sistema: el programa ya no la usa ni la borra. No avisa con
+/// `WM_WINDOWPOSCHANGED`.
 #[unsafe(no_mangle)]
-pub extern "system" fn SetWindowRgn(_: u64, region: u64, _: Bool) -> i32 {
-    (region == 0) as i32
+pub extern "system" fn SetWindowRgn(window: u64, region: u64, _: Bool) -> i32 {
+    let mut data = Vec::new();
+    if region != 0 {
+        // SAFETY: sin destino solo dice cuánto ocupa, y luego cabe entera.
+        unsafe {
+            let size = GetRegionData(region, 0, null_mut());
+            data.resize(size as usize / 4, 0u32);
+            if size == 0 || GetRegionData(region, size, data.as_mut_ptr()) == 0 {
+                return FALSE;
+            }
+        }
+    }
+    let areas = data.get(REGION_HEADER..).unwrap_or_default();
+    let asked = [
+        areas.as_ptr() as u64,
+        data.get(2).copied().unwrap_or(0) as u64,
+        (region != 0) as u64,
+        0,
+    ];
+    if request(operation::SET_REGION, window, asked).is_err() {
+        return FALSE;
+    }
+    with(window, |window| {
+        window.region = (region != 0).then_some(data)
+    });
+    if region != 0 {
+        unsafe { DeleteObject(region) };
+    }
+    TRUE
 }
 
+/// Copia en `target` la forma de una ventana de este programa.
 #[unsafe(no_mangle)]
-pub extern "system" fn GetWindowRgn(_: u64, _: u64) -> i32 {
-    0
+pub extern "system" fn GetWindowRgn(window: u64, target: u64) -> i32 {
+    const COPY: i32 = 5;
+    let Some(data) = with(window, |window| window.region.clone()).flatten() else {
+        return 0;
+    };
+    // SAFETY: son datos que dio `GetRegionData`.
+    unsafe {
+        let copy = ExtCreateRegion(null(), data.len() as u32 * 4, data.as_ptr());
+        let kind = CombineRgn(target, copy, 0, COPY);
+        DeleteObject(copy);
+        kind
+    }
+}
+
+/// El rectángulo que ocupa la forma de una ventana.
+#[unsafe(no_mangle)]
+pub unsafe extern "system" fn GetWindowRgnBox(window: u64, area: *mut Rect) -> i32 {
+    // SAFETY: lo garantiza quien llama.
+    unsafe {
+        let copy = CreateRectRgn(0, 0, 0, 0);
+        let kind = GetWindowRgn(window, copy);
+        if kind != 0 && !area.is_null() {
+            GetRgnBox(copy, area);
+        }
+        DeleteObject(copy);
+        kind
+    }
 }

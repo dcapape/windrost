@@ -21,7 +21,7 @@ pub struct SystemTime {
 
 #[link(name = "kernel32")]
 unsafe extern "system" {
-    fn FileTimeToSystemTime(time: *const u64, target: *mut SystemTime) -> i32;
+    pub fn FileTimeToSystemTime(time: *const u64, target: *mut SystemTime) -> i32;
     fn GetSystemTimeAsFileTime(target: *mut u64);
     fn SystemTimeToFileTime(time: *const SystemTime, target: *mut u64) -> i32;
 }

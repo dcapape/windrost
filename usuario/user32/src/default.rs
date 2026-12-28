@@ -100,6 +100,7 @@ fn erase(window: u64, context: u64) -> u64 {
     unsafe {
         GetClipBox(context, &mut area);
         crate::graphics::FillRect(context, &area, brush);
+        MiosBackgroundDrawn(context);
     }
     1
 }
