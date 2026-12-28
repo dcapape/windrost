@@ -40,16 +40,16 @@ static COMPOSITE: Table<23> = Table([
     composite_hash as *const (),
     composite_is_running as *const (),
     composite_changed as *const (),
-    not_done as *const (), // su inverso
-    not_done as *const (), // lo que comparte con otro
-    not_done as *const (), // cómo se llega a otro
+    crate::relative::whole_inverse as *const (),
+    crate::relative::common as *const (),
+    crate::relative::relative as *const (),
     composite_show as *const (),
     not_done as *const (), // leerlo de un texto
     composite_is_system as *const (),
 ]);
 
 /// Los nombres de los que está hecho uno, sin contar referencias.
-unsafe fn parts(name: &u64) -> &[u64] {
+pub unsafe fn parts(name: &u64) -> &[u64] {
     // SAFETY: lo garantiza quien llama: es un objeto.
     unsafe {
         match *(*name as *const *const ()) == (&raw const COMPOSITE).cast() {
@@ -60,7 +60,7 @@ unsafe fn parts(name: &u64) -> &[u64] {
 }
 
 /// `MKSYS`: de qué clase es de las de Windows.
-unsafe fn system_kind(name: u64) -> u32 {
+pub unsafe fn system_kind(name: u64) -> u32 {
     type IsSystem = unsafe extern "system" fn(u64, *mut u32) -> i32;
     let mut kind = 0;
     // SAFETY: lo garantiza quien llama.

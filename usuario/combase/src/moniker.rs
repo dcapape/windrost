@@ -96,6 +96,12 @@ impl Name {
 
 type This = Object<Name>;
 
+/// Si es de los de aquí que anulan al de delante.
+pub unsafe fn is_anti(name: u64) -> bool {
+    // SAFETY: lo garantiza quien llama.
+    unsafe { matches!(This::at(name).data.kind, Kind::Anti) }
+}
+
 static NAME_TABLE: Table<23> = Table([
     name_query as *const (),
     This::add_reference as *const (),
@@ -114,9 +120,9 @@ static NAME_TABLE: Table<23> = Table([
     name_hash as *const (),
     name_is_running as *const (),
     name_changed as *const (),
-    not_done as *const (), // su inverso
-    not_done as *const (), // lo que comparte con otro
-    not_done as *const (), // cómo se llega a otro
+    crate::relative::inverse as *const (),
+    crate::relative::common as *const (),
+    crate::relative::relative as *const (),
     name_show as *const (),
     not_done as *const (), // leerlo de un texto
     name_is_system as *const (),
@@ -677,7 +683,7 @@ unsafe extern "system" fn context_running(_: u64, target: *mut u64) -> i32 {
     unsafe { GetRunningObjectTable(0, target) }
 }
 
-fn same(left: &[u16], right: &[u16]) -> bool {
+pub fn same(left: &[u16], right: &[u16]) -> bool {
     upper(left).eq(upper(right))
 }
 

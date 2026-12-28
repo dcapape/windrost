@@ -1,12 +1,13 @@
 //! Leer y poner propiedades de una en una (`PSPropertyBag_*`, `PSGetPropertyValue`), y varios
 //! almacenes que se ven como uno.
 
-use crate::conversions::{class, read_class};
-use crate::keys::{key_text, read_key};
-use crate::object::{Object, Table, add_reference, method, query, release};
+use crate::conversions::{VariantToPropVariant, class, read_class};
+use crate::keys::{key_of, key_text, read_key};
+use crate::object::{Object, Table, add_reference, guid, method, query, release};
 use crate::properties::*;
-use crate::variant::{VariantClear, kind};
+use crate::variant::{VariantChangeType, VariantClear, VariantCopy, kind, kind_of};
 use crate::{E_INVALIDARG, S_FALSE, S_OK, TYPE_MISMATCH, new_text, text};
+use alloc::string::String;
 use alloc::vec::Vec;
 use core::ptr;
 
@@ -416,6 +417,7 @@ pub unsafe extern "system" fn PSPropertyBag_Delete(bag: u64, name: *const u16) -
 // --- Escritos ---
 
 crate::lazy::lazy! { c"ole32.dll":
+    fn PropVariantClear(value: *mut u8) -> i32;
     fn StgConvertPropertyToVariant(from: *const u8, page: u16, target: *mut u8, memory: u64) -> u8;
     fn StgPropertyLengthAsVariant(from: *const u8, size: u32, page: u16, reserved: u8) -> u32;
     fn StgConvertVariantToProperty(value: *const u8, page: u16, target: *mut u8, size: *mut u32, number: u32, reserved: u8, indirect: u64) -> *mut u8;
@@ -464,6 +466,142 @@ pub unsafe extern "system" fn StgDeserializePropVariant(
             return E_INVALIDARG;
         }
         StgConvertPropertyToVariant(from, UNICODE, target, 0);
+    }
+    S_OK
+}
+
+// --- La bolsa de un almacén de `PSCreateMemoryPropertyStore` ---
+
+pub const BAG: u128 = 0x55272A00_42CB_11CE_8135_00AA004BB851;
+
+/// Un valor que no es de ninguna propiedad, por su nombre.
+pub struct Named {
+    name: Vec<u16>,
+    value: Own,
+}
+
+/// Otra cara del mismo almacén, al que sujeta.
+struct Side(u64);
+
+impl Drop for Side {
+    fn drop(&mut self) {
+        // SAFETY: se sumó al hacerla.
+        unsafe { release(self.0) };
+    }
+}
+
+type Bag = Object<Side>;
+
+static BAG_TABLE: Table<5> = Table([
+    bag_query as *const (),
+    Bag::add_reference as *const (),
+    Bag::release as *const (),
+    bag_read as *const (),
+    bag_write as *const (),
+]);
+
+/// La bolsa de un almacén, que pasa a ser de quien la pide.
+pub unsafe fn bag_of(store: u64) -> u64 {
+    // SAFETY: lo garantiza quien llama.
+    unsafe { add_reference(store) };
+    Bag::create(&BAG_TABLE, Side(store))
+}
+
+/// Lo que no es la bolsa lo contesta el almacén, que es quien dice qué objeto es.
+unsafe extern "system" fn bag_query(this: u64, id: *const u8, target: *mut u64) -> i32 {
+    // SAFETY: lo garantiza quien llama, aquí y en las demás.
+    unsafe {
+        match guid(id) {
+            BAG => query(this, id, target, &[BAG]),
+            _ => store_query(Bag::at(this).data.0, id, target),
+        }
+    }
+}
+
+/// Lo da del tipo que diga `target`, o del que sea si no dice ninguno.
+unsafe extern "system" fn bag_read(this: u64, name: *const u16, target: *mut u8, _: u64) -> i32 {
+    if name.is_null() || target.is_null() {
+        return E_INVALIDARG;
+    }
+    unsafe {
+        let (store, name) = (Bag::at(this).data.0, text(name));
+        let wanted = kind_of(target);
+        let mut found = Own([0; 3]);
+        let place = (&raw mut found.0).cast();
+        let status = match key_of(&String::from_utf16_lossy(name)) {
+            Some(key) => {
+                let mut value = [0; 3];
+                let status = store_get(store, &key, (&raw mut value).cast());
+                if status < 0 {
+                    return status;
+                }
+                let status = PropVariantToVariant((&raw const value).cast(), place);
+                PropVariantClear((&raw mut value).cast());
+                status
+            }
+            None => {
+                let named = Store::at(store).data.named.lock();
+                match named.iter().find(|one| one.name == name) {
+                    Some(one) => VariantCopy(place, one.value.pointer()),
+                    None => S_OK,
+                }
+            }
+        };
+        if status < 0 {
+            return status;
+        }
+        match found.0[0] as u16 {
+            // No está.
+            kind::EMPTY => E_INVALIDARG,
+            own if own == wanted || wanted == kind::EMPTY => {
+                target.cast::<Whole>().write(found.0);
+                // Ya es de quien lo ha pedido.
+                core::mem::forget(found);
+                S_OK
+            }
+            _ => VariantChangeType(target, found.pointer(), 0, wanted),
+        }
+    }
+}
+
+unsafe extern "system" fn bag_write(this: u64, name: *const u16, value: *const u8) -> i32 {
+    if name.is_null() || value.is_null() {
+        return E_INVALIDARG;
+    }
+    unsafe {
+        let (store, name) = (Bag::at(this).data.0, text(name));
+        if let Some(key) = key_of(&String::from_utf16_lossy(name)) {
+            let mut new = [0; 3];
+            let place = (&raw mut new).cast();
+            return match VariantToPropVariant(value, place) {
+                0.. => {
+                    let status = store_set(store, &key, place);
+                    PropVariantClear(place);
+                    status
+                }
+                error => error,
+            };
+        }
+        let mut copy = Own([0; 3]);
+        let status = VariantCopy((&raw mut copy.0).cast(), value);
+        if status < 0 {
+            return status;
+        }
+        let new = Named {
+            name: name.to_vec(),
+            value: copy,
+        };
+        // Soltar el de antes puede llamar al programa: se hace ya sin el cerrojo.
+        let mut named = Store::at(store).data.named.lock();
+        let old = match named.iter_mut().find(|one| one.name == new.name) {
+            Some(old) => Some(core::mem::replace(old, new)),
+            None => {
+                named.push(new);
+                None
+            }
+        };
+        drop(named);
+        drop(old);
     }
     S_OK
 }

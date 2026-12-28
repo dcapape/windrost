@@ -6,7 +6,8 @@ use crate::array::{
     Array, SafeArrayAccessData, SafeArrayCreateVector, SafeArrayDestroy, SafeArrayUnaccessData,
     elements,
 };
-use crate::object::{Object, Table, query};
+use crate::bags::{BAG, Named, bag_of};
+use crate::object::{Object, Table, guid, query};
 use crate::value::Value;
 use crate::variant::{self, VariantInit, kind, kind_of, write_array};
 use crate::{
@@ -900,7 +901,15 @@ impl Drop for Property {
     }
 }
 
-type Store = Object<Lock<Vec<Property>>>;
+/// Lo que guarda un almacén: las propiedades, por su clave, y lo que se ha puesto en su bolsa con
+/// un nombre que no es de ninguna.
+#[derive(Default)]
+pub struct Contents {
+    list: Lock<Vec<Property>>,
+    pub named: Lock<Vec<Named>>,
+}
+
+pub type Store = Object<Contents>;
 
 const NORMAL: u32 = 0;
 const DIRTY: u32 = 2;
@@ -921,21 +930,27 @@ static STORE_TABLE: Table<12> = Table([
     store_set_with_state as *const (),
 ]);
 
-unsafe extern "system" fn store_query(this: u64, id: *const u8, target: *mut u64) -> i32 {
+pub unsafe extern "system" fn store_query(this: u64, id: *const u8, target: *mut u64) -> i32 {
     // SAFETY: lo garantiza quien llama.
-    unsafe { query(this, id, target, &[STORE, STORE_WITH_STATE]) }
+    unsafe {
+        if !target.is_null() && guid(id) == BAG {
+            *target = bag_of(this);
+            return S_OK;
+        }
+        query(this, id, target, &[STORE, STORE_WITH_STATE])
+    }
 }
 
 unsafe extern "system" fn store_count(this: u64, target: *mut u32) -> i32 {
     // SAFETY: lo garantiza quien llama.
-    unsafe { *target = Store::at(this).data.lock().len() as u32 };
+    unsafe { *target = Store::at(this).data.list.lock().len() as u32 };
     S_OK
 }
 
 unsafe extern "system" fn store_key(this: u64, index: u32, target: *mut Key) -> i32 {
     // SAFETY: lo garantiza quien llama.
     unsafe {
-        match Store::at(this).data.lock().get(index as usize) {
+        match Store::at(this).data.list.lock().get(index as usize) {
             Some(property) => *target = property.key,
             None => return E_INVALIDARG,
         }
@@ -944,11 +959,11 @@ unsafe extern "system" fn store_key(this: u64, index: u32, target: *mut Key) -> 
 }
 
 /// De una que no está, un valor vacío.
-unsafe extern "system" fn store_get(this: u64, key: *const Key, target: *mut u8) -> i32 {
+pub unsafe extern "system" fn store_get(this: u64, key: *const Key, target: *mut u8) -> i32 {
     // SAFETY: lo garantiza quien llama. Copiar solo cuenta referencias de los objetos.
     unsafe {
         VariantInit(target);
-        let list = Store::at(this).data.lock();
+        let list = Store::at(this).data.list.lock();
         match list.iter().find(|one| one.key == *key) {
             Some(property) => PropVariantCopy(target, (&raw const property.value).cast()),
             None => S_OK,
@@ -971,7 +986,7 @@ unsafe fn store_put(this: u64, key: Key, value: *const u8, state: u32) -> i32 {
             value: copy,
             state,
         };
-        let mut list = Store::at(this).data.lock();
+        let mut list = Store::at(this).data.list.lock();
         let before = match list.iter_mut().find(|one| one.key == key) {
             Some(old) => Some(core::mem::replace(old, new)),
             None => {
@@ -985,7 +1000,7 @@ unsafe fn store_put(this: u64, key: Key, value: *const u8, state: u32) -> i32 {
     S_OK
 }
 
-unsafe extern "system" fn store_set(this: u64, key: *const Key, value: *const u8) -> i32 {
+pub unsafe extern "system" fn store_set(this: u64, key: *const Key, value: *const u8) -> i32 {
     // SAFETY: lo garantiza quien llama.
     unsafe { store_put(this, *key, value, DIRTY) }
 }
@@ -998,7 +1013,7 @@ extern "system" fn store_commit(_: u64) -> i32 {
 unsafe extern "system" fn store_state(this: u64, key: *const Key, target: *mut u32) -> i32 {
     // SAFETY: lo garantiza quien llama.
     unsafe {
-        let list = Store::at(this).data.lock();
+        let list = Store::at(this).data.list.lock();
         let found = list.iter().find(|one| one.key == *key);
         *target = found.map_or(NORMAL, |one| one.state);
         found.map_or(ELEMENT_NOT_FOUND, |_| S_OK)
@@ -1024,7 +1039,7 @@ unsafe extern "system" fn store_get_with_state(
 unsafe extern "system" fn store_set_state(this: u64, key: *const Key, state: u32) -> i32 {
     // SAFETY: lo garantiza quien llama.
     unsafe {
-        let mut list = Store::at(this).data.lock();
+        let mut list = Store::at(this).data.list.lock();
         match list.iter_mut().find(|one| one.key == *key) {
             Some(property) => property.state = state,
             None => return ELEMENT_NOT_FOUND,
@@ -1050,7 +1065,7 @@ pub unsafe extern "system" fn PSCreateMemoryPropertyStore(id: *const u8, target:
     }
     // SAFETY: lo garantiza quien llama.
     unsafe {
-        let store = Store::create(&STORE_TABLE, Lock::new(Vec::new()));
+        let store = Store::create(&STORE_TABLE, Contents::default());
         let done = store_query(store, id, target);
         Store::release(store);
         done

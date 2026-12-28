@@ -733,7 +733,30 @@ unsafe fn objects() {
         let join: extern "system" fn(u64, u64, *mut u64) -> i32 = transmute(method(first, 18));
         let status = join(first, second, &mut common);
         check("lo que comparten", (status, common != 0), (0, true));
-        for moniker in [first, second, common] {
+        let show = |name: u64| {
+            type Show = extern "system" fn(u64, u64, u64, *mut *mut u16) -> i32;
+            let show: Show = transmute(method(name, 20));
+            let mut text = null_mut();
+            show(name, 0, 0, &mut text);
+            taken(text)
+        };
+        check("hasta dónde", show(common), r"C:\a".into());
+        let mut way = 0;
+        let join: extern "system" fn(u64, u64, *mut u64) -> i32 = transmute(method(first, 19));
+        let status = join(first, second, &mut way);
+        check(
+            "cómo se llega",
+            (status, show(way)),
+            (0, r"..\..\c\dos.txt".into()),
+        );
+        let mut back = 0;
+        let invert: extern "system" fn(u64, *mut u64) -> i32 = transmute(method(first, 17));
+        check(
+            "lo que lo anula",
+            (invert(first, &mut back), back != 0),
+            (0, true),
+        );
+        for moniker in [first, second, common, way, back] {
             if moniker != 0 {
                 release(moniker);
             }

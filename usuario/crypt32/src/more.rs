@@ -255,7 +255,7 @@ pub unsafe extern "system" fn CertIsRDNAttrsInCertificateName(
         for set in der::elements(sequence.unwrap_or_default()) {
             for pair in der::elements(set.content) {
                 let mut pair = der::Reader(pair.content);
-                let id = pair.next().and_then(|id| der::oid_to_text(id.content));
+                let id = pair.next().and_then(|id| id_text(id.content));
                 if let (Some(id), Some(value)) = (id, pair.next()) {
                     own.push((id, value.content.to_vec()));
                 }
@@ -602,6 +602,13 @@ const PLAIN: &str = "1.2.840.113549.1.7.1";
 /// `[0]`, con otro dentro.
 const INSIDE: u8 = 0xA0;
 
+/// Un identificador, sin el nulo del final.
+fn id_text(content: &[u8]) -> Option<String> {
+    let mut text = der::oid_to_text(content)?;
+    text.pop();
+    Some(text)
+}
+
 fn id_item(id: &str) -> Vec<u8> {
     der::item(der::OID, &[&der::oid_from_text(id).unwrap_or_default()])
 }
@@ -663,14 +670,14 @@ struct Digested<'a> {
 impl<'a> Digested<'a> {
     fn parse(data: &'a [u8]) -> Option<Self> {
         let mut outer = der::Reader(der::Reader(data).expect(der::SEQUENCE)?.content);
-        if der::oid_to_text(outer.expect(der::OID)?.content)? != DIGESTED {
+        if id_text(outer.expect(der::OID)?.content)? != DIGESTED {
             return None;
         }
         let whole = der::Reader(outer.expect(INSIDE)?.content).expect(der::SEQUENCE)?;
         let mut whole = der::Reader(whole.content);
         whole.expect(der::INTEGER)?;
         let algorithm = whole.expect(der::SEQUENCE)?.content;
-        let id = der::oid_to_text(der::Reader(algorithm).expect(der::OID)?.content)?;
+        let id = id_text(der::Reader(algorithm).expect(der::OID)?.content)?;
         let mut inner = der::Reader(whole.expect(der::SEQUENCE)?.content);
         inner.expect(der::OID)?;
         let content = match inner.optional(INSIDE) {
@@ -759,7 +766,7 @@ pub unsafe extern "system" fn CryptHashToBeSigned(
         inside.next()?;
         let signed = &outer[..outer.len() - inside.0.len()];
         let algorithm = inside.expect(der::SEQUENCE)?.content;
-        let id = der::oid_to_text(der::Reader(algorithm).expect(der::OID)?.content)?;
+        let id = id_text(der::Reader(algorithm).expect(der::OID)?.content)?;
         // Las firmas dicen también con qué se resume.
         let kind = match id.as_str() {
             "1.2.840.113549.1.1.4" => "1.2.840.113549.2.5",

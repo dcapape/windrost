@@ -122,7 +122,6 @@ mod error {
     pub const MESSAGE_NOT_FOUND: u32 = 317;
     pub const INVALID_ADDRESS: u32 = 487;
     pub const INVALID_FLAGS: u32 = 1004;
-    pub const FILE_INVALID: u32 = 1006;
     pub const NO_UNICODE_TRANSLATION: u32 = 1113;
     pub const TIMEOUT: u32 = 1460;
     pub const ALREADY_FIBER: u32 = 1280;

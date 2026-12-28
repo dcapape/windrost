@@ -26,6 +26,7 @@ mod security;
 // Tiene sus propias estructuras, distintas de las de `network`.
 #[allow(clashing_extern_declarations)]
 mod servers;
+mod shared;
 mod storage;
 mod windows;
 
@@ -120,6 +121,7 @@ fn main() {
             own::run();
         }
         ["propias"] => println!("Esto usa el registro: solo se prueba en mi-os."),
+        ["compartir"] => std::process::exit(shared::child()),
         ["internet"] => rest::internet(),
         _ => println!(
             "Uso: completas.exe comparar <dirección>:<puerto> | documentos | servidores | seis | opciones | propias | internet"

@@ -118,6 +118,8 @@ const GENERIC_READ: u32 = 0x8000_0000;
 const GENERIC_WRITE: u32 = 0x4000_0000;
 const CREATE_ALWAYS: u32 = 2;
 const OPEN_EXISTING: u32 = 3;
+/// `OF_READWRITE`.
+const READ_WRITE: u32 = 2;
 
 /// Lo que pueden hacer los demás, según lo que se pida al abrir con las funciones antiguas.
 fn old_share(mode: u32) -> u32 {
@@ -187,10 +189,10 @@ pub unsafe extern "system" fn OpenFile(name: *const u8, opened: *mut OpenedFile,
             let done = crate::file::DeleteFileW(pointer(&to_wide(path.as_ptr())));
             return if done != FALSE { TRUE } else { FAILED };
         }
-        let creation = if mode & CREATE != 0 {
-            CREATE_ALWAYS
-        } else {
-            OPEN_EXISTING
+        // Uno nuevo se puede escribir siempre, aunque solo se pida leer.
+        let (mode, creation) = match mode & CREATE {
+            0 => (mode, OPEN_EXISTING),
+            _ => (mode & !3 | READ_WRITE, CREATE_ALWAYS),
         };
         let file = old_open(path.as_ptr(), mode, creation);
         if file == INVALID_HANDLE {
@@ -212,7 +214,6 @@ pub unsafe extern "system" fn _lopen(name: *const u8, mode: i32) -> i32 {
 
 #[unsafe(no_mangle)]
 pub unsafe extern "system" fn _lcreat(name: *const u8, _attributes: i32) -> i32 {
-    const READ_WRITE: u32 = 2;
     unsafe { old_open(name, READ_WRITE, CREATE_ALWAYS) as i32 }
 }
 

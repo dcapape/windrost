@@ -6,6 +6,7 @@ use crate::fs::OpenFile;
 use crate::memory::{PAGE_SIZE, frames, phys_to_virt, user};
 use crate::sync::Mutex;
 use alloc::collections::BTreeMap;
+use alloc::collections::btree_map::Entry;
 use alloc::sync::Arc;
 use alloc::vec::Vec;
 use comun::nt::{Status, memory};
@@ -125,17 +126,19 @@ impl Body {
     /// El marco de una página, que es de todos. Con `changing`, se va a escribir en él.
     pub fn frame(&self, index: u64, changing: bool) -> Result<u64> {
         let mut pages = self.pages.lock();
-        if !pages.contains_key(&index) {
-            match &self.file {
-                Some(file) => load(file, index, &mut pages)?,
-                None => {
-                    let frame = frames::allocate_spare().map_err(|_| Status::NO_MEMORY)?;
-                    let changed = false;
-                    pages.insert(index, Page { frame, changed });
-                }
-            }
+        if let Some(file) = &self.file
+            && !pages.contains_key(&index)
+        {
+            load(file, index, &mut pages)?;
         }
-        let page = pages.get_mut(&index).ok_or(Status::NO_MEMORY)?;
+        let page = match pages.entry(index) {
+            Entry::Occupied(page) => page.into_mut(),
+            Entry::Vacant(place) => {
+                let frame = frames::allocate_spare().map_err(|_| Status::NO_MEMORY)?;
+                let changed = false;
+                place.insert(Page { frame, changed })
+            }
+        };
         page.changed |= changing;
         Ok(page.frame)
     }
@@ -224,7 +227,7 @@ fn load(file: &OpenFile, index: u64, pages: &mut BTreeMap<u64, Page>) -> Result 
         done += count;
     }
     // Siempre la que se pide, aunque esté más allá.
-    for (number, source) in (index..).zip(data.chunks_exact(PAGE)) {
+    for (number, source) in (index..).zip(data.as_chunks::<PAGE>().0) {
         let is_wanted = number == index;
         if !is_wanted && ((number - index) as usize * PAGE >= done || pages.contains_key(&number)) {
             continue;
