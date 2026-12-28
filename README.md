@@ -10,8 +10,9 @@ is developed and tested on VirtualBox.
 
 > [!NOTE]
 > mi-os is an experimental project. It is not a replacement for Windows, it does not enforce user
-> permissions, and it has only been tested in virtual machines. Its interface, command-line tools
-> and source comments are mostly in Spanish.
+> permissions, and it has only been tested in virtual machines. Inside mi-os the interface is still
+> in Spanish, as are most source comments; this documentation and the build tool (`xtask`) are in
+> English.
 
 ## Contents
 
@@ -109,9 +110,12 @@ Run these on Windows, from the root of the repository:
 | `cargo xtask run --efi` | The same, with UEFI firmware |
 | `cargo xtask run C:\path\program.exe a b` | Copies a program into mi-os and runs it at startup |
 | `cargo xtask build` | Only generates `target/mi-os.iso` |
+| `cargo xtask components prepare` | Downloads the third-party components and builds the desktop |
+| `cargo xtask components update <library>` | Updates one, runs all the tests, and undoes the change if any fails |
 | `cargo xtask gestor instalar ripgrep` | Starts mi-os and runs its package manager |
 | `cargo xtask test bios-disk windows` | Runs specific test scenarios |
 | `cargo xtask apps ripgrep` | Installs an app in a temporary machine and tests it |
+| `cargo xtask try C:\path\folder program.exe [keys]` | Runs a program with its whole folder in a temporary machine |
 | `cargo xtask measure` | Measures disk, processor and program startup speed |
 
 Run `cargo xtask` with no arguments for the full list. The [user guide](docs/user-guide.md) covers
@@ -206,6 +210,8 @@ The full list is in [Compatibility](docs/compatibility.md#system-limitations).
 | [Compatibility](docs/compatibility.md) | What each library supports, graphics and known limitations |
 | [Development guide](docs/development.md) | Source code layout, tests and updating components |
 | [Component inventory](COMPONENTS.md) | Version, license and purpose of everything third-party |
+| [Rules for working on mi-os](CLAUDE.md) | Why registry tests run only inside mi-os |
+| [GPL exception](EXCEPTION.md) | Additional permission for programs that run on mi-os |
 
 ## Third-party components
 
