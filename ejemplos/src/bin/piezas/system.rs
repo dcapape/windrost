@@ -333,7 +333,7 @@ unsafe extern "system" {
 }
 
 /// `SHChangeNotifyEntry`.
-#[repr(C)]
+#[repr(C, packed(1))]
 struct Watched {
     folder: *const u8,
     with_folders: i32,

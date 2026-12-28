@@ -86,7 +86,7 @@ const SYSTEM: &str = r"C:\Windows\System32";
 const TESTS: &str = r"C:\Pruebas";
 const MANAGER: &str = r"C:\Windows\System32\gestor.exe";
 /// Name and destination folder.
-const PROGRAMS: [(&str, &str); 87] = [
+const PROGRAMS: [(&str, &str); 88] = [
     ("consola.exe", SYSTEM),
     ("ntdll.dll", SYSTEM),
     ("kernel32.dll", SYSTEM),
@@ -171,6 +171,7 @@ const PROGRAMS: [(&str, &str); 87] = [
     ("vigilancia.exe", TESTS),
     ("tzutil.exe", SYSTEM),
     ("zona.exe", TESTS),
+    ("bandeja.exe", TESTS),
     ("tuberias.exe", TESTS),
     ("tuberias_asincronas.exe", TESTS),
     ("tuberias_tokio.exe", TESTS),
@@ -201,6 +202,9 @@ const STARTUP: &str = "startup";
 /// Test in which it starts with the desktop.
 const DESKTOP: &str = "desktop";
 const TASKBAR: &str = "taskbar";
+/// The icons of other programs in the taskbar, and the Recycle Bin of the desktop.
+const TRAY: &str = "notification-area";
+const DESKTOP_BIN: &str = "desktop-bin";
 /// Kernel line indicating that the programs have finished.
 const PROGRAMS_DONE: &str = "[ok] programas completados";
 /// Tests in which the power is cut while writing: on the disk, where furthermore
@@ -986,7 +990,7 @@ struct Scenario<'a> {
     expected: &'static [&'static str],
 }
 
-const SCENARIOS: [Scenario; 61] = [
+const SCENARIOS: [Scenario; 63] = [
     Scenario {
         name: REGISTRY,
         firmware: Firmware::Bios,
@@ -1447,7 +1451,7 @@ const SCENARIOS: [Scenario; 61] = [
             // and what is highlighted on hover.
             (
                 "\nde vuelta",
-                "<ir 1000,700><derecho><esperar 1000><foto escritorio-esquina><esc><ir 400,300><clic>exit<intro><esperar 1500><ir 300,100><derecho><esperar 1000><foto escritorio-derecho><arriba><arriba><arriba><arriba><arriba><arriba><arriba><arriba><derecha><intro><esperar 2000><ir 60,60><esperar 500><foto escritorio-encima><derecho><esperar 1000><foto escritorio-carpeta><arriba><arriba><intro><esperar 1000>Cosas<foto escritorio-nombre><intro><esperar 1500><f2><esperar 1000>Mis cosas<intro><esperar 1500><foto escritorio-nombrada><derecho><esperar 1000><abajo><abajo><intro>",
+                "<ir 1000,700><derecho><esperar 1000><foto escritorio-esquina><esc><ir 400,300><clic>exit<intro><esperar 1500><ir 300,100><derecho><esperar 1000><foto escritorio-derecho><arriba><arriba><arriba><arriba><arriba><arriba><arriba><arriba><derecha><intro><esperar 2000><ir 60,155><esperar 500><foto escritorio-encima><derecho><esperar 1000><foto escritorio-carpeta><arriba><arriba><intro><esperar 1000>Cosas<foto escritorio-nombre><intro><esperar 1500><f2><esperar 1000>Mis cosas<intro><esperar 1500><foto escritorio-nombrada><derecho><esperar 1000><abajo><abajo><intro>",
             ),
             (
                 r"Desktop\Mis cosas>",
@@ -1457,7 +1461,7 @@ const SCENARIOS: [Scenario; 61] = [
             // in the folder, and the properties of the folder and of the shortcut.
             (
                 "carta.txt",
-                "<esperar 2000><ir 60,60><derecho><esperar 1000><abajo><abajo><abajo><abajo><intro><esperar 500><ctrl+v><esperar 2000><ir 60,60><derecho><esperar 1000><arriba><arriba><arriba><arriba><arriba><intro><esperar 2000><ir 60,60><derecho><esperar 1000><arriba><arriba><arriba><arriba><intro><esperar 1500><foto escritorio-copias><ir 60,155><clic><ctrl+x><esperar 500><ir 60,60><derecho><esperar 1000><foto escritorio-pegar><arriba><arriba><arriba><arriba><arriba><arriba><intro><esperar 2000><ir 60,60><derecho><esperar 1000><arriba><intro><esperar 2500><foto escritorio-propiedades><esc><esperar 1000><ir 60,250><derecho><esperar 1000><arriba><intro><esperar 2500><foto escritorio-acceso><esc><esperar 1000><ir 300,100><derecho><esperar 1000><arriba><arriba><arriba><arriba><arriba><intro>",
+                "<esperar 2000><ir 60,155><derecho><esperar 1000><abajo><abajo><abajo><abajo><intro><esperar 500><ctrl+v><esperar 2000><ir 60,155><derecho><esperar 1000><arriba><arriba><arriba><arriba><arriba><intro><esperar 2000><ir 60,155><derecho><esperar 1000><arriba><arriba><arriba><arriba><intro><esperar 1500><foto escritorio-copias><ir 60,250><clic><ctrl+x><esperar 500><ir 60,155><derecho><esperar 1000><foto escritorio-pegar><arriba><arriba><arriba><arriba><arriba><arriba><intro><esperar 2000><ir 60,155><derecho><esperar 1000><arriba><intro><esperar 2500><foto escritorio-propiedades><esc><esperar 1000><ir 60,345><derecho><esperar 1000><arriba><intro><esperar 2500><foto escritorio-acceso><esc><esperar 1000><ir 300,100><derecho><esperar 1000><arriba><arriba><arriba><arriba><arriba><intro>",
             ),
             (r"Desktop>", "dir /b /s<intro>exit<intro>"),
             (
@@ -1506,6 +1510,75 @@ const SCENARIOS: [Scenario; 61] = [
             "\"combine\": \"Never\"",
             "\"hidden_icons\": false",
         ],
+    },
+    Scenario {
+        name: TRAY,
+        firmware: Firmware::Bios,
+        command_line: "",
+        disk: true,
+        network: false,
+        keys: &[
+            (
+                r"> C:\Windows\RustShell\rust-shell.exe",
+                "<esperar 8000><win><esperar 1500>terminal<esperar 1000><intro>",
+            ),
+            (r"C:\>", r"C:\Pruebas\bandeja.exe<intro>"),
+            // Its tip, and the notice that a click shows.
+            (
+                "iconos puestos",
+                "<esperar 1000><ir 783,744><esperar 1500><foto bandeja-puestos><clic><esperar 1500><foto bandeja-aviso><ir 800,660><clic>",
+            ),
+            (
+                "icono 1: 0x405",
+                "<esperar 500><ir 809,744><clic><esperar 500><derecho><esperar 1500><ir 835,744><clic>",
+            ),
+            // The one behind the arrow, that ends the program without taking its icons away.
+            (
+                "quitar otra vez 3: 0",
+                "<esperar 1000><ir 758,744><clic><esperar 1500><foto bandeja-flecha><ir 758,690><clic>",
+            ),
+            ("icono 6: 0x202", "<esperar 2500><foto bandeja-fin>"),
+        ],
+        expected: &[
+            "quitar sin poner 1: 0",
+            "poner 6: 1",
+            "sitio de otro: 0x80004005",
+            "icono 1: 0x201\nicono 1: 0x202\navisar 1: 1",
+            "icono 1: 0x402",
+            "icono 1: 0x405",
+            "icono 2: 0x202\ncambiar 2: 1\nicono 2: 0x400",
+            "icono 2: 0x205\nicono 2: 0x7b",
+            "quitar 3: 1",
+            "\nfin",
+        ],
+    },
+    Scenario {
+        name: DESKTOP_BIN,
+        firmware: Firmware::Bios,
+        command_line: "",
+        disk: true,
+        network: false,
+        keys: &[
+            (
+                r"> C:\Windows\RustShell\rust-shell.exe",
+                "<esperar 8000><win><esperar 1500>terminal<esperar 1000><intro>",
+            ),
+            // What another program makes, renames and deletes is seen without doing anything.
+            (
+                r"C:\>",
+                r"<ir 400,42><arrastrar 185,140>cd /d %USERPROFILE%\Desktop<intro>echo hola> carta.txt<intro>mkdir Cosas<intro>echo creados<intro>",
+            ),
+            (
+                "\ncreados",
+                "<esperar 2500><foto cubo-creados>ren carta.txt nota.txt<intro>rmdir Cosas<intro>echo cambiados<intro>",
+            ),
+            // To the bin with the keyboard, and from it to its place.
+            (
+                "\ncambiados",
+                "<esperar 2500><foto cubo-cambiados><ir 60,155><clic><esperar 500><supr><esperar 3000><foto cubo-lleno><ir 60,60><doble><esperar 4000><foto cubo-abierto><ir 79,129><derecho><esperar 1000><foto cubo-restaurar><abajo><intro><esperar 2500><foto cubo-restaurado><alt+f4><esperar 1500><ir 60,155><clic><esperar 500><foto cubo-vuelve><supr><esperar 2500><ir 60,60><derecho><esperar 1000><foto cubo-menu><abajo><abajo><intro><esperar 2000><foto cubo-vaciar><intro><esperar 2500><foto cubo-vacio>",
+            ),
+        ],
+        expected: &["\ncreados", "\ncambiados"],
     },
     Scenario {
         name: STARTUP,
@@ -2479,7 +2552,7 @@ fn test_scenario(scenario: &Scenario, build: &Build, folder: &Path) -> Result {
     if [WITH_COREUTILS, WATCHING].contains(&scenario.name) {
         build.files.extend(separate()?);
     }
-    if [DESKTOP, TASKBAR].contains(&scenario.name) {
+    if [DESKTOP, TASKBAR, TRAY, DESKTOP_BIN].contains(&scenario.name) {
         build.files.extend(desktop()?);
         build.files.extend(separate()?);
     }

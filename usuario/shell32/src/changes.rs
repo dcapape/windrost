@@ -74,8 +74,8 @@ const FOLDER_RENAMED: u32 = 0x2_0000;
 /// Los que interesan se mire la carpeta que se mire.
 const FOR_ALL: u32 = 0x0C05_81E0;
 
-/// `SHChangeNotifyEntry`.
-#[repr(C)]
+/// `SHChangeNotifyEntry`, which has no gap at the end: a list of them goes by 12 bytes.
+#[repr(C, packed(1))]
 pub struct Watched {
     list: *const u8,
     with_folders: i32,
@@ -96,7 +96,8 @@ impl Folder {
             Place::Desktop | Place::Computer if with_folders => wide(r"C:\"),
             Place::Desktop => items::desktop(),
             Place::Computer => return None,
-            Place::Bin => bin::whole(),
+            // It has to exist to be watched.
+            Place::Bin => bin::create(b'C' as u16).unwrap_or_else(|_| bin::whole()),
         };
         Some(Self { path, with_folders })
     }

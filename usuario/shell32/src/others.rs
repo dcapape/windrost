@@ -41,11 +41,6 @@ answers! {
 // --- Formas en bytes ---
 
 #[unsafe(no_mangle)]
-pub extern "system" fn Shell_NotifyIconA(message: u32, data: u64) -> Bool {
-    crate::desktop::Shell_NotifyIconW(message, data)
-}
-
-#[unsafe(no_mangle)]
 pub extern "system" fn SHGetIconOverlayIndexA(path: u64, index: i32) -> i32 {
     crate::desktop::SHGetIconOverlayIndexW(path, index)
 }

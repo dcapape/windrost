@@ -47,6 +47,7 @@ mod mime;
 mod more;
 mod more_keys;
 mod narrow;
+mod notify;
 mod numbers;
 #[allow(dead_code)] // tiene también lo que solo usa `combase`
 #[path = "../../combase/src/object.rs"]

@@ -2,7 +2,9 @@
 
 use crate::native::*;
 use crate::window::with;
-use crate::{Bool, FALSE, Procedure, TRUE, frame, hooks, input, narrow, notice, raw, window};
+use crate::{
+    Bool, FALSE, Procedure, TRUE, copy_data, frame, hooks, input, narrow, notice, raw, window,
+};
 use alloc::collections::BTreeMap;
 use alloc::vec::Vec;
 use comun::nt::Status;
@@ -36,7 +38,7 @@ fn deliver(window: u64, message: u32, wparam: u64, lparam: u64) -> u64 {
 }
 
 /// Entrega un mensaje mandado, no recogido de la cola: también lo ven los ganchos.
-fn deliver_sent(window: u64, message: u32, wparam: u64, lparam: u64, is_foreign: bool) -> u64 {
+pub fn deliver_sent(window: u64, message: u32, wparam: u64, lparam: u64, is_foreign: bool) -> u64 {
     let go = || deliver(window, message, wparam, lparam);
     match message {
         notice::PLACE | notice::SHOW => go(),
@@ -55,6 +57,7 @@ fn answer(retrieved: &Retrieved) {
     } = retrieved.message;
     let result = match message {
         LOW_KEY | LOW_MOUSE => hooks::low(&retrieved.message),
+        notice::COPY_DATA => copy_data::receive(window, wparam, lparam),
         _ => deliver_sent(window, message, wparam, lparam, true),
     };
     let _ = request(operation::REPLY, 0, [retrieved.reply, result, 0, 0]);
@@ -90,10 +93,24 @@ fn send_within(
                 let title = unsafe { crate::text::units(lparam as *const u16) };
                 return Ok(window::set_title(window, title) as u64);
             }
-            0x004A | wm::NC_CALC_SIZE | wm::GET_MIN_MAX_INFO => return Ok(0),
+            copy_data::COPY_DATA => {
+                return unsafe { copy_data::send(window, info.process, wparam, lparam, ms) };
+            }
+            wm::NC_CALC_SIZE | wm::GET_MIN_MAX_INFO => return Ok(0),
             _ => {}
         }
     }
+    exchange(window, message, wparam, lparam, ms)
+}
+
+/// Sends a message to another thread and waits for its answer.
+pub fn exchange(
+    window: u64,
+    message: u32,
+    wparam: u64,
+    lparam: u64,
+    ms: u32,
+) -> Result<u64, Status> {
     let mut reply = 0u64;
     let asked = [message as u64, wparam, lparam, address(&mut reply)];
     request(operation::SEND, window, asked)?;

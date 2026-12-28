@@ -19,6 +19,7 @@ pub enum Picture {
     Drive,
     Program,
     Bin,
+    FullBin,
     Warning,
     Information,
     Error,
@@ -118,6 +119,24 @@ const BIN: &[u8; SIDE * SIDE] = b"\
 ......g..g......\
 ..gggggggggggg..\
 ..gccccccccccg..\
+..gggggggggggg..\
+...gbbbbbbbbg...\
+...gbgbggbgbg...\
+...gbgbggbgbg...\
+...gbgbggbgbg...\
+...gbgbggbgbg...\
+...gbgbggbgbg...\
+...gbgbggbgbg...\
+...gbbbbbbbbg...\
+...gggggggggg...\
+................";
+
+const FULL_BIN: &[u8; SIDE * SIDE] = b"\
+................\
+...bbbb..bbb....\
+..gbccbggbcbbg..\
+..gbbbbbbbbccb..\
+..gbccbbccbbbb..\
 ..gggggggggggg..\
 ...gbbbbbbbbg...\
 ...gbgbggbgbg...\
@@ -277,6 +296,7 @@ pub fn drawn(picture: Picture, side: i32) -> u64 {
         Picture::Drive => DRIVE,
         Picture::Program => PROGRAM,
         Picture::Bin => BIN,
+        Picture::FullBin => FULL_BIN,
         Picture::Warning => WARNING,
         Picture::Information => INFORMATION,
         Picture::Error => ERROR,

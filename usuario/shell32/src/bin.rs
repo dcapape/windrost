@@ -304,11 +304,25 @@ fn write_record(path: &[u16], original: &[u16], size: u64) -> Done {
     Ok(())
 }
 
+/// Makes the folders of the bin of a drive, if they are not there, and gives the one of the user.
+pub fn create(drive: u16) -> Done<Vec<u16>> {
+    const HIDDEN: u32 = 2;
+    const SYSTEM: u32 = 4;
+    let [all, own] = folders(drive);
+    for folder in [&all, &own] {
+        if attributes(folder).is_none() {
+            create_folder(folder)?;
+            let folder = terminated(folder);
+            // SAFETY: the text ends in a null. If it cannot be done, the folder is only visible.
+            unsafe { SetFileAttributesW(folder.as_ptr(), HIDDEN | SYSTEM) };
+        }
+    }
+    Ok(own)
+}
+
 /// Lleva algo a la papelera y devuelve dónde ha quedado. Si con ello se pasa de lo que cabe,
 /// se pierde lo más antiguo.
 pub fn put(path: &[u16]) -> Done<Vec<u16>> {
-    const HIDDEN: u32 = 2;
-    const SYSTEM: u32 = 4;
     let &[drive, COLON, BACKSLASH, _, ..] = path else {
         return Err(TOO_BIG);
     };
@@ -316,15 +330,7 @@ pub fn put(path: &[u16]) -> Done<Vec<u16>> {
     if holds(path) || size > most {
         return Err(TOO_BIG);
     }
-    let [all, own] = folders(drive);
-    for folder in [&all, &own] {
-        if attributes(folder).is_none() {
-            create_folder(folder)?;
-            let folder = terminated(folder);
-            // SAFETY: el texto acaba en nulo. Si no se puede, solo se verá.
-            unsafe { SetFileAttributesW(folder.as_ptr(), HIDDEN | SYSTEM) };
-        }
-    }
+    let own = create(drive)?;
     let extension = &path[crate::paths::extension_start(path)..];
     let named = |mark: &str, name: &[u16]| within(&own, &[&wide(mark)[..], name].concat());
     let (record, target) = loop {

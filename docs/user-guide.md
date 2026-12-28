@@ -50,13 +50,20 @@ English and Turkish.
   create a shortcut or see its properties. On a folder, you can also open a terminal or paste into it.
 - **Right-click an empty part of the taskbar** to change the search box, tray icons, position on the
   screen, alignment, size, auto-hide and grouping of windows.
+- **Notification area:** programs that put an icon next to the clock show it there, with its menu and
+  its notices. From the fifth one on, they are behind the arrow.
+- **The desktop keeps up to date** when another program creates, renames or deletes something in it.
 - **Weather** is only requested, from `wttr.in`, if you choose a city.
 - Settings are stored in `C:\Users\usuario\AppData\Local\RustShell`.
 
 ### Recycle Bin
 
-Files deleted from the desktop go to the Recycle Bin. Open it with
-`explorer ::{645FF040-5081-101B-9F08-00AA002F954E}` to restore them or empty it.
+Files deleted from the desktop go to the Recycle Bin, whose icon is the first one on the desktop and
+shows whether it is empty. You can also drop icons on it.
+
+- **Double-click it** to see what it holds and restore it. It opens in arke if it is installed, and
+  otherwise in the mi-os folder window.
+- **Right-click it** to empty it.
 
 > [!WARNING]
 > Commands such as `del`, `rd` and `rm` delete permanently.

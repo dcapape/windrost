@@ -999,6 +999,24 @@ pub unsafe extern "system" fn GetIconInfoExW(icon: u64, target: *mut IconInfoEx)
     TRUE
 }
 
+/// Its size and its pixels, to make the same one in another process.
+pub fn picture(icon: u64) -> Option<(i32, i32, Vec<u32>)> {
+    let icon = find(icon)?;
+    let count = icon.width as usize * icon.height as usize;
+    Some((icon.width, icon.height, icon.pixels.get(..count)?.to_vec()))
+}
+
+pub fn from_picture(width: i32, height: i32, pixels: Vec<u32>) -> u64 {
+    add(Icon {
+        width,
+        height,
+        pixels,
+        hot: (width / 2, height / 2),
+        is_icon: true,
+        moving: None,
+    })
+}
+
 #[unsafe(no_mangle)]
 pub extern "system" fn DestroyIcon(icon: u64) -> Bool {
     if icon == default_icon() || icon < FIRST_ICON {

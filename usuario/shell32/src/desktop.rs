@@ -8,11 +8,6 @@ use alloc::vec::Vec;
 use comun::user::Lock;
 use core::ptr;
 
-#[link(name = "kernel32")]
-unsafe extern "system" {
-    fn SetLastError(error: u32);
-}
-
 #[link(name = "combase")]
 unsafe extern "system" {
     fn CoGetMalloc(context: u32, target: *mut u64) -> i32;
@@ -21,15 +16,6 @@ unsafe extern "system" {
 #[unsafe(no_mangle)]
 pub unsafe extern "system" fn SHGetMalloc(target: *mut u64) -> i32 {
     unsafe { CoGetMalloc(1, target) }
-}
-
-/// No hay zona de avisos: falla, como en Windows cuando no está la barra de tareas.
-#[unsafe(no_mangle)]
-pub extern "system" fn Shell_NotifyIconW(_message: u32, _data: u64) -> i32 {
-    const NOT_SUPPORTED: u32 = 50;
-    // SAFETY: no tiene requisitos.
-    unsafe { SetLastError(NOT_SUPPORTED) };
-    0
 }
 
 /// No hay lista de documentos recientes en la que apuntarlo.
@@ -82,11 +68,6 @@ pub unsafe extern "system" fn GetCurrentProcessExplicitAppUserModelID(
 #[unsafe(no_mangle)]
 pub extern "system" fn SHAppBarMessage(_message: u32, _data: u64) -> usize {
     0
-}
-
-#[unsafe(no_mangle)]
-pub extern "system" fn Shell_NotifyIconGetRect(_icon: u64, _target: u64) -> i32 {
-    E_FAIL
 }
 
 /// Se puede molestar a quien usa el equipo.

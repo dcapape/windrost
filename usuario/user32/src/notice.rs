@@ -10,6 +10,8 @@ use crate::{Bool, FALSE, TRUE};
 /// punteros, para que valgan también entre procesos. `LOW_KEY` y `LOW_MOUSE` van entre los dos.
 pub const PLACE: u32 = 0x0001_0001;
 pub const SHOW: u32 = 0x0001_0004;
+/// A `WM_COPYDATA` from another process, with its section in `lparam`.
+pub const COPY_DATA: u32 = 0x0001_0005;
 
 /// Avisa de dónde está ahora la zona de dibujo.
 pub fn moved(window: u64) {

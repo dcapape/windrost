@@ -90,7 +90,7 @@ UEFI machines use a single processor and BIOS ones up to four, so that both case
 | `bios-disk`, `efi-disk` | File system |
 | `bios-stress` | Many threads and programs at the same time |
 | `power-cuts`, `power-cuts-registry` | Power cuts while writing to the disk and the registry |
-| `desktop`, `taskbar` | Desktop and taskbar |
+| `desktop`, `taskbar`, `notification-area`, `desktop-bin` | Desktop, taskbar, icons of other programs and the Recycle Bin of the desktop |
 | `windows`, `controls`, `common` | Windows and controls |
 | `parts` | Controls, dialogs, shaped windows, folder links, change notifications and pseudoconsoles |
 | `completed` | Individual functions of many libraries |

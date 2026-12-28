@@ -198,7 +198,7 @@ Registry tests run only inside mi-os, never on the host. [CLAUDE.md](CLAUDE.md) 
 - **Network:** there is no firewall, and IPv6 has not been tested on a real network.
 - **Security:** there are no user permissions or sandboxing. Every program has full access to the
   system, so do not use mi-os with sensitive data.
-- **Desktop:** there is no notification area or printing.
+- **Desktop:** there is no printing.
 
 The full list is in [Compatibility](docs/compatibility.md#system-limitations).
 

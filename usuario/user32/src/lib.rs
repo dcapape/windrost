@@ -15,6 +15,7 @@ mod clipboard;
 mod combo;
 mod controls;
 mod conversation;
+mod copy_data;
 mod dde;
 mod default;
 mod desktop;

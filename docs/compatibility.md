@@ -138,7 +138,8 @@ Some of them are provided by another library. For example, `advapi32` is part of
 - `SHObjectProperties` shows the properties of a file, folder or disk.
 - Change notifications (`SHChangeNotifyRegister`) report changes made on the disk by any program. What a
   program announces with `SHChangeNotify` only reaches its own windows.
-- There is no notification area (`Shell_NotifyIconW` fails).
+- The notification area belongs to the desktop: without it, `Shell_NotifyIconW` fails, as in Windows
+  without a taskbar.
 
 **`combase` and `ole32`**
 - COM objects can be created from mi-os libraries and from classes that the program registers itself.
