@@ -334,7 +334,14 @@ pub unsafe fn initialize(
         // Lo que haya que mandar, en el sitio del programa o en uno nuevo.
         let answer = core::mem::take(&mut context.channel.outgoing);
         drop(context);
-        match find(list(output), buffer::TOKEN) {
+        let output = list(output);
+        // También sirve uno vacío: así lo pide la biblioteca `schannel` de Rust.
+        if find(output, buffer::TOKEN).is_none()
+            && let Some(empty) = find(output, buffer::EMPTY)
+        {
+            empty.kind = buffer::TOKEN;
+        }
+        match find(output, buffer::TOKEN) {
             Some(token) if wanted & ALLOCATE != 0 => {
                 token.size = answer.len() as u32;
                 token.data = match answer.is_empty() {

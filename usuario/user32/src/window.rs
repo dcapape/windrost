@@ -1244,6 +1244,11 @@ pub extern "system" fn WindowFromPoint(point: Point) -> u64 {
 }
 
 #[unsafe(no_mangle)]
+pub extern "system" fn WindowFromPhysicalPoint(point: Point) -> u64 {
+    WindowFromPoint(point)
+}
+
+#[unsafe(no_mangle)]
 pub extern "system" fn ChildWindowFromPointEx(window: u64, point: Point, flags: u32) -> u64 {
     let Some(outer) = info(window) else {
         return 0;

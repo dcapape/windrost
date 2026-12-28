@@ -236,6 +236,9 @@ pub fn associated(extension: &[u16]) -> Option<Vec<u16>> {
         if same(extension, &wide(".reg")) {
             return Some(wide(r#""C:\Windows\regedit.exe" "%1""#));
         }
+        if same(extension, &wide(".msi")) {
+            return Some(wide(r#""C:\Windows\System32\msiexec.exe" /i "%1""#));
+        }
         let texts = [".txt", ".log", ".ini"];
         let is_text = texts.iter().any(|kind| same(extension, &wide(kind)));
         let notepad = is_text.then(notepad).flatten()?;

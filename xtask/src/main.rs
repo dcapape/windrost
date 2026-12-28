@@ -5,6 +5,7 @@ extern crate alloc;
 mod apps;
 mod benchmark;
 mod components;
+mod disk;
 mod folder;
 // La misma conversión que hace el gestor.
 #[path = "../../usuario/gestor/src/icons.rs"]
@@ -74,13 +75,15 @@ const SCP: &str = "scp";
 const ORDERS: &str = "ordenes";
 /// Y el editor del registro, que en Windows no está en `System32`.
 const EDITOR: &str = "regedit";
+/// Y el que instala los paquetes `.msi`, que también necesita `dlltool`.
+const INSTALLER: &str = "msiexec";
 const WINDOWS_FOLDER: &str = r"C:\Windows";
 const SYSTEM: &str = r"C:\Windows\System32";
 /// Los programas de prueba, y el que se le da a `run`.
 const TESTS: &str = r"C:\Pruebas";
 const MANAGER: &str = r"C:\Windows\System32\gestor.exe";
 /// Nombre y carpeta de destino.
-const PROGRAMS: [(&str, &str); 79] = [
+const PROGRAMS: [(&str, &str); 81] = [
     ("consola.exe", SYSTEM),
     ("ntdll.dll", SYSTEM),
     ("kernel32.dll", SYSTEM),
@@ -123,6 +126,7 @@ const PROGRAMS: [(&str, &str); 79] = [
     ("cmd.exe", SYSTEM),
     ("reg.exe", SYSTEM),
     ("regedit.exe", WINDOWS_FOLDER),
+    ("msiexec.exe", SYSTEM),
     ("procesos.exe", TESTS),
     ("esfuerzo.exe", TESTS),
     ("monitor.exe", TESTS),
@@ -148,6 +152,7 @@ const PROGRAMS: [(&str, &str); 79] = [
     ("apagado.exe", TESTS),
     ("extras.exe", TESTS),
     ("registro.exe", TESTS),
+    ("paquetes.exe", TESTS),
     ("permisos.exe", TESTS),
     ("nombres.exe", TESTS),
     ("interprete.exe", TESTS),
@@ -298,7 +303,9 @@ fn vm_name() -> String {
     }
 }
 
-const DISK_MEGABYTES: u32 = 1024;
+const DISK_MEGABYTES: u32 = 4096;
+/// El de cada prueba, que se crea y se borra.
+const TEST_DISK_MEGABYTES: u32 = 1024;
 /// El de una de las pruebas, con otro tamaño de grupo y que se puede llenar.
 const SMALL_DISK_MEGABYTES: u32 = 64;
 /// Con 512 funciona hasta arke, un explorador de archivos que dibuja con Direct3D, pero al
@@ -490,6 +497,7 @@ fn build_programs() -> Result<Vec<Installed>> {
     build(SCP, &dlltool, "unwind")?;
     build(ORDERS, &[], "unwind")?;
     build(EDITOR, &[], "unwind")?;
+    build(INSTALLER, &dlltool, "unwind")?;
     let install = |(name, folder): &(&str, &str)| {
         Ok(Installed {
             destination: format!("{folder}\\{name}"),
@@ -854,7 +862,7 @@ fn start(firmware: Firmware, build: impl FnOnce() -> Result<PathBuf>) -> Result 
     let iso = build()?;
     // El disco se conserva de una vez para otra.
     let disk = folder.join("disco.vhd");
-    set_small_disk_aside(&vm, &disk)?;
+    enlarge_disk(Some(&vm), &disk)?;
     if !disk.exists() {
         vbox::create_disk(&disk, DISK_MEGABYTES)?;
     }
@@ -864,9 +872,14 @@ fn start(firmware: Firmware, build: impl FnOnce() -> Result<PathBuf>) -> Result 
     Ok(())
 }
 
-/// Los discos de versiones anteriores eran más pequeños. Se guardan con otro nombre,
-/// y se empieza con uno nuevo.
-fn set_small_disk_aside(vm: &Vm, disk: &Path) -> Result {
+/// Los discos de versiones anteriores eran más pequeños. Lo que tenían pasa a uno del tamaño
+/// de ahora, y ellos se guardan con otro nombre.
+fn enlarge_disk(vm: Option<&Vm>, disk: &Path) -> Result {
+    let new = disk.with_extension("nuevo.vhd");
+    if !disk.exists() && new.exists() {
+        // Se cortó justo entre los dos cambios de nombre.
+        return vbox::move_disk(&new, disk);
+    }
     // El archivo lleva 512 bytes además del contenido.
     let megabytes = match fs::metadata(disk) {
         Ok(data) => data.len() >> 20,
@@ -875,17 +888,27 @@ fn set_small_disk_aside(vm: &Vm, disk: &Path) -> Result {
     if megabytes >= DISK_MEGABYTES as u64 {
         return Ok(());
     }
-    let old = disk.with_file_name(format!("disco-{megabytes}.vhd"));
+    let name = disk.file_stem().and_then(|name| name.to_str());
+    let old = disk.with_file_name(format!("{}-{megabytes}.vhd", name.unwrap_or("disco")));
     if old.exists() {
         return Err(format!("{} ya existe: cámbiale el nombre", old.display()).into());
     }
-    vm.remove_disk()?;
+    if new.exists() {
+        // Lo que quedó a medias. Puede no estar en la lista de VirtualBox.
+        let _ = vbox::forget_disk(&new);
+        fs::remove_file(&new)?;
+    }
+    println!("El disco pasa de {megabytes} a {DISK_MEGABYTES} MB…");
+    if let Some(vm) = vm {
+        vm.remove_disk()?;
+    }
+    vbox::create_disk(&new, DISK_MEGABYTES)?;
+    if !disk::grow(disk, &new)? {
+        println!("No es un disco de mi-os: se empieza con uno vacío");
+    }
     vbox::move_disk(disk, &old)?;
-    println!(
-        "El disco pasa de {megabytes} a {DISK_MEGABYTES} MB. El anterior queda en {}; \
-         las apps hay que volver a instalarlas",
-        old.display()
-    );
+    vbox::move_disk(&new, disk)?;
+    println!("El anterior queda en {}", old.display());
     Ok(())
 }
 
@@ -918,7 +941,7 @@ struct Scenario<'a> {
     expected: &'static [&'static str],
 }
 
-const SCENARIOS: [Scenario; 51] = [
+const SCENARIOS: [Scenario; 52] = [
     Scenario {
         name: REGISTRY,
         firmware: Firmware::Bios,
@@ -969,6 +992,46 @@ const SCENARIOS: [Scenario; 51] = [
             "mi-os-regedit\\Omega\n| creación: <2026> C:\\Pruebas\\registro.exe  MI-OS\\usuario\n| último cambio: <2026> C:\\Windows\\regedit.exe",
             r#"de vuelta: (["Beta", "Delta", "Omega"], 259) ([("Bytes", 3, 4), ("Nombre", 1, 18), ("Número", 4, 4), ("Varios", 7, 18)], 259)"#,
             r#"importado: ["Beta", "Delta", "Omega"]"#,
+            PROGRAMS_DONE,
+        ],
+    },
+    Scenario {
+        name: "paquetes",
+        firmware: Firmware::Bios,
+        command_line: r"ejecutar=C:\Pruebas\paquetes.exe",
+        disk: true,
+        network: false,
+        keys: &[],
+        expected: &[
+            "sin paquete: 1619",
+            "mal escrita: 1605",
+            "Prueba no quiere: por esto.",
+            "instalar: 0",
+            r#"primera: ["accion.txt", "datos", "grande.txt", "programa de prueba.exe"] ["dos.txt", "suelto.txt"]"#,
+            "Número 4 [fe, ff, ff, ff]",
+            "Bytes 3 [a, ff]",
+            r#"claves Ok(["vacía"])"#,
+            r#"tipo Some("MiOs.Prueba") Some("\"C:\\Users"#,
+            "acceso directo true",
+            r#"apuntado [Some("Prueba"), Some("1.0.0")"#,
+            "funciona: Ok(Some(0))",
+            "igual: true",
+            "actualizar: 0",
+            r#""programa de prueba.exe", "tres.txt"] []"#,
+            "apuntado [None, None, None]",
+            r#"apuntado [Some("Prueba"), Some("2.0.0")"#,
+            "acción: \"Prueba-{11111111-2222-3333-4444-555555555501}\"",
+            "diario: true",
+            "quitar: 0",
+            "quitado: [] []",
+            "acceso directo false",
+            "queda la carpeta: false",
+            "falla: 1603",
+            // Lo que hace un programa del paquete no lo sabe nadie más que él.
+            r#"deshecho: ["accion.txt"] []"#,
+            "otra carpeta: 0",
+            "quitar con el paquete: 0",
+            r#"["accion.txt"]"#,
             PROGRAMS_DONE,
         ],
     },
@@ -2251,10 +2314,14 @@ fn run_temporary(
     write_iso(&iso, build, scenario.command_line)?;
     vm.create()?;
     let result = (|| {
+        if kept_disk.is_some() {
+            enlarge_disk(None, disk)?;
+        }
         if scenario.disk && !disk.exists() {
             let megabytes = match scenario.name {
                 "bios-disco" => SMALL_DISK_MEGABYTES,
-                _ => DISK_MEGABYTES,
+                _ if kept_disk.is_some() => DISK_MEGABYTES,
+                _ => TEST_DISK_MEGABYTES,
             };
             vbox::create_disk(disk, megabytes)?;
         }

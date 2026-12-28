@@ -32,10 +32,11 @@ cambia cuántos, detrás de `run`, `test`, `medir` o `apps`: `cargo xtask run --
 las pruebas, las máquinas con UEFI llevan uno solo, para probar siempre las dos cosas. Las
 de `esfuerzo` ponen a trabajar a la vez muchos hilos y programas.
 
-El disco `C:` es `vm/disco.vhd` (FAT32, 1 GiB) y se conserva entre arranques. El
+El disco `C:` es `vm/disco.vhd` (FAT32, 4 GiB) y se conserva entre arranques. El
 núcleo le da formato si está en blanco y mantiene al día los archivos del sistema.
-Si el que tienes es de los antiguos, de 64 MiB, `run` lo guarda como `vm/disco-64.vhd`
-y empieza uno nuevo.
+Si el que tienes es más pequeño, de versiones anteriores, `run` pasa todo lo que hay en él a
+uno de 4 GiB y conserva el otro con su tamaño en el nombre, como `vm/disco-1024.vhd`. Cuando
+veas que todo está bien, lo puedes borrar.
 Para empezar de cero, borra el archivo con la máquina apagada y quítalo antes de
 VirtualBox (Archivo > Herramientas > Medios).
 
@@ -547,15 +548,33 @@ con ventana (`rustyard`) y con órdenes (`rustyard install hexyl`). Viene con mi
 `C:\Windows\Rustyard`; si instalas otra versión con `gestor instalar rustyard`, se usa la tuya.
 Los programas los baja de GitHub y los pone en `AppData\Local\rustyard\bin`, que está en el
 `PATH`; con `rustyard install-with winget` los pide a `winget`. Su botón «Install» lo copia a
-`AppData\Local` y deja un acceso directo en el menú Inicio. No se ha probado a que se actualice
-él solo.
+`AppData\Local` y deja un acceso directo en el menú Inicio.
 
-En su bienvenida, el halo naranja del logo se va llenando de recuadros y cortes. Es un fallo de
-la biblioteca con la que dibuja, iced 0.14, y no de mi-os: Rustyard pide Direct3D 12 y, como no
-está, iced dibuja con el procesador (`tiny-skia`). Al repintar solo un trozo de la ventana, iced
-vuelve a mezclar la sombra entera sobre la que ya había, y donde el trozo solo toca la sombra,
-la borra. Lo primero lo han arreglado en su código, pero aún no en una versión publicada, y lo
-segundo está [propuesto](https://github.com/iced-rs/iced/pull/3359).
+Se actualiza con su botón, con `rustyard update rustyard` o, si la instaló el gestor, con
+`gestor actualizar rustyard`. La que viene con mi-os sigue actualizada al reiniciar; vuelve a la de
+la ISO si falta o si arrancas otra ISO que traiga una versión distinta.
+
+La que viene, la que instala el gestor y la que se baja ella sola al actualizarse son la misma: la
+suya con unos cambios, de [una copia](https://github.com/dcapape/rustyard/tree/mi-os) que mira cada
+día si hay versión nueva, le pone los cambios, la compila y la publica. Se distinguen por el final,
+como en `0.55.0-mios.1`. Si un cambio deja de encajar no publica nada y sigue valiendo la anterior.
+Nadie las prueba en mi-os antes de publicarse. Los cambios son estos:
+
+- **Sombras.** Es un fallo de iced, la biblioteca con la que dibuja: sin Direct3D 12 lo hace con el
+  procesador, y al repintar solo un trozo de la ventana volvía a mezclar las sombras enteras sobre
+  las que ya había, y se iban llenando de recuadros.
+- **«Open» sirve con lo que instaló un `.msi`.** Solo buscaba en el `PATH`, y esos programas se
+  apuntan en `App Paths`; además les pasaba el Direct3D 12 que elige para su ventana. Está pedido a
+  sus autores en la [PR 702](https://github.com/rustyardorg/rustyard/pull/702).
+- **Se actualiza desde la copia,** y no desde la suya. El catálogo de programas sí es el suyo.
+- **Para quitar lo que venía en un `.msi`** abre la lista de `msiexec`.
+
+La oficial, si la bajas de su web, también funciona, pero con esos fallos.
+
+Desde Rustyard se puede instalar PhotoCraft, un editor de imágenes que viene en un `.msi` y ocupa
+medio gigabyte. Al abrirse avisa de que dibuja con el procesador («Switched to CPU rendering»): hay
+que cerrar ese aviso con Escape. Con «Keep Using CPU» lo recuerda, y ya no vuelve a abrirse, porque
+ese modo usa Direct3D 12, que mi-os no tiene. Se arregla borrando `AppData\Roaming\Photocraft`.
 
 Para ver qué hay en marcha sirven `procs`, que hace una lista, y `btm` (bottom), que se
 actualiza solo y enseña también el procesador, la memoria, el disco y la red. `procs` se
@@ -590,6 +609,33 @@ winget uninstall --id sharkdp.hexyl --exact
   carpeta `Links`, que está en el `PATH`.
 - Si `list` o `search` no encuentran nada, `winget` acaba con el código `0x8A150014`, como el de
   Windows. Pinget no lo hace, y hay programas que lo miran para saber si algo está instalado.
+
+## Instalar paquetes `.msi`
+
+`msiexec` los instala y los quita, con sus propias ventanas: una pregunta, el progreso y el
+resultado. Lo usan Rustyard y otros programas, y se abre solo con un `.msi`:
+
+```
+msiexec /i app.msi                      instala; si ya está, ofrece quitarlo
+msiexec /i app.msi /qn PROPIEDAD=valor  sin ventanas
+msiexec /x {código del producto}        quita
+msiexec /i app.msi /l*v diario.txt      apunta lo que va haciendo
+```
+
+- Copia los archivos, escribe en el registro, crea los accesos directos, las variables y los
+  tipos de archivo, quita la versión anterior y comprueba las condiciones del paquete. Si algo
+  falla o se cancela, deshace lo hecho. Termina con los códigos de Windows.
+- Antes de empezar mira si cabe en el disco.
+- `msiexec`, sin nada más, enseña lo que se ha instalado así, para quitarlo.
+- No enseña las ventanas de cada paquete, así que no pregunta la carpeta: se le puede decir con
+  su propiedad, que suele ser `INSTALLFOLDER` o `INSTALLDIR`.
+- No ejecuta las acciones que son DLL o guiones, porque no hay `msi.dll`, ni registra servicios,
+  letras u objetos COM. Si el paquete los tenía, al acabar dice cuáles.
+- Nunca cambia un archivo que ya esté en `C:\Windows`.
+- Lo que pone cada producto se apunta en `C:\Windows\Installer`, en vez de guardar el paquete
+  entero, que puede ocupar mucho. Por eso para volver a instalarlo hace falta el `.msi`.
+- Las variables se guardan en el registro, como en Windows, pero los programas nuevos aún no las
+  reciben.
 
 ## Copiar archivos por SSH
 
@@ -664,7 +710,7 @@ Sin las herramientas de C++ de Visual Studio, Rust necesita el entorno GNU:
   (avisos periódicos), `dwrite.dll` (letras), `gdiplus.dll` (dibujo e imágenes), `vulkan-1.dll` (pasa Vulkan a lavapipe), la
   `dxgi.dll` del administrador de tareas y `gestor.exe`, con el `lanzador.exe` que usa para
   las órdenes. `ordenes/` tiene las de Windows, como `dir`, y `reg.exe`; `regedit/`, el
-  editor del registro, y `tzutil/` elige la zona horaria. `consola/` es la ventana de cada
+  editor del registro; `msiexec/` instala los `.msi`, y `tzutil/` elige la zona horaria. `consola/` es la ventana de cada
   consola. `scp/` compila el de `puressh`, y `shutdown/` es también `halt`, `poweroff` y
   `reboot`.
   - `kernel32/src/registry/`: el registro, del que el núcleo no sabe nada.

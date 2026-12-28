@@ -20,6 +20,7 @@ members = [
     "usuario/iphlpapi",
     "usuario/kernel32",
     "usuario/msftedit",
+    "usuario/msiexec",
     "usuario/msimg32",
     "usuario/msvcrt",
     "usuario/ntdll",
@@ -54,14 +55,17 @@ license = "GPL-3.0-or-later"
 [workspace.dependencies]
 aes = { version = "=0.9.4", default-features = false }
 ash = { version = "=0.38.0", default-features = false, features = ["std"] }
+cab = { version = "=0.6.0" }
 compcol = { version = "=0.8.3", default-features = false, features = ["bcj", "bcj2", "lzma2"] }
 fontdue = { version = "=0.9.5", default-features = false }
 getrandom = { version = "=0.4.4", default-features = false }
 ghash = { version = "=0.6.0", default-features = false }
 hmac = { version = "=0.13.0", default-features = false }
 libm = { version = "=0.2.16", default-features = false }
+lzxd = { version = "=0.2.6", default-features = false }
 md-5 = { version = "=0.11.0", default-features = false }
 miniz_oxide = { version = "=0.9.1", default-features = false, features = ["with-alloc"] }
+msi = { version = "=0.11.1" }
 p256 = { version = "=0.14.0", default-features = false, features = ["ecdsa"] }
 p384 = { version = "=0.14.0", default-features = false, features = ["ecdsa"] }
 puressh = { version = "=0.2.10", default-features = false, features = ["client", "compress"] }
@@ -69,6 +73,7 @@ rsa = { version = "=0.10.0", default-features = false }
 rustls = { version = "=0.23.49", default-features = false }
 rustls-rustcrypto = { version = "=0.1.0-pre.0", default-features = false, features = ["alloc"] }
 rustls-webpki = { version = "=0.103.17", default-features = false, features = ["alloc"] }
+schannel = { version = "=0.1.31" }
 sha1 = { version = "=0.11.0", default-features = false }
 sha2 = { version = "=0.11.3", default-features = false }
 tar-no-std = { version = "=0.6.0", default-features = false }

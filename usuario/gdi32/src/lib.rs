@@ -29,6 +29,7 @@ mod old_metafile;
 mod opengl;
 mod path;
 mod printing;
+mod profiles;
 mod raster;
 mod record;
 mod region;

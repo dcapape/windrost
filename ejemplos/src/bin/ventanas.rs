@@ -429,6 +429,7 @@ fn main() {
             classes();
             messages();
             children();
+            own_title();
             threads();
             menus();
             repeated_items();
@@ -716,6 +717,44 @@ unsafe fn children() {
         DestroyWindow(parent);
         LOGGING.store(false, Relaxed);
         println!("{} {}", IsWindow(first), IsWindow(second));
+    }
+}
+
+/// Deja a la ventana el sitio del título, como los programas que dibujan el suyo.
+unsafe extern "system" fn without_title(window: Handle, message: u32, w: u64, l: u64) -> u64 {
+    if message == 0x83 {
+        // SAFETY: siempre empieza por el rectángulo.
+        let area = unsafe { &mut *(l as *mut Rect) };
+        area.left += 8;
+        area.right -= 8;
+        area.bottom -= 8;
+        return 0;
+    }
+    unsafe { DefWindowProcW(window, message, w, l) }
+}
+
+/// Al activarse y desactivarse, el marco no se pinta sobre lo que dibuja el programa.
+unsafe fn own_title() {
+    const COLOR: u32 = 0x33_9966;
+    const NO_ACTIVATE_AND_SHOW: u32 = 0x57;
+    unsafe {
+        register("sin título", without_title, 0);
+        let area = [-4000, -3000, 300, 200];
+        let window = create("sin título", "Título", OVERLAPPED_WINDOW, area, 0, 0);
+        SetWindowPos(window, 0, 0, 0, 0, 0, NO_ACTIVATE_AND_SHOW);
+        let context = GetDC(window);
+        let brush = CreateSolidBrush(COLOR);
+        FillRect(context, &rect(0, 0, 284, 192), brush);
+        for active in [0, 1] {
+            SendMessageW(window, 0x86, active, 0);
+            let changed = (0..284 * 40)
+                .filter(|at| GetPixel(context, at % 284, at / 284) != COLOR)
+                .count();
+            println!("título propio, activa {active}: {changed} puntos cambiados");
+        }
+        DeleteObject(brush);
+        ReleaseDC(window, context);
+        DestroyWindow(window);
     }
 }
 

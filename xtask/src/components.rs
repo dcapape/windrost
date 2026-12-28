@@ -57,8 +57,10 @@ const DESKTOP_FILES: [&str; 3] = ["rust-shell.exe", "LICENSE", DESKTOP_PATCH];
 const ICONS: &str = "https://github.com/microsoft/fluentui-system-icons";
 const ICONS_NAME: &str = "iconos";
 const ICONS_FILES: [&str; 2] = ["FluentSystemIcons-Regular.ttf", "LICENSE"];
-/// Y la tienda de programas hechos en Rust.
-const RUSTYARD: &str = "https://github.com/rustyardorg/rustyard";
+/// Y la tienda de programas hechos en Rust. La compila con cambios para mi-os, cada vez que sale
+/// una versión, la rama `mi-os` de esta copia.
+const RUSTYARD: &str = "https://github.com/dcapape/rustyard";
+const RUSTYARD_SOURCE: &str = "https://github.com/rustyardorg/rustyard";
 const RUSTYARD_FILES: [&str; 2] = ["rustyard.exe", "LICENSE"];
 /// Al lado de cada fuente y de los programas ajenos, la versión que se bajó.
 const FONT_VERSION: &str = "version.txt";
@@ -519,9 +521,11 @@ fn build_desktop(folder: &Path, version: &str) -> Result {
 pub fn rustyard() -> Result<([PathBuf; 2], String)> {
     let version = tool("rustyard")?.version;
     let files = RUSTYARD_FILES.map(|file| font_folder("rustyard").join(file));
+    let official = version.split('-').next().unwrap_or_default();
     let origin = format!(
-        "Rustyard {version}, sin cambios, con la licencia MIT (LICENSE.txt).\r\n\
-         Su código fuente: {RUSTYARD}/tree/v{version}\r\n"
+        "Rustyard {version}, con cambios para mi-os, y con la licencia MIT (LICENSE.txt).\r\n\
+         Su código fuente: {RUSTYARD_SOURCE}/tree/v{official}\r\n\
+         Los cambios, y cómo se compila: {RUSTYARD}/tree/v{version}\r\n"
     );
     Ok((files, origin))
 }
@@ -1011,7 +1015,7 @@ fn update_download(name: &str, version: &str) -> Result {
 
 /// Baja una versión y devuelve la carpeta donde están sus archivos.
 fn download(name: &str, version: &str) -> Result<PathBuf> {
-    let valid = |c: char| c.is_ascii_alphanumeric() || c == '.';
+    let valid = |c: char| c.is_ascii_alphanumeric() || ".-".contains(c);
     if version.is_empty() || !version.chars().all(valid) {
         return Err(format!("versión de {name} no válida").into());
     }

@@ -3,8 +3,8 @@
 //! no está en el gestor. Tras cada paso guarda una captura en `target/probar`.
 
 use crate::{
-    BOOT_TIMEOUT, Installed, MEMORY_MEGABYTES, PROGRAMS_DONE, Result, Scenario, build_all, read,
-    root, run_temporary, vbox::Firmware, vbox::Vm,
+    BOOT_TIMEOUT, DIRECT3D, Installed, MEMORY_MEGABYTES, PROGRAMS_DONE, Result, Scenario,
+    build_all, graphics, read, root, run_temporary, vbox::Firmware, vbox::Vm,
 };
 use std::path::Path;
 use std::time::{Duration, Instant};
@@ -67,6 +67,7 @@ pub fn run(folder: &str, command: &str, steps: &[&str]) -> Result {
     let folder = Path::new(folder);
     let mut build = build_all()?;
     add(&mut build.files, folder, r"C:\Apps\probar")?;
+    build.files.extend(graphics(DIRECT3D)?);
     let command = format!(r"C:\Apps\probar\{command}");
     let line = format!("ejecutar={command}");
     let scenario = Scenario {

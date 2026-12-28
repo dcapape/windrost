@@ -624,10 +624,6 @@ pub unsafe extern "system" fn CalculatePopupWindowPosition(
 /// Quita del recorte de un contexto lo que la ventana tiene sin dibujar.
 #[unsafe(no_mangle)]
 pub extern "system" fn ExcludeUpdateRgn(context: u64, window: u64) -> i32 {
-    #[link(name = "gdi32")]
-    unsafe extern "system" {
-        fn ExcludeClipRect(context: u64, left: i32, top: i32, right: i32, bottom: i32) -> i32;
-    }
     let area = info(window).map_or(Rect::default(), |info| info.update);
     // SAFETY: solo cambia el recorte.
     unsafe { ExcludeClipRect(context, area.left, area.top, area.right, area.bottom) }

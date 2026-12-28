@@ -16,7 +16,7 @@ notepad0 | 0.2.0 | https://github.com/claudehenchoz/notepad0 | GPL-3.0-or-later 
 taskman | 0.1.47 | https://github.com/aufkrawall/taskman | MIT | el administrador de tareas que viene con mi-os, un programa aparte que se abre con `taskmgr`
 pinget | 0.16.0 | https://github.com/Devolutions/pinget | MIT | instala programas del catálogo de Windows; viene con mi-os, un programa aparte que se abre con `winget`
 rustshell | c6deeeed4de3 | https://github.com/Alttrest/RustShell | MIT | el escritorio, con su barra de tareas y su menú Inicio, que viene con mi-os y se abre al encender; se compila con los cambios de `xtask/parches/rustshell.patch`
-rustyard | 0.54.0 | https://github.com/rustyardorg/rustyard | MIT | tienda de programas hechos en Rust, con ventana y con órdenes; viene con mi-os, un programa aparte
+rustyard | 0.55.0-mios.1 | https://github.com/dcapape/rustyard | MIT | tienda de programas hechos en Rust, con ventana y con órdenes; viene con mi-os, un programa aparte; es Rustyard (rustyardorg/rustyard) con los cambios de la rama `mi-os` de esa copia, que la compila
 
 [Fuentes]
 # nombre | versión | origen | licencia | para qué
@@ -30,14 +30,17 @@ iconos | b9d852d0c2b4 | https://github.com/microsoft/fluentui-system-icons | MIT
 # nombre | para qué
 aes | cifrado AES de `BCryptEncrypt` y `BCryptDecrypt`, en `crypt32.dll`
 ash | llamar a Vulkan desde `vulkan.exe`, el programa de prueba
+cab | crear los archivos comprimidos de los `.msi` de prueba, en `paquetes.exe`
 compcol | descomprimir los 7z en el gestor
 fontdue | dibujar las letras de las fuentes
 getrandom | punto de entrada de los números aleatorios, que da la CPU
 ghash | comprobar en AES-GCM que los datos no han cambiado, en `crypt32.dll`
 hmac | firmar resúmenes con una clave y sacar claves de otras, en `crypt32.dll`
 libm | senos, raíces y redondeos en `gdi32.dll` y `gdiplus.dll`
+lzxd | descomprimir los archivos de los paquetes `.msi` en `msiexec.exe`
 md-5 | resúmenes MD5 de `CryptCreateHash`, en `kernel32.dll`
 miniz_oxide | descomprimir los ZIP, los iconos en PNG de `user32.dll` y las imágenes de `gdiplus.dll`
+msi | leer los paquetes `.msi` en `msiexec.exe`, y crear los de prueba
 p256 | firmas y claves de la curva P-256, en `crypt32.dll`
 p384 | firmas y claves de la curva P-384, en `crypt32.dll`
 puressh | el programa `scp.exe`, para copiar archivos por SSH
@@ -45,6 +48,7 @@ rsa | firmas y cifrado RSA de las funciones `BCrypt`, en `crypt32.dll`
 rustls | protocolo TLS 1.3 en el gestor, y sus tipos en `crypt32.dll`
 rustls-rustcrypto | une `rustls` con los algoritmos de RustCrypto
 rustls-webpki | comprobar los certificados en `crypt32.dll`; es la que usa `rustls`
+schannel | probar las conexiones cifradas desde `certificados.exe`, como las usan los programas de Rust
 sha1 | resúmenes SHA-1 de `CryptCreateHash`, en `kernel32.dll`
 sha2 | comprobar el SHA-256 de cada descarga, y los resúmenes SHA-2 de `CryptCreateHash`
 tar-no-std | leer los tar en el gestor

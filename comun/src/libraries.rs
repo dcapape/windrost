@@ -2,10 +2,11 @@
 //! y el gestor, que tiene que saber qué le falta a una app.
 
 /// Solo valen para los programas que dicen en su archivo qué funciones van a usar.
-pub const STAND_INS: [(&str, &str); 12] = [
+pub const STAND_INS: [(&str, &str); 13] = [
     ("d2d1.dll", "gdi32.dll"),
     ("dbghelp.dll", "kernel32.dll"),
     ("mfplat.dll", "winmm.dll"),
+    ("mscms.dll", "gdi32.dll"),
     ("opengl32.dll", "gdi32.dll"),
     ("sensapi.dll", "iphlpapi.dll"),
     ("uiautomationcore.dll", "user32.dll"),

@@ -82,6 +82,7 @@ unsafe extern "system" {
     pub fn SetTextColor(context: u64, color: u32) -> u32;
     pub fn SetBkColor(context: u64, color: u32) -> u32;
     pub fn SetBkMode(context: u64, mode: i32) -> i32;
+    pub fn ExcludeClipRect(context: u64, left: i32, top: i32, right: i32, bottom: i32) -> i32;
     pub fn SetTextAlign(context: u64, align: u32) -> u32;
     pub fn TextOutW(context: u64, x: i32, y: i32, text: *const u16, count: i32) -> i32;
     pub fn ExtTextOutW(
